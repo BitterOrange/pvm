@@ -18,6 +18,9 @@ func TestRollbackRefusesQEMUPins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := checkRollbackQEMUPins("v1.4.1"); err != nil {
+		t.Fatalf("a host without VMs must allow the rollback: %v", err)
+	}
 	save := func(s *vm.Spec) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Join(p.VMs, s.Name), 0o700); err != nil {

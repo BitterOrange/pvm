@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -466,7 +467,7 @@ func checkRollbackQEMUPins(version string) error {
 		return fmt.Errorf("%s does not know whpx_avx in config.yaml; remove that line first", version)
 	}
 	specs, err := vm.ListAll(p)
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	var pinned, avxArgs []string
