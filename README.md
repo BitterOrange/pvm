@@ -115,7 +115,7 @@ pvm route ls
 
 ### Apps as host windows
 
-`pvm app` shows single programs or web pages from a VM as host windows through [Xpra](https://xpra.org). The host needs the Xpra 6.5 client, which the Windows installers include.
+`pvm app` shows single programs or web pages from a VM as host windows through [Xpra](https://xpra.org). The host needs the Xpra 6.5 client, which the Windows installers include; on Linux, pin xpra.org's repository to 6.5, as `pvm skill` shows.
 
 ```bash
 pvm app dev1 -- gedit
