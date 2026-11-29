@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -75,16 +76,12 @@ type Leftover struct {
 	Size   int64  `json:"size"`
 }
 
-// Leftovers lists what no registered build or recovery point uses: staging
-// and trash folders, and older runtime folders that cannot be taken over
-// (repacks of Homebrew, apt or weilnetz builds). keep reports paths a
-// pvm upgrade recovery point still needs.
-func Leftovers(p *paths.Paths, keep func(path string) bool) []Leftover {
+// Leftovers lists what no registered build uses: staging and trash
+// folders, and the QEMU folders pvm before v1.5 used, which pvm no longer
+// reads.
+func Leftovers(p *paths.Paths) []Leftover {
 	var out []Leftover
 	add := func(path, reason string) {
-		if keep != nil && keep(path) {
-			return
-		}
 		out = append(out, Leftover{Path: path, Reason: reason, Size: dirSize(path)})
 	}
 	if entries, err := os.ReadDir(p.QEMUBuilds()); err == nil {
@@ -100,9 +97,13 @@ func Leftovers(p *paths.Paths, keep func(path string) bool) []Leftover {
 		}
 	}
 	root := filepath.Join(p.Runtime, "qemu")
-	for _, c := range LegacyTrees(p) {
-		if c.Tag == "" {
-			add(c.Dir, "the QEMU an older pvm shipped (not a pvm-qemu build)")
+	slots := []string{filepath.Join(root, QemuArch())}
+	if runtime.GOOS == "windows" {
+		slots = append(slots, filepath.Join(root, "msi-payload"))
+	}
+	for _, slot := range slots {
+		if _, err := os.Lstat(slot); err == nil {
+			add(slot, "the QEMU folder of a pvm before v1.5, which pvm no longer reads")
 		}
 	}
 	if entries, err := os.ReadDir(root); err == nil {

@@ -1458,9 +1458,6 @@ func Run(p *paths.Paths, srv *Server) error {
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- httpSrv.Serve(ln) }()
-	// The run lock is held, so no older daemon launches from the old
-	// runtime folder: take it over before recovering the clusters.
-	srv.adoptLegacyQEMU()
 	go srv.recoverClusters(serveCtx)
 	go srv.watchQEMU(serveCtx.Done())
 	go srv.runAdmissionLoop(serveCtx)

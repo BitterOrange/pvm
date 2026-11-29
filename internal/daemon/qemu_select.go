@@ -150,21 +150,8 @@ func (s *Server) qemuProblem() string {
 // and older runtime folders are never moved or removed under a VM.
 func (s *Server) qemuInUse(dir string) bool { return qemu.InUse(s.P, dir) }
 
-// adoptLegacyQEMU takes over the QEMU an older pvm or the v1.4.0
-// installers placed, when it is a pinned pvm-qemu build. It runs only in
-// the daemon, which holds the run lock, so no older daemon still launches
-// from the old folder.
-func (s *Server) adoptLegacyQEMU() {
-	if s.TC != nil || len(qemu.AdoptionCandidates(s.P)) == 0 {
-		return
-	}
-	for _, err := range qemu.Adopt(s.P, s.qemuInUse) {
-		log.Printf("qemu: %v", err)
-	}
-}
-
-// watchQEMU notices a changed qemu.json or older runtime folder: it retries
-// a pending takeover and the clusters blocked for want of QEMU.
+// watchQEMU notices a changed qemu.json and retries the clusters blocked
+// for want of QEMU.
 func (s *Server) watchQEMU(stop <-chan struct{}) {
 	last := s.qemuWatchStamp()
 	t := time.NewTicker(5 * time.Second)
@@ -180,7 +167,6 @@ func (s *Server) watchQEMU(stop <-chan struct{}) {
 			continue
 		}
 		last = cur
-		s.adoptLegacyQEMU()
 		if s.hasBlockedClusters() {
 			log.Printf("qemu: selection changed; recovering blocked clusters")
 			s.recoverClusters()
@@ -188,13 +174,7 @@ func (s *Server) watchQEMU(stop <-chan struct{}) {
 	}
 }
 
-func (s *Server) qemuWatchStamp() string {
-	stamp := s.stateStamp()
-	for _, c := range qemu.LegacyTrees(s.P) {
-		stamp += "|" + c.Dir + ":" + c.Tag
-	}
-	return stamp
-}
+func (s *Server) qemuWatchStamp() string { return s.stateStamp() }
 
 // resetGatewayVars gives an arm64 gateway blank UEFI variables before it
 // cold-boots. A gateway that once failed to boot (on an M1 Mac its 64 root

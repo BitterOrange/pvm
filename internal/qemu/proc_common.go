@@ -32,16 +32,7 @@ func sameProcess(cur, rec *ProcIdentity) bool {
 	if cur.Comm != rec.Comm {
 		return false
 	}
-	c, r := startedWithoutState(cur.Started), startedWithoutState(rec.Started)
-	if c == r {
-		return true
-	}
-	// A VM started by an older pvm on Linux holds a ps lstart that cannot
-	// be compared with /proc ticks; like any probe uncertainty, the same
-	// comm reads as the recorded process so it is never double-started.
-	// v1.4.x only: deleted in v1.5.0, when no VM can still run from a
-	// pre-/proc record.
-	return strings.HasPrefix(c, linuxStartPrefix) && !strings.HasPrefix(r, linuxStartPrefix)
+	return startedWithoutState(cur.Started) == startedWithoutState(rec.Started)
 }
 
 // exitedZombie reports a zombie that has fully exited. When QEMU exits with

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/huangzheng2016/pvm/internal/fsutil"
 	"github.com/huangzheng2016/pvm/internal/paths"
 	"github.com/huangzheng2016/pvm/internal/qemu"
 	"github.com/huangzheng2016/pvm/internal/vm"
@@ -147,26 +146,8 @@ func qemuCheckUsage(err error) int {
 }
 
 // resolveQEMU is the default build for work the CLI does itself (building
-// golden images, the Windows 9p decision). When an older pvm's QEMU waits
-// to be taken over and no daemon runs, the CLI takes it over itself: it
-// holds the daemon run lock meanwhile, so no daemon starts on the old
-// folder. With a daemon running, the daemon does it.
-func resolveQEMU(p *paths.Paths) (*qemu.Toolchain, error) {
-	tc, err := qemu.Resolve(p)
-	if err == nil || len(qemu.AdoptionCandidates(p)) == 0 {
-		return tc, err
-	}
-	lock, lerr := fsutil.TryLock(p.DaemonRunLock())
-	if lerr != nil {
-		return nil, fmt.Errorf("the QEMU an older pvm installed is waiting for the running daemon to take it over; restart it to finish the upgrade: pvm daemon restart")
-	}
-	errs := qemu.Adopt(p, func(dir string) bool { return qemu.InUse(p, dir) })
-	lock.Unlock()
-	for _, e := range errs {
-		fmt.Fprintf(os.Stderr, "pvm: %v\n", e)
-	}
-	return qemu.Resolve(p)
-}
+// golden images, the Windows 9p decision).
+func resolveQEMU(p *paths.Paths) (*qemu.Toolchain, error) { return qemu.Resolve(p) }
 
 // resolveQEMUBuild resolves the build a VM pinned to id would run on; an
 // empty id is the default.
@@ -203,7 +184,6 @@ type qemuListing struct {
 	Revoked     map[string]string `json:"revoked,omitempty"`
 	Official    *qemu.Official    `json:"official,omitempty"`
 	OfficialErr string            `json:"official_missing,omitempty"`
-	Legacy      []qemu.Candidate  `json:"legacy,omitempty"`
 	Leftovers   []qemu.Leftover   `json:"leftovers,omitempty"`
 }
 
@@ -235,8 +215,7 @@ func qemuList(p *paths.Paths, asJSON bool) int {
 	} else {
 		l.OfficialErr = err.Error()
 	}
-	l.Legacy = qemu.LegacyTrees(p)
-	l.Leftovers = qemu.Leftovers(p, upgradeKeeps(p))
+	l.Leftovers = qemu.Leftovers(p)
 	if asJSON {
 		data, _ := json.MarshalIndent(l, "", "  ")
 		fmt.Println(string(data))
@@ -287,11 +266,6 @@ func qemuList(p *paths.Paths, asJSON bool) int {
 	}
 	if l.Official != nil && st.Find(qemu.OfficialID) == nil {
 		fmt.Printf("found %s %s at %s; to use it: pvm qemu use official\n", qemu.ChannelLabel(l.Official.Channel), l.Official.PackageVersion, l.Official.System)
-	}
-	for _, c := range l.Legacy {
-		if c.Tag != "" {
-			fmt.Printf("%s holds pvm-qemu %s from an older pvm; the daemon takes it over at its next start\n", c.Dir, c.Tag)
-		}
 	}
 	if n := len(l.Leftovers); n > 0 {
 		fmt.Printf("%d leftover folder(s) can be removed: pvm qemu gc\n", n)
@@ -470,11 +444,6 @@ func printRunningOnOther(p *paths.Paths) {
 
 // qemuCheck: exit 0 ok, 3 not set up, 1 failing, 2 usage.
 func qemuCheck(p *paths.Paths, id string, readOnly bool) int {
-	if id == "" && !readOnly && len(qemu.AdoptionCandidates(p)) > 0 {
-		if _, err := resolveQEMU(p); err != nil {
-			fmt.Fprintf(os.Stderr, "pvm: %v\n", err)
-		}
-	}
 	err := qemu.Verify(p, id)
 	switch {
 	case err == nil:
@@ -486,10 +455,6 @@ func qemuCheck(p *paths.Paths, id string, readOnly bool) int {
 		fmt.Printf("%s passed its checks\n", shown)
 		return 0
 	case errors.Is(err, qemu.ErrNotSetUp):
-		if len(qemu.AdoptionCandidates(p)) > 0 {
-			fmt.Println("the QEMU an older pvm installed is taken over at the daemon's next start")
-			return 0
-		}
 		fmt.Fprintf(os.Stderr, "pvm: %v\n", err)
 		return 3
 	}
@@ -529,7 +494,7 @@ func pinnedVMs(p *paths.Paths, id string) ([]string, error) {
 }
 
 func qemuGC(p *paths.Paths, yes bool) int {
-	list := qemu.Leftovers(p, upgradeKeeps(p))
+	list := qemu.Leftovers(p)
 	if len(list) == 0 {
 		fmt.Println("nothing to remove")
 		return 0
@@ -564,29 +529,4 @@ func qemuGC(p *paths.Paths, yes bool) int {
 	}
 	fmt.Printf("removed %d MB\n", total>>20)
 	return 0
-}
-
-// upgradeKeeps keeps the old QEMU folder that a pvm upgrade recovery point
-// still restores on --rollback.
-func upgradeKeeps(p *paths.Paths) func(string) bool {
-	exe, err := os.Executable()
-	if err != nil {
-		return nil
-	}
-	raw, err := os.ReadFile(exe + ".upgrade.json")
-	if err != nil {
-		return nil
-	}
-	var state upgradeRecovery
-	if json.Unmarshal(raw, &state) != nil || state.QEMUBackup == "" {
-		return nil
-	}
-	keep := filepath.Clean(state.QEMUBackup)
-	if real, err := filepath.EvalSymlinks(keep); err == nil {
-		keep = real
-	}
-	return func(path string) bool {
-		clean := filepath.Clean(path)
-		return clean == keep || clean == filepath.Clean(state.QEMUBackup)
-	}
 }

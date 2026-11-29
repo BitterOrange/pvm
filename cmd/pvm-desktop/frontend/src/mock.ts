@@ -7,8 +7,8 @@
 // ?mock=<scene> in the address opens another state: loading, error, wsl,
 // stopped, down (the daemon is started once by itself), empty, orphan
 // (the default exit was removed), noqemu (no QEMU set up yet), installing
-// (as noqemu, with a slow download), pending (an older pvm's QEMU waits to
-// be taken over) and blocked (the default build failed its check).
+// (as noqemu, with a slow download) and blocked (the default build failed
+// its check).
 
 import {
   connect,
@@ -104,10 +104,9 @@ const projectBuild = (): QEMUBuild => ({
   withdrawn: "",
 });
 
-let qemuBuilds: QEMUBuild[] = noQEMU || scene === "pending" ? [] : [projectBuild()];
+let qemuBuilds: QEMUBuild[] = noQEMU ? [] : [projectBuild()];
 
 const checkFailed = tag + " failed its check: bin/qemu-system-x86_64.exe differs from SHA256SUMS; reinstall: pvm qemu rm " + tag + " -y && pvm qemu install " + tag + " --use";
-const pending = "C:\\Users\\me\\.pvm\\runtime\\qemu\\x86_64 holds a QEMU from an older pvm that has not been taken over yet; restart the daemon (pvm daemon restart) or run pvm qemu ls";
 
 const state: State = {
   backend: scene === "wsl" ? "wsl" : "native",
@@ -121,10 +120,9 @@ const state: State = {
   host_cpus: 8,
   qemu: {
     ready: !noQEMU,
-    pending_adoption: scene === "pending",
     default: qemuBuilds.length > 0 ? tag : "",
     default_label: qemuBuilds.length > 0 ? qemuBuilds[0].label : "",
-    problem: scene === "blocked" ? checkFailed : scene === "pending" ? pending : "",
+    problem: scene === "blocked" ? checkFailed : "",
     blocked: scene === "blocked" ? ["cluster 1: " + checkFailed] : [],
     recommended: { id: tag, size_mb: 72, installed: qemuBuilds.length > 0 },
     official: noQEMU
@@ -137,7 +135,7 @@ const state: State = {
 // setDefault makes a build the default, as pvm qemu use does.
 function setDefault(b: QEMUBuild): void {
   qemuBuilds = [...qemuBuilds.filter((x) => x.id !== b.id).map((x) => ({ ...x, default: false })), { ...b, default: true }];
-  state.qemu = { ...state.qemu, ready: true, pending_adoption: false, default: b.id, default_label: b.label, problem: "", blocked: [] };
+  state.qemu = { ...state.qemu, ready: true, default: b.id, default_label: b.label, problem: "", blocked: [] };
   state.qemu.recommended.installed = qemuBuilds.some((x) => x.id === tag);
   state.qemu.official.registered = qemuBuilds.some((x) => x.id === "official");
 }

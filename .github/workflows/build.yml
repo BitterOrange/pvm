@@ -318,8 +318,8 @@ jobs:
         run: go test ./internal/agent -run '^$' -fuzz '^FuzzReadFrameBounded$' -fuzztime=15s -parallel=2
 
   package:
-    needs: [prepare, native, windows, network, vulnerabilities]
-    if: always() && startsWith(github.ref, 'refs/tags/') && needs.prepare.result == 'success' && (needs.prepare.outputs.run_id != '' || (needs.native.result == 'success' && needs.windows.result == 'success' && needs.network.result == 'success' && needs.vulnerabilities.result == 'success'))
+    needs: [prepare, pins, native, windows, network, vulnerabilities]
+    if: always() && startsWith(github.ref, 'refs/tags/') && needs.prepare.result == 'success' && needs.pins.result == 'success' && (needs.prepare.outputs.run_id != '' || (needs.native.result == 'success' && needs.windows.result == 'success' && needs.network.result == 'success' && needs.vulnerabilities.result == 'success'))
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
@@ -446,10 +446,6 @@ jobs:
             printf '%s\n' "$UBUNTU_MIRROR" | sudo tee /etc/apt/apt-mirrors.txt
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends p7zip-full unzip nsis wixl
-            # v1.4.x only: the pinned pvm-qemu archives under the names pvm
-            # v1.3.x upgrades from, and their source.
-            ./script/ci/fetch-qemu-builds.sh --bridge "$RUNNER_TEMP/bridge"
-            mv "$RUNNER_TEMP"/bridge/pvm-qemu-* .
             ./script/windows/fetch-xpra-client.sh "$RUNNER_TEMP/win-xpra"
             ./script/windows/pack-setup.sh pvm.exe pvm-desktop.exe "$RUNNER_TEMP/win-xpra" pvm_windows_amd64_setup
             tar -czf pvm_windows_amd64.tar.gz pvm.exe
@@ -467,7 +463,6 @@ jobs:
           if-no-files-found: error
           path: |
             *.tar.gz
-            *.tar
             *_setup.exe
             *_setup.msi
             *.deb
@@ -494,7 +489,7 @@ jobs:
           merge-multiple: true
       - name: Hash release artifacts
         working-directory: release
-        run: sha256sum *.tar.gz *.tar *_setup.exe *_setup.msi *.deb > SHA256SUMS
+        run: sha256sum *.tar.gz *_setup.exe *_setup.msi *.deb > SHA256SUMS
       - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
         with:
           subject-path: release/*

@@ -43,9 +43,8 @@ func ResolveWindowsBackend(p *paths.Paths) (string, error) {
 		if p != nil && daemon.NewClient(p).Healthy() {
 			return "native", nil
 		}
-		// A native QEMU build set up (or an older pvm's one waiting to be
-		// taken over) makes native the choice; a QEMU merely installed
-		// somewhere does not.
+		// A native QEMU build set up makes native the choice; a QEMU merely
+		// installed somewhere does not.
 		if p != nil && qemu.Ready(p) {
 			return "native", nil
 		}

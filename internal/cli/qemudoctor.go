@@ -31,12 +31,9 @@ func qemuDoctorChecks(p *paths.Paths) []auditCheck {
 		add("qemu", "fail", "qemu.json is unreadable; fix or remove it, then run pvm qemu ls")
 		return checks
 	}
-	pending := len(qemu.AdoptionCandidates(p)) > 0
 	switch err := qemu.Verify(p, ""); {
 	case err == nil:
 		add("qemu", "ok", "the default build "+st.Default+" passed its checks")
-	case errors.Is(err, qemu.ErrNotSetUp) && pending:
-		add("qemu", "warn", "the QEMU an older pvm installed waits to be taken over at the daemon's next start")
 	case errors.Is(err, qemu.ErrNotSetUp):
 		add("qemu", "warn", "no QEMU build set up; run pvm qemu install, or pvm qemu use official")
 	default:
@@ -63,7 +60,7 @@ func qemuDoctorChecks(p *paths.Paths) []auditCheck {
 		add("qemu_update", "ok", "no newer pinned build")
 	}
 
-	left := qemu.Leftovers(p, upgradeKeeps(p))
+	left := qemu.Leftovers(p)
 	old := preV14Snapshots(p)
 	switch {
 	case len(left) == 0 && len(old) == 0:

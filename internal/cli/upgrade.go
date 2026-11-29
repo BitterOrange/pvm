@@ -183,7 +183,7 @@ func CmdUpgrade(args []string) int {
 	if err != nil || len(data) == 0 {
 		return fatalf("read extracted binary: %v (refusing to replace %s)", err, exe)
 	}
-	running, daemonRunning, anyRunning, err := upgradeRunningVMs()
+	running, daemonRunning, err := upgradeRunningVMs()
 	if err != nil {
 		return fatalf("inspect daemon before upgrade: %v", err)
 	}
@@ -201,7 +201,7 @@ func CmdUpgrade(args []string) int {
 	if err := saveUpgradeRecovery(exe, state); err != nil {
 		return fatalf("save rollback: %v", err)
 	}
-	if err := prepareDaemonForRuntimeChange(runtime.GOOS, daemonRunning, anyRunning, *noRestart, false, func() int { return CmdDaemon([]string{"stop"}) }); err != nil {
+	if err := prepareDaemonForRuntimeChange(runtime.GOOS, daemonRunning, *noRestart, func() int { return CmdDaemon([]string{"stop"}) }); err != nil {
 		return fatalf("%v", err)
 	}
 	if err := replaceBinary(exe, data); err != nil {
@@ -225,15 +225,10 @@ func CmdUpgrade(args []string) int {
 var releaseTagPattern = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$`)
 
 type upgradeRecovery struct {
-	Version         string   `json:"version"`
-	Running         []string `json:"running"`
-	DaemonRunning   bool     `json:"daemon_running"`
-	SHA256          string   `json:"sha256"`
-	QEMUArch        string   `json:"qemu_arch,omitempty"`
-	QEMUBackup      string   `json:"qemu_backup,omitempty"`
-	QEMUHadPrevious bool     `json:"qemu_had_previous,omitempty"`
-	QEMUCurrent     string   `json:"qemu_current,omitempty"`
-	QEMUVersion     string   `json:"qemu_version,omitempty"`
+	Version       string   `json:"version"`
+	Running       []string `json:"running"`
+	DaemonRunning bool     `json:"daemon_running"`
+	SHA256        string   `json:"sha256"`
 }
 
 // attestationAPI lists a release file's attestations by digest; a test
@@ -428,18 +423,15 @@ func rollbackUpgrade(exe string, noRestart, yes bool) int {
 	if !yes && !confirmAction(os.Stdin, os.Stdout, "restore saved pvm binary and VM state?") {
 		return fatalf("aborted")
 	}
-	_, daemonRunning, anyRunning, err := upgradeRunningVMs()
+	_, daemonRunning, err := upgradeRunningVMs()
 	if err != nil {
 		return fatalf("inspect daemon before rollback: %v", err)
 	}
-	if err := prepareDaemonForRuntimeChange(runtime.GOOS, daemonRunning, anyRunning, noRestart, state.QEMUArch != "", func() int { return CmdDaemon([]string{"stop"}) }); err != nil {
+	if err := prepareDaemonForRuntimeChange(runtime.GOOS, daemonRunning, noRestart, func() int { return CmdDaemon([]string{"stop"}) }); err != nil {
 		return fatalf("%v", err)
 	}
 	if err := replaceBinary(exe, old); err != nil {
 		return fatalf("restore binary: %v", err)
-	}
-	if err := restoreQEMUUpgrade(state); err != nil {
-		return fatalf("binary restored but QEMU rollback failed: %v; retry `pvm upgrade --rollback -y`", err)
 	}
 	if !noRestart && state.DaemonRunning {
 		if err := restoreUpgradeVMs(state.Running, restartDaemonOnly, func(name string) int { return CmdStart([]string{name}) }); err != nil {
@@ -489,33 +481,29 @@ func checkRollbackQEMUPins(version string) error {
 	return nil
 }
 
-func upgradeRunningVMs() ([]string, bool, bool, error) {
+func upgradeRunningVMs() ([]string, bool, error) {
 	p, err := paths.Default()
 	if err != nil {
-		return nil, false, false, err
+		return nil, false, err
 	}
 	c := daemon.NewClient(p)
 	if !c.Healthy() {
 		if _, err := os.Stat(p.DaemonRunLock()); err == nil {
 			lock, err := fsutil.TryLock(p.DaemonRunLock())
 			if err != nil {
-				return nil, true, false, fmt.Errorf("daemon is running but unresponsive; recover it before upgrading")
+				return nil, true, fmt.Errorf("daemon is running but unresponsive; recover it before upgrading")
 			}
 			lock.Unlock()
 		} else if !os.IsNotExist(err) {
-			return nil, false, false, err
+			return nil, false, err
 		}
-		return nil, false, false, nil
+		return nil, false, nil
 	}
 	var infos []vmInfoView
 	if err := c.Get("/v1/vms", &infos); err != nil {
-		return nil, true, false, err
+		return nil, true, err
 	}
-	anyRunning := false
-	for _, info := range infos {
-		anyRunning = anyRunning || info.Running
-	}
-	return userVMsRunning(infos), true, anyRunning, nil
+	return userVMsRunning(infos), true, nil
 }
 
 // runningUserVMs are the user VMs the daemon runs now, gateways left out.

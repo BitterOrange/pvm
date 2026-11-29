@@ -14,12 +14,11 @@ import (
 // without the daemon, so it also works on the WSL page, and never changes
 // anything.
 type QEMUState struct {
-	// Ready is false until a default build is set (or an older pvm's QEMU
-	// waits to be taken over): the app then shows its QEMU page.
-	Ready           bool   `json:"ready"`
-	PendingAdoption bool   `json:"pending_adoption"`
-	Default         string `json:"default"`
-	DefaultLabel    string `json:"default_label"`
+	// Ready is false until a default build is set: the app then shows its
+	// QEMU page.
+	Ready        bool   `json:"ready"`
+	Default      string `json:"default"`
+	DefaultLabel string `json:"default_label"`
 	// Problem is why VMs cannot start now, as the daemon reports it.
 	Problem string `json:"problem"`
 	// Blocked names the clusters the daemon could not recover for want of
@@ -64,7 +63,6 @@ var qemuEnv = []string{"PVM_BACKEND=native"}
 func (a *App) readQEMU(status *daemonStatus) QEMUState {
 	var q QEMUState
 	q.Ready = qemu.Ready(a.p)
-	q.PendingAdoption = len(qemu.AdoptionCandidates(a.p)) > 0
 	st, err := qemu.LoadState(a.p)
 	if err != nil {
 		q.Problem = err.Error()

@@ -49,17 +49,12 @@ func TestSameProcess(t *testing.T) {
 			t.Errorf("sameProcess(%+v) = %v, want %v", c.cur, got, c.want)
 		}
 	}
-	// A record from an older pvm keeps ps's wall-clock start; on Linux it
-	// cannot be compared, so the same comm counts as the same process.
-	legacy := &ProcIdentity{Comm: "qemu-system-x86", Started: "Fri Nov 27 20:33:42 2026"}
-	if !sameProcess(&ProcIdentity{Comm: "qemu-system-x86", Started: "linux:b00d:100"}, legacy) {
-		t.Error("legacy record of a live process read as a different process")
-	}
-	if sameProcess(&ProcIdentity{Comm: "sh", Started: "linux:b00d:100"}, legacy) {
-		t.Error("legacy record matched a different comm")
-	}
 	// Two wall-clock times only match exactly (macOS, whose lstart is fixed).
-	if sameProcess(&ProcIdentity{Comm: "qemu-system-x86", Started: "Fri Nov 27 20:33:43 2026"}, legacy) {
+	mac := &ProcIdentity{Comm: "qemu-system-aarch64", Started: "Fri Nov 27 20:33:42 2026"}
+	if !sameProcess(&ProcIdentity{Comm: "qemu-system-aarch64", Started: "Fri Nov 27 20:33:42 2026"}, mac) {
+		t.Error("same lstart did not match")
+	}
+	if sameProcess(&ProcIdentity{Comm: "qemu-system-aarch64", Started: "Fri Nov 27 20:33:43 2026"}, mac) {
 		t.Error("different lstart matched")
 	}
 }

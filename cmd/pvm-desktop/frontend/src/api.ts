@@ -20,7 +20,6 @@ export interface State {
 // build is set; the app then shows its QEMU page.
 export interface QEMUState {
   ready: boolean;
-  pending_adoption: boolean;
   default: string;
   default_label: string;
   problem: string; // why VMs cannot start now, or ""
