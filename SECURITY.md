@@ -107,7 +107,7 @@ Exit routing:
 - With an exit selected, unmatched IPv4 traffic is intended to use that tunnel. A failed tunnel must leave that traffic offline rather than switch it to direct egress. A successful WireGuard handshake alone does not prove DNS, TCP, UDP, or ICMP forwarding works.
 - Explicit `direct`, `internal`, and bypass rules are exceptions. They may send traffic and DNS through the host uplink even when the VM has a default exit. Inspect the complete rule set before treating a VM as exit-only.
 - Direct egress, both L3-forwarded direct VMs and fake-ip TCP/UDP/ICMP relays on direct rules, drops private (RFC1918), loopback, link-local, CGNAT, benchmark and multicast/reserved destinations, including slirp host loopback (`10.0.2.2`), unless an explicit `internal` domain rule or `direct --cidr` rule permits them. Plain direct-domain rules that resolve to private addresses do not implicitly allow LAN access.
-- Exit-bound traffic gets the same drop at the gateway, so it does not depend on the exit: link-local/metadata and the other non-public ranges never enter an exit tunnel, except the exit server's own in-tunnel address (probes) and CIDRs that an explicit `pvm route add proxy --cidr <subnet> --via <exit>` rule sends there, which the exit-agent must also allow with `--domain-allow-cidr`.
+- Exit-bound traffic gets the same drop at the gateway, so it does not depend on the exit: link-local/metadata and the other non-public ranges never enter an exit tunnel, except the exit server's own in-tunnel address (probes) and CIDRs that an explicit `pvm route add proxy --cidr <subnet> --via <exit>` rule sends there, which the exit server must also allow with `domain_allow_cidr` in its config.
 
 Gates and pauses:
 
