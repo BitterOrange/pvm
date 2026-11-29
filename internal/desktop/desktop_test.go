@@ -356,6 +356,9 @@ func TestActionArgv(t *testing.T) {
 			[]string{"stop dev1", "qemu use default --vm dev1 --no-avx", "start dev1 --no-wait"}, ""},
 		{"vm exit", task(func() (Task, error) { return app.SetVMExit("dev1", "my-exit", true) }), []string{"route dev1 --via my-exit"}, ""},
 		{"vm direct", task(func() (Task, error) { return app.SetVMExit("dev1", "direct", true) }), []string{"route dev1 --via direct"}, ""},
+		{"vm noexit", task(func() (Task, error) { return app.SetVMExit("dev1", "noexit", true) }), []string{"route dev1 --via noexit"}, ""},
+		{"vm follows default", task(func() (Task, error) { return app.SetVMExit("dev1", "default", true) }), []string{"route dev1 --via default"}, ""},
+		{"default noexit", task(func() (Task, error) { return app.SetDefaultExit("noexit") }), []string{"route default --via noexit"}, ""},
 		{"default exit", task(func() (Task, error) { return app.SetDefaultExit("my-exit") }), []string{"route default --via my-exit"}, ""},
 		{"add warp", task(func() (Task, error) { return app.AddWarpExit("my-warp") }), []string{"exit add-warp my-warp"}, ""},
 		{"test exit", task(func() (Task, error) { return app.TestExit("my-exit", false) }), []string{"exit test my-exit"}, ""},
@@ -504,6 +507,8 @@ func TestRefusals(t *testing.T) {
 		"route unknown exit":      task(func() (Task, error) { return app.SetVMExit("dev1", "other", true) }),
 		"route flag exit":         task(func() (Task, error) { return app.SetVMExit("dev1", "--via", true) }),
 		"default exit":            task(func() (Task, error) { return app.SetDefaultExit("") }),
+		"default follows itself":  task(func() (Task, error) { return app.SetDefaultExit("default") }),
+		"route empty":             task(func() (Task, error) { return app.SetVMExit("dev1", "", true) }),
 		"add exit name": task(func() (Task, error) {
 			return app.AddExit(AddExitRequest{Name: "--token", Server: "vps.example.com:18443", Token: "YOUR_TOKEN"})
 		}),

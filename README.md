@@ -95,11 +95,13 @@ pvm exit add-warp my-warp                                                # Cloud
 pvm exit import my-sub --file clash.yaml --select NODE                   # a Clash/Mihomo/Surge node
 pvm route dev1 --via my-exit
 pvm route default --via my-exit                       # every VM without its own route
+pvm route dev1 --via noexit                           # no external network; SSH and maps stay up
+pvm route dev1 --via default                          # follow the cluster default again
 pvm route add direct --domain-suffix example.com      # split routing
 pvm route ls
 ```
 
-Only explicit `direct` and `internal` rules bypass the exit. Direct-routed VMs cannot reach the host LAN unless a rule allows it. To run your own exit, see [Deploy an exit on a VPS](#deploy-an-exit-on-a-vps).
+`direct`, `noexit` and `default` are route names, not exits, and no exit can take them. Only explicit `direct` and `internal` rules bypass the exit. Direct-routed VMs cannot reach the host LAN unless a rule allows it. To run your own exit, see [Deploy an exit on a VPS](#deploy-an-exit-on-a-vps).
 
 ### Checks and automation
 

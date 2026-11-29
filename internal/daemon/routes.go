@@ -42,19 +42,21 @@ func (s *Server) handleRouteList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
-// handleDefaultRoute sets the cluster-wide fallback route: an exit name,
-// or "direct"/"" to clear it.
+// handleDefaultRoute sets the cluster-wide fallback route: a registered
+// exit, direct or noexit.
 func (s *Server) handleDefaultRoute(w http.ResponseWriter, r *http.Request) {
 	var req vmRouteRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, err)
 		return
 	}
-	if req.Via != "" && req.Via != "direct" {
-		if _, err := exit.LoadEntry(filepath.Join(s.P.Home, "exits"), req.Via); err != nil {
-			writeErr(w, 400, fmt.Errorf("exit %q is not registered (see `pvm exit ls`)", req.Via))
-			return
-		}
+	if req.Via == exit.RouteDefault {
+		writeErr(w, 400, fmt.Errorf("the cluster default cannot follow itself; use a registered exit, %s or %s", exit.RouteDirect, exit.RouteNoExit))
+		return
+	}
+	if err := s.checkRouteTarget(req.Via); err != nil {
+		writeErr(w, 400, err)
+		return
 	}
 	s.routeMu.Lock()
 	defer s.routeMu.Unlock()
@@ -173,7 +175,41 @@ func rollbackRoute(label string, cause error, restore, push func() error) error 
 }
 
 type vmRouteRequest struct {
-	Via string `json:"via"` // exit-node name, or "direct"
+	// A registered exit, direct, noexit, or default to follow the cluster
+	// default.
+	Via string `json:"via"`
+}
+
+// checkRouteTarget accepts a registered exit or a route target that names
+// no exit; an empty via is refused, so a missing field never changes a
+// route.
+func (s *Server) checkRouteTarget(via string) error {
+	switch via {
+	case "":
+		return fmt.Errorf("via is required: a registered exit, %s, %s or %s", exit.RouteDirect, exit.RouteNoExit, exit.RouteDefault)
+	case exit.RouteNoExit, exit.RouteDefault:
+		// An exit saved under the name before it was reserved: refuse
+		// rather than guess which one was meant.
+		if _, err := exit.LoadEntry(filepath.Join(s.P.Home, "exits"), via); err == nil {
+			return errors.New(exit.ReservedNameNote(via))
+		}
+		return nil
+	case exit.RouteDirect:
+		return nil
+	}
+	if _, err := exit.LoadEntry(filepath.Join(s.P.Home, "exits"), via); err != nil {
+		return fmt.Errorf("exit %q is not registered (see `pvm exit ls`); other routes: %s, %s, %s", via, exit.RouteDirect, exit.RouteNoExit, exit.RouteDefault)
+	}
+	return nil
+}
+
+// regionExit is the exit whose timezone and locale a VM routed via takes,
+// or "" when it keeps its own: following the default, direct and noexit.
+func regionExit(via string) string {
+	if via == exit.RouteDirect || via == exit.RouteNoExit {
+		return ""
+	}
+	return via
 }
 
 func (s *Server) handleVMRoute(w http.ResponseWriter, r *http.Request) {
@@ -192,12 +228,14 @@ func (s *Server) handleVMRoute(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err)
 		return
 	}
+	if err := s.checkRouteTarget(req.Via); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	// The store keeps "follows the default" as no entry.
 	via := req.Via
-	if via != "" && via != "direct" {
-		if _, err := exit.LoadEntry(filepath.Join(s.P.Home, "exits"), via); err != nil {
-			writeErr(w, 400, fmt.Errorf("exit %q is not registered (see `pvm exit ls`)", via))
-			return
-		}
+	if via == exit.RouteDefault {
+		via = ""
 	}
 	s.cancelAgentInstall(name)
 	defer s.resumeAgentInstallIfRunning(name)
@@ -307,7 +345,8 @@ func (s *Server) switchVMRoute(spec *vm.Spec, via, previousExit string, ops vmRo
 	if err != nil {
 		return none, err
 	}
-	toExit := via != "" && via != "direct"
+	regionVia := regionExit(via)
+	toExit := regionVia != ""
 	regionDeferred := !wasRunning && (toExit || spec.PrevTZ != "" || spec.PrevLocale != "")
 	if wasRunning {
 		if err := ops.stop(); err != nil {
@@ -377,7 +416,7 @@ func (s *Server) switchVMRoute(spec *vm.Spec, via, previousExit string, ops vmRo
 	}
 	res.restarted = true
 	if toExit {
-		res.note = s.applyRegionProfile(spec, via)
+		res.note = s.applyRegionProfile(spec, regionVia)
 	} else {
 		res.note = s.restoreRegion(spec)
 	}
@@ -420,7 +459,7 @@ func (s *Server) startForRouteSwitch(spec *vm.Spec) error {
 
 func routeExitLabel(via string) string {
 	if via == "" {
-		return "direct"
+		return exit.RouteDefault
 	}
 	return via
 }

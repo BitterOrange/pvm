@@ -225,8 +225,10 @@ func (s *Server) runVMCheck(ctx context.Context, spec *vm.Spec) (*netcheck.Repor
 		effectiveExit = cl.DefaultExit
 	}
 	if effectiveExit == "" {
-		effectiveExit = "direct"
+		effectiveExit = exit.RouteDirect
 	}
+	// A noexit VM has no exit to sample: the check is that nothing leaves.
+	noExit := effectiveExit == exit.RouteNoExit
 
 	before, errBefore := readGatewayCounters(ctx, s, gw)
 	out, code, err := s.runGuestCapture(ctx, spec.Name, []string{"python3", "-c", guestCheckScript}, "", 25)
@@ -245,13 +247,15 @@ func (s *Server) runVMCheck(ctx context.Context, spec *vm.Spec) (*netcheck.Repor
 	var gwProbe gateway.ExitProbeResult
 	var probeErr error
 	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	pOut, err := s.sshRunCtx(probeCtx, gw, s.gatewayBinCmd("__probe-exit", "--exit", effectiveExit, "--geo"))
-	cancel()
-	if err != nil {
-		probeErr = err
-	} else if err := json.Unmarshal([]byte(pOut), &gwProbe); err != nil {
-		probeErr = err
+	if !noExit {
+		pOut, err := s.sshRunCtx(probeCtx, gw, s.gatewayBinCmd("__probe-exit", "--exit", effectiveExit, "--geo"))
+		if err != nil {
+			probeErr = err
+		} else if err := json.Unmarshal([]byte(pOut), &gwProbe); err != nil {
+			probeErr = err
+		}
 	}
+	cancel()
 
 	rep := netcheck.NewReport(spec.Name, g.BootID, routeHash)
 	now := time.Now().UTC()
@@ -287,6 +291,9 @@ func (s *Server) runVMCheck(ctx context.Context, spec *vm.Spec) (*netcheck.Repor
 		switch {
 		case guestState == "connected":
 			add(id, title, netcheck.StateFailed, ev, remedy)
+		case noExit:
+			// the noexit drop comes before the counted ones
+			add(id, title, netcheck.StatePassed, ev+" (noexit blocks all egress)", "")
 		case delta > 0:
 			add(id, title, netcheck.StatePassed, ev, "")
 		default:
@@ -308,13 +315,17 @@ func (s *Server) runVMCheck(ctx context.Context, spec *vm.Spec) (*netcheck.Repor
 	guestIP := net.ParseIP(g.ExitIP)
 	guestOK := guestIP != nil && guestIP.To4() != nil && !exit.IsBlockedEgressIP(guestIP)
 	switch {
+	case noExit && guestOK:
+		add("egress_blocked", "noexit VM has no external egress", netcheck.StateFailed, "guest reached the internet as "+g.ExitIP, "guest traffic escaped noexit; stop the VM and report it")
+	case noExit:
+		add("egress_blocked", "noexit VM has no external egress", netcheck.StatePassed, "guest sample="+g.ExitIP, "")
 	case probeErr != nil:
 		add("exit_consistency", "Guest and gateway exit IP sampling agree", netcheck.StateUnknown, "gateway probe error: "+probeErr.Error(), "check gateway connectivity")
 	case !guestOK:
 		add("exit_consistency", "Guest and gateway exit IP sampling agree", netcheck.StateUnknown, "guest sample="+g.ExitIP+" gateway="+gwProbe.IP, "check guest outbound connectivity")
 	case gwProbe.Geo != nil && strings.EqualFold(gwProbe.Geo.CountryCode, "CN"):
 		add("exit_consistency", "Guest and gateway exit IP sampling agree", netcheck.StateFailed, "mainland China exit detected ("+gwProbe.IP+")", "select a non-mainland exit")
-	case effectiveExit != "direct" && guestIP.String() != gwProbe.IP:
+	case effectiveExit != exit.RouteDirect && guestIP.String() != gwProbe.IP:
 		add("exit_consistency", "Guest and gateway exit IP sampling agree", netcheck.StateFailed, fmt.Sprintf("guest=%s gateway=%s via %s", g.ExitIP, gwProbe.IP, effectiveExit), "guest traffic bypassed the selected exit")
 	default:
 		ev := fmt.Sprintf("guest=%s gateway=%s via=%s", g.ExitIP, gwProbe.IP, effectiveExit)

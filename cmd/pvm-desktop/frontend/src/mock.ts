@@ -360,7 +360,7 @@ function createSteps(r: CreateRequest): Step[] {
       () => machines.push({ name: r.name, image: r.image, cpus: r.cpus, mem_mb: r.mem_mb, disk_gb: r.disk_gb, state: "stopped", stage: "", hint: "", route: "", qemu: r.qemu, avx: r.avx }),
       golden ? 500 : 900,
     ),
-    ...(r.exit === "" ? [] : [said("pvm route " + r.name + " --via " + r.exit, [r.name + " -> " + r.exit], () => (machine(r.name).route = r.exit))]),
+    ...(r.exit === "" || r.exit === "default" ? [] : [said("pvm route " + r.name + " --via " + r.exit, [r.name + " -> " + r.exit], () => (machine(r.name).route = r.exit))]),
     ...(flags.length === 0 ? [] : [configure(r.name, r.app_config)]),
     startStep(r.name),
     ...(r.apps.length === 0 ? [] : [installStep(r.name, r.apps)]),
@@ -503,9 +503,11 @@ const backend: Backend = {
     return m.state === "stopped" || restart ? runTask("Resize " + name, resizeSteps(m, r)) : refuse(name + " is running, and restarting it to resize was not confirmed");
   },
   SetVMExit: (name, via, confirmed) =>
-    confirmed
-      ? one("Exit of " + name + ": " + via, "pvm route " + name + " --via " + via, [name + " -> " + via], () => (machine(name).route = via))
-      : refuse("changing the exit of " + name + " was not confirmed; a running vm restarts"),
+    via === ""
+      ? refuse("no exit given; choose an exit, direct, noexit or default")
+      : confirmed
+        ? one("Exit of " + name + ": " + via, "pvm route " + name + " --via " + via, [name + " -> " + via], () => (machine(name).route = via === "default" ? "" : via))
+        : refuse("changing the exit of " + name + " was not confirmed; a running vm restarts"),
   SetVMQEMU: (name, build, avx, restart) => {
     const m = machines.find((x) => x.name === name);
     if (!m) {
@@ -531,7 +533,10 @@ const backend: Backend = {
     });
     return runTask("QEMU of " + name + ": " + build, [stop, use, startStep(name)]);
   },
-  SetDefaultExit: (via) => one("Default exit: " + via, "pvm route default --via " + via, ["default -> " + via], () => (defaultExit = via)),
+  SetDefaultExit: (via) =>
+    via === "" || via === "default"
+      ? refuse("the default exit must be an exit, direct or noexit")
+      : one("Default exit: " + via, "pvm route default --via " + via, ["default -> " + via], () => (defaultExit = via)),
   CreateVM: (r) => (machines.some((m) => m.name === r.name) ? refuse("vm " + r.name + " already exists") : runTask("Create " + r.name, createSteps(r))),
   AddExit: (r) =>
     r.invite

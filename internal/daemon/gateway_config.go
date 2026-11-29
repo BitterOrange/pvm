@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -101,8 +102,43 @@ func gatewayConfigFromCluster(s *Server, cl *cluster.Cluster) []byte {
 		}
 		doc.Exits[name] = def
 	}
+	doc.Paused = egressPaused(cl, doc.Exits)
 	data, _ := json.MarshalIndent(doc, "", "  ")
 	return data
+}
+
+// egressPaused adds to the paused VMs every VM whose route has no exit to
+// carry it: noexit, or an exit that is not registered. The gateway would
+// otherwise route such a VM by the cluster default, through another
+// exit; paused, it loses external egress through the host and every
+// exit, and its names do not resolve.
+func egressPaused[T any](cl *cluster.Cluster, exits map[string]T) map[string]bool {
+	var out map[string]bool
+	pause := func(name string) {
+		if out == nil {
+			out = maps.Clone(cl.Paused)
+			if out == nil {
+				out = map[string]bool{}
+			}
+		}
+		out[name] = true
+	}
+	for _, v := range cl.VMs {
+		via, own := cl.VMExits[v.Name]
+		if !own {
+			via = cl.DefaultExit
+		}
+		if via == "" || via == exit.RouteDirect {
+			continue
+		}
+		if _, ok := exits[via]; via == exit.RouteNoExit || !ok {
+			pause(v.Name)
+		}
+	}
+	if out == nil {
+		return cl.Paused
+	}
+	return out
 }
 
 // referencedExits are the exits a VM route, the cluster default or a proxy
@@ -111,11 +147,11 @@ func gatewayConfigFromCluster(s *Server, cl *cluster.Cluster) []byte {
 func referencedExits(cl *cluster.Cluster) map[string]bool {
 	want := map[string]bool{}
 	for _, exitName := range cl.VMExits {
-		if exitName != "" && exitName != "direct" {
+		if exitName != "" && !exit.Reserved(exitName) {
 			want[exitName] = true
 		}
 	}
-	if cl.DefaultExit != "" {
+	if cl.DefaultExit != "" && !exit.Reserved(cl.DefaultExit) {
 		want[cl.DefaultExit] = true
 	}
 	for _, r := range cl.Rules {

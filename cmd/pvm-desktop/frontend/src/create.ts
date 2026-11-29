@@ -201,7 +201,7 @@ export function enter(): void {
     }
     cpus.set(typed.has(cpus.range) ? cpus.value() : d.cpus);
     fitRender();
-    const choices = exitChoices();
+    const choices = exitChoices(true);
     setOptions(exit, choices, d.exit);
     goneExit = choices.some((c) => c.value === d.exit) ? "" : d.exit;
     showExitWarning();
@@ -303,7 +303,7 @@ function label(): void {
   qemu.label();
   fillImages();
   const chosen = exit.value;
-  exit.replaceChildren(...exitChoices().map((o) => h("option", { value: o.value }, o.label)));
+  exit.replaceChildren(...exitChoices(true).map((o) => h("option", { value: o.value }, o.label)));
   exit.value = chosen;
   fillPrograms();
   showProblem();
@@ -379,7 +379,8 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
     const all = steps();
     redraw(headSlot, [phase(), current(), all.length, task?.error], () => {
       if (phase() === "success") {
-        const via = r.exit === "direct" ? c.viaHost : c.viaExit(r.exit);
+        const via =
+          r.exit === "direct" ? c.viaHost : r.exit === "noexit" ? c.viaNone : r.exit === "default" ? c.viaDefault(data.defaultExit ?? "") : c.viaExit(r.exit);
         return [
           h(
             "div",

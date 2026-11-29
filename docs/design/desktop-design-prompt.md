@@ -143,7 +143,7 @@
   - User：说明 "The account pvm creates in the VM."
   - CPUs、Memory (MB)、Disk (GB)，带默认值。
 - **Network**：
-  - Exit：下拉选择 `direct (no exit)` 或某个出口。说明："Where the VM's traffic leaves, from its first boot on. direct uses the host's network."
+  - Exit：下拉选择 `default exit (now my-exit)`、`direct (host network)`、`noexit (no network)` 或某个出口。说明："Where the VM's traffic leaves, from its first boot on. direct uses the host's network; noexit gives it none."
   - 如果全局默认出口已被删除，显示警告。
 - **App windows**：Clipboard、Drop files、Audio 三个下拉框，第一项都是 "Default"。
 - **Programs to install**：程序卡片多选。每张卡片显示：

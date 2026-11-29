@@ -44,7 +44,7 @@ pvm supports only the host's native architecture: darwin/arm64 runs arm64 VMs, l
 - **Images**: `ubuntu:26.04`, `ubuntu:24.04`, `debian:13`, `debian:12`
 - **Exit providers**: pvm-exit (`udp` default / `tcp` fallback) or Cloudflare WARP (`udp` only); see `pvm exit add-warp` below
 - **pvm-exit NAT backend**: `auto` (probe) / `nft` / `iptables` / `userspace` (no root; ICMP requires ping-socket permission)
-- **Route targets**: `direct` (host egress) or an exit name such as `my-exit`
+- **Route targets**: an exit name such as `my-exit`, `direct` (host egress), `noexit` (no external egress) or, for a VM, `default` (follow the cluster default); these three names are reserved and no exit may use them
 - **create flags**: `--image`, `--distro`, `--version`, `--name`, `--user`, `--cpus`, `--mem`, `--disk`, `--tz`, `--locale`, `--git-email`, `--git-name`, `--smbios-spoof`, `--share private|global|none`, `--no-start`, `--no-wait`
 
 ### Directory mounts (pvm mount and /share)
@@ -107,6 +107,9 @@ pvm exit test my-exit
 
 - The region profile switches the VM's timezone/locale to the explicitly configured exit profile, else the zone of the exit's public IP (looked up from the gateway through that exit, as `pvm check` does, and cached in the exit entry), else the exit server's own timezone (`en_US.UTF-8`, applied over SSH). For a VM that is stopped when its route changes, the profile is applied by its next `pvm start`, before the VM is ready; if that fails, the start fails with the reason and the following start retries. `pvm audit` is read-only: it reports route, TCP, UDP, ICMP, DNS, IPv6, timezone, and locale without starting/stopping the VM or blocking startup.
 - Restore host egress: `pvm route dev1 --via direct`.
+- Cut a VM off: `pvm route dev1 --via noexit`. Nothing leaves through the host or any exit and names do not resolve; SSH, mounts, port maps and cluster-local traffic stay up, and `pvm check` reports `egress_blocked`.
+- Follow the cluster default again: `pvm route dev1 --via default`. `--via` is required; an empty or unknown target is refused.
+- A VM routed to an exit that is not registered (removed, or never added) has no external network until it gets a route that exists; it never falls back to the cluster default exit or the host.
 - **Fail-closed**: when the exit tunnel is down, VMs bound to it lose all networking. Networking recovers when the VPS service is back.
 - Switching `--via` stops the VM first, applies the new route, then starts it again if it was running. A VM that was already stopped is not started automatically; when no gateway is running either, the route is saved and applied at the VM's next start, and `pvm route` prints `route saved` instead of `config pushed`.
 - The gateway reads actual policy rules and nft state every 10s, repairs missing or incorrect rules, and probes TCP, UDP, and ICMP through the selected exit. Route-only drift is repaired without rebuilding the tunnel. Two failed data-plane checks (~20s) rebuild the tunnel, during which bound VMs stay offline (expected).
@@ -121,12 +124,13 @@ pvm exit test my-exit
 ```bash
 pvm route default --via my-exit-tcp # every VM without an explicit route uses this exit
 pvm route default --via direct      # back to host egress for unmatched VMs
+pvm route default --via noexit      # VMs without their own route have no external network
 pvm route ls                     # shows rules, per-VM routes, and the cluster default
 ```
 
 - Priority: built-in internal suffixes > explicit domain rules > explicit CIDR rules > per-VM default > cluster default > direct.
 - A VM with an explicit `--via direct` uses host egress for unmatched traffic even when a cluster default exit is set; explicit rules still take precedence.
-- Same fail-closed semantics as per-VM routes: if the default tunnel dies, every VM following it goes offline.
+- Same fail-closed semantics as per-VM routes: if the default tunnel dies, every VM following it goes offline. A VM whose own exit is down stays offline too; it does not fall back to the default exit.
 
 ### 4. Browser desktop (native XFCE)
 
