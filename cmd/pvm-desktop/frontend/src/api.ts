@@ -52,6 +52,7 @@ export interface QEMUBuild {
   default: boolean;
   virtio_9p: boolean;
   withdrawn: string;
+  whpx_avx_ok: boolean;
 }
 
 export interface VM {
@@ -66,6 +67,8 @@ export interface VM {
   exit: string;
   exit_own: boolean;
   default: boolean;
+  qemu: string; // the build the VM is pinned to; "" follows the default
+  avx: boolean;
 }
 
 export interface CatalogApp {
@@ -140,6 +143,8 @@ export interface CreateRequest {
   exit: string;
   app_config: AppConfig;
   apps: string[];
+  qemu: string;
+  avx: boolean;
 }
 
 export interface Resources {
@@ -220,6 +225,8 @@ export interface Backend {
   ClearDefaultVM(): Promise<Task>;
   ResizeVM(name: string, resources: Resources, restart: boolean): Promise<Task>;
   SetVMExit(name: string, via: string, confirmed: boolean): Promise<Task>;
+  // build is a pvm-qemu tag, official, or default
+  SetVMQEMU(name: string, build: string, avx: boolean, restart: boolean): Promise<Task>;
   SetDefaultExit(via: string): Promise<Task>;
   CreateVM(request: CreateRequest): Promise<Task>;
   AddExit(request: AddExitRequest): Promise<Task>;

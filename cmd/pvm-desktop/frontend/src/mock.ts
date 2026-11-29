@@ -45,6 +45,8 @@ interface Machine {
   hint: string;
   // route is the VM's own exit; "" follows the default
   route: string;
+  qemu?: string;
+  avx?: boolean;
 }
 
 // The app settings of each VM; one without an entry has pvm's defaults.
@@ -56,7 +58,7 @@ let machines: Machine[] = empty
   ? []
   : [
       { name: "dev1", image: "ubuntu:26.04", cpus: 4, mem_mb: 4096, disk_gb: 20, state: "ready", stage: "", hint: "", route: "" },
-      { name: "dev2", image: "debian:13", cpus: 2, mem_mb: 2048, disk_gb: 20, state: "stopped", stage: "", hint: "", route: "my-warp" },
+      { name: "dev2", image: "debian:13", cpus: 2, mem_mb: 2048, disk_gb: 20, state: "stopped", stage: "", hint: "", route: "my-warp", qemu: "11.1.3-pvm1", avx: true },
       { name: "apptest", image: "ubuntu:24.04", cpus: 4, mem_mb: 8192, disk_gb: 40, state: "starting", stage: "ssh", hint: "", route: "my-exit" },
       { name: "broken", image: "debian:12", cpus: 2, mem_mb: 4096, disk_gb: 20, state: "failed", stage: "", hint: brokenHint, route: "my-warp" },
     ];
@@ -102,6 +104,7 @@ const projectBuild = (): QEMUBuild => ({
   default: true,
   virtio_9p: false,
   withdrawn: "",
+  whpx_avx_ok: true,
 });
 
 let qemuBuilds: QEMUBuild[] = noQEMU ? [] : [projectBuild()];
@@ -352,9 +355,9 @@ function createSteps(r: CreateRequest): Step[] {
   const flags = configFlags(r.app_config);
   return [
     said(
-      "pvm create --name " + r.name + " --image " + r.image + " --user " + r.user + " --cpus " + r.cpus + " --mem " + r.mem_mb + " --disk " + r.disk_gb + " --no-start",
+      "pvm create --name " + r.name + " --image " + r.image + " --user " + r.user + " --cpus " + r.cpus + " --mem " + r.mem_mb + " --disk " + r.disk_gb + " --no-start" + (r.qemu === "" ? "" : " --qemu " + r.qemu) + (r.avx ? " --avx" : ""),
       [...(golden ? [] : ["no prepared image for " + r.image + " yet", "downloading the base image", "baking the prepared image", "prepared " + r.image]), "created " + r.name],
-      () => machines.push({ name: r.name, image: r.image, cpus: r.cpus, mem_mb: r.mem_mb, disk_gb: r.disk_gb, state: "stopped", stage: "", hint: "", route: "" }),
+      () => machines.push({ name: r.name, image: r.image, cpus: r.cpus, mem_mb: r.mem_mb, disk_gb: r.disk_gb, state: "stopped", stage: "", hint: "", route: "", qemu: r.qemu, avx: r.avx }),
       golden ? 500 : 900,
     ),
     ...(r.exit === "" ? [] : [said("pvm route " + r.name + " --via " + r.exit, [r.name + " -> " + r.exit], () => (machine(r.name).route = r.exit))]),
@@ -384,6 +387,8 @@ const backend: Backend = {
         exit: m.route === "" ? defaultExit : m.route,
         exit_own: m.route !== "",
         default: m.name === settings.default_vm,
+        qemu: m.qemu ?? "",
+        avx: m.avx ?? false,
       }))
       .sort((a, b) => a.name.localeCompare(b.name)),
   InstalledApps: async (vm) => {
@@ -425,7 +430,7 @@ const backend: Backend = {
     if (!o.found) {
       return refuse(o.problem);
     }
-    const b: QEMUBuild = { id: "official", label: "QEMU from MSYS2 UCRT64, QEMU 11.1.0", source: "official", version: "11.1.0", path: o.path, default: true, virtio_9p: false, withdrawn: "" };
+    const b: QEMUBuild = { id: "official", label: "QEMU from MSYS2 UCRT64, QEMU 11.1.0", source: "official", version: "11.1.0", path: o.path, default: true, virtio_9p: false, withdrawn: "", whpx_avx_ok: false };
     return one("Use the official QEMU", "PVM_BACKEND=native pvm qemu use official", ["using " + b.label + " (" + o.path + ")"], () => setDefault(b));
   },
   UseQEMU: (id) => {
@@ -438,6 +443,10 @@ const backend: Backend = {
     }
     if (state.qemu.default === id) {
       return refuse(id + " is the default; pick another first: pvm qemu use <build>|official");
+    }
+    const pinned = machines.filter((m) => m.qemu === id).map((m) => m.name);
+    if (pinned.length > 0) {
+      return refuse(id + " is pinned by " + pinned.join(", ") + "; move them first: pvm qemu use default --vm " + pinned[0]);
     }
     return one("Remove QEMU " + id, "PVM_BACKEND=native pvm qemu rm " + id + " -y", ["removed " + id], () => {
       qemuBuilds = qemuBuilds.filter((x) => x.id !== id);
@@ -497,6 +506,31 @@ const backend: Backend = {
     confirmed
       ? one("Exit of " + name + ": " + via, "pvm route " + name + " --via " + via, [name + " -> " + via], () => (machine(name).route = via))
       : refuse("changing the exit of " + name + " was not confirmed; a running vm restarts"),
+  SetVMQEMU: (name, build, avx, restart) => {
+    const m = machines.find((x) => x.name === name);
+    if (!m) {
+      return refuse("vm " + name + " does not exist");
+    }
+    if (build !== "default" && !qemuBuilds.some((b) => b.id === build)) {
+      return refuse("QEMU build " + build + " is not registered; see pvm qemu ls");
+    }
+    if (m.state !== "stopped" && !restart) {
+      return refuse(name + " is running, and restarting it to change its QEMU was not confirmed");
+    }
+    const pin = build === "default" ? "" : build;
+    const use = said("pvm qemu use " + build + " --vm " + name + (avx ? " --avx" : " --no-avx"), [name + ": QEMU " + (pin || "the default build")], () => {
+      m.qemu = pin;
+      m.avx = avx;
+    });
+    if (m.state === "stopped") {
+      return runTask("QEMU of " + name + ": " + build, [use]);
+    }
+    const stop = said("pvm stop " + name, ["stopped " + name], () => {
+      m.state = "stopped";
+      m.stage = m.hint = "";
+    });
+    return runTask("QEMU of " + name + ": " + build, [stop, use, startStep(name)]);
+  },
   SetDefaultExit: (via) => one("Default exit: " + via, "pvm route default --via " + via, ["default -> " + via], () => (defaultExit = via)),
   CreateVM: (r) => (machines.some((m) => m.name === r.name) ? refuse("vm " + r.name + " already exists") : runTask("Create " + r.name, createSteps(r))),
   AddExit: (r) =>

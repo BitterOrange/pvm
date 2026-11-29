@@ -54,6 +54,8 @@ type QEMUBuild struct {
 	Default   bool   `json:"default"`
 	Virtio9p  bool   `json:"virtio_9p"`
 	Withdrawn string `json:"withdrawn"`
+	// AVX: this pvm validated the build for the WHPX AVX profile.
+	AVX bool `json:"whpx_avx_ok"`
 }
 
 // qemuEnv makes the CLI set up native QEMU even where the auto backend
@@ -131,7 +133,7 @@ func (a *App) QEMUBuilds() ([]QEMUBuild, error) {
 	}
 	out := []QEMUBuild{}
 	for _, b := range st.Builds {
-		qb := QEMUBuild{ID: b.ID, Label: b.Label(), Source: b.Source, Version: b.Version, Path: b.System, Default: b.ID == st.Default, Virtio9p: b.Caps.Virtio9p}
+		qb := QEMUBuild{ID: b.ID, Label: b.Label(), Source: b.Source, Version: b.Version, Path: b.System, Default: b.ID == st.Default, Virtio9p: b.Caps.Virtio9p, AVX: pins.DeclaresFor(b.BuildIdentity)[qemu.DeclareWHPXAVX]}
 		if b.Source == qemu.SourceProject {
 			qb.Withdrawn = pins.RevokedReason(b.ID)
 		}
