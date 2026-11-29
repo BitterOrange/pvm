@@ -164,7 +164,7 @@ The form asks for:
 Create runs these steps in order, each with its output in the progress panel:
 
 1. `pvm create --name <vm> ... --no-start`. When the golden image is missing, its fetch and bake output shows here; it takes minutes the first time.
-2. `pvm route <vm> --via <exit>`, also when the exit is the default one: the VM keeps the exit that was chosen when the default changes later.
+2. `pvm route <vm> --via <exit|direct|noexit>`, also when the exit is the default one: the VM keeps the exit that was chosen when the default changes later. Choosing "default exit" instead skips this step, and the VM follows whatever the default becomes.
 3. `pvm app config <vm> --clipboard ... --drop ... --audio ... --audio-silence ... --keyring ...`, with `--scale` and `--render-cpus N` when they are not the defaults.
 4. `pvm start <vm> --no-wait`; the app then follows the stages until the VM is ready.
 5. `pvm app install <vm> <id>...`, when programs were picked.
@@ -177,13 +177,13 @@ When a step fails, the app stops there and shows the error. It also shows the re
 
 ### Exits
 
-The exit list shows the name, kind, endpoint and the VMs using each exit. The default exit is marked. `pvm exit rm` leaves the cluster default as it is, so the default can name an exit that no longer exists; VMs that follow it are then blocked. The screen warns about that, and `direct` can be set as the default to repair it. The Create form and the "Change exit" dialog warn in the same way.
+The exit list shows the name, kind, endpoint and the VMs using each exit. The default exit is marked. `pvm exit rm` leaves the cluster default as it is, so the default can name an exit that no longer exists; VMs that follow it are then blocked. The screen warns about that, and `direct` or `noexit` can be set as the default to repair it. `direct` and `noexit` are listed after the exits as routes that are always there and cannot be removed. The Create form and the "Change exit" dialog warn in the same way.
 
 - **Add** runs `pvm exit add <name> --server <host:port> --token-file <file>`, or `pvm exit add-warp <name>`. The token field is a password field; see Secrets above. The transport stays the CLI's `auto`.
 - **Test** runs `pvm exit test <exit>`; the speed test is an option.
 - **Remove** warns when the default exit, a VM or a route rule still uses the exit, then runs `pvm exit rm`. The CLI does no such check; the app works it out from `/v1/clusters`.
 - **Default** runs `pvm route default --via <exit>`.
-- **Per VM** runs `pvm route <vm> --via <exit|direct>`, from the VM list or here. The app warns that a running VM restarts.
+- **Per VM** runs `pvm route <vm> --via <exit|direct|noexit|default>`, from the VM list or here; `default` makes the VM follow the default exit again. The app warns that a running VM restarts.
 
 ### Workspaces
 

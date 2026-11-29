@@ -31,11 +31,17 @@ const nameRule = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/;
 // IPv6 address in brackets.
 const serverRule = /^([^\s:[\]-][^\s:[\]]*|\[[0-9a-fA-F:.]+\]):\d+$/;
 
+// Route targets that name no exit; `pvm exit` refuses them as names.
+const reserved = ["direct", "noexit", "default"];
+
 function checkName(name: string): string {
   if (!nameRule.test(name)) {
     return t.exits.nameBad;
   }
-  if (name === "direct" || data.exits?.some((e) => e.name === name)) {
+  if (reserved.includes(name)) {
+    return t.exits.nameReserved(name);
+  }
+  if (data.exits?.some((e) => e.name === name)) {
     return t.exits.nameTaken(name);
   }
   return "";
@@ -215,37 +221,42 @@ function row(exit: Exit): HTMLElement {
   );
 }
 
-const directVMs = (): string[] => (data.vms ?? []).filter((vm) => vm.exit === "direct").map((vm) => vm.name);
+// The routes that name no exit, listed after the exits.
+const builtins = ["direct", "noexit"] as const;
+type Builtin = (typeof builtins)[number];
 
-// directRow stands for no exit at all, which can be the default too.
-function directRow(): HTMLElement {
-  const isDefault = data.defaultExit === "direct";
-  const working = busy.has("exit:direct");
+const builtinVMs = (name: Builtin): string[] => (data.vms ?? []).filter((vm) => vm.exit === name).map((vm) => vm.name);
+
+// builtinRow stands for direct (the host's network) or noexit (no external
+// network); either can be the default too.
+function builtinRow(name: Builtin): HTMLElement {
+  const isDefault = data.defaultExit === name;
+  const working = busy.has("exit:" + name);
   return h(
     "article",
     { class: "item item--plain", "data-busy": working ? "true" : undefined },
-    working && busyBar("direct"),
+    working && busyBar(name),
     h(
       "div",
       { class: "item-row" },
       h(
         "div",
         { class: "item-id" },
-        h("div", { class: "item-title" }, h("h2", { class: "item-name", lang: "en" }, "direct"), isDefault && badge(t.common.isDefault, "accent"), tag(t.exits.noExit)),
-        h("p", { class: "item-sub" }, t.exits.directText),
+        h("div", { class: "item-title" }, h("h2", { class: "item-name", lang: "en" }, name), isDefault && badge(t.common.isDefault, "accent"), tag(name === "direct" ? t.exits.hostNetwork : t.exits.noNetwork)),
+        h("p", { class: "item-sub" }, name === "direct" ? t.exits.directText : t.exits.noexitText),
       ),
-      h("div", { class: "item-meta" }, usedBy(directVMs(), [])),
+      h("div", { class: "item-meta" }, usedBy(builtinVMs(name), [])),
       h(
         "div",
         { class: "item-actions" },
-        button(t.exits.setDefault, () => setDefault("direct"), { size: "sm", disabled: working || isDefault, key: "exit:direct:default" }),
+        button(t.exits.setDefault, () => setDefault(name), { size: "sm", disabled: working || isDefault, key: "exit:" + name + ":default" }),
       ),
     ),
   );
 }
 
-// The rows of the list: the exits, then direct.
-type Entry = { exit: Exit } | { exit: null };
+// The rows of the list: the exits, then direct and noexit.
+type Entry = { exit: Exit } | { builtin: Builtin };
 
 const head = h("header", { class: "page-head" });
 const notice = h("div", { class: "slot" });
@@ -262,7 +273,7 @@ export function render(): HTMLElement {
   const all = data.exits;
   const def = data.defaultExit;
   const error = data.errors.exits ?? "";
-  const known = (name: string) => name === "direct" || (all ?? []).some((e) => e.name === name);
+  const known = (name: string) => (builtins as readonly string[]).includes(name) || (all ?? []).some((e) => e.name === name);
   const defaultGone = all !== null && def !== null && !known(def);
 
   redraw(head, [all?.length, def], () => [
@@ -289,13 +300,13 @@ export function render(): HTMLElement {
   redraw(rest, [all === null, error !== ""], () => [!all && error === "" && loading()]);
 
   list.hidden = !all;
-  const entries: Entry[] = all ? [...all.map((exit) => ({ exit })), { exit: null }] : [];
+  const entries: Entry[] = all ? [...all.map((exit) => ({ exit })), ...builtins.map((builtin) => ({ builtin }))] : [];
   keyed(
     list,
     entries,
-    (e) => (e.exit ? "exit:" + e.exit.name : "direct"),
-    (e) => (e.exit ? [e.exit, busy.has("exit:" + e.exit.name)] : [def === "direct", busy.has("exit:direct"), directVMs()]),
-    (e) => (e.exit ? row(e.exit) : directRow()),
+    (e) => ("exit" in e ? "exit:" + e.exit.name : e.builtin),
+    (e) => ("exit" in e ? [e.exit, busy.has("exit:" + e.exit.name)] : [def === e.builtin, busy.has("exit:" + e.builtin), builtinVMs(e.builtin)]),
+    (e) => ("exit" in e ? row(e.exit) : builtinRow(e.builtin)),
   );
 
   const vms = all ? (data.vms ?? []) : [];
@@ -320,9 +331,9 @@ export function render(): HTMLElement {
                 icon("route", "sm"),
                 known(vm.exit) ? h("span", { lang: "en" }, vm.exit) : h("span", null, t.exits.removed(vm.exit)),
                 !vm.exit_own && badge(t.common.defaultExit),
-                !known(vm.exit) && badge(t.exits.noNetwork, "danger"),
+                (!known(vm.exit) || vm.exit === "noexit") && badge(t.exits.noNetwork, "danger"),
               ),
-              button(t.exits.changeExit, () => exitDialog(vm.name, vm.exit), {
+              button(t.exits.changeExit, () => exitDialog(vm), {
                 kind: "ghost",
                 size: "sm",
                 label: t.exits.changeExitOf(vm.name),

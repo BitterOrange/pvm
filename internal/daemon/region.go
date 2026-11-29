@@ -95,10 +95,10 @@ func (s *Server) applyPendingRegion(spec *vm.Spec) error {
 		via = cl.VMExits[spec.Name]
 	}
 	var note string
-	if via == "" || via == "direct" {
+	if regionVia := regionExit(via); regionVia == "" {
 		note = s.restoreRegion(spec)
 	} else {
-		note = s.applyRegionProfile(spec, via)
+		note = s.applyRegionProfile(spec, regionVia)
 	}
 	if note != "" && !strings.HasPrefix(note, "region applied") {
 		return fmt.Errorf("timezone/locale for route %s not set: %s", routeExitLabel(via), note)

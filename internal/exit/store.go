@@ -19,6 +19,28 @@ var nameRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{0,31}$`)
 // (it becomes a filename under the exits dir).
 func ValidName(name string) bool { return nameRe.MatchString(name) }
 
+// Route targets that name no exit. RouteDirect sends a VM's traffic out
+// through the host; RouteNoExit cuts off its external egress, through the
+// host and every exit alike; RouteDefault (pvm route <vm> --via default)
+// drops the VM's own route so it follows the cluster default.
+const (
+	RouteDirect  = "direct"
+	RouteNoExit  = "noexit"
+	RouteDefault = "default"
+)
+
+// Reserved reports whether name is a route target, which no exit may use.
+func Reserved(name string) bool {
+	return name == RouteDirect || name == RouteNoExit || name == RouteDefault
+}
+
+// ReservedNameNote says what an exit saved before its name became a route
+// target means now, and the way out. Such an exit is never renamed for
+// the user: its routes, files and server peer all carry the name.
+func ReservedNameNote(name string) string {
+	return fmt.Sprintf("exit %s has a name pvm reserves for routes since v1.5.0: --via %s no longer selects it, and VMs routed to it have no external network; add it again under another name, move the VMs to it, then remove this one (pvm exit rm %s)", name, name, name)
+}
+
 func entryPath(dir, name string) string {
 	return filepath.Join(dir, name+".json")
 }
@@ -76,6 +98,9 @@ func (e *Entry) IsMihomo() bool { return e.Provider == ProviderMihomo }
 func SaveEntry(dir string, e *Entry) error {
 	if !ValidName(e.Name) {
 		return fmt.Errorf("invalid exit name %q", e.Name)
+	}
+	if Reserved(e.Name) {
+		return fmt.Errorf("exit name %q is reserved for routes; choose another name", e.Name)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err

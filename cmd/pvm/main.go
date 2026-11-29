@@ -66,7 +66,7 @@ workspace:
 
 network:
   map           map ports: pvm map [dev1] 8080:80 [--udp] | ls | rm <port> [--udp]
-  route         vm default route: pvm route dev1 --via my-exit|direct
+  route         vm default route: pvm route dev1 --via my-exit|direct|noexit|default (noexit: no external egress; default: follow the cluster default)
                 split rules: pvm route add direct|proxy|internal [--domain-suffix|--domain-prefix|--domain-keyword|--cidr] <v> [--via <exit>] [--dns <srv>]
                 inspect: pvm route ls | pvm route explain dev1 example.com | pvm route rm <index>
   dns           inspect fake-ip mappings: pvm dns ls
@@ -108,7 +108,7 @@ common choices:
   transports    udp (default, wireguard) | tcp (wireguard over tcp; pvm exits only)
   providers     pvm-exit | cloudflare warp (udp only)
   nat backends  auto | nft | iptables | userspace (no root; icmp via ping socket)
-  route via     direct | <exit-name>  (for example: my-exit)
+  route via     direct | noexit | <exit-name>  (for example: my-exit)
   backend       auto | native | wsl (windows only; PVM_BACKEND or config.yaml backend)
 
 create options:

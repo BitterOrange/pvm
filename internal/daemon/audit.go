@@ -105,11 +105,14 @@ func (s *Server) auditRoute(spec *vm.Spec) (auditCheck, *exit.Entry) {
 	if via == "" {
 		via, source = cl.DefaultExit, "cluster default"
 	}
-	if via == "" || via == "direct" {
+	if via == "" || via == exit.RouteDirect {
 		if source == "per-vm" {
 			return check("route", auditOK, "via direct (per-vm)"), nil
 		}
 		return check("route", auditOK, "via direct"), nil
+	}
+	if via == exit.RouteNoExit {
+		return check("route", auditOK, "noexit (%s): external egress blocked", source), nil
 	}
 	entry, err := exit.LoadEntry(filepath.Join(s.P.Home, "exits"), via)
 	if err != nil {
@@ -135,6 +138,15 @@ func (s *Server) auditProbes(spec *vm.Spec, routeChk auditCheck, entry *exit.Ent
 		reason := "direct route has no probe agent"
 		if routeChk.Status == auditWarn {
 			reason = "route target unavailable"
+		} else if strings.HasPrefix(routeChk.Detail, exit.RouteNoExit) {
+			// names do not resolve and nothing leaves: pvm check tests that
+			reason = "noexit route has no egress to probe"
+			return []auditCheck{
+				check("tcp", auditSkipped, "%s", reason),
+				check("udp", auditSkipped, "%s", reason),
+				check("icmp", auditSkipped, "%s", reason),
+				check("dns", auditSkipped, "%s", reason),
+			}
 		}
 		return []auditCheck{
 			check("tcp", auditSkipped, "%s", reason),

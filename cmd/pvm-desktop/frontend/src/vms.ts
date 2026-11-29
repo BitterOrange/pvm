@@ -57,23 +57,32 @@ export function stageBars(stage: string, named = false): HTMLElement | null {
 }
 
 // exitChoices are the values `pvm route --via` takes.
-export function exitChoices(): { value: string; label: string }[] {
-  return [{ value: "direct", label: t.common.direct }, ...(data.exits ?? []).map((e) => ({ value: e.name, label: e.name }))];
+// "default" follows the default exit; only a VM's route takes it.
+export function exitChoices(followable: boolean): { value: string; label: string }[] {
+  return [
+    ...(followable ? [{ value: "default", label: t.common.followDefault(data.defaultExit ?? "") }] : []),
+    { value: "direct", label: t.common.direct },
+    { value: "noexit", label: t.common.noexit },
+    ...(data.exits ?? []).map((e) => ({ value: e.name, label: e.name })),
+  ];
 }
 
-export function exitDialog(name: string, current: string): void {
-  const choices = exitChoices();
+export function exitDialog(vm: { name: string; exit: string; exit_own: boolean }): void {
+  const name = vm.name;
+  const current = vm.exit_own ? vm.exit : "default";
+  const choices = exitChoices(true);
   const gone = !choices.some((c) => c.value === current);
   const via = select(choices, gone ? choices[0].value : current);
   dialog({
     title: t.vms.exitTitle(mono(name)),
-    text: t.vms.exitNow(gone ? h("span", null, t.vms.exitRemoved(current)) : mono(current)),
+    text: t.vms.exitNow(gone ? h("span", null, t.vms.exitRemoved(current)) : mono(vm.exit_own ? vm.exit : t.common.followDefault(vm.exit))),
     content: [
       gone && callout("danger", "alert", t.vms.exitGone(current, name)),
       field(t.vms.exitLabel, via, t.vms.exitHint),
       callout("warn", "note", t.vms.exitRestart(name)),
     ],
     submit: t.vms.exitSubmit,
+    submitState: () => ({ disabled: via.value === current }),
     onSubmit: () => void act(["vm:" + name], () => backend().SetVMExit(name, via.value, true)),
   });
 }
@@ -851,7 +860,7 @@ function row(vm: VM): HTMLElement {
             { label: t.vms.resize, icon: "cpu", action: () => resizeDialog(vm), disabled: waiting },
             { label: t.vms.appSettings, icon: "sliders", action: () => settingsDialog(vm), disabled: waiting },
             { label: t.vms.install, icon: "download", action: () => installDialog(vm), disabled: vm.state !== "ready" },
-            { label: t.vms.changeExit, icon: "route", action: () => exitDialog(vm.name, vm.exit), disabled: waiting },
+            { label: t.vms.changeExit, icon: "route", action: () => exitDialog(vm), disabled: waiting },
             { label: t.vms.changeQEMU, icon: "server", action: () => qemuDialog(vm), disabled: waiting },
             { label: t.vms.setDefault, icon: "star", action: () => void act(key, () => backend().SetDefaultVM(vm.name)), disabled: waiting || vm.default },
             { label: t.vms.remove, icon: "trash", action: () => deleteDialog(vm), danger: true, divided: true },

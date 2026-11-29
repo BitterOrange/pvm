@@ -8,6 +8,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/huangzheng2016/pvm/internal/daemon"
+	"github.com/huangzheng2016/pvm/internal/exit"
 )
 
 type ruleView struct {
@@ -62,16 +63,12 @@ func CmdRoute(args []string) int {
 			}
 			fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", i, r.Type, r.Pattern, r.Action, via)
 		}
-		for vm, exit := range v.VMExits {
-			action := "proxy"
-			if exit == "direct" {
-				action = "direct"
-			}
-			fmt.Fprintf(tw, "\tvm\t%s\t%s\t%s\n", vm, action, exit)
+		for vm, via := range v.VMExits {
+			fmt.Fprintf(tw, "\tvm\t%s\t%s\t%s\n", vm, routeAction(via), via)
 		}
 		def := v.DefaultExit
 		if def == "" {
-			def = "direct"
+			def = exit.RouteDirect
 		}
 		fmt.Fprintf(tw, "\tcluster-default\t*\troute\t%s\n", def)
 		for target := range v.Paused {
@@ -131,7 +128,7 @@ func CmdRoute(args []string) int {
 		return 0
 	case "default":
 		fs := flag.NewFlagSet("route default", flag.ContinueOnError)
-		via := fs.String("via", "", "exit-node name, or direct")
+		via := fs.String("via", "", "exit-node name, direct or noexit")
 		if err := fs.Parse(args[1:]); err != nil {
 			return fatalf("%v", err)
 		}
@@ -147,7 +144,7 @@ func CmdRoute(args []string) int {
 		return 0
 	default:
 		fs := flag.NewFlagSet("route", flag.ContinueOnError)
-		via := fs.String("via", "", "exit-node name, or direct")
+		via := fs.String("via", "", "exit-node name, direct, noexit, or default to follow the cluster default")
 		if err := fs.Parse(args[1:]); err != nil {
 			return fatalf("%v", err)
 		}
@@ -158,13 +155,30 @@ func CmdRoute(args []string) int {
 		if err := c.Post("/v1/vms/"+args[0]+"/route", map[string]string{"via": *via}, &resp); err != nil {
 			return fatalf("%v", err)
 		}
-		fmt.Printf("%s: default route -> %s\n", args[0], *via)
+		switch *via {
+		case exit.RouteDefault:
+			fmt.Printf("%s: follows the cluster default route\n", args[0])
+		case exit.RouteNoExit:
+			fmt.Printf("%s: noexit, external egress blocked (SSH, mounts and host port maps stay up)\n", args[0])
+		default:
+			fmt.Printf("%s: default route -> %s\n", args[0], *via)
+		}
 		fmt.Println(vmRouteOutcome(args[0], resp))
 		if note, _ := resp["note"].(string); note != "" {
 			fmt.Println(note)
 		}
 		return 0
 	}
+}
+
+func routeAction(via string) string {
+	switch via {
+	case exit.RouteDirect:
+		return "direct"
+	case exit.RouteNoExit:
+		return "blocked"
+	}
+	return "proxy"
 }
 
 // vmRouteOutcome says what the daemon did beyond saving the route.
@@ -234,7 +248,8 @@ func routeUsage() int {
   pvm route add direct|proxy [--domain-suffix|--domain-prefix|--domain-keyword|--cidr] <value> [--via <exit>]
   pvm route add internal [--domain-suffix|--domain-prefix|--domain-keyword] <value> [--dns <host[:port]>]  (no --dns = resolve via host DNS)
   pvm route rm <index>
-  pvm route <vm> --via <exit|direct>
-  pvm route default --via <exit|direct>  (cluster-wide fallback for unmatched traffic)`)
+  pvm route <vm> --via <exit|direct|noexit|default>  (default: follow the cluster default again)
+  pvm route default --via <exit|direct|noexit>  (cluster-wide fallback for unmatched traffic)
+  noexit cuts off external egress through the host and every exit; SSH, mounts and host port maps stay up`)
 	return 2
 }

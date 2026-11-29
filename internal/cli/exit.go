@@ -538,6 +538,11 @@ func exitLs() int {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", e.Name, provider, e.Server, e.Transport, e.TunnelIP, e.Endpoint, tz)
 	}
 	tw.Flush()
+	for _, e := range entries {
+		if exit.Reserved(e.Name) {
+			fmt.Fprintln(os.Stderr, "note: "+exit.ReservedNameNote(e.Name))
+		}
+	}
 	return 0
 }
 

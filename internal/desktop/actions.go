@@ -46,10 +46,18 @@ func checkExit(name string) error {
 	return nil
 }
 
-// checkVia accepts direct or a registered exit.
-func (a *App) checkVia(via string) error {
-	if via == direct {
+// checkVia accepts a registered exit, direct or noexit, and, for a VM
+// (followable), default; anything else, "" included, is refused.
+func (a *App) checkVia(via string, followable bool) error {
+	switch {
+	case via == exit.RouteDirect || via == exit.RouteNoExit:
 		return nil
+	case via == exit.RouteDefault && followable:
+		return nil
+	case via == exit.RouteDefault:
+		return fmt.Errorf("the default exit cannot follow itself; choose an exit, %s or %s", exit.RouteDirect, exit.RouteNoExit)
+	case via == "":
+		return fmt.Errorf("no exit given; choose an exit, %s, %s or %s", exit.RouteDirect, exit.RouteNoExit, exit.RouteDefault)
 	}
 	if err := checkExit(via); err != nil {
 		return err
@@ -400,7 +408,7 @@ func (a *App) SetVMExit(name, via string, confirmed bool) (Task, error) {
 	if err := checkVMNot(name, "route", routeWords); err != nil {
 		return Task{}, err
 	}
-	if err := a.checkVia(via); err != nil {
+	if err := a.checkVia(via, true); err != nil {
 		return Task{}, err
 	}
 	if !confirmed {
@@ -413,7 +421,7 @@ func (a *App) SetDefaultExit(via string) (Task, error) {
 	if err := a.native(); err != nil {
 		return Task{}, err
 	}
-	if err := a.checkVia(via); err != nil {
+	if err := a.checkVia(via, false); err != nil {
 		return Task{}, err
 	}
 	return a.runTask("Default exit: "+via, one("route", "default", "--via", via)), nil
@@ -465,7 +473,8 @@ type CreateRequest struct {
 	CPUs   int    `json:"cpus"`
 	MemMB  int    `json:"mem_mb"`
 	DiskGB int    `json:"disk_gb"`
-	// Exit is direct or an exit name; empty follows the default exit.
+	// Exit is an exit name, direct or noexit; default or empty follows the
+	// default exit.
 	Exit      string    `json:"exit"`
 	AppConfig AppConfig `json:"app_config"`
 	// Apps are the catalog programs to install once the VM is ready.
@@ -591,9 +600,9 @@ func (a *App) CreateVM(r CreateRequest) (Task, error) {
 	if err != nil {
 		return Task{}, err
 	}
-	route := r.Exit != ""
+	route := r.Exit != "" && r.Exit != exit.RouteDefault
 	if route {
-		if err := a.checkVia(r.Exit); err != nil {
+		if err := a.checkVia(r.Exit, true); err != nil {
 			return Task{}, err
 		}
 		if err := checkVMNot(r.Name, "route", routeWords); err != nil {

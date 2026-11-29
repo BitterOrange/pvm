@@ -13,7 +13,7 @@ pvm provides local QEMU development VMs and configurable network routing. It doe
 
 - **Trusted**: the host user and OS, the pvm daemon, the selected QEMU build, the guest kernel, the gateway, image publishers and the exit provider.
 - **Not a sandbox between VMs**: VMs in one cluster share a layer-2 network. Do not mix mutually untrusted guests.
-- **Fail closed**: with an exit selected, a dropped tunnel leaves the VM offline. Explicit `direct` and `internal` rules are the only exceptions.
+- **Fail closed**: with an exit selected, a dropped tunnel leaves the VM offline, and so does `noexit` or an exit that is not registered. Explicit `direct` and `internal` rules are the only exceptions.
 - **Nothing personal enters a VM by itself**: host `~/.ssh`, `~/.gitconfig` and personal files are never copied in. Mounts, `/share` and your own commands can still expose them.
 - **Secrets stay private**: the pvm data directory holds keys, tokens and passwords. Keep it private and review anything before sharing it.
 - **Test your own deployment**, including tunnel loss, before relying on it for sensitive traffic.
@@ -104,7 +104,8 @@ Mount profiles:
 
 Exit routing:
 
-- With an exit selected, unmatched IPv4 traffic is intended to use that tunnel. A failed tunnel must leave that traffic offline rather than switch it to direct egress. A successful WireGuard handshake alone does not prove DNS, TCP, UDP, or ICMP forwarding works.
+- With an exit selected, unmatched IPv4 traffic is intended to use that tunnel. A failed tunnel must leave that traffic offline rather than switch it to direct egress or to another exit such as the cluster default: every exit's routing table ends in a blackhole, so a tunnel that is down, reconnecting or being rebuilt drops traffic instead of passing it to the next routing rule. A successful WireGuard handshake alone does not prove DNS, TCP, UDP, or ICMP forwarding works.
+- `noexit` and a route to an exit that is not registered block all external egress for the VM at the gateway (uplink and every tunnel); its DNS queries, rule-matched names included, get SERVFAIL and reach no resolver. Cluster names, cluster-local traffic, SSH and port maps stay up.
 - Explicit `direct`, `internal`, and bypass rules are exceptions. They may send traffic and DNS through the host uplink even when the VM has a default exit. Inspect the complete rule set before treating a VM as exit-only.
 - Direct egress, both L3-forwarded direct VMs and fake-ip TCP/UDP/ICMP relays on direct rules, drops private (RFC1918), loopback, link-local, CGNAT, benchmark and multicast/reserved destinations, including slirp host loopback (`10.0.2.2`), unless an explicit `internal` domain rule or `direct --cidr` rule permits them. Plain direct-domain rules that resolve to private addresses do not implicitly allow LAN access.
 - Exit-bound traffic gets the same drop at the gateway, so it does not depend on the exit: link-local/metadata and the other non-public ranges never enter an exit tunnel, except the exit-agent's own in-tunnel address (probes) and CIDRs that an explicit `pvm route add proxy --cidr <subnet> --via <exit>` rule sends there, which the exit-agent must also allow with `--domain-allow-cidr`.
