@@ -96,7 +96,13 @@ func (s *Server) reconcileKernelArgs(ctx context.Context, spec *vm.Spec, seq uin
 	}
 	want, ok, err := s.wantKernelArgs(spec, st)
 	if err != nil {
-		return err
+		// The build cannot be resolved now; the VM's next start reports
+		// why. Pending args are still those recorded for its build.
+		if !spec.KernelArgsPending {
+			log.Printf("vm %s: kernel args left as they are: %v", spec.Name, err)
+			return nil
+		}
+		want, ok = spec.KernelArgs, true
 	}
 	if !ok || (!spec.KernelArgsPending && want == spec.KernelArgs) {
 		return nil

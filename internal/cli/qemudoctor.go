@@ -122,7 +122,7 @@ func MaybeNotifyOldSnapshots() {
 		return
 	}
 	if old := preV14Snapshots(p); len(old) > 0 {
-		fmt.Fprintf(os.Stderr, "RAM snapshots written before pvm v1.4.0 cannot be restored: %s. To keep one, roll back (pvm upgrade --rollback -y), start the VM there, then upgrade again; or remove it: pvm snapshot rm <vm>\n", strings.Join(old, ", "))
+		fmt.Fprintf(os.Stderr, "RAM snapshots written before pvm v1.4.0 cannot be restored: %s. Only pvm v1.3.x restores them; remove them: pvm snapshot rm <vm>\n", strings.Join(old, ", "))
 	}
 	if os.MkdirAll(p.Home, 0o700) == nil {
 		fsutil.AtomicWrite(mark, []byte("1\n"), 0o600)
