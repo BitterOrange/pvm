@@ -153,6 +153,9 @@ func (f *fakeDNS) SetExitHooks(pol *gwpolicy.Engine, vmByIP func(net.IP) string,
 	f.markFor, f.dcAddrFor, f.dnsAddrFor = markFor, dcAddrFor, dnsAddrFor
 	f.mu.Unlock()
 	f.srv.SetExitDNS(exitForSource(pol, vmByIP), f.exitResolver())
+	f.srv.SetEgressBlocked(func(srcIP net.IP) bool {
+		return pol != nil && vmByIP != nil && pol.EgressBlocked(vmByIP(srcIP))
+	})
 }
 
 // exitForSource builds the source-IP -> effective-exit mapper handed to
