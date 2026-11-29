@@ -75,7 +75,6 @@ network:
                 set up a vps over ssh and add it: pvm exit deploy my-exit --ssh root@vps.example.com [--user-mode]
                 join an exit with an invite: pvm exit add my-exit --invite <pvmx1:...|->
                 export a standard wireguard client: pvm exit client-config my-exit [-o phone.conf]
-  exit-agent    legacy vps exit agent, replaced by pvm-exit (removed in v1.5.0): pvm exit-agent --listen :18443 --token-file <private-file>
 
 image:
   image fetch   download a base image (ubuntu:26.04, debian:13)

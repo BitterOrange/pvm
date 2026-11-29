@@ -49,7 +49,7 @@ function addDialog(): void {
   const token = input({ class: "input input--mono", type: "password" });
   dialog({
     title: [t.exits.agentTitle],
-    text: t.exits.agentText(mono("pvm exit-agent")),
+    text: t.exits.agentText(mono("pvm-exit")),
     content: [
       field(t.exits.name, name),
       field(t.exits.server, server, t.exits.serverHint),

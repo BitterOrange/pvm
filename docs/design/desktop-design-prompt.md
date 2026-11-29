@@ -184,7 +184,7 @@
 - **页面头部**：标题 "Exits"，下拉按钮 "Add exit"，两个选项：
   - **Agent exit (your own server)**：对话框，三个字段：
     - Name。
-    - Server：格式 `host:port`，示例 `vps.example.com:18443`。说明："The address of a server running pvm exit-agent, as host:port."
+    - Server：格式 `host:port`，示例 `vps.example.com:18443`。说明："The address of a server running pvm-exit, as host:port."
     - Token：密码框。说明："It is handed to pvm in a private file and is not shown or logged."
     - 提示："Adding probes the connection, which can take up to two minutes."
   - **Cloudflare WARP**：对话框，只填 Name。说明："This registers a new Cloudflare WARP device and uses it as the exit."

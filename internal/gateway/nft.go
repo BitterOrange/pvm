@@ -38,7 +38,7 @@ func RenderNFT(c *Config, uplink, br string, bypassIPs, privateBypassIPs []strin
 		fmt.Fprintf(&b, "    elements = { %s }\n", strings.Join(privateBypassIPs, ", "))
 	}
 	b.WriteString("  }\n")
-	// exit_servers4 holds the in-tunnel exit-agent addresses (filled at
+	// exit_servers4 holds the in-tunnel exit server addresses (filled at
 	// runtime as tunnels come up); proxy_cidr4 the CIDRs a proxy rule
 	// sends to an exit on purpose. Both are exempt from the exit-bound
 	// private-range drop below.
@@ -167,7 +167,7 @@ func RenderNFT(c *Config, uplink, br string, bypassIPs, privateBypassIPs []strin
 	fmt.Fprintf(&b, "    iifname %q ip saddr @paused4 oifname != %q drop\n", br, br)
 	fmt.Fprintf(&b, "    iifname %q ip saddr @unverified4 oifname != %q drop\n", br, br)
 	// Exit-bound traffic gets the same metadata and private-range drop as
-	// the uplink: an exit-agent drops these too, but a WARP exit has no
+	// the uplink: an exit server drops these too, but a WARP exit has no
 	// pvm agent behind it.
 	exitBound := fmt.Sprintf("iifname %q oifname != { %q, %q }", br, br, uplink)
 	fmt.Fprintf(&b, "    %s ip daddr @exit_servers4 accept\n", exitBound)
@@ -296,7 +296,7 @@ func proxyRuleCIDRs(c *Config) []string {
 	return out
 }
 
-// addExitServer exempts one in-tunnel exit-agent address from the
+// addExitServer exempts one in-tunnel exit server address from the
 // exit-bound private-range drop.
 func addExitServer(ip string) {
 	if out, err := exec.Command("nft", "add", "element", "inet", "pvm", "exit_servers4", "{", ip, "}").CombinedOutput(); err != nil {

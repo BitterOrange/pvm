@@ -61,7 +61,7 @@ func captureStdout(t *testing.T, fn func() int) (int, string) {
 	return code, string(out)
 }
 
-// exitTest against a real in-process exit-agent (userspace NAT): handshake,
+// exitTest against a real in-process exit server (userspace NAT): handshake,
 // TCP /ping, UDP probe, and ICMP probe must all report ok without touching
 // any third-party service.
 func TestExitTestOwnAgentProbes(t *testing.T) {
@@ -116,7 +116,7 @@ func TestExitTestStaleTunnelIPReEnrolls(t *testing.T) {
 	}
 }
 
-// ownAgentEntry starts an in-process exit-agent (userspace NAT), enrolls a
+// ownAgentEntry starts an in-process exit server (userspace NAT), enrolls a
 // key and saves it as exit "my-exit" in a fresh PVM_HOME.
 func ownAgentEntry(t *testing.T) (*exit.Entry, string) {
 	t.Helper()

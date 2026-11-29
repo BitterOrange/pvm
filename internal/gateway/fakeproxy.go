@@ -18,7 +18,7 @@ import (
 // fake-ip range: the original destination (a fake IP) is recovered with
 // SO_ORIGINAL_DST, mapped back to its domain, routed by policy and
 // dialed out. Direct flows use the uplink resolver. Proxied flows use
-// either the exit-agent's domain-connect service or a resolver reached
+// either the exit server's domain-connect service or a resolver reached
 // through the tunnel; the host resolver is never used for them.
 const (
 	fakeProxyMaxConnections  = 1024
