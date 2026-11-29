@@ -152,6 +152,12 @@ Snapshots and missing builds:
 
 - A RAM snapshot restores only into the build (id and qemu-system SHA-256) and CPU arguments that wrote it, and pvm refuses to snapshot a VM whose QEMU changed on disk since it started. Native Windows (WHPX) has no RAM snapshots with any build.
 - Without a usable build the daemon still runs, but it starts no VM, and a cluster it cannot recover for that reason is reported as blocked: pvm restores none of its port relays, forwards or agents, so a VM still running in it has no network path.
+- A VM pinned to a build runs only on that build: when it is missing, withdrawn or failing, the VM does not start, and a gateway pinned to it blocks its cluster as above.
+
+CPU profiles:
+
+- On native Windows (WHPX), VMs run without XSAVE (`-cpu host,-xsave`, guest kernel arg `noxsave`) unless they opt into AVX on a build that `pvmqemu.json` declares validated for it. QEMU's WHPX backend passes the host's CET bits through CPUID whatever `-cpu` says (qemu-project/qemu#5031), so the AVX profile also clears user shadow stacks and IBT in the guest kernel (`clearcpuid=user_shstk,ibt`), which the kernel reports as a taint. Capabilities that change guest CPU behaviour come only from `pvmqemu.json`, never from an archive or a probe.
+- pvm checks the guest's `grub.cfg` and `/proc/cmdline` after changing kernel args; if they are missing it stops the VM, which next boots on `qemu64`. `whpx_avx: off` in `config.yaml` turns AVX off for every VM at its next start.
 
 ## Images and bake
 
@@ -165,7 +171,7 @@ pvm releases:
 
 - The release installer and self-upgrader require `gh attestation verify`, binding the archive to this repository, the release workflow, and the selected tag, in addition to checking `SHA256SUMS`. This trusts GitHub and the authorized workflow; it does not protect against an authorized malicious source change. Downloads without a matching proof are rejected. The installers (`scripts/install.sh`, `scripts/install-exit.sh`), `pvm upgrade` and `pvm exit deploy` fetch the public attestation from the GitHub API without a login and verify it offline with `gh attestation verify --bundle`, so `gh` must be installed but needs no GitHub credentials; when the API cannot be reached, refuses the request or has no attestation for the file, nothing is installed.
 - Installation stages all assets first and retains earlier files. pvm does not build or repackage QEMU, and `pvm upgrade` replaces only the pvm binary, never QEMU (see QEMU builds above).
-- In v1.4.x only, the releases also carry byte-identical copies of the pinned pvm-qemu builds under the older `pvm-qemu-runtime-*` names, with their complete corresponding source, so that older clients can upgrade. The install script and the Windows installers replace only pvm and its own files; QEMU is then set up with `pvm qemu`, under the checks above, and a failed setup leaves pvm installed and is reported.
+- The install script and the Windows installers replace only pvm and its own files; QEMU is then set up with `pvm qemu`, under the checks above, and a failed setup leaves pvm installed and is reported. Releases carry no QEMU.
 
 Bake:
 

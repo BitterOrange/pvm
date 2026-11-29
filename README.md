@@ -30,7 +30,7 @@ Both installers put `pvm.exe` and `pvm-desktop.exe` in `%LOCALAPPDATA%\pvm`, add
 - Stay with the installer type you started with; each refuses to run over the other. To switch, uninstall in Settings > Apps first.
 - `pvm upgrade` updates only `pvm.exe`. Run the new installer to update PVM Desktop.
 - Uninstalling keeps your VMs, keys, configuration and QEMU builds under `~/.pvm`. The builds are in `~/.pvm\runtime\qemu\builds`; delete them yourself if you no longer need them.
-- Upgrading from v1.4.0 leaves its QEMU in place; pvm takes it over as a project build when the daemon next starts. If you upgrade from the v1.4.0 MSI without running pvm in between, that QEMU is removed with the old version and PVM Desktop asks you to set QEMU up again.
+- pvm v1.5.0 and later no longer take over the QEMU that v1.4.0 placed. If `pvm qemu ls` shows no build after an upgrade, set QEMU up again in PVM Desktop or with `pvm qemu install`, and remove the old folder with `pvm qemu gc`.
 
 <details>
 <summary>More about the Windows installers</summary>
@@ -187,9 +187,15 @@ pvm qemu install -y         # the recommended project build
 pvm qemu use official       # Homebrew, your distribution or MSYS2
 pvm qemu check --default    # exit 0 ok, 3 not set up, 1 failing
 pvm qemu gc -y              # remove folders left by older versions
+pvm qemu use official --vm dev1   # pin one stopped VM; "default" follows the default again
+pvm qemu use --vm dev1 --avx      # Windows: AVX on a build validated for it
 ```
 
 Every build must pass version, accelerator, device, test-start and firmware checks before first use and after its binary changes; a project build whose files changed is refused. RAM snapshots restore only into the build that wrote them. The daemon runs without QEMU and picks up a new build without a restart.
+
+Each VM runs on the default build unless you pin it, with `pvm create --qemu <tag>|official` or `pvm qemu use ... --vm`. A pinned build that is missing or fails its checks stops that VM with an error; pvm never runs it on another build, and `pvm qemu rm` refuses a build a VM is pinned to.
+
+On Windows (WHPX), VMs run without AVX by default. `pvm create --avx` or `pvm qemu use --vm dev1 --avx` gives a VM the host's AVX on a build this pvm validated for it (the WHPX-AVX column of `pvm qemu ls`); pvm sets the guest kernel args and boots the VM once more. `whpx_avx: off` in `~/.pvm/config.yaml` turns AVX off for every VM at its next start.
 
 ## Supported images and hosts
 
@@ -241,12 +247,11 @@ Recent releases (all versions are in [docs/release-notes](docs/release-notes)):
 Next:
 
 - v1.4.2: Mihomo exits from a subscription link, with manual and automatic updates that never switch the selected node
-- WHPX: AVX in VMs, and a QEMU chosen per VM
 - PVM Desktop: tested from the installers, updating itself, a tray icon, and screens for snapshots, port maps and mounts
 - `pvm desktop` as a host window, like `pvm app`
 - `pvm app` on WSL2
 - Windows CI for the remaining packages, and an installer smoke test
-- v1.5.0: `pvm exit-agent` removed in favour of `pvm-exit`
+- v1.5.0: a QEMU build per VM and AVX on WHPX; the QEMU takeover of v1.4.x removed; `pvm exit-agent` removed in favour of `pvm-exit`
 
 Details and candidates are in [docs/roadmap.md](docs/roadmap.md).
 
