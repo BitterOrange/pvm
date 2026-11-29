@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"sync"
 )
@@ -43,13 +44,23 @@ type PinBuild struct {
 	Declares map[string]bool `json:"declares,omitempty"`
 }
 
+// OfficialPin declares capabilities for an official channel's QEMU version
+// that pvm validated on one host.
+type OfficialPin struct {
+	Host     string          `json:"host"`
+	Channel  string          `json:"channel"`
+	Version  string          `json:"version"`
+	Declares map[string]bool `json:"declares"`
+}
+
 type Pins struct {
-	Schema      int                 `json:"schema"`
-	Repo        string              `json:"repo"`
-	Workflow    string              `json:"workflow"`
-	Recommended map[string]string   `json:"recommended"`
-	Builds      map[string]PinBuild `json:"builds"`
-	Revoked     map[string]string   `json:"revoked"`
+	Schema            int                 `json:"schema"`
+	Repo              string              `json:"repo"`
+	Workflow          string              `json:"workflow"`
+	Recommended       map[string]string   `json:"recommended"`
+	Builds            map[string]PinBuild `json:"builds"`
+	Revoked           map[string]string   `json:"revoked"`
+	OfficialValidated []OfficialPin       `json:"official_validated,omitempty"`
 }
 
 var (
@@ -83,6 +94,19 @@ func parsePins(data []byte) (*Pins, error) {
 			if !hex64.MatchString(h.SHA256) || !hex64.MatchString(h.TreeSHA256) || !hex64.MatchString(h.SystemSHA256) || h.Size <= 0 || h.Asset != fmt.Sprintf("pvm-qemu-%s-%s.tar.gz", tag, host) {
 				return nil, fmt.Errorf("pvmqemu.json: bad pin for %s on %s", tag, host)
 			}
+		}
+	}
+	for tag, b := range p.Builds {
+		if err := checkDeclares(b.Declares); err != nil {
+			return nil, fmt.Errorf("pvmqemu.json: %s: %w", tag, err)
+		}
+	}
+	for _, o := range p.OfficialValidated {
+		if o.Host == "" || o.Channel == "" || o.Version == "" {
+			return nil, fmt.Errorf("pvmqemu.json: official_validated entry needs host, channel and version")
+		}
+		if err := checkDeclares(o.Declares); err != nil {
+			return nil, fmt.Errorf("pvmqemu.json: official %s %s on %s: %w", o.Channel, o.Version, o.Host, err)
 		}
 	}
 	for host, tag := range p.Recommended {
@@ -127,6 +151,29 @@ func (p *Pins) find(match func(PinHost) bool) (string, PinHost, bool) {
 		}
 	}
 	return "", PinHost{}, false
+}
+
+func checkDeclares(d map[string]bool) error {
+	for k := range d {
+		if !slices.Contains(KnownDeclares, k) {
+			return fmt.Errorf("unknown capability %q", k)
+		}
+	}
+	return nil
+}
+
+// DeclaresFor returns the capabilities this pvm declares for a build on
+// this host: a pinned project build's, or a validated official version's.
+func (p *Pins) DeclaresFor(b BuildIdentity) map[string]bool {
+	if b.Source == SourceProject {
+		return p.Builds[b.ID].Declares
+	}
+	for _, o := range p.OfficialValidated {
+		if o.Host == HostKey() && o.Channel == b.Channel && o.Version == b.Version {
+			return o.Declares
+		}
+	}
+	return nil
 }
 
 // RevokedReason is non-empty when this pvm withdrew the build.

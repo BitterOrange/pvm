@@ -211,6 +211,25 @@ func printDaemonQEMU(st map[string]any) {
 	default:
 		fmt.Printf("  qemu:    %v\n  note:    the running daemon is pvm %v, older than this pvm; restart it: pvm daemon restart\n", st["qemu"], st["version"])
 	}
+	if builds, ok := st["qemu_builds"].([]any); ok {
+		for _, b := range builds {
+			m, ok := b.(map[string]any)
+			if !ok {
+				continue
+			}
+			vms := []string{}
+			if list, ok := m["vms"].([]any); ok {
+				for _, v := range list {
+					vms = append(vms, fmt.Sprint(v))
+				}
+			}
+			if problem, ok := m["problem"]; ok {
+				fmt.Printf("  pinned:  %v (%s): not usable: %v\n", m["id"], strings.Join(vms, ", "), problem)
+			} else {
+				fmt.Printf("  pinned:  %v (%s): %v\n", m["id"], strings.Join(vms, ", "), m["label"])
+			}
+		}
+	}
 	if changed, ok := st["qemu_changed"].([]any); ok {
 		for _, c := range changed {
 			if m, ok := c.(map[string]any); ok {

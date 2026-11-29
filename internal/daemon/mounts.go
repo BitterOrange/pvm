@@ -177,7 +177,7 @@ func newGuestMount(spec *vm.Spec, host, guest, profile string) (vm.GuestMount, e
 }
 
 func (s *Server) addMount(spec *vm.Spec, m vm.GuestMount) error {
-	tc, _, err := s.qemu()
+	tc, _, err := s.qemuFor(spec)
 	if err != nil {
 		return err
 	}

@@ -25,6 +25,9 @@ type Toolchain struct {
 	Version     [3]int
 	Caps        Caps
 	Build       *BuildIdentity
+	// Declares are the capabilities this pvm declares for the build, from
+	// pvmqemu.json only.
+	Declares map[string]bool
 }
 
 // SupportsVirtio9p reports whether the build has virtio-9p. A toolchain
@@ -83,9 +86,6 @@ func Resolve(p *paths.Paths) (*Toolchain, error) {
 		return nil, &UnusableError{Msg: err.Error()}
 	}
 	if st.Default == "" {
-		if c := AdoptionCandidates(p); len(c) > 0 {
-			return nil, &UnusableError{Msg: fmt.Sprintf("%s holds a QEMU from an older pvm that has not been taken over yet; restart the daemon (pvm daemon restart) or run pvm qemu ls", c[0].Dir)}
-		}
 		return nil, ErrNotSetUp
 	}
 	return ResolveBuild(p, st, st.Default)
@@ -155,17 +155,21 @@ func ResolveBuild(p *paths.Paths, st *State, id string) (*Toolchain, error) {
 	}
 	v, _ := parseVersion("QEMU emulator version " + b.Version)
 	id2 := b.BuildIdentity
-	return &Toolchain{System: b.System, Img: b.Img, FirmwareDir: b.FirmwareDir, Version: v, Caps: b.Caps, Build: &id2}, nil
+	pins, err := LoadPins()
+	if err != nil {
+		return nil, &UnusableError{Msg: err.Error()}
+	}
+	return &Toolchain{System: b.System, Img: b.Img, FirmwareDir: b.FirmwareDir, Version: v, Caps: b.Caps, Build: &id2, Declares: pins.DeclaresFor(id2)}, nil
 }
 
-// Ready reports whether a default build is set or an older pvm's QEMU is
-// waiting to be taken over. It does not check the build.
+// Ready reports whether a default build is set. It does not check the
+// build.
 func Ready(p *paths.Paths) bool {
 	st, err := LoadState(p)
 	if err != nil {
 		return false
 	}
-	return st.Default != "" || len(AdoptionCandidates(p)) > 0
+	return st.Default != ""
 }
 
 func exeSuffix(name string) string {

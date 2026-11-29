@@ -14,12 +14,11 @@ import (
 // without the daemon, so it also works on the WSL page, and never changes
 // anything.
 type QEMUState struct {
-	// Ready is false until a default build is set (or an older pvm's QEMU
-	// waits to be taken over): the app then shows its QEMU page.
-	Ready           bool   `json:"ready"`
-	PendingAdoption bool   `json:"pending_adoption"`
-	Default         string `json:"default"`
-	DefaultLabel    string `json:"default_label"`
+	// Ready is false until a default build is set: the app then shows its
+	// QEMU page.
+	Ready        bool   `json:"ready"`
+	Default      string `json:"default"`
+	DefaultLabel string `json:"default_label"`
 	// Problem is why VMs cannot start now, as the daemon reports it.
 	Problem string `json:"problem"`
 	// Blocked names the clusters the daemon could not recover for want of
@@ -55,6 +54,8 @@ type QEMUBuild struct {
 	Default   bool   `json:"default"`
 	Virtio9p  bool   `json:"virtio_9p"`
 	Withdrawn string `json:"withdrawn"`
+	// AVX: this pvm validated the build for the WHPX AVX profile.
+	AVX bool `json:"whpx_avx_ok"`
 }
 
 // qemuEnv makes the CLI set up native QEMU even where the auto backend
@@ -64,7 +65,6 @@ var qemuEnv = []string{"PVM_BACKEND=native"}
 func (a *App) readQEMU(status *daemonStatus) QEMUState {
 	var q QEMUState
 	q.Ready = qemu.Ready(a.p)
-	q.PendingAdoption = len(qemu.AdoptionCandidates(a.p)) > 0
 	st, err := qemu.LoadState(a.p)
 	if err != nil {
 		q.Problem = err.Error()
@@ -133,7 +133,7 @@ func (a *App) QEMUBuilds() ([]QEMUBuild, error) {
 	}
 	out := []QEMUBuild{}
 	for _, b := range st.Builds {
-		qb := QEMUBuild{ID: b.ID, Label: b.Label(), Source: b.Source, Version: b.Version, Path: b.System, Default: b.ID == st.Default, Virtio9p: b.Caps.Virtio9p}
+		qb := QEMUBuild{ID: b.ID, Label: b.Label(), Source: b.Source, Version: b.Version, Path: b.System, Default: b.ID == st.Default, Virtio9p: b.Caps.Virtio9p, AVX: pins.DeclaresFor(b.BuildIdentity)[qemu.DeclareWHPXAVX]}
 		if b.Source == qemu.SourceProject {
 			qb.Withdrawn = pins.RevokedReason(b.ID)
 		}

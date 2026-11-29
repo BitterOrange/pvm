@@ -109,7 +109,7 @@ func TestCheckMatchGPUOverride(t *testing.T) {
 	}
 	m.QEMUBuild = nil
 	if err := m.checkMatch(c, testTC); err == nil || !strings.Contains(err.Error(), "before pvm v1.4.0") {
-		t.Fatalf("a pre-1.4 snapshot must be refused with the rollback route: %v", err)
+		t.Fatalf("a pre-1.4 snapshot must be refused: %v", err)
 	}
 }
 

@@ -5,7 +5,7 @@ import { icon } from "./icons";
 import { cpuControl, limits, number, outside } from "./resources";
 import { actStart, data, nav, refresh, toast } from "./store";
 import * as tasks from "./tasks";
-import { appSettingsForm, exitChoices, newAppConfig, programCard, stageBars } from "./vms";
+import { appSettingsForm, exitChoices, newAppConfig, programCard, qemuControls, stageBars } from "./vms";
 
 // The CLI's rules: vm.ValidateName and the user rule of vm.ValidateSpec.
 const nameRule = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/;
@@ -20,6 +20,7 @@ const cpus = cpuControl("create:cpus");
 const mem = number({ min: limits.mem[0], max: limits.mem[1] });
 const disk = number({ min: limits.disk[0], max: limits.disk[1] });
 const exit = select([], "");
+const qemu = qemuControls();
 // the App settings in the same groups and controls as the dialog
 const settings = appSettingsForm("create", { live: false });
 settings.load(newAppConfig);
@@ -50,7 +51,7 @@ let goneExit = "";
 let failure: { what: "imagesError" | "defaultsError" | "catalogError" | ""; detail: string } | null = null;
 // a value the user typed is not replaced by a default read later
 const typed = new Set<HTMLElement>();
-for (const el of [user, cpus.range, mem, disk, exit, image]) {
+for (const el of [user, cpus.range, mem, disk, exit, image, qemu.build]) {
   el.addEventListener("input", () => typed.add(el));
 }
 
@@ -209,6 +210,11 @@ export function enter(): void {
     catalog = list;
     fillPrograms();
   }, failed("catalogError"));
+  // without the list the VM follows the default build, as pvm create does
+  b.QEMUBuilds().then(
+    (list) => qemu.load(list, typed.has(qemu.build) ? qemu.build.value : "default", qemu.avx.checked),
+    () => qemu.load([], "default", false),
+  );
 }
 
 function request(): CreateRequest {
@@ -231,6 +237,8 @@ function request(): CreateRequest {
       scale: settings.value("scale") === newAppConfig.scale ? "" : settings.value("scale"),
     },
     apps: programBoxes.filter((b) => b.checked).map((b) => b.value),
+    qemu: qemu.build.value === "default" ? "" : qemu.build.value,
+    avx: qemu.avx.checked && !qemu.avx.disabled,
   };
 }
 
@@ -278,6 +286,8 @@ function label(): void {
         cpus.field,
         h("div", { class: "form-grid form-grid--2" }, field(t.resources.memory, mem), field(t.resources.disk, disk)),
         sizeError,
+        qemu.el,
+        h("p", { class: "hint" }, c.qemuHint),
       ),
       group(c.network, exitWarning, field(c.exit, exit, c.exitHint)),
     ),
@@ -290,6 +300,7 @@ function label(): void {
   );
   settings.label();
   cpus.label();
+  qemu.label();
   fillImages();
   const chosen = exit.value;
   exit.replaceChildren(...exitChoices().map((o) => h("option", { value: o.value }, o.label)));

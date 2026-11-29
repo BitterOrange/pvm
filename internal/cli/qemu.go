@@ -11,12 +11,12 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/huangzheng2016/pvm/internal/fsutil"
 	"github.com/huangzheng2016/pvm/internal/paths"
 	"github.com/huangzheng2016/pvm/internal/qemu"
+	"github.com/huangzheng2016/pvm/internal/vm"
 )
 
-const qemuUsage = "[ls [--json]] | install [<tag>] [--file <archive>] [--use] [--unpinned] [-y] | use <tag>|official [-y] | check [<tag>|official|--default] [--read-only] | rm <tag>|official [-y] | gc [-y]"
+const qemuUsage = "[ls [--json]] | install [<tag>] [--file <archive>] [--use] [--unpinned] [-y] | use <tag>|official [-y] | use [<tag>|official|default] --vm <vm> [--avx|--no-avx] | check [<tag>|official|--default] [--read-only] | rm <tag>|official [-y] | gc [-y]"
 
 // splitArgs separates flags from positional arguments in any order.
 func splitArgs(args []string, withValue map[string]bool) (pos []string, flags map[string]string, err error) {
@@ -66,7 +66,7 @@ func CmdQEMU(args []string) int {
 		args = []string{"ls"}
 	}
 	sub, rest := args[0], args[1:]
-	pos, flags, err := splitArgs(rest, map[string]bool{"file": true})
+	pos, flags, err := splitArgs(rest, map[string]bool{"file": true, "vm": true})
 	if err != nil {
 		return usageErr(err)
 	}
@@ -87,8 +87,21 @@ func CmdQEMU(args []string) int {
 		}
 		return qemuInstall(p, tag, flags["file"], hasFlag(flags, "use"), hasFlag(flags, "unpinned"), yes)
 	case "use":
+		if hasFlag(flags, "vm") {
+			if err := knownFlags(flags, "vm", "avx", "no-avx"); err != nil || len(pos) > 1 {
+				return usageErr(err)
+			}
+			build := ""
+			if len(pos) == 1 {
+				build = pos[0]
+			}
+			return qemuUseVM(p, flags["vm"], build, hasFlag(flags, "avx"), hasFlag(flags, "no-avx"))
+		}
 		if err := knownFlags(flags, "y", "yes"); err != nil || len(pos) != 1 {
 			return usageErr(err)
+		}
+		if pos[0] == "default" {
+			return usageErr(fmt.Errorf("use default needs --vm <vm>"))
 		}
 		return qemuUse(p, pos[0])
 	case "check":
@@ -133,25 +146,23 @@ func qemuCheckUsage(err error) int {
 }
 
 // resolveQEMU is the default build for work the CLI does itself (building
-// golden images, the Windows 9p decision). When an older pvm's QEMU waits
-// to be taken over and no daemon runs, the CLI takes it over itself: it
-// holds the daemon run lock meanwhile, so no daemon starts on the old
-// folder. With a daemon running, the daemon does it.
-func resolveQEMU(p *paths.Paths) (*qemu.Toolchain, error) {
-	tc, err := qemu.Resolve(p)
-	if err == nil || len(qemu.AdoptionCandidates(p)) == 0 {
-		return tc, err
+// golden images, the Windows 9p decision).
+func resolveQEMU(p *paths.Paths) (*qemu.Toolchain, error) { return qemu.Resolve(p) }
+
+// resolveQEMUBuild resolves the build a VM pinned to id would run on; an
+// empty id is the default.
+func resolveQEMUBuild(p *paths.Paths, id string) (*qemu.Toolchain, error) {
+	if id == "" {
+		return resolveQEMU(p)
 	}
-	lock, lerr := fsutil.TryLock(p.DaemonRunLock())
-	if lerr != nil {
-		return nil, fmt.Errorf("the QEMU an older pvm installed is waiting for the running daemon to take it over; restart it to finish the upgrade: pvm daemon restart")
+	if id != qemu.OfficialID && !qemu.ValidTag(id) {
+		return nil, fmt.Errorf("invalid QEMU build %q (want a pvm-qemu tag or official)", id)
 	}
-	errs := qemu.Adopt(p, func(dir string) bool { return qemu.InUse(p, dir) })
-	lock.Unlock()
-	for _, e := range errs {
-		fmt.Fprintf(os.Stderr, "pvm: %v\n", e)
+	st, err := qemu.LoadState(p)
+	if err != nil {
+		return nil, err
 	}
-	return qemu.Resolve(p)
+	return qemu.ResolveBuild(p, st, id)
 }
 
 type qemuListBuild struct {
@@ -160,6 +171,10 @@ type qemuListBuild struct {
 	Label   string `json:"label"`
 	SizeMB  int64  `json:"size_mb,omitempty"`
 	Problem string `json:"problem,omitempty"`
+	// AVX: this pvm validated the build for the WHPX AVX profile.
+	AVX bool `json:"whpx_avx_ok,omitempty"`
+	// VMs are the VMs pinned to the build.
+	VMs []string `json:"vms,omitempty"`
 }
 
 type qemuListing struct {
@@ -169,7 +184,6 @@ type qemuListing struct {
 	Revoked     map[string]string `json:"revoked,omitempty"`
 	Official    *qemu.Official    `json:"official,omitempty"`
 	OfficialErr string            `json:"official_missing,omitempty"`
-	Legacy      []qemu.Candidate  `json:"legacy,omitempty"`
 	Leftovers   []qemu.Leftover   `json:"leftovers,omitempty"`
 }
 
@@ -184,7 +198,10 @@ func qemuList(p *paths.Paths, asJSON bool) int {
 	}
 	l := qemuListing{Default: st.Default, Recommended: pins.RecommendedTag(), Revoked: pins.Revoked}
 	for _, b := range st.Builds {
-		lb := qemuListBuild{Build: b, Default: b.ID == st.Default, Label: b.Label()}
+		lb := qemuListBuild{Build: b, Default: b.ID == st.Default, Label: b.Label(), AVX: pins.DeclaresFor(b.BuildIdentity)[qemu.DeclareWHPXAVX]}
+		if lb.VMs, err = pinnedVMs(p, b.ID); err != nil {
+			return fatalf("%v", err)
+		}
 		if b.Dir != "" {
 			lb.SizeMB = dirSizeMB(filepath.Dir(b.Dir))
 		}
@@ -198,8 +215,7 @@ func qemuList(p *paths.Paths, asJSON bool) int {
 	} else {
 		l.OfficialErr = err.Error()
 	}
-	l.Legacy = qemu.LegacyTrees(p)
-	l.Leftovers = qemu.Leftovers(p, upgradeKeeps(p))
+	l.Leftovers = qemu.Leftovers(p)
 	if asJSON {
 		data, _ := json.MarshalIndent(l, "", "  ")
 		fmt.Println(string(data))
@@ -209,7 +225,7 @@ func qemuList(p *paths.Paths, asJSON bool) int {
 		fmt.Println("no QEMU builds registered")
 	} else {
 		tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-		fmt.Fprintln(tw, "DEFAULT\tBUILD\tSOURCE\tQEMU\tVIRTIO-9P\tSIZE\tPATH")
+		fmt.Fprintln(tw, "DEFAULT\tBUILD\tSOURCE\tQEMU\tVIRTIO-9P\tWHPX-AVX\tSIZE\tPINNED\tPATH")
 		for _, b := range l.Builds {
 			mark, size := "", ""
 			if b.Default {
@@ -222,11 +238,17 @@ func qemuList(p *paths.Paths, asJSON bool) int {
 			if b.Source == qemu.SourceOfficial {
 				src = qemu.ChannelLabel(b.Channel)
 			}
-			nine := "no"
+			nine, avx, pinned := "no", "no", "-"
 			if b.Caps.Virtio9p {
 				nine = "yes"
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", mark, b.ID, src, b.Version, nine, size, b.System)
+			if b.AVX {
+				avx = "yes"
+			}
+			if len(b.VMs) > 0 {
+				pinned = strings.Join(b.VMs, ",")
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", mark, b.ID, src, b.Version, nine, avx, size, pinned, b.System)
 		}
 		tw.Flush()
 		for _, b := range l.Builds {
@@ -244,11 +266,6 @@ func qemuList(p *paths.Paths, asJSON bool) int {
 	}
 	if l.Official != nil && st.Find(qemu.OfficialID) == nil {
 		fmt.Printf("found %s %s at %s; to use it: pvm qemu use official\n", qemu.ChannelLabel(l.Official.Channel), l.Official.PackageVersion, l.Official.System)
-	}
-	for _, c := range l.Legacy {
-		if c.Tag != "" {
-			fmt.Printf("%s holds pvm-qemu %s from an older pvm; the daemon takes it over at its next start\n", c.Dir, c.Tag)
-		}
 	}
 	if n := len(l.Leftovers); n > 0 {
 		fmt.Printf("%d leftover folder(s) can be removed: pvm qemu gc\n", n)
@@ -358,6 +375,67 @@ func qemuUse(p *paths.Paths, id string) int {
 	return 0
 }
 
+// qemuUseVM pins a stopped VM to a build, or back to the default, and sets
+// its AVX profile; the daemon applies the guest kernel args at its next
+// start.
+func qemuUseVM(p *paths.Paths, name, build string, avx, noAVX bool) int {
+	if err := vm.ValidateName(name); err != nil {
+		return fatalf("%v", err)
+	}
+	if avx && noAVX {
+		return usageErr(fmt.Errorf("--avx and --no-avx are mutually exclusive"))
+	}
+	body := map[string]any{}
+	if build != "" {
+		body["build"] = build
+	}
+	if avx || noAVX {
+		body["whpx_avx"] = avx
+	}
+	if len(body) == 0 {
+		return usageErr(fmt.Errorf("give a build (a tag, official or default) or --avx/--no-avx"))
+	}
+	c, err := ensureDaemon(p)
+	if err != nil {
+		return fatalf("%v", err)
+	}
+	var resp struct {
+		QEMUBuild      string `json:"qemu_build"`
+		Build          string `json:"build"`
+		WHPXAVX        bool   `json:"whpx_avx"`
+		AVXActive      bool   `json:"avx_active"`
+		KernelArgs     string `json:"kernel_args"`
+		WantKernelArgs string `json:"want_kernel_args"`
+	}
+	if err := c.Post(fmt.Sprintf("/v1/vms/%s/qemu", name), body, &resp); err != nil {
+		return fatalf("%v", err)
+	}
+	pin := resp.QEMUBuild
+	if pin == "" {
+		pin = "the default build"
+	}
+	fmt.Printf("%s: QEMU %s (now %s)\n", name, pin, resp.Build)
+	switch {
+	case resp.AVXActive:
+		fmt.Printf("%s: AVX on\n", name)
+	case resp.WHPXAVX:
+		fmt.Printf("%s: AVX requested, but off because config.yaml sets whpx_avx: off\n", name)
+	case noAVX:
+		fmt.Printf("%s: AVX off\n", name)
+	}
+	if resp.WantKernelArgs != resp.KernelArgs {
+		fmt.Printf("%s: its next start sets the guest kernel args to %s and restarts it to apply them\n", name, kernelArgsText(resp.WantKernelArgs))
+	}
+	return 0
+}
+
+func kernelArgsText(args string) string {
+	if args == "" {
+		return "none"
+	}
+	return args
+}
+
 // printRunningOnOther names VMs that keep their QEMU until they restart.
 func printRunningOnOther(p *paths.Paths) {
 	if _, err := qemu.Resolve(p); err != nil {
@@ -368,11 +446,6 @@ func printRunningOnOther(p *paths.Paths) {
 
 // qemuCheck: exit 0 ok, 3 not set up, 1 failing, 2 usage.
 func qemuCheck(p *paths.Paths, id string, readOnly bool) int {
-	if id == "" && !readOnly && len(qemu.AdoptionCandidates(p)) > 0 {
-		if _, err := resolveQEMU(p); err != nil {
-			fmt.Fprintf(os.Stderr, "pvm: %v\n", err)
-		}
-	}
 	err := qemu.Verify(p, id)
 	switch {
 	case err == nil:
@@ -384,10 +457,6 @@ func qemuCheck(p *paths.Paths, id string, readOnly bool) int {
 		fmt.Printf("%s passed its checks\n", shown)
 		return 0
 	case errors.Is(err, qemu.ErrNotSetUp):
-		if len(qemu.AdoptionCandidates(p)) > 0 {
-			fmt.Println("the QEMU an older pvm installed is taken over at the daemon's next start")
-			return 0
-		}
 		fmt.Fprintf(os.Stderr, "pvm: %v\n", err)
 		return 3
 	}
@@ -404,15 +473,30 @@ func qemuRemove(p *paths.Paths, id string, yes bool) int {
 			return 1
 		}
 	}
-	if err := qemu.Remove(p, id, func(dir string) bool { return qemu.InUse(p, dir) }); err != nil {
+	if err := qemu.Remove(p, id, func(dir string) bool { return qemu.InUse(p, dir) }, func(id string) ([]string, error) { return pinnedVMs(p, id) }); err != nil {
 		return fatalf("%v", err)
 	}
 	fmt.Printf("removed %s\n", id)
 	return 0
 }
 
+// pinnedVMs lists the VMs pinned to build id.
+func pinnedVMs(p *paths.Paths, id string) ([]string, error) {
+	specs, err := vm.ListAll(p)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, s := range specs {
+		if s.QEMUBuild == id {
+			names = append(names, s.Name)
+		}
+	}
+	return names, nil
+}
+
 func qemuGC(p *paths.Paths, yes bool) int {
-	list := qemu.Leftovers(p, upgradeKeeps(p))
+	list := qemu.Leftovers(p)
 	if len(list) == 0 {
 		fmt.Println("nothing to remove")
 		return 0
@@ -447,29 +531,4 @@ func qemuGC(p *paths.Paths, yes bool) int {
 	}
 	fmt.Printf("removed %d MB\n", total>>20)
 	return 0
-}
-
-// upgradeKeeps keeps the old QEMU folder that a pvm upgrade recovery point
-// still restores on --rollback.
-func upgradeKeeps(p *paths.Paths) func(string) bool {
-	exe, err := os.Executable()
-	if err != nil {
-		return nil
-	}
-	raw, err := os.ReadFile(exe + ".upgrade.json")
-	if err != nil {
-		return nil
-	}
-	var state upgradeRecovery
-	if json.Unmarshal(raw, &state) != nil || state.QEMUBackup == "" {
-		return nil
-	}
-	keep := filepath.Clean(state.QEMUBackup)
-	if real, err := filepath.EvalSymlinks(keep); err == nil {
-		keep = real
-	}
-	return func(path string) bool {
-		clean := filepath.Clean(path)
-		return clean == keep || clean == filepath.Clean(state.QEMUBackup)
-	}
 }

@@ -149,6 +149,12 @@ pvm 只运行用 `pvm qemu` 选定的 QEMU 构建，从不在 PATH 中查找。�
 
 - RAM 快照只能恢复到写入它的同一构建（构建 id 加 qemu-system 的 SHA-256）和同一 CPU 参数；如果虚拟机启动后其 QEMU 在磁盘上发生了变化，pvm 拒绝为它做快照。原生 Windows（WHPX）用任何构建都不支持 RAM 快照。
 - 没有可用构建时 daemon 照常运行，但不启动任何虚拟机；因此无法恢复的集群会被标记为 blocked：pvm 不恢复它的端口中继、转发和 agent，所以仍在其中运行的虚拟机没有网络路径。
+- 固定到某个构建的虚拟机只在该构建上运行：构建缺失、被撤回或不合格时，虚拟机不会启动；固定到它的网关会像上面一样让所在集群变为 blocked。
+
+CPU 配置：
+
+- 在原生 Windows（WHPX）上，虚拟机默认不使用 XSAVE（`-cpu host,-xsave`，客户机内核参数 `noxsave`），除非它在 `pvmqemu.json` 声明已验证的构建上选择启用 AVX。QEMU 的 WHPX 后端不论 `-cpu` 怎么写，都会把宿主机的 CET 位通过 CPUID 透传给客户机（qemu-project/qemu#5031），所以 AVX 配置还会在客户机内核中关闭用户态影子栈和 IBT（`clearcpuid=user_shstk,ibt`），内核会因此标记为 taint。影响客户机 CPU 行为的能力声明只来自 `pvmqemu.json`，从不来自归档或探测。
+- pvm 改动内核参数后会检查客户机的 `grub.cfg` 和 `/proc/cmdline`；参数缺失时会停止虚拟机，它下次以 `qemu64` 启动。在 `config.yaml` 中设置 `whpx_avx: off`，所有虚拟机下次启动时都会关闭 AVX。
 
 ## 镜像与烘焙
 
@@ -162,7 +168,7 @@ pvm 的发布：
 
 - 发布安装脚本和自升级除了核对 `SHA256SUMS`，还要求 `gh attestation verify`，把归档绑定到本仓库、发布 workflow 和所选 tag。这意味着信任 GitHub 和获授权的 workflow；它不能防范获授权者做出的恶意源码改动。没有匹配证明的下载会被拒绝。安装脚本（`scripts/install.sh`、`scripts/install-exit.sh`）、`pvm upgrade` 和 `pvm exit deploy` 都不登录就从 GitHub API 取得公开的 attestation，再用 `gh attestation verify --bundle` 离线校验，所以要装 `gh`，但不需要任何 GitHub 凭据；API 连不上、拒绝请求或没有该文件的 attestation 时，什么都不安装。
 - 安装会先准备好所有文件，并保留之前的文件。pvm 不构建也不重新打包 QEMU，`pvm upgrade` 只替换 pvm 二进制，从不改动 QEMU（见上文 QEMU 构建）。
-- 仅在 v1.4.x 中，发布还以旧的 `pvm-qemu-runtime-*` 名称附带固定 pvm-qemu 构建的逐字节相同副本及其完整对应源码，以便旧版客户端升级。安装脚本和 Windows 安装包只替换 pvm 及其自身文件；之后用 `pvm qemu` 设置 QEMU，并经过上文的各项检查；设置失败时 pvm 保持安装，并报告失败。
+- 安装脚本和 Windows 安装包只替换 pvm 及其自身文件；之后用 `pvm qemu` 设置 QEMU，并经过上文的各项检查；设置失败时 pvm 保持安装，并报告失败。发布不附带 QEMU。
 
 烘焙：
 

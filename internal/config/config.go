@@ -19,7 +19,14 @@ type Config struct {
 	UpdateCheck bool     `yaml:"update_check"`
 	Backend     string   `yaml:"backend,omitempty"` // auto | native | wsl (Windows host mode)
 	DefaultVM   string   `yaml:"default_vm,omitempty"`
+	// WHPXAVX is the global switch for the WHPX AVX profile: auto (the
+	// default) lets VMs that ask for AVX use it, off reverts every VM to
+	// the safe profile at its next start.
+	WHPXAVX string `yaml:"whpx_avx,omitempty"`
 }
+
+// AVXAllowed reports whether whpx_avx lets VMs use the WHPX AVX profile.
+func (c *Config) AVXAllowed() bool { return c.WHPXAVX != "off" }
 
 type Defaults struct {
 	CPUs   int `yaml:"cpus"`
@@ -66,6 +73,11 @@ func parse(data []byte) (*Config, error) {
 	case "", "auto", "native", "wsl":
 	default:
 		return nil, fmt.Errorf("invalid backend %q (want auto, native, or wsl)", cfg.Backend)
+	}
+	switch cfg.WHPXAVX {
+	case "", "auto", "off":
+	default:
+		return nil, fmt.Errorf("invalid whpx_avx %q (want auto or off)", cfg.WHPXAVX)
 	}
 	if cfg.DefaultVM != "" {
 		if err := vm.ValidateName(cfg.DefaultVM); err != nil {

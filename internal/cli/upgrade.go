@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -23,10 +24,12 @@ import (
 	"time"
 
 	pvmBuildinfo "github.com/huangzheng2016/pvm/internal/buildinfo"
+	"github.com/huangzheng2016/pvm/internal/config"
 	"github.com/huangzheng2016/pvm/internal/daemon"
 	"github.com/huangzheng2016/pvm/internal/fsutil"
 	"github.com/huangzheng2016/pvm/internal/paths"
 	"github.com/huangzheng2016/pvm/internal/qemu"
+	"github.com/huangzheng2016/pvm/internal/vm"
 )
 
 const upgradeRepo = "BitterOrange/pvm"
@@ -181,7 +184,7 @@ func CmdUpgrade(args []string) int {
 	if err != nil || len(data) == 0 {
 		return fatalf("read extracted binary: %v (refusing to replace %s)", err, exe)
 	}
-	running, daemonRunning, anyRunning, err := upgradeRunningVMs()
+	running, daemonRunning, err := upgradeRunningVMs()
 	if err != nil {
 		return fatalf("inspect daemon before upgrade: %v", err)
 	}
@@ -199,7 +202,7 @@ func CmdUpgrade(args []string) int {
 	if err := saveUpgradeRecovery(exe, state); err != nil {
 		return fatalf("save rollback: %v", err)
 	}
-	if err := prepareDaemonForRuntimeChange(runtime.GOOS, daemonRunning, anyRunning, *noRestart, false, func() int { return CmdDaemon([]string{"stop"}) }); err != nil {
+	if err := prepareDaemonForRuntimeChange(runtime.GOOS, daemonRunning, *noRestart, func() int { return CmdDaemon([]string{"stop"}) }); err != nil {
 		return fatalf("%v", err)
 	}
 	if err := replaceBinary(exe, data); err != nil {
@@ -223,15 +226,10 @@ func CmdUpgrade(args []string) int {
 var releaseTagPattern = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$`)
 
 type upgradeRecovery struct {
-	Version         string   `json:"version"`
-	Running         []string `json:"running"`
-	DaemonRunning   bool     `json:"daemon_running"`
-	SHA256          string   `json:"sha256"`
-	QEMUArch        string   `json:"qemu_arch,omitempty"`
-	QEMUBackup      string   `json:"qemu_backup,omitempty"`
-	QEMUHadPrevious bool     `json:"qemu_had_previous,omitempty"`
-	QEMUCurrent     string   `json:"qemu_current,omitempty"`
-	QEMUVersion     string   `json:"qemu_version,omitempty"`
+	Version       string   `json:"version"`
+	Running       []string `json:"running"`
+	DaemonRunning bool     `json:"daemon_running"`
+	SHA256        string   `json:"sha256"`
 }
 
 // attestationAPI lists a release file's attestations by digest; a test
@@ -420,21 +418,21 @@ func rollbackUpgrade(exe string, noRestart, yes bool) int {
 	if err := validateUpgradeBinary(backup, state.Version); err != nil {
 		return fatalf("validate saved binary: %v", err)
 	}
+	if err := checkRollbackQEMUPins(state.Version); err != nil {
+		return fatalf("%v", err)
+	}
 	if !yes && !confirmAction(os.Stdin, os.Stdout, "restore saved pvm binary and VM state?") {
 		return fatalf("aborted")
 	}
-	_, daemonRunning, anyRunning, err := upgradeRunningVMs()
+	_, daemonRunning, err := upgradeRunningVMs()
 	if err != nil {
 		return fatalf("inspect daemon before rollback: %v", err)
 	}
-	if err := prepareDaemonForRuntimeChange(runtime.GOOS, daemonRunning, anyRunning, noRestart, state.QEMUArch != "", func() int { return CmdDaemon([]string{"stop"}) }); err != nil {
+	if err := prepareDaemonForRuntimeChange(runtime.GOOS, daemonRunning, noRestart, func() int { return CmdDaemon([]string{"stop"}) }); err != nil {
 		return fatalf("%v", err)
 	}
 	if err := replaceBinary(exe, old); err != nil {
 		return fatalf("restore binary: %v", err)
-	}
-	if err := restoreQEMUUpgrade(state); err != nil {
-		return fatalf("binary restored but QEMU rollback failed: %v; retry `pvm upgrade --rollback -y`", err)
 	}
 	if !noRestart && state.DaemonRunning {
 		if err := restoreUpgradeVMs(state.Running, restartDaemonOnly, func(name string) int { return CmdStart([]string{name}) }); err != nil {
@@ -449,33 +447,71 @@ func rollbackUpgrade(exe string, noRestart, yes bool) int {
 	return 0
 }
 
-func upgradeRunningVMs() ([]string, bool, bool, error) {
+// checkRollbackQEMUPins refuses a rollback to a pvm before v1.5 while VMs
+// are pinned to a QEMU build or use the WHPX AVX profile, or config.yaml
+// sets whpx_avx: that pvm would ignore those settings and run every VM on
+// the default build with its own CPU arguments.
+func checkRollbackQEMUPins(version string) error {
+	if !releaseTagPattern.MatchString(version) || !tagBelow(version, [3]int{1, 5, 0}) {
+		return nil
+	}
 	p, err := paths.Default()
 	if err != nil {
-		return nil, false, false, err
+		return err
+	}
+	cfg, err := config.Load(p.ConfigFile())
+	if err != nil {
+		return err
+	}
+	if cfg.WHPXAVX != "" {
+		return fmt.Errorf("%s does not know whpx_avx in config.yaml; remove that line first", version)
+	}
+	specs, err := vm.ListAll(p)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	var pinned, avxArgs []string
+	for _, s := range specs {
+		if s.QEMUBuild != "" || s.WHPXAVX {
+			pinned = append(pinned, s.Name)
+		} else if strings.Contains(" "+s.KernelArgs+" ", " "+qemu.KernelArgsAVX+" ") {
+			avxArgs = append(avxArgs, s.Name)
+		}
+	}
+	if len(pinned) > 0 {
+		return fmt.Errorf("%s runs every VM on the default QEMU build, but %s are pinned to a build or use AVX; for each, first: pvm qemu use default --vm <vm> --no-avx", version, strings.Join(pinned, ", "))
+	}
+	// The guest still boots with the AVX profile's kernel args until its
+	// next start under this pvm puts noxsave back.
+	if len(avxArgs) > 0 {
+		return fmt.Errorf("%s does not know the guest kernel args of the AVX profile, which %s still boot with; start each once first (pvm start <vm>), then stop it", version, strings.Join(avxArgs, ", "))
+	}
+	return nil
+}
+
+func upgradeRunningVMs() ([]string, bool, error) {
+	p, err := paths.Default()
+	if err != nil {
+		return nil, false, err
 	}
 	c := daemon.NewClient(p)
 	if !c.Healthy() {
 		if _, err := os.Stat(p.DaemonRunLock()); err == nil {
 			lock, err := fsutil.TryLock(p.DaemonRunLock())
 			if err != nil {
-				return nil, true, false, fmt.Errorf("daemon is running but unresponsive; recover it before upgrading")
+				return nil, true, fmt.Errorf("daemon is running but unresponsive; recover it before upgrading")
 			}
 			lock.Unlock()
 		} else if !os.IsNotExist(err) {
-			return nil, false, false, err
+			return nil, false, err
 		}
-		return nil, false, false, nil
+		return nil, false, nil
 	}
 	var infos []vmInfoView
 	if err := c.Get("/v1/vms", &infos); err != nil {
-		return nil, true, false, err
+		return nil, true, err
 	}
-	anyRunning := false
-	for _, info := range infos {
-		anyRunning = anyRunning || info.Running
-	}
-	return userVMsRunning(infos), true, anyRunning, nil
+	return userVMsRunning(infos), true, nil
 }
 
 // runningUserVMs are the user VMs the daemon runs now, gateways left out.

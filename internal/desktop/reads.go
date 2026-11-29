@@ -34,6 +34,10 @@ type vmInfo struct {
 		CPUs   int    `json:"cpus"`
 		MemMB  int    `json:"mem_mb"`
 		DiskGB int    `json:"disk_gb"`
+		// QEMUBuild is the build the VM is pinned to; empty follows the
+		// default build.
+		QEMUBuild string `json:"qemu_build"`
+		WHPXAVX   bool   `json:"whpx_avx"`
 	} `json:"spec"`
 	Running bool `json:"running"`
 	Ready   bool `json:"ready"`
@@ -123,6 +127,10 @@ type VM struct {
 	// ExitOwn is false when the VM follows the default exit.
 	ExitOwn bool `json:"exit_own"`
 	Default bool `json:"default"`
+	// QEMU is the build the VM is pinned to; empty follows the default.
+	QEMU string `json:"qemu"`
+	// AVX: the VM asked for the WHPX AVX profile.
+	AVX bool `json:"avx"`
 }
 
 // VMs lists the user VMs; gateways are hidden.
@@ -151,6 +159,7 @@ func (a *App) VMs() ([]VM, error) {
 			Name: in.Spec.Name, Image: in.Spec.Image,
 			CPUs: in.Spec.CPUs, MemMB: in.Spec.MemMB, DiskGB: in.Spec.DiskGB,
 			Default: in.Spec.Name == cfg.DefaultVM,
+			QEMU:    in.Spec.QEMUBuild, AVX: in.Spec.WHPXAVX,
 		}
 		v.State, v.Stage, v.Hint = vmState(in)
 		v.Exit, v.ExitOwn = rt.exitOf(v.Name)

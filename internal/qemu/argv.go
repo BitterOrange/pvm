@@ -73,13 +73,19 @@ type VMConfig struct {
 	// HotplugPorts pre-creates pcie-root-ports rp10..rp(9+N) so NICs can
 	// be hot-added later (pcie.0 itself does not support hotplug).
 	// Gateway VMs get one port per possible cluster VM IP octet.
-	HotplugPorts    int
-	ShareDir        string // selected host directory mounted at /share
-	NoShare         bool
-	MountDir        string // daemon-controlled symlinks/junctions for dynamic mount backends
-	ExtraMounts     []Mount
-	Accel           Accel
-	GuestKernelArgs string
+	HotplugPorts int
+	ShareDir     string // selected host directory mounted at /share
+	NoShare      bool
+	MountDir     string // daemon-controlled symlinks/junctions for dynamic mount backends
+	ExtraMounts  []Mount
+	Accel        Accel
+	// CPU picks the CPU arguments; its Accel is replaced by Accel, which a
+	// failed start turns into TCG.
+	CPU CPUProfile
+	// GuestKernelArgs are the kernel args the next boot is known to have,
+	// unless KernelArgsPending says the disk may boot without them.
+	GuestKernelArgs   string
+	KernelArgsPending bool
 	// Incoming, when set, appends `-incoming <value>` (RAM snapshot
 	// restore, e.g. "exec:/path/pvm __snapshot-pipe-in <file>").
 	Incoming string
@@ -183,7 +189,9 @@ func BuildArgs(t *Toolchain, c *VMConfig) ([]string, error) {
 	if t != nil && t.FirmwareDir != "" {
 		args = append(args, "-L", t.FirmwareDir)
 	}
-	args = append(args, c.Accel.ArgsForGuest(c.GuestKernelArgs)...)
+	cpu := c.CPU
+	cpu.Accel = c.Accel
+	args = append(args, cpu.Args(c.GuestKernelArgs, c.KernelArgsPending)...)
 	if c.UUID != "" {
 		args = append(args, "-uuid", c.UUID)
 	}

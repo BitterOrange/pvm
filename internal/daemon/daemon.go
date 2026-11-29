@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -225,8 +227,11 @@ func (s *Server) instance(spec *vm.Spec) *qemu.Instance {
 	if spec.Role != "gateway" && spec.ClusterID > 0 {
 		linkSock = s.Clusters.LinkSock(spec.ClusterID, spec.Name)
 	}
-	tc, accel, err := s.qemu()
+	tc, accel, err := s.qemuFor(spec)
 	cfg := spec.QEMUConfig(s.P, accel, linkSock)
+	if err == nil {
+		cfg.CPU, err = s.cpuProfile(spec, tc, accel)
+	}
 	vmDir := s.P.VMDir(spec.Name)
 	cfg.DiskPath = qemu.ActiveDisk(vmDir, cfg.DiskPath)
 	// Inspecting and stopping a VM needs no QEMU; starting one returns err.
@@ -329,6 +334,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/vms/{name}/stop", s.handleStop)
 	mux.HandleFunc("POST /v1/vms/{name}/clone", s.handleClone)
 	mux.HandleFunc("POST /v1/vms/{name}/resize", s.handleResize)
+	mux.HandleFunc("POST /v1/vms/{name}/qemu", s.handleVMQEMU)
 	mux.HandleFunc("POST /v1/vms/{name}/compact", s.handleCompact)
 	mux.HandleFunc("POST /v1/vms/{name}/snapshot", s.handleSnapshotCreate)
 	mux.HandleFunc("GET /v1/vms/{name}/snapshot", s.handleSnapshotGet)
@@ -397,25 +403,42 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	tc, accel, qerr := s.qemu()
 	running, tcgFallback := 0, 0
 	changed := []map[string]any{}
+	// The builds VMs are pinned to; the default's VMs are listed under "".
+	pinned := map[string][]string{}
 	for _, sp := range specs {
+		if sp.QEMUBuild != "" {
+			pinned[sp.QEMUBuild] = append(pinned[sp.QEMUBuild], sp.Name)
+		}
+		vtc, vaccel, _ := s.qemuFor(sp)
 		if st, err := s.instance(sp).Running(); err != nil {
 			writeErr(w, 500, fmt.Errorf("inspect VM %s: %w", sp.Name, err))
 			return
 		} else if st != nil {
 			running++
-			if accel != "" && st.Accel != "" && st.Accel != accel {
+			if vaccel != "" && st.Accel != "" && st.Accel != vaccel {
 				tcgFallback++
 			}
-			if tc != nil && st.QEMUBuild != nil && !st.QEMUBuild.Same(tc.Build) {
+			if vtc != nil && st.QEMUBuild != nil && !st.QEMUBuild.Same(vtc.Build) {
 				changed = append(changed, map[string]any{"vm": sp.Name, "build": st.QEMUBuild.String()})
 			}
 		}
+	}
+	builds := []map[string]any{}
+	for _, id := range slices.Sorted(maps.Keys(pinned)) {
+		entry := map[string]any{"id": id, "vms": pinned[id]}
+		if btc, baccel, err := s.qemuBuild(id); err != nil {
+			entry["problem"] = err.Error()
+		} else {
+			entry["label"], entry["accel"] = buildString(btc), baccel
+		}
+		builds = append(builds, entry)
 	}
 	// The QEMU fields are named differently from v1.3.x's "qemu" and
 	// "bundled", so a CLI and daemon of different versions fail visibly.
 	status := map[string]any{
 		"blocked_clusters": s.blockedClusters(),
 		"qemu_changed":     changed,
+		"qemu_builds":      builds,
 		"qemu_problems":    []string{},
 		"accel_forced":     os.Getenv("PVM_QEMU_ACCEL") != "",
 	}
@@ -558,6 +581,9 @@ type createRequest struct {
 	SmbiosSpoof bool   `json:"smbios_spoof,omitempty"`
 	NoGolden    bool   `json:"no_golden,omitempty"`
 	ShareMode   string `json:"share_mode,omitempty"`
+	// QEMUBuild pins the VM to a registered build; empty follows the default.
+	QEMUBuild string `json:"qemu_build,omitempty"`
+	WHPXAVX   bool   `json:"whpx_avx,omitempty"`
 }
 
 func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
@@ -640,14 +666,28 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	base := filepath.Join(s.P.Images, fmt.Sprintf("%s-%s.qcow2", imageFileStem(req.Image), native.Arch))
 	goldenVer := 0
-	tc, accel, err := s.qemu()
+	pin := &vm.Spec{Name: req.Name, QEMUBuild: req.QEMUBuild, WHPXAVX: req.WHPXAVX}
+	if req.QEMUBuild != "" && !validBuildID(req.QEMUBuild) {
+		writeErr(w, 400, fmt.Errorf("invalid QEMU build %q (want a pvm-qemu tag or official)", req.QEMUBuild))
+		return
+	}
+	tc, accel, err := s.qemuFor(pin)
 	if err != nil {
 		writeErr(w, 409, err)
 		return
 	}
-	kernelArgs := accel.GuestKernelArgs()
-	// a base image has never booted with the args; neither has a golden
-	// image sealed without them
+	prof, err := s.cpuProfile(pin, tc, accel)
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	if err := checkAVXRequest(req.WHPXAVX, accel, tc); err != nil {
+		writeErr(w, 409, err)
+		return
+	}
+	kernelArgs := prof.KernelArgs()
+	// a base image has never booted with the args; a golden image boots
+	// with those it was sealed with, which may not be these
 	argsPending := kernelArgs != ""
 	if distro, version, ok := strings.Cut(req.Image, ":"); ok && !req.NoGolden {
 		g, err := image.LatestGolden(s.P.Images, distro, version)
@@ -658,7 +698,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		if g != nil {
 			base = filepath.Join(image.GoldenDir(s.P.Images), g.File)
 			goldenVer = g.Version
-			argsPending = argsPending && !g.HasKernelArgs(kernelArgs)
+			argsPending = !g.BootsWith(kernelArgs)
 		}
 	}
 	if _, err := os.Stat(base); err != nil {
@@ -688,6 +728,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		TZ: req.TZ, Locale: req.Locale,
 		GitEmail: req.GitEmail, GitName: req.GitName,
 		SmbiosSpoof: req.SmbiosSpoof, ShareMode: req.ShareMode,
+		QEMUBuild: req.QEMUBuild, WHPXAVX: req.WHPXAVX,
 	}
 	createStart := time.Now()
 	if err := vm.Create(s.P, tc, spec); err != nil {
@@ -1417,9 +1458,6 @@ func Run(p *paths.Paths, srv *Server) error {
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- httpSrv.Serve(ln) }()
-	// The run lock is held, so no older daemon launches from the old
-	// runtime folder: take it over before recovering the clusters.
-	srv.adoptLegacyQEMU()
 	go srv.recoverClusters(serveCtx)
 	go srv.watchQEMU(serveCtx.Done())
 	go srv.runAdmissionLoop(serveCtx)

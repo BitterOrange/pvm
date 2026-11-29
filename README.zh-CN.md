@@ -30,7 +30,7 @@ pvm 支持 arm64 的 macOS、amd64 的 Linux 和 amd64 的 Windows。
 - 一台机器只用一种安装包：两者都会拒绝覆盖另一种。要换用另一种，先在“设置 > 应用”里卸载。
 - `pvm upgrade` 只更新 `pvm.exe`。更新 PVM Desktop 需要运行新的安装包。
 - 卸载会保留 `~/.pvm` 下的虚拟机、密钥、配置和 QEMU 构建。构建在 `~/.pvm\runtime\qemu\builds`，不再需要时自行删除。
-- 从 v1.4.0 升级时，它放的 QEMU 会留在原处，daemon 下次启动时收编为项目构建。如果从 v1.4.0 的 MSI 升级、中间没运行过 pvm，这份 QEMU 会随旧版本一起删除，PVM Desktop 会提示重新设置 QEMU。
+- pvm v1.5.0 起不再收编 v1.4.0 放置的 QEMU。如果升级后 `pvm qemu ls` 里没有构建，请在 PVM Desktop 里或用 `pvm qemu install` 重新设置 QEMU，并用 `pvm qemu gc` 删除旧目录。
 
 <details>
 <summary>关于 Windows 安装包的更多说明</summary>
@@ -187,9 +187,15 @@ pvm qemu install -y         # 安装推荐的项目构建
 pvm qemu use official       # 使用 Homebrew、发行版或 MSYS2 的 QEMU
 pvm qemu check --default    # 退出码 0 正常，3 未配置，1 不合格
 pvm qemu gc -y              # 清理旧版本留下的目录
+pvm qemu use official --vm dev1   # 固定一台已停止的虚拟机；用 default 恢复跟随默认构建
+pvm qemu use --vm dev1 --avx      # Windows：在通过验证的构建上启用 AVX
 ```
 
 每个构建在首次使用前和二进制变化后，都必须通过版本、加速器、设备、试启动和固件检查；文件被改动的项目构建会被拒绝。RAM 快照只能恢复到写入它的同一构建。没有 QEMU 时 daemon 照常运行，装好新构建后无需重启即可使用。
+
+每台虚拟机默认使用默认构建，也可以用 `pvm create --qemu <tag>|official` 或 `pvm qemu use ... --vm` 固定到某个构建。固定的构建缺失或检查不通过时，这台虚拟机会报错无法启动；pvm 绝不换用其他构建运行它，`pvm qemu rm` 也会拒绝删除被固定的构建。
+
+在 Windows（WHPX）上，虚拟机默认不带 AVX。`pvm create --avx` 或 `pvm qemu use --vm dev1 --avx` 会在本 pvm 验证过的构建上（见 `pvm qemu ls` 的 WHPX-AVX 列）让虚拟机使用宿主机的 AVX；pvm 会设置客户机内核参数，重启一次检查参数，再以 AVX 重启虚拟机。在 `~/.pvm/config.yaml` 里设置 `whpx_avx: off`，所有虚拟机下次启动时都会关闭 AVX。
 
 ## 支持的镜像和宿主机
 
@@ -241,12 +247,11 @@ ufw route allow in on pvmexit1 out on eth0
 接下来：
 
 - v1.4.2：Mihomo 出口支持订阅链接导入，以及手动和自动更新，更新时绝不自动切换已选节点
-- WHPX：虚拟机内可用 AVX，并按虚拟机选择 QEMU
 - PVM Desktop：从安装包完整测试、自行更新、托盘图标，以及快照、端口映射和挂载的界面
 - `pvm desktop` 像 `pvm app` 一样作为宿主机窗口
 - WSL2 上的 `pvm app`
 - Windows CI 覆盖其余的包，并对安装包做冒烟测试
-- v1.5.0：删除 `pvm exit-agent`，由 `pvm-exit` 取代
+- v1.5.0：按虚拟机选择 QEMU 构建，WHPX 上可用 AVX；删除 v1.4.x 的 QEMU 收编；删除 `pvm exit-agent`，由 `pvm-exit` 取代
 
 细节和候选项见 [docs/roadmap.md](docs/roadmap.md)。
 

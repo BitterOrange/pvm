@@ -15,6 +15,7 @@ import (
 	"github.com/huangzheng2016/pvm/internal/apps"
 	"github.com/huangzheng2016/pvm/internal/exit"
 	"github.com/huangzheng2016/pvm/internal/image"
+	"github.com/huangzheng2016/pvm/internal/qemu"
 	"github.com/huangzheng2016/pvm/internal/vm"
 	"github.com/huangzheng2016/pvm/internal/workspace"
 )
@@ -418,6 +419,44 @@ func (a *App) SetDefaultExit(via string) (Task, error) {
 	return a.runTask("Default exit: "+via, one("route", "default", "--via", via)), nil
 }
 
+// SetVMQEMU pins a VM to build, a pvm-qemu tag or official, or with
+// "default" lets it follow the default build, and sets its AVX profile.
+// `pvm qemu use --vm` takes a stopped VM, so a running one is stopped
+// first and started again afterwards, which restart must allow.
+func (a *App) SetVMQEMU(name, build string, avx, restart bool) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if err := checkVM(name); err != nil {
+		return Task{}, err
+	}
+	if build != "default" {
+		if err := checkBuild(build); err != nil {
+			return Task{}, err
+		}
+	}
+	infos, err := a.readVMs()
+	if err != nil {
+		return Task{}, err
+	}
+	at := slices.IndexFunc(infos, func(in vmInfo) bool { return in.Spec.Name == name && in.Spec.Role != "gateway" })
+	if at < 0 {
+		return Task{}, fmt.Errorf("vm %s does not exist", name)
+	}
+	flag := "--no-avx"
+	if avx {
+		flag = "--avx"
+	}
+	steps := one("qemu", "use", build, "--vm", name, flag)
+	if infos[at].Running {
+		if !restart {
+			return Task{}, fmt.Errorf("%s is running, and restarting it to change its QEMU was not confirmed", name)
+		}
+		steps = append(append(one("stop", name), steps...), startStep(name))
+	}
+	return a.runTask("QEMU of "+name+": "+build, steps), nil
+}
+
 // CreateRequest is the Create form.
 type CreateRequest struct {
 	Name   string `json:"name"`
@@ -431,6 +470,19 @@ type CreateRequest struct {
 	AppConfig AppConfig `json:"app_config"`
 	// Apps are the catalog programs to install once the VM is ready.
 	Apps []string `json:"apps"`
+	// QEMU pins the VM to a build; empty follows the default build.
+	QEMU string `json:"qemu"`
+	// AVX asks for the WHPX AVX profile.
+	AVX bool `json:"avx"`
+}
+
+// checkBuild accepts a build a VM can be pinned to: a pvm-qemu tag or
+// official.
+func checkBuild(id string) error {
+	if id != qemu.OfficialID && !qemu.ValidTag(id) {
+		return fmt.Errorf("invalid QEMU build %q", id)
+	}
+	return nil
 }
 
 func (r CreateRequest) check() error {
@@ -442,6 +494,11 @@ func (r CreateRequest) check() error {
 	}
 	if err := vm.ValidateSpec(&vm.Spec{User: r.User}, nil); err != nil {
 		return err
+	}
+	if r.QEMU != "" {
+		if err := checkBuild(r.QEMU); err != nil {
+			return err
+		}
 	}
 	return Resources{CPUs: r.CPUs, MemMB: r.MemMB, DiskGB: r.DiskGB}.check()
 }
@@ -552,8 +609,15 @@ func (a *App) CreateVM(r CreateRequest) (Task, error) {
 		install = []step{s}
 	}
 
-	steps := one("create", "--name", r.Name, "--image", r.Image, "--user", r.User,
-		"--cpus", strconv.Itoa(r.CPUs), "--mem", strconv.Itoa(r.MemMB), "--disk", strconv.Itoa(r.DiskGB), "--no-start")
+	create := []string{"create", "--name", r.Name, "--image", r.Image, "--user", r.User,
+		"--cpus", strconv.Itoa(r.CPUs), "--mem", strconv.Itoa(r.MemMB), "--disk", strconv.Itoa(r.DiskGB), "--no-start"}
+	if r.QEMU != "" {
+		create = append(create, "--qemu", r.QEMU)
+	}
+	if r.AVX {
+		create = append(create, "--avx")
+	}
+	steps := one(create...)
 	if route {
 		steps = append(steps, one("route", r.Name, "--via", r.Exit)...)
 	}

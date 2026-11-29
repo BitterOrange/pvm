@@ -1,0 +1,116 @@
+package qemu
+
+import (
+	"slices"
+	"strings"
+)
+
+// Capabilities that change guest-visible CPU behaviour. They come only
+// from pvmqemu.json, never from an archive or a probe.
+const (
+	// DeclareWHPXAVX: the build passed the WHPX AVX soak with CET cleared
+	// in the guest.
+	DeclareWHPXAVX = "whpx_avx_ok"
+	// DeclareWHPXCPUIDCET: the build honours -cet-ss/-cet-ibt under WHPX,
+	// so the AVX profile needs no guest kernel args.
+	DeclareWHPXCPUIDCET = "whpx_cpuid_cet"
+	// DeclareWHPXKernelIrqchip: the build runs WHPX with kernel-irqchip=on.
+	DeclareWHPXKernelIrqchip = "whpx_kernel_irqchip"
+)
+
+// KnownDeclares are the capabilities pvmqemu.json may declare.
+var KnownDeclares = []string{DeclareWHPXAVX, DeclareWHPXCPUIDCET, DeclareWHPXKernelIrqchip}
+
+// Guest kernel args of the WHPX profiles. noxsave keeps the guest from
+// enabling XSAVE, and so CET. With XSAVE on, QEMU's WHPX backend passes
+// Hyper-V's CET bits through CPUID whatever -cpu says (qemu-project/qemu
+// #5031), and a guest that enables user shadow stacks crashes under load,
+// so the AVX profile clears CET in the guest kernel instead.
+const (
+	KernelArgsSafe = "noxsave"
+	KernelArgsAVX  = "clearcpuid=user_shstk,ibt"
+)
+
+// ManagedKernelArgs are the guest kernel args pvm adds and removes.
+var ManagedKernelArgs = []string{KernelArgsSafe, KernelArgsAVX}
+
+// CPUProfile decides a VM's CPU arguments and the guest kernel args they
+// need. Only WHPX has more than one profile; HVF, KVM and TCG ignore the
+// other fields.
+type CPUProfile struct {
+	Accel Accel
+	// AVX: the VM is eligible for the WHPX AVX profile (the build declares
+	// whpx_avx_ok, the VM asks for AVX and whpx_avx is not off).
+	AVX bool
+	// CPUIDCET: the build declares whpx_cpuid_cet.
+	CPUIDCET bool
+	// KernelIrqchip: the build declares whpx_kernel_irqchip.
+	KernelIrqchip bool
+}
+
+// Profile returns the CPU profile of a VM on this build and accelerator.
+// wantAVX is the VM's own setting and avxAllowed the global kill switch.
+func Profile(accel Accel, tc *Toolchain, wantAVX, avxAllowed bool) CPUProfile {
+	p := CPUProfile{Accel: accel}
+	if accel != AccelWHPX || tc == nil {
+		return p
+	}
+	p.KernelIrqchip = tc.Declares[DeclareWHPXKernelIrqchip]
+	p.CPUIDCET = tc.Declares[DeclareWHPXCPUIDCET]
+	p.AVX = wantAVX && avxAllowed && tc.Declares[DeclareWHPXAVX]
+	return p
+}
+
+// KernelArgs are the guest kernel args this profile wants the guest to
+// boot with.
+func (p CPUProfile) KernelArgs() string {
+	if p.Accel != AccelWHPX {
+		return ""
+	}
+	if !p.AVX {
+		return KernelArgsSafe
+	}
+	if p.CPUIDCET {
+		return ""
+	}
+	return KernelArgsAVX
+}
+
+// Args are the accelerator and CPU arguments for a boot whose kernel args
+// are bootArgs; pending means the disk may boot a kernel without the args
+// pvm recorded, as a base image does before cloud-init has run.
+func (p CPUProfile) Args(bootArgs string, pending bool) []string {
+	switch p.Accel {
+	case AccelTCG:
+		return []string{"-accel", "tcg,thread=multi", "-cpu", "max"}
+	case AccelWHPX:
+		// kernel-irqchip=on triple-faulted at boot with the first builds;
+		// vmport reads force full register syncs; guest-initiated resets
+		// hang, so the guest exits instead of rebooting.
+		accel := "whpx,kernel-irqchip=off"
+		if p.KernelIrqchip {
+			accel = "whpx,kernel-irqchip=on"
+		}
+		return []string{"-accel", accel, "-machine", "vmport=off", "-cpu", p.whpxCPU(bootArgs, pending), "-no-reboot"}
+	default: // AccelHVF, AccelKVM
+		return []string{"-accel", string(p.Accel), "-cpu", "host"}
+	}
+}
+
+// whpxCPU picks the CPU model that is safe for the kernel the guest boots.
+// A guest whose kernel args are not known to keep CET off gets qemu64,
+// which has no XSAVE, and the kernel-args reconciler then fixes them.
+func (p CPUProfile) whpxCPU(bootArgs string, pending bool) string {
+	if pending {
+		return whpxQEMU64CPU()
+	}
+	have := strings.Fields(bootArgs)
+	switch {
+	case slices.Contains(have, KernelArgsSafe):
+		return "host,-xsave"
+	case p.AVX && (p.CPUIDCET || slices.Contains(have, KernelArgsAVX)):
+		return "host,-cet-ss,-cet-ibt"
+	default:
+		return whpxQEMU64CPU()
+	}
+}

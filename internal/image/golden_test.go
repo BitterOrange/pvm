@@ -388,7 +388,7 @@ func TestBakeRejectsBrokenCatalogBeforeCreatingVM(t *testing.T) {
 	}
 }
 
-func TestGoldenHasKernelArgs(t *testing.T) {
+func TestGoldenBootsWith(t *testing.T) {
 	for _, c := range []struct {
 		have, want string
 		ok         bool
@@ -396,10 +396,16 @@ func TestGoldenHasKernelArgs(t *testing.T) {
 		{"noxsave", "noxsave", true},
 		{"noxsave quiet", "noxsave", true},
 		{"", "", true},
+		{"quiet", "", true},
 		{"", "noxsave", false},
 		{"quiet", "noxsave", false},
+		// the AVX profile, and a build that needs no args at all, both
+		// need a golden sealed with noxsave fixed at first boot
+		{"noxsave", "clearcpuid=user_shstk,ibt", false},
+		{"noxsave", "", false},
+		{"clearcpuid=user_shstk,ibt", "noxsave", false},
 	} {
-		if got := (&GoldenEntry{KernelArgs: c.have}).HasKernelArgs(c.want); got != c.ok {
+		if got := (&GoldenEntry{KernelArgs: c.have}).BootsWith(c.want); got != c.ok {
 			t.Errorf("golden with %q has %q = %v, want %v", c.have, c.want, got, c.ok)
 		}
 	}

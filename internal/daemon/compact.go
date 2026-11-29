@@ -35,7 +35,7 @@ func (s *Server) handleCompact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	disk := qemu.ActiveDisk(vmDir, spec.Disk(s.P))
-	tc, _, err := s.qemu()
+	tc, _, err := s.qemuFor(spec)
 	if err != nil {
 		writeErr(w, 409, err)
 		return

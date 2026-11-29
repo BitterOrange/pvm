@@ -312,16 +312,25 @@ func TestRemoveBuild(t *testing.T) {
 		s.Default = other
 		return nil
 	})
-	if err := Remove(p, other, nil); err == nil || !strings.Contains(err.Error(), "default") {
+	if err := Remove(p, other, nil, nil); err == nil || !strings.Contains(err.Error(), "default") {
 		t.Errorf("removing the default: %v", err)
 	}
-	if err := Remove(p, testTag, func(string) bool { return true }); err == nil || !strings.Contains(err.Error(), "running") {
+	if err := Remove(p, testTag, func(string) bool { return true }, nil); err == nil || !strings.Contains(err.Error(), "running") {
 		t.Errorf("removing a build in use: %v", err)
 	}
 	if _, err := os.Stat(dir); err != nil {
 		t.Fatalf("a refused removal deleted files: %v", err)
 	}
-	if err := Remove(p, testTag, func(string) bool { return false }); err != nil {
+	pinned := func(id string) ([]string, error) {
+		if id == testTag {
+			return []string{"dev1"}, nil
+		}
+		return nil, nil
+	}
+	if err := Remove(p, testTag, func(string) bool { return false }, pinned); err == nil || !strings.Contains(err.Error(), "pinned by dev1") {
+		t.Errorf("removing a pinned build: %v", err)
+	}
+	if err := Remove(p, testTag, func(string) bool { return false }, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Dir(dir)); !os.IsNotExist(err) {
@@ -345,16 +354,15 @@ func TestLeftovers(t *testing.T) {
 	for _, d := range []string{
 		filepath.Join(p.QEMUBuilds(), ".stage-x"),
 		filepath.Join(p.QEMUBuilds(), "9.0.0-pvm1"),
-		filepath.Join(root, QemuArch()), // a repack: no pinned SHA256SUMS
+		filepath.Join(root, QemuArch()), // the slot of a pvm before v1.5
 		filepath.Join(root, ".upgrade-qemu-123"),
 		filepath.Join(root, "kept.previous-1"),
 	} {
 		os.MkdirAll(d, 0o755)
 		os.WriteFile(filepath.Join(d, "f"), []byte("x"), 0o644)
 	}
-	keep := filepath.Join(root, "kept.previous-1")
 	got := map[string]bool{}
-	for _, l := range Leftovers(p, func(path string) bool { return path == keep }) {
+	for _, l := range Leftovers(p) {
 		got[l.Path] = true
 	}
 	for _, want := range []string{
@@ -362,57 +370,14 @@ func TestLeftovers(t *testing.T) {
 		filepath.Join(p.QEMUBuilds(), "9.0.0-pvm1"),
 		filepath.Join(root, QemuArch()),
 		filepath.Join(root, ".upgrade-qemu-123"),
+		filepath.Join(root, "kept.previous-1"),
 	} {
 		if !got[want] {
 			t.Errorf("missing leftover %s", want)
 		}
 	}
-	if got[keep] || got[filepath.Join(p.QEMUBuilds(), testTag)] || len(got) != 4 {
+	if got[filepath.Join(p.QEMUBuilds(), testTag)] || len(got) != 5 {
 		t.Errorf("leftovers: %v", got)
-	}
-}
-
-func TestLegacyAdoption(t *testing.T) {
-	p := paths.New(t.TempDir())
-	slot := filepath.Join(p.Runtime, "qemu", QemuArch())
-	writeTree(t, slot, testTag)
-	usePins(t, pinFor(t, testTag, slot, ""))
-
-	c := AdoptionCandidates(p)
-	if len(c) != 1 || c[0].Tag != testTag || c[0].Dir != slot {
-		t.Fatalf("candidates: %+v", c)
-	}
-	errs := Adopt(p, func(string) bool { return true })
-	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "still runs") {
-		t.Fatalf("adopting a folder in use: %v", errs)
-	}
-	if _, err := os.Stat(slot); err != nil {
-		t.Fatal("a refused takeover moved the folder")
-	}
-
-	// A tampered copy is never taken over.
-	os.WriteFile(filepath.Join(slot, "VERSION"), []byte("x\n"), 0o644)
-	if errs := Adopt(p, nil); len(errs) != 1 || !strings.Contains(errs[0].Error(), "differs") {
-		t.Fatalf("adopting a tampered folder: %v", errs)
-	}
-	os.WriteFile(filepath.Join(slot, "VERSION"), []byte(testTag+"\n"), 0o755)
-
-	// An installed build makes the older copy a duplicate, which goes.
-	installed := filepath.Join(p.QEMUBuilds(), testTag, QemuArch())
-	writeTree(t, installed, testTag)
-	UpdateState(p, func(s *State) error {
-		s.Put(Build{BuildIdentity: BuildIdentity{ID: testTag, Source: SourceProject}, Dir: installed})
-		s.Default = testTag
-		return nil
-	})
-	if errs := Adopt(p, nil); len(errs) != 0 {
-		t.Fatal(errs)
-	}
-	if _, err := os.Stat(slot); !os.IsNotExist(err) {
-		t.Errorf("duplicate kept: %v", err)
-	}
-	if _, err := os.Stat(installed); err != nil {
-		t.Errorf("installed build touched: %v", err)
 	}
 }
 
@@ -480,13 +445,13 @@ func TestRemoveBrokenDefault(t *testing.T) {
 		s.Default = testTag
 		return nil
 	})
-	if err := Remove(p, testTag, nil); err == nil {
+	if err := Remove(p, testTag, nil, nil); err == nil {
 		t.Fatal("removed an intact default")
 	}
 	os.WriteFile(filepath.Join(dir, "VERSION"), []byte("changed\n"), 0o644)
 	future := time.Now().Add(time.Hour)
 	os.Chtimes(filepath.Join(dir, "VERSION"), future, future)
-	if err := Remove(p, testTag, nil); err != nil {
+	if err := Remove(p, testTag, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if st, _ := LoadState(p); st.Default != "" || len(st.Builds) != 0 {

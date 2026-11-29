@@ -31,6 +31,9 @@
           "tree_sha256": "306038ced258b0a2a93452cbff43eec5bd570702fae0f566a4b90751fc8dfa80",
           "system_sha256": "166793d73c1bd5acb9c1253c7d6e7ea5b81b22f807d02991f888c0ca84e8a58d"
         }
+      },
+      "declares": {
+        "whpx_avx_ok": true
       }
     }
   },

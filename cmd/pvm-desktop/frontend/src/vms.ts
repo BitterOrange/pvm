@@ -1,9 +1,10 @@
-import { backend, errorText, type AppConfig, type CatalogApp, type Task, type VM } from "./api";
+import { backend, errorText, type AppConfig, type CatalogApp, type QEMUBuild, type Task, type VM } from "./api";
 import {
   badge,
   banner,
   button,
   callout,
+  checkbox,
   dialog,
   dot,
   empty,
@@ -75,6 +76,101 @@ export function exitDialog(name: string, current: string): void {
     submit: t.vms.exitSubmit,
     onSubmit: () => void act(["vm:" + name], () => backend().SetVMExit(name, via.value, true)),
   });
+}
+
+// QEMUControls pick the build a VM runs on and its AVX profile, in the
+// Change QEMU dialog and on the Create page. "default" follows the default
+// build. AVX is offered only under WHPX, and only on a build this pvm
+// validated for it; elsewhere a VM already has the host's AVX.
+export interface QEMUControls {
+  build: HTMLSelectElement;
+  avx: HTMLInputElement;
+  el: HTMLElement;
+  load(builds: QEMUBuild[], build: string, avx: boolean): void;
+  label(): void;
+}
+
+export function qemuControls(): QEMUControls {
+  const build = select([], "default");
+  const avx = checkbox([], false);
+  const avxNote = h("p", { class: "hint" });
+  const avxField = h("div", { class: "field" }, avx.el, avxNote);
+  const el = h("div", { class: "slot" });
+  let builds: QEMUBuild[] = [];
+  const chosen = () => (build.value === "default" ? builds.find((b) => b.default) : builds.find((b) => b.id === build.value));
+  const sync = () => {
+    const whpx = data.state?.accel === "whpx";
+    const ok = chosen()?.whpx_avx_ok ?? false;
+    avxField.hidden = !whpx;
+    avx.box.disabled = !ok;
+    if (!ok) {
+      avx.box.checked = false;
+    }
+    avxNote.textContent = ok ? t.vms.qemuAVXHint : t.vms.qemuAVXNo;
+  };
+  build.addEventListener("input", sync);
+  const options = () => {
+    const def = builds.find((b) => b.default);
+    return [{ value: "default", label: t.vms.qemuDefault(def?.label ?? "") }, ...builds.map((b) => ({ value: b.id, label: b.label }))];
+  };
+  const c: QEMUControls = {
+    build,
+    avx: avx.box,
+    el,
+    load(list, id, on) {
+      builds = list;
+      build.replaceChildren(...options().map((o) => h("option", { value: o.value }, o.label)));
+      // a pin to a build that is gone still shows, so the dialog says so
+      if (id !== "default" && !list.some((b) => b.id === id)) {
+        build.append(h("option", { value: id }, id));
+      }
+      build.value = id;
+      avx.box.checked = on;
+      sync();
+    },
+    label() {
+      const now = build.value;
+      build.replaceChildren(...options().map((o) => h("option", { value: o.value }, o.label)));
+      build.value = now;
+      avx.el.replaceChildren(avx.box, h("span", null, t.vms.qemuAVX));
+      el.replaceChildren(field(t.vms.qemuBuild, build), avxField);
+      sync();
+    },
+  };
+  c.label();
+  return c;
+}
+
+// qemuDialog reads the registered builds first; a running VM restarts to
+// take the change, as it does for a resize.
+function qemuDialog(vm: VM): void {
+  const running = vm.state !== "stopped";
+  const q = qemuControls();
+  const slot = h("div", { class: "slot" }, loading());
+  let loaded = false;
+  const now = vm.qemu === "" ? "default" : vm.qemu;
+  const d = dialog({
+    title: t.vms.qemuTitle(mono(vm.name)),
+    text: [t.vms.qemuText],
+    content: [running && callout("warn", "note", t.vms.qemuRestart(vm.name)), slot],
+    submit: running ? t.vms.qemuRestartSubmit : t.vms.qemuSubmit,
+    submitState: () => ({ disabled: !loaded || (q.build.value === now && q.avx.checked === vm.avx) }),
+    onSubmit: () => void act(["vm:" + vm.name], () => backend().SetVMQEMU(vm.name, q.build.value, q.avx.checked, running)),
+  });
+  backend()
+    .QEMUBuilds()
+    .then(
+      (builds) => {
+        q.load(builds, now, vm.avx);
+        loaded = true;
+        slot.replaceChildren(q.el);
+        q.build.dispatchEvent(new Event("input", { bubbles: true }));
+      },
+      (e) => {
+        slot.replaceChildren();
+        d.fail(t.vms.qemuError + errorText(e));
+      },
+    );
 }
 
 // The settings chosen from a list; render_cpus is a number and scale a
@@ -704,6 +800,10 @@ function row(vm: VM): HTMLElement {
             h("span", null, t.vms.memory(memory(vm.mem_mb))),
             sep(),
             h("span", null, t.vms.disk(vm.disk_gb)),
+            vm.qemu !== "" && sep(),
+            vm.qemu !== "" && h("span", { lang: "en" }, t.vms.specQEMU(vm.qemu)),
+            vm.avx && sep(),
+            vm.avx && h("span", null, t.vms.specAVX),
           ),
         ),
       ),
@@ -752,6 +852,7 @@ function row(vm: VM): HTMLElement {
             { label: t.vms.appSettings, icon: "sliders", action: () => settingsDialog(vm), disabled: waiting },
             { label: t.vms.install, icon: "download", action: () => installDialog(vm), disabled: vm.state !== "ready" },
             { label: t.vms.changeExit, icon: "route", action: () => exitDialog(vm.name, vm.exit), disabled: waiting },
+            { label: t.vms.changeQEMU, icon: "server", action: () => qemuDialog(vm), disabled: waiting },
             { label: t.vms.setDefault, icon: "star", action: () => void act(key, () => backend().SetDefaultVM(vm.name)), disabled: waiting || vm.default },
             { label: t.vms.remove, icon: "trash", action: () => deleteDialog(vm), danger: true, divided: true },
           ],

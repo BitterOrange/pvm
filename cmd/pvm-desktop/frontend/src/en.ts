@@ -215,6 +215,12 @@ export const en = {
     appSettings: "App settings",
     install: "Install programs",
     changeExit: "Change exit",
+    changeQEMU: "Change QEMU",
+    qemuBuild: "QEMU build",
+    qemuDefault: (label: string) => (label === "" ? "The default build" : "The default build (" + label + ")"),
+    qemuAVX: "AVX on WHPX",
+    qemuAVXHint: "Gives the VM the host's AVX. pvm adds clearcpuid=user_shstk,ibt to the guest kernel and restarts it to check and apply it.",
+    qemuAVXNo: "This build is not validated for AVX on WHPX; the VM gets the safe CPU without AVX.",
     setDefault: "Set as default",
     remove: "Delete",
 
@@ -269,6 +275,16 @@ export const en = {
     exitRestart: (vm: string) => "A running VM restarts to apply the new exit. Programs running in " + vm + " are stopped.",
     exitSubmit: "Change exit",
 
+    qemuTitle: (name: Node): Part[] => ["Change the QEMU of ", name],
+    qemuText: "The QEMU build this VM runs on, from its next start on. A RAM snapshot restores only into the build and settings that took it.",
+    qemuError: "Cannot read the QEMU builds: ",
+    qemuRestart: (vm: string) =>
+      vm + " is running. It is stopped, changed and started again, so programs running in it are stopped.",
+    qemuSubmit: "Change QEMU",
+    qemuRestartSubmit: "Restart and apply",
+    specQEMU: (id: string) => "QEMU " + id,
+    specAVX: "AVX",
+
     deleteTitle: (name: Node): Part[] => ["Delete ", name, "?"],
     deleteText: (name: Node): Part[] => ["This deletes the VM ", name, " and its disk. It cannot be undone."],
     deleteSubmit: (name: string) => "Delete " + name,
@@ -299,6 +315,7 @@ export const en = {
     exitHint: "Where the VM's traffic leaves, from its first boot on. direct uses the host's network.",
     exitGone: (exit: string) =>
       "The default exit " + exit + " no longer exists. Choose the exit of this VM here, and set another default in Exits.",
+    qemuHint: "Keep the default build unless this VM needs another.",
     windows: "App windows",
     programs: "Programs to install",
     catalogEmpty: "The catalog is empty.",

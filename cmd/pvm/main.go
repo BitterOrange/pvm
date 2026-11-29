@@ -88,6 +88,7 @@ qemu:
   qemu ls       the QEMU builds pvm can run, the default, and leftovers: pvm qemu [ls] [--json]
   qemu install  install a pvm-qemu project build: pvm qemu install [<tag>] [--file <archive>] [--use] [--unpinned] [-y]
   qemu use      pick the default: pvm qemu use <tag>|official (official: Homebrew, your distribution, or MSYS2 UCRT64)
+                or pin a stopped vm: pvm qemu use [<tag>|official|default] --vm <vm> [--avx|--no-avx]
   qemu check    check a build: pvm qemu check [<tag>|official|--default] [--read-only] (exit 0 ok, 3 not set up, 1 failing)
   qemu rm|gc    remove a build or leftover folders: pvm qemu rm <tag>|official [-y] | pvm qemu gc [-y]
 
@@ -124,6 +125,8 @@ create options:
   --git-name N  optional neutral git name (requires --git-email)
   --smbios-spoof  spoof dmi as a dell optiplex desktop
   --share MODE  private (default), global, or none
+  --qemu BUILD  pin the vm to a QEMU build: a pvm-qemu tag or official (default: follow the default build)
+  --avx         windows (whpx) only: give the vm avx, on a build validated for it (pvm qemu ls)
   --no-start    create disk and metadata without starting the vm
   --no-wait     return before cloud-init finishes
 

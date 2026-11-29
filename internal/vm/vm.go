@@ -51,6 +51,12 @@ type Spec struct {
 	// then runs on the CPU model that is safe without them, and the
 	// daemon clears it and cold-boots once grub carries them.
 	KernelArgsPending bool `json:"kernel_args_pending,omitempty"`
+	// QEMUBuild pins the VM to a registered QEMU build (a pvm-qemu tag or
+	// "official"); empty follows the default build.
+	QEMUBuild string `json:"qemu_build,omitempty"`
+	// WHPXAVX asks for the WHPX AVX profile, used when the build declares
+	// it and config.yaml's whpx_avx is not off.
+	WHPXAVX bool `json:"whpx_avx,omitempty"`
 
 	// cluster membership (user VMs)
 	ClusterID int    `json:"cluster_id,omitempty"`
@@ -209,30 +215,31 @@ func (s *Spec) QEMUConfig(p *paths.Paths, accel qemu.Accel, linkSock string) qem
 		net = qemu.Network{Mode: qemu.NetSlirp, SSHHostPort: s.SSHPort}
 	}
 	return qemu.VMConfig{
-		Name:            s.Name,
-		CPUs:            s.CPUs,
-		MemMB:           s.MemMB,
-		DiskPath:        s.Disk(p),
-		SeedPath:        s.Seed(p),
-		VarsPath:        s.Vars(p),
-		ConsoleLog:      filepath.Join(dir, "console.log"),
-		QMPSock:         p.QMPSock(s.Name),
-		SerialSock:      p.SerialSock(s.Name),
-		AgentSock:       p.AgentSock(s.Name),
-		StreamSock:      p.StreamSock(s.Name),
-		Network:         net,
-		HotplugPorts:    hotplug,
-		ShareDir:        s.SharedDir(p),
-		NoShare:         s.SharedDir(p) == "",
-		MountDir:        mountDir,
-		ExtraMounts:     mounts,
-		Accel:           accel,
-		GuestKernelArgs: s.bootKernelArgs(),
-		SmbiosSpoof:     s.SmbiosSpoof,
-		UUID:            s.UUID,
-		SMBIOSSerials:   s.smbiosSerialsArray(),
-		GPU:             s.GPU,
-		Balloon:         s.Balloon,
+		Name:              s.Name,
+		CPUs:              s.CPUs,
+		MemMB:             s.MemMB,
+		DiskPath:          s.Disk(p),
+		SeedPath:          s.Seed(p),
+		VarsPath:          s.Vars(p),
+		ConsoleLog:        filepath.Join(dir, "console.log"),
+		QMPSock:           p.QMPSock(s.Name),
+		SerialSock:        p.SerialSock(s.Name),
+		AgentSock:         p.AgentSock(s.Name),
+		StreamSock:        p.StreamSock(s.Name),
+		Network:           net,
+		HotplugPorts:      hotplug,
+		ShareDir:          s.SharedDir(p),
+		NoShare:           s.SharedDir(p) == "",
+		MountDir:          mountDir,
+		ExtraMounts:       mounts,
+		Accel:             accel,
+		GuestKernelArgs:   s.KernelArgs,
+		KernelArgsPending: s.KernelArgsPending,
+		SmbiosSpoof:       s.SmbiosSpoof,
+		UUID:              s.UUID,
+		SMBIOSSerials:     s.smbiosSerialsArray(),
+		GPU:               s.GPU,
+		Balloon:           s.Balloon,
 	}
 }
 
@@ -290,14 +297,6 @@ func randomSerial() (string, error) {
 		b[i] = serialAlphabet[int(v)%len(serialAlphabet)]
 	}
 	return string(b[:]), nil
-}
-
-// bootKernelArgs are the kernel args the next boot is known to have.
-func (s *Spec) bootKernelArgs() string {
-	if s.KernelArgsPending {
-		return ""
-	}
-	return s.KernelArgs
 }
 
 // Create builds the VM directory: overlay disk, UEFI vars, seed ISO,

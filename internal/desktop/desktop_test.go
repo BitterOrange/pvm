@@ -350,6 +350,10 @@ func TestActionArgv(t *testing.T) {
 		{"resize a running vm", task(func() (Task, error) {
 			return app.ResizeVM("dev1", Resources{CPUs: 4, MemMB: 2048, DiskGB: 40}, true)
 		}), []string{"stop dev1", "resize dev1 40 --cpus 4", "start dev1 --no-wait"}, ""},
+		{"vm qemu, running", task(func() (Task, error) { return app.SetVMQEMU("dev1", "11.1.3-pvm1", true, true) }),
+			[]string{"stop dev1", "qemu use 11.1.3-pvm1 --vm dev1 --avx", "start dev1 --no-wait"}, ""},
+		{"vm qemu, default", task(func() (Task, error) { return app.SetVMQEMU("dev1", "default", false, true) }),
+			[]string{"stop dev1", "qemu use default --vm dev1 --no-avx", "start dev1 --no-wait"}, ""},
 		{"vm exit", task(func() (Task, error) { return app.SetVMExit("dev1", "my-exit", true) }), []string{"route dev1 --via my-exit"}, ""},
 		{"vm direct", task(func() (Task, error) { return app.SetVMExit("dev1", "direct", true) }), []string{"route dev1 --via direct"}, ""},
 		{"default exit", task(func() (Task, error) { return app.SetDefaultExit("my-exit") }), []string{"route default --via my-exit"}, ""},
@@ -377,9 +381,15 @@ func TestActionArgv(t *testing.T) {
 			"create --name dev9 --image debian:13 --user pvm --cpus 2 --mem 2048 --disk 20 --no-start",
 			"start dev9 --no-wait",
 		}, ""},
+		{"create, pinned", task(func() (Task, error) {
+			return app.CreateVM(CreateRequest{Name: "dev9", Image: "debian:13", User: "pvm", CPUs: 2, MemMB: 2048, DiskGB: 20, QEMU: "official", AVX: true})
+		}), []string{
+			"create --name dev9 --image debian:13 --user pvm --cpus 2 --mem 2048 --disk 20 --no-start --qemu official --avx",
+			"start dev9 --no-wait",
+		}, ""},
 	} {
 		f.runner.calls = nil
-		if tc.name == "create, default exit" {
+		if strings.HasPrefix(tc.name, "create, ") {
 			f.daemon.set("/v1/vms", strings.ReplaceAll(userVMs, "dev1", "dev9"))
 		}
 		if err := tc.do(); err != nil {
@@ -485,6 +495,10 @@ func TestRefusals(t *testing.T) {
 		"resize shrink":           task(func() (Task, error) { return app.ResizeVM("dev1", Resources{CPUs: 2, MemMB: 2048, DiskGB: 10}, true) }),
 		"resize nothing":          task(func() (Task, error) { return app.ResizeVM("dev1", Resources{CPUs: 2, MemMB: 2048, DiskGB: 20}, true) }),
 		"resize, no restart":      task(func() (Task, error) { return app.ResizeVM("dev1", Resources{CPUs: 4, MemMB: 2048, DiskGB: 20}, false) }),
+		"qemu flag build":         task(func() (Task, error) { return app.SetVMQEMU("dev1", "--avx", true, true) }),
+		"qemu bad build":          task(func() (Task, error) { return app.SetVMQEMU("dev1", "latest", false, true) }),
+		"qemu unknown vm":         task(func() (Task, error) { return app.SetVMQEMU("dev7", "default", false, true) }),
+		"qemu, no restart":        task(func() (Task, error) { return app.SetVMQEMU("dev1", "default", false, false) }),
 		"route subcommand vm":     task(func() (Task, error) { return app.SetVMExit("default", "my-exit", true) }),
 		"route unconfirmed":       task(func() (Task, error) { return app.SetVMExit("dev1", "my-exit", false) }),
 		"route unknown exit":      task(func() (Task, error) { return app.SetVMExit("dev1", "other", true) }),
@@ -1065,7 +1079,7 @@ var boundMethods = []string{
 	"CreateWorkspace", "DefaultExit", "DeleteVM", "Exits", "Images", "InstallApps", "InstallQEMU", "InstallQEMUFromFile", "InstalledApps", "OpenFiles",
 	"OpenTerminal", "OpenWorkspaceFiles", "OpenWorkspaceFolder", "OpenWorkspaceTerminal", "PickFolder", "PickQEMUArchive", "QEMUBuilds",
 	"RemoveExit", "RemoveQEMU", "RemoveWorkspace", "ResizeVM", "RunApp", "RunCatalogApp", "RunWorkspaceApp", "SetAppAtLogin",
-	"SetDaemonAtLogin", "SetDefaultExit", "SetDefaultVM", "SetVMExit", "Settings", "StartDaemon", "StartVM",
+	"SetDaemonAtLogin", "SetDefaultExit", "SetDefaultVM", "SetVMExit", "SetVMQEMU", "Settings", "StartDaemon", "StartVM",
 	"State", "StopDaemon", "StopVM", "SyncWorkspace", "TestExit", "UseOfficialQEMU", "UseQEMU", "VMs", "Workspaces",
 }
 
