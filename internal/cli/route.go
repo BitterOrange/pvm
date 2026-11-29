@@ -61,7 +61,11 @@ func CmdRoute(args []string) int {
 					via = "(host dns)"
 				}
 			}
-			fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", i, r.Type, r.Pattern, r.Action, via)
+			action := string(r.Action)
+			if r.Action == "proxy" {
+				action = routeAction(r.Exit)
+			}
+			fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", i, r.Type, r.Pattern, action, via)
 		}
 		for vm, via := range v.VMExits {
 			fmt.Fprintf(tw, "\tvm\t%s\t%s\t%s\n", vm, routeAction(via), via)
@@ -202,7 +206,7 @@ func routeAdd(c *daemon.Client, args []string) int {
 	prefix := fs.String("domain-prefix", "", "match domain prefix")
 	keyword := fs.String("domain-keyword", "", "match domain substring")
 	cidr := fs.String("cidr", "", "match destination CIDR (10.0.0.0/8)")
-	via := fs.String("via", "", "exit-node name (required for proxy)")
+	via := fs.String("via", "", "exit-node name, or noexit to block (required for proxy)")
 	dns := fs.String("dns", "", "internal resolver host[:port] (required for internal)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return fatalf("%v", err)
@@ -223,7 +227,7 @@ func routeAdd(c *daemon.Client, args []string) int {
 		return routeUsage()
 	}
 	if action == "proxy" && *via == "" {
-		return fatalf("proxy rules need --via <exit>")
+		return fatalf("proxy rules need --via <exit> or --via noexit")
 	}
 	body := map[string]string{"type": typ, "pattern": pattern, "action": action, "via": *via, "dns": *dns}
 	var resp map[string]any
@@ -237,6 +241,9 @@ func routeAdd(c *daemon.Client, args []string) int {
 			target = "(host dns)"
 		}
 	}
+	if action == "proxy" && target == exit.RouteNoExit {
+		action = "blocked"
+	}
 	fmt.Printf("rule %v: %s %s -> %s %s\n", resp["index"], typ, pattern, action, target)
 	return 0
 }
@@ -245,11 +252,12 @@ func routeUsage() int {
 	fmt.Fprintln(os.Stderr, `usage:
   pvm route ls
   pvm route explain <vm> <domain-or-ip>
-  pvm route add direct|proxy [--domain-suffix|--domain-prefix|--domain-keyword|--cidr] <value> [--via <exit>]
+  pvm route add direct|proxy [--domain-suffix|--domain-prefix|--domain-keyword|--cidr] <value> [--via <exit|noexit>]
   pvm route add internal [--domain-suffix|--domain-prefix|--domain-keyword] <value> [--dns <host[:port]>]  (no --dns = resolve via host DNS)
   pvm route rm <index>
   pvm route <vm> --via <exit|direct|noexit|default>  (default: follow the cluster default again)
   pvm route default --via <exit|direct|noexit>  (cluster-wide fallback for unmatched traffic)
-  noexit cuts off external egress through the host and every exit; SSH, mounts and host port maps stay up`)
+  noexit cuts off external egress through the host and every exit; SSH, mounts and host port maps stay up;
+  as a proxy rule's --via it blocks just the matched domains or CIDR`)
 	return 2
 }

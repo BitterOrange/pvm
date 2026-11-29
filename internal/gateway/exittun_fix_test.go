@@ -238,7 +238,7 @@ func TestSyncFailsClosedWithoutTunnel(t *testing.T) {
 	}
 	vmIPs := map[string]string{"own": "192.168.1.10", "gone": "192.168.1.11", "none": "192.168.1.12"}
 	vmExits := map[string]string{"own": "other-exit", "gone": "gone-exit", "none": "noexit"}
-	m.Sync(exits, vmExits, vmIPs, []string{"198.51.100.0/24@gone-exit"}, nil, "192.168.1.0/24", "my-exit")
+	m.Sync(exits, vmExits, vmIPs, []string{"198.51.100.0/24@gone-exit", "198.51.100.128/25@noexit"}, nil, "192.168.1.0/24", "my-exit")
 	defer m.CloseAll()
 	for _, table := range []string{"99", "100", "101"} {
 		if !routes.has("replace", "blackhole", "default", "metric", blackholeMetric, "table", table) {
@@ -250,6 +250,7 @@ func TestSyncFailsClosedWithoutTunnel(t *testing.T) {
 		{"add", "from 192.168.1.11/32", "lookup", "99", "pref", "101"},
 		{"add", "from 192.168.1.12/32", "lookup", "99", "pref", "101"},
 		{"add", "to 198.51.100.0/24", "lookup", "99", "pref", "60"},
+		{"add", "to 198.51.100.128/25", "lookup", "99", "pref", "60"},
 		{"add", "from 192.168.1.0/24", "lookup", "100", "pref", "103"},
 	} {
 		if !log.has(want...) {

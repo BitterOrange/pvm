@@ -94,8 +94,8 @@ func (s *Server) handleRouteAdd(w http.ResponseWriter, r *http.Request) {
 		rule.Exit, rule.DNS = "", ""
 	case rules.Proxy:
 		rule.DNS = ""
-		if _, err := exit.LoadEntry(filepath.Join(s.P.Home, "exits"), rule.Exit); err != nil {
-			writeErr(w, 400, fmt.Errorf("exit %q is not registered (see `pvm exit ls`)", rule.Exit))
+		if err := s.checkRuleExit(rule.Exit); err != nil {
+			writeErr(w, 400, err)
 			return
 		}
 	case rules.Internal:
@@ -199,6 +199,21 @@ func (s *Server) checkRouteTarget(via string) error {
 	}
 	if _, err := exit.LoadEntry(filepath.Join(s.P.Home, "exits"), via); err != nil {
 		return fmt.Errorf("exit %q is not registered (see `pvm exit ls`); other routes: %s, %s, %s", via, exit.RouteDirect, exit.RouteNoExit, exit.RouteDefault)
+	}
+	return nil
+}
+
+// checkRuleExit accepts what a proxy rule may send traffic to: a
+// registered exit, or noexit to block the matched destinations.
+func (s *Server) checkRuleExit(via string) error {
+	switch via {
+	case exit.RouteDirect:
+		return fmt.Errorf("a proxy rule needs an exit; for host egress add a direct rule (pvm route add direct ...)")
+	case exit.RouteDefault, "":
+		return fmt.Errorf("a proxy rule needs --via <exit> or --via %s", exit.RouteNoExit)
+	}
+	if err := s.checkRouteTarget(via); err != nil {
+		return err
 	}
 	return nil
 }

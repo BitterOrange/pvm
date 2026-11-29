@@ -98,6 +98,7 @@ pvm route default --via my-exit                       # 所有没有单独设置
 pvm route dev1 --via noexit                           # 断开外部网络，SSH 和端口映射保留
 pvm route dev1 --via default                          # 重新跟随集群默认出口
 pvm route add direct --domain-suffix example.com      # 分流
+pvm route add proxy --domain-suffix example.net --via noexit   # 对所有虚拟机屏蔽一个域名
 pvm route ls
 ```
 

@@ -219,6 +219,9 @@ pvm route add direct --domain-suffix example.com
 pvm route add direct --cidr 10.0.0.0/8
 # proxy rules: force a domain/CIDR through a specific exit
 pvm route add proxy --domain-suffix example.com --via my-exit
+# block rules: --via noexit drops the matched domains or CIDR for every VM
+pvm route add proxy --domain-suffix example.net --via noexit
+pvm route add proxy --cidr 198.51.100.0/24 --via noexit
 # match types: --domain-suffix / --domain-prefix / --domain-keyword / --cidr
 pvm route ls
 pvm route rm <index>
@@ -227,8 +230,9 @@ pvm dns ls
 
 - Explicit proxy-rule domains get a fake-ip (198.18.x.x) and use the policy relays. Direct/internal rules return real addresses and use their direct path. Unmatched domains also return real addresses: exit-bound VMs resolve only through their selected tunnel and forward TCP, UDP, and ICMP directly at L3; direct VMs use the host uplink DNS and normal direct forwarding. Unsupported packets are dropped.
 - The cluster is IPv4-only: AAAA queries return NODATA on fake-ip, direct and internal paths so dual-stack clients fall back to A immediately. Non-A/AAAA query types for proxied names also return NODATA and are never forwarded to the host resolver. PTR for exit-routed real IPs returns NODATA because there is no in-tunnel PTR resolver. Direct/internal A queries and CIDRs use their designated direct resolver.
+- A proxy rule `--via noexit` blocks what it matches, whatever the VM's own route: a matched domain still gets a fake-ip, but every connection to it is refused at the gateway, and a matched CIDR is dropped. `pvm route ls` shows such a rule as `blocked`, and `pvm route explain` as `noexit`. A proxy rule refuses `--via direct` (add a direct rule instead) and `--via default`.
 - Domain rules affect resolution that goes through the gateway DNS.
-- Rules take effect immediately, but established connections are not retroactively switched.
+- Rules take effect immediately, but established connections are not retroactively switched, and a name the guest already resolved keeps its cached answer until the TTL runs out. To apply a new domain rule, a block included, at once, run `sudo resolvectl flush-caches` in the VM; programs with their own DNS cache, such as browsers, need restarting.
 
 ### 8. Stop, delete, clone
 

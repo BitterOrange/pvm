@@ -67,7 +67,7 @@ workspace:
 network:
   map           map ports: pvm map [dev1] 8080:80 [--udp] | ls | rm <port> [--udp]
   route         vm default route: pvm route dev1 --via my-exit|direct|noexit|default (noexit: no external egress; default: follow the cluster default)
-                split rules: pvm route add direct|proxy|internal [--domain-suffix|--domain-prefix|--domain-keyword|--cidr] <v> [--via <exit>] [--dns <srv>]
+                split rules: pvm route add direct|proxy|internal [--domain-suffix|--domain-prefix|--domain-keyword|--cidr] <v> [--via <exit|noexit>] [--dns <srv>]
                 inspect: pvm route ls | pvm route explain dev1 example.com | pvm route rm <index>
   dns           inspect fake-ip mappings: pvm dns ls
   exit          manage exit nodes: add (--transport auto=probe&pick fastest) | add-warp | set | ls | rm | test [--speed]
