@@ -319,6 +319,9 @@ func routeExplanation(cl *cluster.Cluster, name, destination string) (string, er
 		if d.Internal {
 			return "configured route: cluster-local (built-in internal suffix)", nil
 		}
+		if d.Action == rules.Proxy && d.Exit == exit.RouteNoExit {
+			return "configured route: noexit (explicit rule; blocked)", nil
+		}
 		if d.Action == rules.Proxy {
 			return "configured route: proxy (explicit rule; exit name withheld)", nil
 		}

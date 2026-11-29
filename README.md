@@ -98,6 +98,7 @@ pvm route default --via my-exit                       # every VM without its own
 pvm route dev1 --via noexit                           # no external network; SSH and maps stay up
 pvm route dev1 --via default                          # follow the cluster default again
 pvm route add direct --domain-suffix example.com      # split routing
+pvm route add proxy --domain-suffix example.net --via noexit   # block a domain for every VM
 pvm route ls
 ```
 

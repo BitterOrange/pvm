@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/huangzheng2016/pvm/internal/exit"
+	"github.com/huangzheng2016/pvm/internal/gw/rules"
 	"github.com/huangzheng2016/pvm/internal/vm"
 )
 
@@ -144,5 +145,52 @@ func TestGatewayConfigPausesVMsWithoutExit(t *testing.T) {
 	}
 	if len(s.Clusters.Get(1).Paused) != 0 {
 		t.Fatal("the stored pause state must not change")
+	}
+}
+
+// A proxy rule takes a registered exit or noexit, which blocks the matched
+// destinations; noexit never reaches the gateway as an exit.
+func TestRouteRuleTargets(t *testing.T) {
+	s := newPushTestServer(t)
+	if _, err := s.Clusters.Ensure(1); err != nil {
+		t.Fatal(err)
+	}
+	exits := filepath.Join(s.P.Home, "exits")
+	if err := exit.SaveEntry(exits, &exit.Entry{Name: "my-exit", Server: "vps.example.com:443", Token: "YOUR_TOKEN", Transport: "udp"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, via := range []string{"noexit", "my-exit"} {
+		if err := s.checkRuleExit(via); err != nil {
+			t.Fatalf("via %s: %v", via, err)
+		}
+	}
+	// refused before anything is saved or pushed
+	for _, via := range []string{"", "direct", "default", "gone-exit"} {
+		rr := postRoute(s, "/v1/routes", `{"type":"domain-suffix","pattern":"example.com","action":"proxy","via":"`+via+`"}`)
+		if rr.Code != 400 {
+			t.Fatalf("via %q must be refused: %d %s", via, rr.Code, rr.Body.String())
+		}
+	}
+	if err := s.Clusters.SetRules(1, []rules.Rule{
+		{Type: rules.DomainSuffix, Pattern: "example.com", Action: rules.Proxy, Exit: "noexit"},
+		{Type: rules.CIDR, Pattern: "198.51.100.0/24", Action: rules.Proxy, Exit: "my-exit"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Exits map[string]any `json:"exits"`
+	}
+	if err := json.Unmarshal(gatewayConfigFromCluster(s, s.Clusters.Get(1)), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := doc.Exits["noexit"]; ok || len(doc.Exits) != 1 {
+		t.Fatalf("gateway exits = %v, want my-exit only", doc.Exits)
+	}
+	// an exit saved as noexit before the name was reserved
+	if err := os.WriteFile(filepath.Join(exits, "noexit.json"), []byte(`{"name":"noexit","server":"vps.example.com:443"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.checkRuleExit("noexit"); err == nil || !strings.Contains(err.Error(), "reserves for routes") {
+		t.Fatalf("an exit named noexit must refuse the rule: %v", err)
 	}
 }
