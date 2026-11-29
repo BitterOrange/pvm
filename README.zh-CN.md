@@ -115,7 +115,7 @@ pvm route ls
 
 ### 应用作为宿主机窗口
 
-`pvm app` 通过 [Xpra](https://xpra.org) 把虚拟机里的单个程序或网页显示为宿主机窗口。宿主机需要 Xpra 6.5 客户端，Windows 安装包已自带。
+`pvm app` 通过 [Xpra](https://xpra.org) 把虚拟机里的单个程序或网页显示为宿主机窗口。宿主机需要 Xpra 6.5 客户端，Windows 安装包已自带；Linux 上要把 xpra.org 的软件源固定到 6.5，写法见 `pvm skill`。
 
 ```bash
 pvm app dev1 -- gedit

@@ -165,6 +165,13 @@ pvm app install dev1 claude-code codex      # install catalog apps in the VM
 
 - Uses Xpra: one Xpra server per VM runs as the VM user, and each app is a window on it. The page or program runs in the VM, so cookies, fingerprint and egress stay with the VM and its route; the host only shows pixels.
 - The host needs the Xpra 6.5.x client from xpra.org; the Windows installers include it. On Windows pvm looks in `xpra\Xpra.exe` next to `pvm.exe` and in `Program Files\Xpra`, on macOS in `/Applications/Xpra.app`, elsewhere on `PATH`; `PVM_XPRA` overrides the path. A client from another release line is refused. The first app in a VM without Xpra installs it from xpra.org's APT repository, which takes a few minutes and needs the VM's network; golden images built from this version on include it.
+- On a Linux host, add xpra.org's APT repository as its site describes, then pin it to 6.5, since its newest packages are a later release line. The pin also takes back a later client already installed:
+
+  ```bash
+  printf 'Package: xpra*\nPin: version 6.5.*\nPin-Priority: 1001\n' | sudo tee /etc/apt/preferences.d/xpra
+  sudo apt-get update && sudo apt-get install --allow-downgrades xpra
+  ```
+
 - Type with the host's own input method, such as Microsoft Pinyin or the Windows emoji panel: committed text, emoji included, reaches the app. On Windows hosts the candidates open at the app's text cursor.
 - Sound plays on the host's default output device. `--audio both` also records the host's default microphone into the VM while a client is attached, and on Windows hosts switches to a new default, such as a headset plugged in; `--audio off` silences the VM. The default is `out`. While the VM plays nothing, no sound is sent, which saves CPU in the VM; `--audio-silence send` sends it anyway.
 - The renderers of Chromium and Electron apps run on vCPUs 0-1; the browser process and what the app runs, such as Claude Code in Claude Desktop, keep every vCPU. `--render-cpus N` changes it for apps started afterwards; `0` lifts the limit.

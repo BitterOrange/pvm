@@ -35,11 +35,11 @@ func TestRollbackRefusesQEMUPins(t *testing.T) {
 		t.Fatalf("no pin must allow the rollback: %v", err)
 	}
 	save(&vm.Spec{Name: "dev2", Image: "ubuntu:26.04", User: "dev", KernelArgs: qemu.KernelArgsAVX})
-	if err := checkRollbackQEMUPins("v1.4.1"); err == nil || !strings.Contains(err.Error(), "dev2 still boot with") {
+	if err := checkRollbackQEMUPins("v1.4.1"); err == nil || !strings.Contains(err.Error(), "still booting with them: dev2.") {
 		t.Fatalf("AVX kernel args must refuse the rollback: %v", err)
 	}
 	save(&vm.Spec{Name: "dev2", Image: "ubuntu:26.04", User: "dev", KernelArgs: qemu.KernelArgsAVX, QEMUBuild: "official", WHPXAVX: true})
-	if err := checkRollbackQEMUPins("v1.4.1"); err == nil || !strings.Contains(err.Error(), "dev2 are pinned") {
+	if err := checkRollbackQEMUPins("v1.4.1"); err == nil || !strings.Contains(err.Error(), "using AVX: dev2.") {
 		t.Fatalf("a pin must refuse the rollback: %v", err)
 	}
 	if err := checkRollbackQEMUPins("v1.5.0"); err != nil {

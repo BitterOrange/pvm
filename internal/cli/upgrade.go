@@ -479,12 +479,12 @@ func checkRollbackQEMUPins(version string) error {
 		}
 	}
 	if len(pinned) > 0 {
-		return fmt.Errorf("%s runs every VM on the default QEMU build, but %s are pinned to a build or use AVX; for each, first: pvm qemu use default --vm <vm> --no-avx", version, strings.Join(pinned, ", "))
+		return fmt.Errorf("%s runs every VM on the default QEMU build; pinned to a build or using AVX: %s. For each, first: pvm qemu use default --vm <vm> --no-avx", version, strings.Join(pinned, ", "))
 	}
 	// The guest still boots with the AVX profile's kernel args until its
 	// next start under this pvm puts noxsave back.
 	if len(avxArgs) > 0 {
-		return fmt.Errorf("%s does not know the guest kernel args of the AVX profile, which %s still boot with; start each once first (pvm start <vm>), then stop it", version, strings.Join(avxArgs, ", "))
+		return fmt.Errorf("%s does not know the guest kernel args of the AVX profile; still booting with them: %s. Start each once first (pvm start <vm>), then stop it", version, strings.Join(avxArgs, ", "))
 	}
 	return nil
 }

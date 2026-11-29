@@ -488,7 +488,7 @@ func findXpraClient() (string, error) {
 		"darwin":  "install Xpra.app from https://xpra.org",
 	}[runtime.GOOS]
 	if hint == "" {
-		hint = "install the xpra client from the xpra.org repository"
+		hint = "install the " + image.XpraVersion + ".x client from the xpra.org repository and pin it there, as its newest packages are a later release line (see `pvm skill`)"
 	}
 	return "", fmt.Errorf("no Xpra %s.x client found; %s (or set PVM_XPRA to its path)", image.XpraVersion, hint)
 }
@@ -512,7 +512,7 @@ func xpraVersionOK(client string) error {
 		v = v[i+1:]
 	}
 	if !strings.HasPrefix(v, "xpra v"+image.XpraVersion+".") {
-		return fmt.Errorf("%s is %q; pvm app needs Xpra %s.x on host and guest", client, v, image.XpraVersion)
+		return fmt.Errorf("%s is %q; pvm app needs Xpra %s.x on host and guest (on Linux, pin the xpra packages to %s.* in /etc/apt/preferences.d; see `pvm skill`)", client, v, image.XpraVersion, image.XpraVersion)
 	}
 	return nil
 }
