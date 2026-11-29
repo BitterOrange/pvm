@@ -423,7 +423,7 @@ func (p *fakeICMP) resolveDirect(ctx context.Context, domain string) (net.IP, er
 	return firstIPv4(ips, err)
 }
 
-// resolveProxy resolves through the tunnel only: the exit-agent's
+// resolveProxy resolves through the tunnel only: the exit server's
 // domain-connect service when available, else the exit's in-tunnel DNS.
 func (p *fakeICMP) resolveProxy(ctx context.Context, domain, exitName string, mark int, dcAddrFor, dnsAddrFor func(string) (string, bool)) (net.IP, error) {
 	if ip, err := probeAddress(domain, exitName, dcAddrFor); ip != nil || err != nil {

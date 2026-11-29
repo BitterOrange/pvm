@@ -9,10 +9,8 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -24,79 +22,11 @@ import (
 	"github.com/huangzheng2016/pvm/internal/vm"
 )
 
+// CmdExitAgent reports that the command is gone. A VPS whose systemd unit
+// still runs `pvm exit-agent` after `pvm upgrade` logs this, so journalctl
+// shows the way out.
 func CmdExitAgent(args []string) int {
-	if len(args) > 0 && (args[0] == "install" || args[0] == "uninstall") {
-		if args[0] == "install" {
-			fmt.Fprintln(os.Stderr, "note: pvm exit-agent is replaced by pvm-exit and removed in v1.5.0; new VPSes: pvm exit deploy, existing ones: pvm-exit init --migrate")
-		}
-		return cmdExitAgentService(args[0], args[1:])
-	}
-	fs := newFlagSet("exit-agent", "install|uninstall | --token <tok> [--listen :18443] [--transport both|udp|tcp]")
-	listen := fs.String("listen", ":18443", "control plane TLS listen address")
-	token := fs.String("token", "", "bearer token (prefer --token-file to avoid process arguments)")
-	tokenFile := fs.String("token-file", "", "private file containing the control token")
-	state := fs.String("state", "/var/lib/pvm-exit", "state directory (cert, wg key, peers)")
-	pub := fs.String("public-endpoint", "", "host[:port] announced to clients (default: derive from request)")
-	transports := fs.String("transport", "both", "udp | tcp | both")
-	nat := fs.String("nat", "auto", "nat backend: auto | nft | iptables | userspace")
-	tunPrefix := fs.String("tun-prefix", "pvmexit", "OS TUN name prefix (change when running multiple agents)")
-	subnetBase := fs.Int("subnet-base", 99, "tunnel pools (1-254): udp 10.<base>.0.0/16, tcp 10.<base+1>.0.0/16")
-	status := fs.Bool("status", false, "print the effective nat backend and exit")
-	udpPort := fs.Int("udp-port", 18443, "wireguard UDP port")
-	tcpPort := fs.Int("tcp-port", 18444, "wireguard TCP port")
-	verbose := fs.Bool("v", false, "verbose wireguard logging")
-	tz := fs.String("timezone", "", "suggested IANA timezone (default: local system timezone; no remote lookup)")
-	dcAllow := fs.String("domain-allow-cidr", "", "comma-separated private/link-local CIDRs allowed for exit traffic (e.g. 10.0.0.0/8)")
-	if err := fs.Parse(args); err != nil {
-		return 2
-	}
-	if *status {
-		b, err := exit.ResolveNATName(*nat)
-		if err != nil {
-			return fatalf("%v", err)
-		}
-		fmt.Println(b)
-		return 0
-	}
-	value, err := loadToken(*token, *tokenFile)
-	if err != nil {
-		return fatalf("%v", err)
-	}
-	*token = value
-	if *token == "" {
-		return fatalf("--token or --token-file is required")
-	}
-	srv, err := exit.NewServer(exit.ServerConfig{
-		Listen:         *listen,
-		Token:          *token,
-		StateDir:       *state,
-		PublicEndpoint: *pub,
-		UDPPort:        *udpPort,
-		TCPPort:        *tcpPort,
-		Transports:     *transports,
-		NAT:            *nat,
-		TunPrefix:      *tunPrefix,
-		SubnetBase:     *subnetBase,
-		DomainAllow:    splitCSV(*dcAllow),
-		Verbose:        *verbose,
-		SuggestedTZ:    *tz,
-	})
-	if err != nil {
-		return fatalf("exit-agent: %v", err)
-	}
-	fp, err := srv.Start()
-	if err != nil {
-		return fatalf("exit-agent: %v", err)
-	}
-	fmt.Printf("pvm exit-agent listening %s\n", *listen)
-	fmt.Printf("cert fingerprint (TOFU pin this): %s\n", fp)
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	<-ctx.Done()
-	fmt.Println("\nshutting down")
-	srv.Close()
-	return 0
+	return fatalf("pvm exit-agent was removed in v1.5.0; move this VPS to pvm-exit, keeping its token, certificate and peers: install pvm-exit and run pvm-exit init --migrate (or from a client: pvm exit deploy <exit> --ssh root@vps.example.com --migrate); or go back: pvm upgrade --rollback")
 }
 
 func CmdExit(args []string) int {
@@ -617,7 +547,7 @@ func exitTest(args []string) int {
 		return fatalf("exit %q not found", name)
 	}
 	if e.IsWARP() && *speed {
-		return fatalf("--speed is available only for pvm exit-agent nodes")
+		return fatalf("--speed is available only for pvm-exit nodes")
 	}
 	fmt.Printf("dialing %s (%s %s)...\n", e.Name, e.Transport, e.Endpoint)
 	if e.ServerIP == "" && !e.IsWARP() {
@@ -694,7 +624,7 @@ func exitTest(args []string) int {
 	defer func() { t.Close() }()
 	fmt.Println("wireguard handshake: ok")
 	if e.IsWARP() {
-		fmt.Println("own-agent probes: skipped (WARP exits have no pvm exit-agent to probe)")
+		fmt.Println("own-agent probes: skipped (WARP exits have no exit server of their own to probe)")
 		probePublicEgress()
 		return 0
 	}

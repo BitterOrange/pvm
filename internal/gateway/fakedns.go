@@ -229,7 +229,7 @@ func (f *fakeDNS) resolveThroughExit(ctx context.Context, name, exit string, loo
 }
 
 // resolveViaExitTunnel resolves a name through one exit's tunnel: the
-// exit-agent's domain-connect resolve service when available, else the
+// exit server's domain-connect resolve service when available, else the
 // exit's in-tunnel DNS (WARP). Both dial with the exit's SO_MARK so the
 // query packets enter the right WireGuard table.
 func resolveViaExitTunnel(ctx context.Context, domain, exitName string, mark int, dcAddr, dnsAddr string) (net.IP, error) {

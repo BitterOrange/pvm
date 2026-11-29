@@ -259,7 +259,7 @@ func (a *App) AppSettings(vm string) (AppConfig, error) {
 // stay in the backend.
 type Exit struct {
 	Name     string `json:"name"`
-	Kind     string `json:"kind"` // agent (pvm exit-agent over WireGuard) or warp
+	Kind     string `json:"kind"` // agent (pvm-exit over WireGuard) or warp
 	Endpoint string `json:"endpoint"`
 	TZ       string `json:"tz"`
 	Locale   string `json:"locale"`

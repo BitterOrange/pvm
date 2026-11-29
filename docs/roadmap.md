@@ -22,7 +22,6 @@ Planned work for the next release of this fork. Items move to the release notes 
   - A failed download or parse, or a result with no usable node, keeps the old config and reports the error. A new config goes through the same `proxyimport` sanitizing as a file and replaces the old one atomically.
 
 - **`pvm-exit`: v1.5.0 and later.** v1.4.1 shipped `pvm-exit`; see its release notes. Left:
-  - v1.5.0 removes `pvm exit-agent` and its install path; migrated VPSes are unaffected.
   - A short pairing code in place of the invite string, for when there is no SSH and no safe channel for a long string: a PAKE such as SPAKE2 or CPace binds a few words read aloud to the server's fingerprint, so a guessed code allows one attempt only. Needs a vetted Go implementation.
   - Homebrew for Linux, if asked for.
 

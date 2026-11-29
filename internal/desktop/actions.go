@@ -637,7 +637,7 @@ func (a *App) CreateVM(r CreateRequest) (Task, error) {
 	return a.runTask("Create "+r.Name, append(steps, install...)), nil
 }
 
-// AddExitRequest is the form for a pvm-exit or pvm exit-agent node: an
+// AddExitRequest is the form for a pvm-exit node: an
 // invite from `pvm-exit invite`, or a server and a token.
 type AddExitRequest struct {
 	Name   string `json:"name"`
