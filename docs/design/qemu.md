@@ -8,7 +8,7 @@ Every pvm release ships a QEMU runtime per host, and the Windows installers embe
 
 - **Size.** QEMU is most of the Windows installers. In v1.3.6, `pvm-qemu-runtime-windows-x86_64.tar.gz` is 64.6 MB of the 112.8 MB `_setup.exe`; the MSI is 177.7 MB.
 - **Provenance.** The runtimes are repacks of other people's binaries: the Homebrew bottle on macOS (re-signed with the hypervisor entitlement), Ubuntu 24.04's apt QEMU 8.2.2 on Linux, and a weilnetz master snapshot on Windows (`VERSION=20260811`, reporting `11.1.0 (v11.1.0-12130-ge470268ff4)`). Nothing is pinned. `script/qemu/build-qemu.sh` exists but is unused.
-- **Fixes we need are not in any build we ship.** The WHPX XSAVE fixes (upstream 3e985595ce6f, b63d6420ad98, 6275714a72b2) are only on master and in 11.2.0-rc1, so WHPX guests have no AVX (see the WHPX item in [roadmap.md](../roadmap.md)).
+- **WHPX guests have no AVX.** They run on `-cpu host,-xsave` with `noxsave` because the AVX profile crashed guests. That crash turned out not to need a QEMU fix; see [CPU profiles and AVX](#cpu-profiles-and-avx).
 - **GPL.** QEMU is GPLv2. Whoever distributes a binary must offer the complete corresponding source. The repacks shipped without source, and the weilnetz commit cannot be found in the public repository (see [Past releases](#past-releases-and-the-gpl)).
 - **Discovery searches PATH.** `qemu.Find` (`internal/qemu/find.go`) tries the bundled slot, then PATH, Program Files and Homebrew paths, and trusts the slot by location: `Toolchain.Bundled` skips the darwin HVF probe and exempts the build from the `BrokenLiveRestore` refusal.
 
@@ -38,7 +38,7 @@ Every step leaves every platform with a way to get a working QEMU.
 | 0 | pvm-qemu `11.1.3-pvm1` (done) | The first stock build for all three hosts, attested, with source. Validated under pvm v1.3.6 on WHPX, under KVM and TCG in GitHub Actions, and on real HVF on an M1 Mac mini (with a test build of v1.3.6 whose gateway has 15 root ports), before any pvm code changes. |
 | 1a | pvm v1.4.0 (rc prereleases first) | `pvm qemu`, builds side by side, official builds, a daemon that runs without QEMU, the Desktop QEMU page, a gateway that boots on M1 Macs. `pvm upgrade` stops touching QEMU. The Windows installers still carry the pinned project build, and every v1.4.x release carries the bridge assets for v1.3.x upgraders. |
 | 1b | new `install.sh` once v1.4.0 is Latest; v1.4.1 | Installers without QEMU; QEMU is set up on first run. |
-| 2a | pvm-qemu `11.2.0-pvm1` | The WHPX XSAVE fixes. If 11.2.0 slips, `11.1.3-pvm2` with the three commits backported. |
+| 2a | pvm-qemu `11.2.0-pvm1` or `11.1.4-pvm1` | The next stock build, released for its own fixes. WHPX AVX does not depend on it. |
 | 2b | pvm v1.5.0 | A build per VM, CPU arguments from capabilities, WHPX AVX opt-in per VM with a global kill switch. The transitional code is deleted, so v1.3.x users upgrade through a v1.4.x release. |
 | 2c | v1.5.x | AVX becomes the default for new VMs after a soak on both CPU vendors. |
 
@@ -68,7 +68,7 @@ Each project archive carries `<arch>/pvm-qemu.json` (schema 1):
 
 It renders as `11.1.3-pvm1@<sha[:12]>`.
 
-A project build is accepted only when its `build` equals the directory name, its `host` matches the running host, the parsed `--version` equals `qemu_version`, every file matches `SHA256SUMS` with no unlisted file, the tag is not revoked, and `declares` agrees with the probes. Capabilities that change guest-visible CPU behaviour (`whpx_xsave`, `whpx_kernel_irqchip`) are never read from the archive; they come only from pvm's pin table.
+A project build is accepted only when its `build` equals the directory name, its `host` matches the running host, the parsed `--version` equals `qemu_version`, every file matches `SHA256SUMS` with no unlisted file, the tag is not revoked, and `declares` agrees with the probes. Capabilities that change guest-visible CPU behaviour (`whpx_avx_ok`, `whpx_cpuid_cet`, `whpx_kernel_irqchip`) are never read from the archive; they come only from pvm's pin table.
 
 ## State and layout
 
@@ -124,7 +124,7 @@ The v1.4.0 notes say that QEMU on PATH, in `/usr/local`, in Program Files (where
 
 - `repo` and `workflow`;
 - `min_version{host}` and `recommended{host}`;
-- `builds{<tag>: {hosts{<host>: {asset, sha256, size, tree_sha256, system_sha256, source_assets[]}}, declares{whpx_xsave, whpx_kernel_irqchip}}}`, where `tree_sha256` is the SHA-256 of the archive's `SHA256SUMS`;
+- `builds{<tag>: {hosts{<host>: {asset, sha256, size, tree_sha256, system_sha256, source_assets[]}}, declares{whpx_avx_ok, whpx_cpuid_cet, whpx_kernel_irqchip}}}`, where `tree_sha256` is the SHA-256 of the archive's `SHA256SUMS`;
 - `revoked{<tag>: reason}`;
 - `official_validated[]`, the official channel versions pvm has validated for CPU capabilities (phase 2).
 
@@ -348,7 +348,7 @@ The repository exists: github.com/BitterOrange/pvm-qemu, created by hand by the 
 
 `verify-upstream.sh` fetches `qemu-<v>.tar.xz` and its `.sig` from download.qemu.org over HTTPS only. All of these are required: `gpg --show-keys` of the committed key yields exactly the pinned fingerprint, `gpgv --status-fd 1` emits `VALIDSIG` for it, and the SHA-256 equals the env file. Patches apply with `patch -p1 --forward --fuzz=0 --batch`, each patch's SHA-256 goes into the manifest, and only commits already merged upstream are allowed. `ci.yml` proves the checks fail on a flipped tarball byte, a substituted `.sig` and a corrupted patch context.
 
-Patch sets: none for `11.1.3-pvm1` and `11.2.0-pvm1`; the three WHPX commits, which touch only `target/i386/whpx`, for `11.1.3-pvm2`, built only if 11.2.0 has not shipped when v1.5.0 is otherwise ready. A larger `FD_SETSIZE` for Windows (roadmap: port maps) would get its own tag.
+Patch sets: none for `11.1.3-pvm1` and `11.2.0-pvm1`; the three WHPX XSAVE commits, which touch only `target/i386/whpx`, were built as `11.1.3-pvm2` for the AVX soak and are not released (see [CPU profiles and AVX](#cpu-profiles-and-avx)). A larger `FD_SETSIZE` for Windows (roadmap: port maps) would get its own tag.
 
 ### Builds per OS
 
@@ -388,22 +388,35 @@ After the `install_name_tool` rewrites, every dylib and `qemu-img` is signed ad 
 
 `internal/qemu/profile.go` replaces `Accel.Args`, `ArgsForGuest` and `GuestKernelArgs`.
 
-A VM is eligible for AVX when its accelerator is whpx, its build has `whpx_xsave` in pvm's pin table (a pinned project build, or an official channel and version in `official_validated`), `spec.WHPXAVX` is set, and `config.yaml` `whpx_avx` (a new strict key, `auto|off`, default `auto`) is not `off`. `whpx_xsave` is never inferred from the version.
+A VM is eligible for AVX when its accelerator is whpx, its build has `whpx_avx_ok` in pvm's pin table (a pinned project build, or an official channel and version in `official_validated`), `spec.WHPXAVX` is set, and `config.yaml` `whpx_avx` (a new strict key, `auto|off`, default `auto`) is not `off`. `whpx_avx_ok` means the build passed the AVX soak below; it is never inferred from the version.
 
-`DesiredKernelArgs` returns `noxsave` on WHPX unless the VM is eligible. `CPUArgs` on WHPX: `qemu64` while kernel args are pending; `host,-xsave` with verified `noxsave`; `host,-cet-ss,-cet-ibt` (or the profile the soak selects) without `noxsave` and eligible; otherwise `qemu64`, and the reconciler adds `noxsave`. Every WHPX profile keeps `whpx,kernel-irqchip=off`, `vmport=off` and `-no-reboot` until a build declares `whpx_kernel_irqchip`. HVF and KVM stay on `host` and TCG on `max`, byte-identical to today.
+`DesiredKernelArgs` on WHPX returns `noxsave` unless the VM is eligible, and `clearcpuid=user_shstk,ibt` when it is. `CPUArgs` on WHPX: `qemu64` while kernel args are pending; `host,-xsave` with verified `noxsave`; `host,-cet-ss,-cet-ibt` with verified `clearcpuid=user_shstk,ibt`, no `noxsave`, and eligible; otherwise `qemu64`, and the reconciler adds `noxsave`. The AVX CPU arguments are never used unless the guest's recorded and verified kernel args clear CET. Every WHPX profile keeps `whpx,kernel-irqchip=off`, `vmport=off` and `-no-reboot` until a build declares `whpx_kernel_irqchip`. HVF and KVM stay on `host` and TCG on `max`, byte-identical to today.
 
-The safe profile does not hide AVX from CPUID. Phase 0 found that under WHPX the guest's CPUID still lists AVX and AVX2 with `noxsave`, so programs that check only CPUID get SIGILL; stress-ng's cpu, matrix, fp and zlib stressors did, with 11.1.3-pvm1 and the weilnetz build alike. AVX through the fixed build is the real fix.
+**Why the guest clears CET.** QEMU's WHPX backend (`target/i386/whpx/whpx-all.c`, since upstream 79b3cb1f01 and still on master at 11.1.4) answers CPUID leaf 7 with the CET_SHSTK and CET_IBT bits that Hyper-V reports, overriding `-cet-ss` and `-cet-ibt`. Ubuntu's kernel has `CONFIG_X86_USER_SHADOW_STACK=y`, so with XSAVE on, the guest enables user shadow stacks. Under load, processes, then systemd, get shadow-stack page faults (error codes 0x44 and 0x46), and the guest panics with "Attempted to kill init". `clearcpuid=user_shstk,ibt` stops the guest kernel from using CET; both flags are needed, since `user_shstk` alone leaves `ibt` set. It taints the kernel ("TESTING ONLY" in dmesg), with no other effect seen. Reported upstream as [qemu-project/qemu#5031](https://gitlab.com/qemu-project/qemu/-/work_items/5031). When a build answers CPUID with QEMU's own feature bits, it declares `whpx_cpuid_cet` and the AVX profile drops `clearcpuid`.
+
+Measured on an Intel WHPX host (i9-12900H), 10 vCPUs, `kernel-irqchip=off`, 90 minutes each unless noted, workloads 7-Zip's benchmark with 4 xz round trips checked by SHA-256, or `stress-ng --verify` (cpu, vecwide, vecmath, matrix, fp):
+
+| Build | CPU arguments and guest kernel args | Result |
+|---|---|---|
+| 11.1.3-pvm1, and a test build with the three WHPX XSAVE backports | `host,-cet-ss,-cet-ibt` | Panicked in all 6 runs that were not stopped early, after 3 to 50 minutes. The test build logged no xsave errors, so those errors were not the cause. Hiding PKU or forcing the standard XSAVE format changed nothing. |
+| test build | `host,-xsave` + `noxsave` | Passed. |
+| 11.1.3-pvm1 | `host,-cet-ss,-cet-ibt` + `clearcpuid=user_shstk,ibt` | Passed (7-Zip and xz), with 18 harmless `failed to get xsave state` lines. |
+| test build | same | Passed both workloads. |
+
+With 4 vCPUs in the same boot path, the AVX profile against the safe profile: AES-256-GCM 2x, sha256 +10%, 7-Zip +6 to 8%, sysbench cpu +7% and memory +6%; disk and scheduler results unchanged.
+
+The safe profile does not hide AVX from CPUID. Phase 0 found that under WHPX the guest's CPUID still lists AVX and AVX2 with `noxsave`, so programs that check only CPUID get SIGILL; stress-ng's cpu, matrix, fp and zlib stressors did, with 11.1.3-pvm1 and the weilnetz build alike. The AVX profile is the real fix.
 
 ### Kernel arguments
 
 `reconcileKernelArgs` replaces `applyPendingKernelArgs` and `ensureGatewayKernelArgs`, and works in both directions. When the desired arguments differ from `kernel_args`, it writes or deletes `/etc/default/grub.d/99-pvm-kernel-args.cfg` over SSH, runs `update-grub`, verifies the presence and absence of each managed argument in `grub.cfg`, records `kernel_args` with `pending=false`, cold-boots and verifies `/proc/cmdline`. On a mismatch it sets `pending=true` and stops the VM. `vm.json` keeps `kernel_args` and `kernel_args_pending`, so there is no format change.
 
-- Removing `noxsave`: the VM boots `host,-xsave` first, then the AVX profile.
-- Back to an unfixed build, or the kill switch: `qemu64`, then `noxsave` is added, then `host,-xsave`.
+- To AVX: the VM boots `host,-xsave` first; the reconciler replaces `noxsave` with `clearcpuid=user_shstk,ibt`, and the VM boots the AVX profile only after `/proc/cmdline` shows the new args.
+- Back to a build without `whpx_avx_ok`, or the kill switch: `qemu64`, then `noxsave` replaces `clearcpuid`, then `host,-xsave`.
 - A golden image's kernel args seed its clones, and each clone reconciles at first start.
 - Snapshots are invalidated through `qemu_args`.
 
-AVX is opt-in in v1.5.0. It becomes the default for new VMs on capable builds in v1.5.x, after at least 8 hours per CPU vendor (10 vCPUs, Claude Desktop, `stress-ng --verify`) with no xsave errors. Existing VMs are unchanged.
+AVX is opt-in in v1.5.0. It becomes the default for new VMs on capable builds in v1.5.x, after at least 8 hours per CPU vendor (10 vCPUs, Claude Desktop, `stress-ng --verify`) with no guest crash. Existing VMs are unchanged.
 
 ## Phases and exit criteria
 
@@ -431,9 +444,9 @@ Status: done for v1.4.1. In Windows Sandbox, with installers built by `pack-setu
 
 Exit: a fresh Windows 11 VM without `gh` reaches a running WHPX VM through Desktop alone and through the CLI alone, also behind an explicit proxy and offline with `--file`; the NSIS and MSI upgrade and uninstall matrices pass; master's `install.sh` installs Latest in CI; the installer size drop is measured.
 
-### Phase 2a: pvm-qemu with the WHPX fixes
+### Phase 2a: the next pvm-qemu build
 
-`11.2.0-pvm1`, or `11.1.3-pvm2` as above. An rc prerelease from 11.2.0-rc may serve early soak runs and is never pinned. v1.4.x users can install it with `--unpinned`, and it runs on the safe profile until v1.5.0 pins it and declares `whpx_xsave`. Exit: published with attestations and sources, and a multi-hour WHPX soak on Intel and AMD with `-cpu host,-cet-ss,-cet-ibt` and no `noxsave` shows AVX and AVX2, passes `stress-ng --verify`, and logs no xsave errors.
+`11.2.0-pvm1`, or `11.1.4-pvm1` once its tarball is published, released for their own fixes. WHPX AVX does not wait for it: `11.1.3-pvm1` passed the AVX soak with CET cleared in the guest, and the `11.1.3-pvm2` test build (the three upstream WHPX XSAVE backports) only removed the `failed to get xsave state` log lines, so it is not released. A build gets `whpx_avx_ok` after the soak below, and `whpx_cpuid_cet` only once it carries an upstream fix that makes WHPX honour `-cet-ss` and `-cet-ibt`. Exit: published with attestations and sources.
 
 ### Phase 2b: pvm v1.5.0
 
@@ -561,8 +574,8 @@ Taken on 2026-11-27. Decisions 2, 4 and 14 took the simpler alternative; the oth
 19. **Authenticode** for pvm-qemu binaries: none for now; revisited on Smart App Control or Defender reports.
 20. **What v1.4.0 pins.** The newest stock tag that passed the phase 0 run on all three hosts, today `11.1.3-pvm1`, with the phase 1 WHPX arguments unchanged.
 21. **Update cadence and revocation.** Re-pin within 14 days of an upstream stable or security release that affects the shipped configuration; revoke builds with a known security or data-loss bug.
-22. **Phase 2 build.** `11.2.0-pvm1`, with `11.1.3-pvm2` only if 11.2.0 slips past v1.5.0 readiness.
-23. **AVX policy.** Opt-in in v1.5.0, the default after at least 8 hours per CPU vendor. Who provides the second-vendor WHPX host is still open.
+22. **Phase 2 build.** AVX uses whichever pinned build passed the soak, `11.1.3-pvm1` today; `11.1.3-pvm2` is not released.
+23. **AVX policy.** Opt-in in v1.5.0 with CET cleared in the guest, the default after at least 8 hours per CPU vendor. Who provides the second-vendor WHPX host is still open.
 24. **No self-hosted runner** for this work.
 25. **Uninstall keeps builds** and documents `pvm qemu rm --all -y`.
 26. **The GPL gap in past releases** gets a licensing review before v1.4.0.
