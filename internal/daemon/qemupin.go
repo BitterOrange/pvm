@@ -68,6 +68,10 @@ func (s *Server) handleVMQEMU(w http.ResponseWriter, r *http.Request) {
 	if req.WHPXAVX != nil {
 		next.WHPXAVX = *req.WHPXAVX
 	}
+	if next.WHPXAVX && next.Role == "gateway" {
+		writeErr(w, 409, fmt.Errorf("gateway %s runs without AVX; it only forwards traffic", spec.Name))
+		return
+	}
 	tc, accel, err := s.qemuFor(&next)
 	if err != nil {
 		writeErr(w, 409, err)

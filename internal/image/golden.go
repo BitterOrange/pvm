@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/huangzheng2016/pvm/internal/fsutil"
+	"github.com/huangzheng2016/pvm/internal/qemu"
 )
 
 // Golden images are immutable assets: old versions are never modified in place.
@@ -29,11 +30,12 @@ type GoldenEntry struct {
 	QEMUBuild string `json:"qemu_build,omitempty"`
 }
 
-// HasKernelArgs reports whether clones of g boot with every one of args.
-func (g *GoldenEntry) HasKernelArgs(args string) bool {
-	have := strings.Fields(g.KernelArgs)
-	for _, a := range strings.Fields(args) {
-		if !slices.Contains(have, a) {
+// BootsWith reports whether clones of g boot with exactly the guest kernel
+// args of want that pvm manages: every one of them, and no other.
+func (g *GoldenEntry) BootsWith(want string) bool {
+	have, w := strings.Fields(g.KernelArgs), strings.Fields(want)
+	for _, a := range qemu.ManagedKernelArgs {
+		if slices.Contains(have, a) != slices.Contains(w, a) {
 			return false
 		}
 	}

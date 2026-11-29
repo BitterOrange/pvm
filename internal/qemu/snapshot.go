@@ -123,7 +123,7 @@ func (m *SnapshotManifest) checkMatch(c *VMConfig, tc *Toolchain) error {
 		return fmt.Errorf("the snapshot of %s was written before pvm v1.4.0 and cannot be bound to a QEMU build; restore it under the version that wrote it (pvm upgrade --rollback -y, then pvm start %s, then pvm upgrade) or drop it: pvm snapshot rm %s", m.Name, m.Name, m.Name)
 	}
 	if tc != nil && tc.Build != nil && !m.QEMUBuild.Same(tc.Build) {
-		return fmt.Errorf("%s has a RAM snapshot taken with %s; the current QEMU is %s, and a snapshot restores only into the build that wrote it: pvm qemu use %s, or drop it: pvm snapshot rm %s", m.Name, m.QEMUBuild, tc.Build, m.QEMUBuild.ID, m.Name)
+		return fmt.Errorf("%s has a RAM snapshot taken with %s; the VM's QEMU is %s, and a snapshot restores only into the build that wrote it: pvm qemu use %s --vm %s, or drop it: pvm snapshot rm %s", m.Name, m.QEMUBuild, tc.Build, m.QEMUBuild.ID, m.Name, m.Name)
 	}
 	if m.QEMUArgs != nil && tc != nil {
 		cfg := *c

@@ -686,8 +686,8 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kernelArgs := prof.KernelArgs()
-	// a base image has never booted with the args; neither has a golden
-	// image sealed without them
+	// a base image has never booted with the args; a golden image boots
+	// with those it was sealed with, which may not be these
 	argsPending := kernelArgs != ""
 	if distro, version, ok := strings.Cut(req.Image, ":"); ok && !req.NoGolden {
 		g, err := image.LatestGolden(s.P.Images, distro, version)
@@ -698,7 +698,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		if g != nil {
 			base = filepath.Join(image.GoldenDir(s.P.Images), g.File)
 			goldenVer = g.Version
-			argsPending = argsPending && !g.HasKernelArgs(kernelArgs)
+			argsPending = !g.BootsWith(kernelArgs)
 		}
 	}
 	if _, err := os.Stat(base); err != nil {
