@@ -195,7 +195,7 @@ Every build must pass version, accelerator, device, test-start and firmware chec
 
 Each VM runs on the default build unless you pin it, with `pvm create --qemu <tag>|official` or `pvm qemu use ... --vm`. A pinned build that is missing or fails its checks stops that VM with an error; pvm never runs it on another build, and `pvm qemu rm` refuses a build a VM is pinned to.
 
-On Windows (WHPX), VMs run without AVX by default. `pvm create --avx` or `pvm qemu use --vm dev1 --avx` gives a VM the host's AVX on a build this pvm validated for it (the WHPX-AVX column of `pvm qemu ls`); pvm sets the guest kernel args and boots the VM once more. `whpx_avx: off` in `~/.pvm/config.yaml` turns AVX off for every VM at its next start.
+On Windows (WHPX), VMs run without AVX by default. `pvm create --avx` or `pvm qemu use --vm dev1 --avx` gives a VM the host's AVX on a build this pvm validated for it (the WHPX-AVX column of `pvm qemu ls`); pvm sets the guest kernel args, checks them on a restart, and restarts the VM with AVX. `whpx_avx: off` in `~/.pvm/config.yaml` turns AVX off for every VM at its next start.
 
 ## Supported images and hosts
 

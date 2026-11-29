@@ -112,7 +112,7 @@ func (s *Server) ensureGatewayKernelArgs(ctx context.Context, gw *vm.Spec) (bool
 	if cur == nil || cur.PID != st.PID {
 		return false, fmt.Errorf("gateway %s changed state during kernel-args check", gw.Name)
 	}
-	if err := s.recordKernelArgs(gw, want); err != nil {
+	if err := s.recordKernelArgs(gw, want, false); err != nil {
 		return false, err
 	}
 	log.Printf("gateway %s: cold boot to apply guest kernel args %s", gw.Name, kernelArgsLabel(want))

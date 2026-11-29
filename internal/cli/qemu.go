@@ -420,9 +420,11 @@ func qemuUseVM(p *paths.Paths, name, build string, avx, noAVX bool) int {
 		fmt.Printf("%s: AVX on\n", name)
 	case resp.WHPXAVX:
 		fmt.Printf("%s: AVX requested, but off because config.yaml sets whpx_avx: off\n", name)
+	case noAVX:
+		fmt.Printf("%s: AVX off\n", name)
 	}
 	if resp.WantKernelArgs != resp.KernelArgs {
-		fmt.Printf("%s: its next start sets the guest kernel args to %s and boots it once more\n", name, kernelArgsText(resp.WantKernelArgs))
+		fmt.Printf("%s: its next start sets the guest kernel args to %s and restarts it to apply them\n", name, kernelArgsText(resp.WantKernelArgs))
 	}
 	return 0
 }

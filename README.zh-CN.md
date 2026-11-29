@@ -195,7 +195,7 @@ pvm qemu use --vm dev1 --avx      # Windows：在通过验证的构建上启用 
 
 每台虚拟机默认使用默认构建，也可以用 `pvm create --qemu <tag>|official` 或 `pvm qemu use ... --vm` 固定到某个构建。固定的构建缺失或检查不通过时，这台虚拟机会报错无法启动；pvm 绝不换用其他构建运行它，`pvm qemu rm` 也会拒绝删除被固定的构建。
 
-在 Windows（WHPX）上，虚拟机默认不带 AVX。`pvm create --avx` 或 `pvm qemu use --vm dev1 --avx` 会在本 pvm 验证过的构建上（见 `pvm qemu ls` 的 WHPX-AVX 列）让虚拟机使用宿主机的 AVX；pvm 会设置客户机内核参数，并再启动一次虚拟机。在 `~/.pvm/config.yaml` 里设置 `whpx_avx: off`，所有虚拟机下次启动时都会关闭 AVX。
+在 Windows（WHPX）上，虚拟机默认不带 AVX。`pvm create --avx` 或 `pvm qemu use --vm dev1 --avx` 会在本 pvm 验证过的构建上（见 `pvm qemu ls` 的 WHPX-AVX 列）让虚拟机使用宿主机的 AVX；pvm 会设置客户机内核参数，重启一次检查参数，再以 AVX 重启虚拟机。在 `~/.pvm/config.yaml` 里设置 `whpx_avx: off`，所有虚拟机下次启动时都会关闭 AVX。
 
 ## 支持的镜像和宿主机
 

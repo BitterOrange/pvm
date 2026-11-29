@@ -411,7 +411,8 @@ The safe profile does not hide AVX from CPUID. Phase 0 found that under WHPX the
 
 `reconcileKernelArgs` replaces `applyPendingKernelArgs` and `ensureGatewayKernelArgs`, and works in both directions. When the desired arguments differ from `kernel_args`, it writes or deletes `/etc/default/grub.d/99-pvm-kernel-args.cfg` over SSH, runs `update-grub`, verifies the presence and absence of each managed argument in `grub.cfg`, records `kernel_args` with `pending=false`, cold-boots and verifies `/proc/cmdline`. On a mismatch it sets `pending=true` and stops the VM. `vm.json` keeps `kernel_args` and `kernel_args_pending`, so there is no format change.
 
-- To AVX: the VM boots `host,-xsave` first; the reconciler replaces `noxsave` with `clearcpuid=user_shstk,ibt`, and the VM boots the AVX profile only after `/proc/cmdline` shows the new args.
+- To AVX: the VM boots `host,-xsave` first; the reconciler replaces `noxsave` with `clearcpuid=user_shstk,ibt` and records it with `pending=true`, so the check boot runs on `qemu64`; the VM boots the AVX profile only after `/proc/cmdline` shows the new args.
+- A failed `update-grub` puts back the drop-in for the recorded args, so a later `update-grub` in the guest (a kernel update) does not boot args that `vm.json` does not record.
 - Back to a build without `whpx_avx_ok`, or the kill switch: `qemu64`, then `noxsave` replaces `clearcpuid`, then `host,-xsave`.
 - A golden image's kernel args seed its clones, and each clone reconciles at first start.
 - Snapshots are invalidated through `qemu_args`.

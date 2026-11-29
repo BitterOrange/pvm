@@ -219,7 +219,7 @@ export const en = {
     qemuBuild: "QEMU build",
     qemuDefault: (label: string) => (label === "" ? "The default build" : "The default build (" + label + ")"),
     qemuAVX: "AVX on WHPX",
-    qemuAVXHint: "Gives the VM the host's AVX. pvm adds clearcpuid=user_shstk,ibt to the guest kernel and boots it once more to apply it.",
+    qemuAVXHint: "Gives the VM the host's AVX. pvm adds clearcpuid=user_shstk,ibt to the guest kernel and restarts it to check and apply it.",
     qemuAVXNo: "This build is not validated for AVX on WHPX; the VM gets the safe CPU without AVX.",
     setDefault: "Set as default",
     remove: "Delete",

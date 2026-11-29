@@ -205,7 +205,7 @@ export const zh: Messages = {
     qemuBuild: "QEMU 构建",
     qemuDefault: (label) => (label === "" ? "默认构建" : "默认构建（" + label + "）"),
     qemuAVX: "WHPX 下启用 AVX",
-    qemuAVXHint: "让虚拟机使用宿主机的 AVX。pvm 会在客户机内核参数中加入 clearcpuid=user_shstk,ibt，并再启动一次使其生效。",
+    qemuAVXHint: "让虚拟机使用宿主机的 AVX。pvm 会在客户机内核参数中加入 clearcpuid=user_shstk,ibt，并重启虚拟机来检查和应用它。",
     qemuAVXNo: "这个构建未通过 WHPX AVX 验证；虚拟机使用不带 AVX 的安全 CPU。",
     remove: "删除",
 
