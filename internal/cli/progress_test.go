@@ -171,6 +171,14 @@ func TestVMState(t *testing.T) {
 	}
 }
 
+func TestShortAge(t *testing.T) {
+	for d, want := range map[time.Duration]string{40 * time.Second: "40s", 12*time.Minute + 59*time.Second: "12m", 2*time.Hour + 5*time.Minute: "2h05m"} {
+		if got := shortAge(d); got != want {
+			t.Errorf("shortAge(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
 func TestListShowsReadiness(t *testing.T) {
 	requests := 0
 	fakeVMDaemonWith(t, func(w http.ResponseWriter, r *http.Request) bool {
@@ -182,7 +190,9 @@ func TestListShowsReadiness(t *testing.T) {
 			`{"running":true,"ready":true,"spec":{"image":"ubuntu:24.04","name":"dev1","role":"user"},"stage":{"stage":"ready"}},`+
 			`{"running":true,"spec":{"image":"ubuntu:24.04","name":"dev2","role":"user"},"stage":{"stage":"ssh"}},`+
 			`{"running":true,"spec":{"image":"ubuntu:24.04","name":"dev3","role":"user"},"stage":{"stage":"failed","detail":"retry with pvm start dev3"}},`+
-			`{"spec":{"image":"ubuntu:24.04","name":"dev4","role":"user"}}]`)
+			`{"spec":{"image":"ubuntu:24.04","name":"dev4","role":"user"}},`+
+			`{"running":true,"spec":{"image":"ubuntu:24.04","name":"dev5","role":"user"},"stage":{"stage":"provision","detail":"waiting for cloud-init (status: running) Get:12 http://archive.example.com","since":"`+
+			time.Now().Add(-12*time.Minute-10*time.Second).Format(time.RFC3339Nano)+`"}}]`)
 		return true
 	})
 	r, w, err := os.Pipe()
@@ -200,7 +210,7 @@ func TestListShowsReadiness(t *testing.T) {
 		t.Fatalf("pvm list: exit %d: %s", code, errOut)
 	}
 	stderr := string(errOut)
-	want := map[string]string{"pvm-gw1": "running", "dev1": "ready", "dev2": "starting (ssh)", "dev3": "failed", "dev4": "stopped"}
+	want := map[string]string{"pvm-gw1": "running", "dev1": "ready", "dev2": "starting (ssh)", "dev3": "failed", "dev4": "stopped", "dev5": "starting (provision, 12m)"}
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n")[1:] {
 		cols := regexp.MustCompile(`\s{2,}`).Split(line, -1)
 		if len(cols) < 4 || cols[3] != want[cols[0]] {
@@ -211,7 +221,8 @@ func TestListShowsReadiness(t *testing.T) {
 	if len(want) != 0 {
 		t.Errorf("rows missing: %v\n%s", want, out)
 	}
-	if stderr != "pvm: dev3 failed: retry with pvm start dev3\n" {
+	if stderr != "pvm: dev3 failed: retry with pvm start dev3\n"+
+		"pvm: dev5 in provision for 12m: waiting for cloud-init (status: running) Get:12 http://archive.example.com; follow it: pvm logs dev5 --follow\n" {
 		t.Errorf("stderr = %q", stderr)
 	}
 	if requests != 1 {

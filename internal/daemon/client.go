@@ -305,6 +305,21 @@ func (c *Client) PostStream(path string, body any) (*http.Response, error) {
 		}
 		rdr = bytes.NewReader(data)
 	}
+	return c.postStream(path, rdr)
+}
+
+// PostStreamWith sends body as one JSON line followed by tail until it
+// ends, and returns once the response starts, while tail may still be
+// sending; the daemon reads both at the same time.
+func (c *Client) PostStreamWith(path string, body any, tail io.Reader) (*http.Response, error) {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	return c.postStream(path, io.MultiReader(bytes.NewReader(append(data, '\n')), tail))
+}
+
+func (c *Client) postStream(path string, rdr io.Reader) (*http.Response, error) {
 	req, err := http.NewRequest("POST", "http://d"+path, rdr)
 	if err != nil {
 		return nil, err
