@@ -312,16 +312,25 @@ func TestRemoveBuild(t *testing.T) {
 		s.Default = other
 		return nil
 	})
-	if err := Remove(p, other, nil); err == nil || !strings.Contains(err.Error(), "default") {
+	if err := Remove(p, other, nil, nil); err == nil || !strings.Contains(err.Error(), "default") {
 		t.Errorf("removing the default: %v", err)
 	}
-	if err := Remove(p, testTag, func(string) bool { return true }); err == nil || !strings.Contains(err.Error(), "running") {
+	if err := Remove(p, testTag, func(string) bool { return true }, nil); err == nil || !strings.Contains(err.Error(), "running") {
 		t.Errorf("removing a build in use: %v", err)
 	}
 	if _, err := os.Stat(dir); err != nil {
 		t.Fatalf("a refused removal deleted files: %v", err)
 	}
-	if err := Remove(p, testTag, func(string) bool { return false }); err != nil {
+	pinned := func(id string) ([]string, error) {
+		if id == testTag {
+			return []string{"dev1"}, nil
+		}
+		return nil, nil
+	}
+	if err := Remove(p, testTag, func(string) bool { return false }, pinned); err == nil || !strings.Contains(err.Error(), "pinned by dev1") {
+		t.Errorf("removing a pinned build: %v", err)
+	}
+	if err := Remove(p, testTag, func(string) bool { return false }, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Dir(dir)); !os.IsNotExist(err) {
@@ -480,13 +489,13 @@ func TestRemoveBrokenDefault(t *testing.T) {
 		s.Default = testTag
 		return nil
 	})
-	if err := Remove(p, testTag, nil); err == nil {
+	if err := Remove(p, testTag, nil, nil); err == nil {
 		t.Fatal("removed an intact default")
 	}
 	os.WriteFile(filepath.Join(dir, "VERSION"), []byte("changed\n"), 0o644)
 	future := time.Now().Add(time.Hour)
 	os.Chtimes(filepath.Join(dir, "VERSION"), future, future)
-	if err := Remove(p, testTag, nil); err != nil {
+	if err := Remove(p, testTag, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if st, _ := LoadState(p); st.Default != "" || len(st.Builds) != 0 {

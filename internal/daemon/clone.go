@@ -121,7 +121,7 @@ func (s *Server) handleClone(w http.ResponseWriter, r *http.Request) {
 		return nil
 	}
 
-	tc, _, qerr := s.qemu()
+	tc, _, qerr := s.qemuFor(src)
 	if qerr != nil {
 		if cerr := cleanup(); cerr != nil {
 			writeErr(w, 500, fmt.Errorf("clone needs QEMU (%v) and %v", qerr, cerr))

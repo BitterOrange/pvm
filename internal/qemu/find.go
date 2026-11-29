@@ -25,6 +25,9 @@ type Toolchain struct {
 	Version     [3]int
 	Caps        Caps
 	Build       *BuildIdentity
+	// Declares are the capabilities this pvm declares for the build, from
+	// pvmqemu.json only.
+	Declares map[string]bool
 }
 
 // SupportsVirtio9p reports whether the build has virtio-9p. A toolchain
@@ -155,7 +158,11 @@ func ResolveBuild(p *paths.Paths, st *State, id string) (*Toolchain, error) {
 	}
 	v, _ := parseVersion("QEMU emulator version " + b.Version)
 	id2 := b.BuildIdentity
-	return &Toolchain{System: b.System, Img: b.Img, FirmwareDir: b.FirmwareDir, Version: v, Caps: b.Caps, Build: &id2}, nil
+	pins, err := LoadPins()
+	if err != nil {
+		return nil, &UnusableError{Msg: err.Error()}
+	}
+	return &Toolchain{System: b.System, Img: b.Img, FirmwareDir: b.FirmwareDir, Version: v, Caps: b.Caps, Build: &id2, Declares: pins.DeclaresFor(id2)}, nil
 }
 
 // Ready reports whether a default build is set or an older pvm's QEMU is

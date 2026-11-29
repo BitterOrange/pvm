@@ -13,7 +13,7 @@ import (
 // Remove unregisters a build and, for a project build, deletes its files.
 // The default cannot be removed, and neither can a build a running QEMU
 // executes. An official build is only unregistered: its channel owns it.
-func Remove(p *paths.Paths, id string, inUse func(dir string) bool) error {
+func Remove(p *paths.Paths, id string, inUse func(dir string) bool, pinned func(id string) ([]string, error)) error {
 	var trash string
 	err := LockState(p, func() error {
 		st, err := LoadState(p)
@@ -28,6 +28,15 @@ func Remove(p *paths.Paths, id string, inUse func(dir string) bool) error {
 		// reinstalled. Any other default stays until another is picked.
 		if st.Default == id && (b.Source != SourceProject || checkTree(b.Dir) == nil) {
 			return fmt.Errorf("%s is the default; pick another first: pvm qemu use <build>|official", id)
+		}
+		if pinned != nil {
+			vms, err := pinned(id)
+			if err != nil {
+				return fmt.Errorf("check which VMs are pinned to %s: %w", id, err)
+			}
+			if len(vms) > 0 {
+				return fmt.Errorf("%s is pinned by %s; move them first: pvm qemu use default --vm %s", id, strings.Join(vms, ", "), vms[0])
+			}
 		}
 		if b.Source == SourceProject {
 			if inUse != nil && inUse(b.Dir) {

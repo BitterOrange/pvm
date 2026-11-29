@@ -103,7 +103,7 @@ func (s *Server) handleResize(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.SizeGB != 0 {
-		tc, _, qerr := s.qemu()
+		tc, _, qerr := s.qemuFor(spec)
 		if qerr != nil {
 			writeErr(w, 409, qerr)
 			return

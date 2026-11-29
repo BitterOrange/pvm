@@ -15,18 +15,19 @@ import (
 // The base image boots without noxsave, so under WHPX the first boot must
 // use qemu64; the cold boot after cloud-init uses the full config.
 func TestFirstBootConfigWithoutGuestKernelArgs(t *testing.T) {
-	cfg := qemu.VMConfig{Accel: qemu.AccelWHPX, GuestKernelArgs: qemu.AccelWHPX.GuestKernelArgs()}
+	prof := qemu.CPUProfile{Accel: qemu.AccelWHPX}
+	cfg := qemu.VMConfig{Accel: qemu.AccelWHPX, GuestKernelArgs: prof.KernelArgs()}
 	first := firstBootConfig(cfg)
-	if first.GuestKernelArgs != "" {
-		t.Fatalf("first boot keeps kernel args %q", first.GuestKernelArgs)
+	if !first.KernelArgsPending {
+		t.Fatal("first boot is not marked pending")
 	}
-	if args := first.Accel.ArgsForGuest(first.GuestKernelArgs); !slices.Contains(args, "qemu64") {
+	if args := prof.Args(first.GuestKernelArgs, first.KernelArgsPending); !slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "qemu64") }) {
 		t.Errorf("first WHPX boot cpu args = %v, want qemu64", args)
 	}
-	if args := cfg.Accel.ArgsForGuest(cfg.GuestKernelArgs); !slices.Contains(args, "host,-xsave") {
+	if args := prof.Args(cfg.GuestKernelArgs, cfg.KernelArgsPending); !slices.Contains(args, "host,-xsave") {
 		t.Errorf("cold boot cpu args = %v, want host,-xsave", args)
 	}
-	if cfg.GuestKernelArgs == "" {
+	if cfg.KernelArgsPending {
 		t.Error("firstBootConfig modified its input")
 	}
 }

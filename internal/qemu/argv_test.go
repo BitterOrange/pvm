@@ -163,7 +163,7 @@ func TestBuildArgsGPU(t *testing.T) {
 }
 
 func TestAccelArgsAndFallback(t *testing.T) {
-	if got := AccelTCG.Args(); !strings.Contains(joined(got), "thread=multi") {
+	if got := (CPUProfile{Accel: AccelTCG}).Args("", false); !strings.Contains(joined(got), "thread=multi") {
 		t.Errorf("tcg args: %v", got)
 	}
 	if fb, ok := AccelHVF.Fallback(); !ok || fb != AccelTCG {
@@ -420,7 +420,7 @@ func TestBuildArgsRejectsLongUnixSockets(t *testing.T) {
 
 func TestBuildArgsTCPEndpointsAndWHPX(t *testing.T) {
 	cfg := testCfg(AccelWHPX)
-	cfg.GuestKernelArgs = AccelWHPX.GuestKernelArgs()
+	cfg.GuestKernelArgs = (CPUProfile{Accel: AccelWHPX}).KernelArgs()
 	cfg.QMPSock = "tcp:127.0.0.1:45001"
 	cfg.SerialSock = "tcp:127.0.0.1:45002"
 	cfg.AgentSock = "tcp:127.0.0.1:45003"

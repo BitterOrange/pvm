@@ -25,6 +25,8 @@ type GoldenEntry struct {
 	// KernelArgs were in the build VM's grub when it was sealed, so clones
 	// boot with them from the first boot.
 	KernelArgs string `json:"kernel_args,omitempty"`
+	// QEMUBuild is the build that baked the image, for diagnostics.
+	QEMUBuild string `json:"qemu_build,omitempty"`
 }
 
 // HasKernelArgs reports whether clones of g boot with every one of args.

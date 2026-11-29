@@ -23,10 +23,12 @@ import (
 	"time"
 
 	pvmBuildinfo "github.com/huangzheng2016/pvm/internal/buildinfo"
+	"github.com/huangzheng2016/pvm/internal/config"
 	"github.com/huangzheng2016/pvm/internal/daemon"
 	"github.com/huangzheng2016/pvm/internal/fsutil"
 	"github.com/huangzheng2016/pvm/internal/paths"
 	"github.com/huangzheng2016/pvm/internal/qemu"
+	"github.com/huangzheng2016/pvm/internal/vm"
 )
 
 const upgradeRepo = "BitterOrange/pvm"
@@ -420,6 +422,9 @@ func rollbackUpgrade(exe string, noRestart, yes bool) int {
 	if err := validateUpgradeBinary(backup, state.Version); err != nil {
 		return fatalf("validate saved binary: %v", err)
 	}
+	if err := checkRollbackQEMUPins(state.Version); err != nil {
+		return fatalf("%v", err)
+	}
 	if !yes && !confirmAction(os.Stdin, os.Stdout, "restore saved pvm binary and VM state?") {
 		return fatalf("aborted")
 	}
@@ -447,6 +452,41 @@ func rollbackUpgrade(exe string, noRestart, yes bool) int {
 		fmt.Printf("restored %s; recovery files retained\n", state.Version)
 	}
 	return 0
+}
+
+// checkRollbackQEMUPins refuses a rollback to a pvm before v1.5 while VMs
+// are pinned to a QEMU build or use the WHPX AVX profile, or config.yaml
+// sets whpx_avx: that pvm would ignore those settings and run every VM on
+// the default build with its own CPU arguments.
+func checkRollbackQEMUPins(version string) error {
+	if !releaseTagPattern.MatchString(version) || !tagBelow(version, [3]int{1, 5, 0}) {
+		return nil
+	}
+	p, err := paths.Default()
+	if err != nil {
+		return err
+	}
+	cfg, err := config.Load(p.ConfigFile())
+	if err != nil {
+		return err
+	}
+	if cfg.WHPXAVX != "" {
+		return fmt.Errorf("%s does not know whpx_avx in config.yaml; remove that line first", version)
+	}
+	specs, err := vm.ListAll(p)
+	if err != nil {
+		return err
+	}
+	var pinned []string
+	for _, s := range specs {
+		if s.QEMUBuild != "" || s.WHPXAVX {
+			pinned = append(pinned, s.Name)
+		}
+	}
+	if len(pinned) > 0 {
+		return fmt.Errorf("%s runs every VM on the default QEMU build, but %s are pinned to a build or use AVX; for each, first: pvm qemu use default --vm <vm> --no-avx", version, strings.Join(pinned, ", "))
+	}
+	return nil
 }
 
 func upgradeRunningVMs() ([]string, bool, bool, error) {

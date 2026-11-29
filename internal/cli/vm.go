@@ -212,7 +212,7 @@ func resolveImageSpec(image, distro, version string) (string, error) {
 }
 
 func CmdCreate(args []string) int {
-	fs := newFlagSet("create", "--image ubuntu:26.04 | --distro ubuntu --version 26.04 --name dev1 [--user U] [--cpus 2] [--mem 4096] [--disk 20] [--no-start]")
+	fs := newFlagSet("create", "--image ubuntu:26.04 | --distro ubuntu --version 26.04 --name dev1 [--user U] [--cpus 2] [--mem 4096] [--disk 20] [--qemu <tag>|official] [--avx] [--no-start]")
 	imageSpec := fs.String("image", "", "image spec, e.g. ubuntu:26.04 or debian:13")
 	distro := fs.String("distro", "", "distro alias for --image (e.g. debian)")
 	version := fs.String("version", "", "version alias for --image (e.g. 13)")
@@ -230,6 +230,8 @@ func CmdCreate(args []string) int {
 	gitName := fs.String("git-name", "", "git user.name in the guest")
 	share := fs.String("share", "private", "share mode: private | global | none")
 	smbiosSpoof := fs.Bool("smbios-spoof", false, "present commodity PC hardware in DMI instead of QEMU defaults")
+	qemuBuild := fs.String("qemu", "", "pin the VM to a QEMU build: a pvm-qemu tag or official (default: follow the default build)")
+	avx := fs.Bool("avx", false, "WHPX only: give the VM AVX, on a QEMU build validated for it")
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
 		return 2
@@ -272,12 +274,20 @@ func CmdCreate(args []string) int {
 		}
 	}
 	supports9p := true
-	if runtime.GOOS == "windows" {
-		tc, err := resolveQEMU(p)
+	if runtime.GOOS == "windows" || *qemuBuild != "" || *avx {
+		tc, err := resolveQEMUBuild(p, *qemuBuild)
 		if err != nil {
 			return fatalf("%v", err)
 		}
 		supports9p = tc.SupportsVirtio9p()
+		if *avx {
+			if accel := qemu.Detect(tc, runtime.GOOS); accel != qemu.AccelWHPX {
+				return fatalf("--avx is for WHPX only; VMs on %s already have the host's AVX", accel)
+			}
+			if !tc.Declares[qemu.DeclareWHPXAVX] {
+				return fatalf("--avx: %s is not validated for the WHPX AVX profile by this pvm; see pvm qemu ls", tc.Build.Label())
+			}
+		}
 	}
 	shareMode, warning, err := nativeShareMode(*share, shareFlagExplicit(args), supports9p, runtime.GOOS)
 	if err != nil {
@@ -338,6 +348,12 @@ func CmdCreate(args []string) int {
 	}
 	if *smbiosSpoof {
 		body["smbios_spoof"] = true
+	}
+	if *qemuBuild != "" {
+		body["qemu_build"] = *qemuBuild
+	}
+	if *avx {
+		body["whpx_avx"] = true
 	}
 	var out vmInfoView
 	if err := describeImage(spec, p, *bare); err != nil {
