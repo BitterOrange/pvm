@@ -106,6 +106,10 @@ func TestAppScriptsParse(t *testing.T) {
 	if !strings.Contains(scripts["server"], `python3 "$d/xpra-start.py" start `+appDisplay+` --bind=`) {
 		t.Errorf("server script does not start the server on %s:\n%s", appDisplay, scripts["server"])
 	}
+	// a stop signals only the server, which says goodbye to its clients
+	if !strings.Contains(scripts["server"], "--unit="+appServerUnit+" -p KillMode=mixed ") {
+		t.Errorf("a stop signals the X server with the Xpra server:\n%s", scripts["server"])
+	}
 	// the keyring is unlocked with the password from stdin, and a keyring
 	// that cannot be unlocked stops the script; off leaves it alone
 	for _, want := range []string{`keyring='host'`, `printf %s "$keyring_pw" | python3 "$d/keyring.py" "$keyring" || rc=$?`, "exit 3", "exit 1"} {

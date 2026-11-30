@@ -610,6 +610,25 @@ func TestResizeAStoppedVM(t *testing.T) {
 	}
 }
 
+// A workspace on a stopped VM starts it first: the CLI needs it running.
+func TestCreateWorkspaceStartsAStoppedVM(t *testing.T) {
+	f := newFixture(t)
+	f.daemon.set("/v1/vms", `[{"spec":{"name":"dev1","role":"user"}}]`)
+	f.runner.during = func(c command, _ func(string)) {
+		if c.argv[0] == "start" {
+			f.daemon.set("/v1/vms", userVMs)
+		}
+	}
+	host := t.TempDir()
+	tk, err := f.app.CreateWorkspace(CreateWorkspaceRequest{ID: "api", VM: "dev1", Mode: "mount", HostPath: host, Start: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := f.runner.argvs(), []string{"start dev1 --no-wait", "workspace create api dev1 --mode mount --path " + host}; !slices.Equal(got, want) {
+		t.Errorf("ran %q, want %q (task %+v)", got, want, tk)
+	}
+}
+
 func TestAppSettings(t *testing.T) {
 	f := newFixture(t)
 	for body, want := range map[string]AppConfig{

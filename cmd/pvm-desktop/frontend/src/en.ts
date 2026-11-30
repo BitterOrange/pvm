@@ -476,7 +476,9 @@ export const en = {
     chooseError: "Cannot choose a folder: ",
     hostBad: "Choose the host folder, or type its full path, such as C:\\Users\\me\\project.",
     readOnlyCheck: "Read-only: the VM cannot change the host folder",
-    confirmCheck: "Let pvm start the VM if it is stopped, and upload more than 1 GiB",
+    confirmCheck: "Upload more than 1 GiB without asking",
+    startCreate: (vm: Node): Part[] => [vm, " is stopped. PVM Desktop starts it, then creates the workspace once it is ready."],
+    waitCreate: (vm: Node): Part[] => [vm, " is starting. The workspace is created once it is ready."],
     newSubmit: "Create workspace",
 
     removeTitle: (id: Node): Part[] => ["Remove workspace ", id, "?"],

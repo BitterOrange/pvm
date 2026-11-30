@@ -24,7 +24,7 @@ import {
 } from "./dom";
 import { language, t } from "./i18n";
 import { icon } from "./icons";
-import { act, busy, data, following, nav, onlyFollowed } from "./store";
+import { act, actStart, busy, data, following, nav, onlyFollowed, toast } from "./store";
 import { appDialog, openTerminal, readiness, runIn, startDialog, strong } from "./vms";
 
 // The CLI's rule, workspace.ValidID.
@@ -42,6 +42,16 @@ function createDialog(): void {
   }
   // the id and the VM share a row, and the line under it
   const idError = h("p", { class: "field-error", role: "alert" });
+  // a VM that is not running yet is started or waited for first
+  const vmNote = h("p", { class: "hint" });
+  const chosen = () => data.vms?.find((v) => v.name === vm.value);
+  const noteVM = () => {
+    const need = readiness(chosen());
+    vmNote.replaceChildren(...(need === "start" ? t.workspaces.startCreate(strong(vm.value)) : need === "wait" ? t.workspaces.waitCreate(strong(vm.value)) : []));
+    vmNote.hidden = need === "now";
+  };
+  noteVM();
+  vm.addEventListener("change", noteVM);
   const guest = mono("/workspace/<id>");
   id.addEventListener("input", () => (guest.textContent = "/workspace/" + (id.value === "" ? "<id>" : id.value)));
 
@@ -90,7 +100,7 @@ function createDialog(): void {
         { class: "form-grid form-grid--id" },
         field(t.workspaces.id, id),
         field(t.workspaces.vm, vm),
-        h("div", { class: "field field--span field--tight" }, idError, h("p", { class: "hint" }, ...t.workspaces.idHint(guest))),
+        h("div", { class: "field field--span field--tight" }, idError, h("p", { class: "hint" }, ...t.workspaces.idHint(guest)), vmNote),
       ),
       h("div", { class: "field", role: "radiogroup", "aria-labelledby": "workspace-mode" }, h("span", { class: "label", id: "workspace-mode" }, t.workspaces.mode), ...radios.map((r) => r.el)),
       field(t.workspaces.hostFolder, h("div", { class: "input-row" }, path, choose)),
@@ -110,17 +120,30 @@ function createDialog(): void {
       }
       return true;
     },
-    onSubmit: () =>
-      void act(["workspace:" + id.value], () =>
+    // the dialog stays open until the workspace is made, so that a failure
+    // keeps what was entered
+    onSubmit: async () => {
+      const name = vm.value;
+      const need = readiness(chosen());
+      const create = (start: boolean) =>
         backend().CreateWorkspace({
           id: id.value,
-          vm: vm.value,
+          vm: name,
           mode: mode(),
           host_path: path.value.trim(),
           read_only: readOnly.box.checked,
           confirmed: confirmed.box.checked,
-        }),
-      ),
+          start,
+        });
+      const keys = ["workspace:" + id.value];
+      const quiet = true;
+      const outcome = need === "now" ? await act(keys, () => create(false), quiet) : await actStart(name, () => create(true), quiet);
+      const problem = outcome.error ?? (outcome.task && !outcome.task.ok ? outcome.task.error || t.common.failed(outcome.task.title) : "");
+      if (problem !== "" && !form.isOpen()) {
+        toast(t.common.failed(t.workspaces.newSubmit), problem);
+      }
+      return problem;
+    },
   });
 }
 
