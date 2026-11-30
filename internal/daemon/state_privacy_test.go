@@ -145,6 +145,7 @@ func TestReadOnlyMountStoppedLifecycle(t *testing.T) {
 }
 
 func TestGatewayInstallRestrictsCredentialPermissions(t *testing.T) {
+	needsShell(t)
 	dir := t.TempDir()
 	remote := filepath.Join(dir, "upload.json")
 	target := filepath.Join(dir, "etc-pvm")

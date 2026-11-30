@@ -187,6 +187,7 @@ func fakeAppBin(t *testing.T) (bin, opts, argv string) {
 
 func writeScript(t *testing.T, path, body string) {
 	t.Helper()
+	needsShell(t)
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -171,6 +171,7 @@ func TestManagedSSHConnectTimeoutAllowsTCG(t *testing.T) {
 }
 
 func TestSnapshotExistingArtifactsRejectedBeforeGuestChanges(t *testing.T) {
+	needsShell(t)
 	p := paths.New(t.TempDir())
 	if err := p.Ensure(); err != nil {
 		t.Fatal(err)

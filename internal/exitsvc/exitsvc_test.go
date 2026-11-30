@@ -3,6 +3,7 @@ package exitsvc
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 )
 
 func TestDefaultConfigRoundTrips(t *testing.T) {
+	linuxOnly(t)
 	for _, mode := range []Mode{ModeSystem, ModeUser} {
 		t.Setenv("HOME", t.TempDir())
 		t.Setenv("XDG_CONFIG_HOME", "")
@@ -68,6 +70,7 @@ func TestUnits(t *testing.T) {
 // The unit `pvm exit-agent install` writes migrates with its state and
 // token in place.
 func TestConfigFromLegacyUnit(t *testing.T) {
+	linuxOnly(t)
 	d, _ := DirsFor(ModeSystem)
 	unit := "[Unit]\nDescription=pvm exit agent\n\n[Service]\nType=simple\nExecStart=/usr/local/bin/pvm exit-agent --listen :18443 --token-file /etc/pvm-exit/token --state /var/lib/pvm-exit --transport both --nat auto --tun-prefix pvmexit --subnet-base 99 --udp-port 18443 --tcp-port 18444 --public-endpoint vps.example.com --timezone Asia/Tokyo --domain-allow-cidr 10.0.0.0/8,192.168.0.0/16\nRestart=always\n"
 	c, err := configFromLegacyUnit(unit, DefaultConfig(d))
@@ -158,6 +161,7 @@ func TestInviteServer(t *testing.T) {
 }
 
 func TestAdminTokenFile(t *testing.T) {
+	linuxOnly(t)
 	p := filepath.Join(t.TempDir(), "admin.token")
 	created, err := ensureAdminToken(p)
 	if err != nil || !created {
@@ -187,5 +191,13 @@ func TestPingRangeAllows(t *testing.T) {
 		if got := pingRangeAllows(s, 150); got != want {
 			t.Errorf("pingRangeAllows(%q, 150) = %v, want %v", s, got, want)
 		}
+	}
+}
+
+// linuxOnly skips a test on Windows: pvm-exit runs on Linux; the test needs Unix paths and permission bits.
+func linuxOnly(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("pvm-exit runs on Linux; the test needs Unix paths and permission bits")
 	}
 }
