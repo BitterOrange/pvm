@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"runtime"
 
@@ -49,17 +50,19 @@ func CmdExec(args []string) int {
 	return runExec(c, name, command)
 }
 
-// runExec runs argv in the VM over the agent channel.
+// runExec runs argv in the VM over the agent channel. A stdin that is not
+// a terminal streams to the command as it arrives, so the command starts
+// at once even when stdin is a pipe that never closes.
 func runExec(c *daemon.Client, name string, argv []string) int {
 	body := map[string]any{"cmd": argv}
-	if !isTTY(os.Stdin) {
-		data, _ := io.ReadAll(os.Stdin)
-		if len(data) > 0 {
-			body["stdin_b64"] = base64.StdEncoding.EncodeToString(data)
-		}
+	path := fmt.Sprintf("/v1/vms/%s/exec", name)
+	var resp *http.Response
+	var err error
+	if isTTY(os.Stdin) {
+		resp, err = c.PostStream(path, body)
+	} else {
+		resp, err = c.PostStreamWith(path+"/stdin", body, os.Stdin)
 	}
-
-	resp, err := c.PostStream(fmt.Sprintf("/v1/vms/%s/exec", name), body)
 	if err != nil {
 		return fatalf("exec: %v", err)
 	}

@@ -136,6 +136,9 @@ type vmInfo struct {
 type lastStage struct {
 	Stage  string `json:"stage"`
 	Detail string `json:"detail,omitempty"`
+	// Since is when the VM entered this stage, so a list can show how
+	// long a slow step such as cloud-init has been running.
+	Since time.Time `json:"since,omitempty"`
 }
 
 func NewServer(p *paths.Paths, cfg *config.Config, tc *qemu.Toolchain, accel qemu.Accel, clusters *cluster.Store) *Server {
@@ -340,6 +343,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/vms/{name}/snapshot", s.handleSnapshotGet)
 	mux.HandleFunc("DELETE /v1/vms/{name}/snapshot", s.handleSnapshotDelete)
 	mux.HandleFunc("POST /v1/vms/{name}/exec", s.handleExec)
+	mux.HandleFunc("POST /v1/vms/{name}/exec/stdin", s.handleExecStdin)
 	mux.HandleFunc("GET /v1/vms/{name}/mounts", s.handleMountList)
 	mux.HandleFunc("POST /v1/vms/{name}/mounts", s.handleMountAdd)
 	mux.HandleFunc("DELETE /v1/vms/{name}/mounts", s.handleMountRemove)
@@ -514,7 +518,11 @@ func (s *Server) buildVMInfo(sp *vm.Spec) (vmInfo, error) {
 	events := s.stages(sp.Name)
 	info.Ready = info.Running && !sp.IdentityReset && stagesReady(events)
 	if n := len(events); n > 0 {
-		info.Stage = &lastStage{Stage: events[n-1].Stage, Detail: events[n-1].Detail}
+		since := events[n-1].At
+		for i := n - 2; i >= 0 && events[i].Stage == events[n-1].Stage; i-- {
+			since = events[i].At
+		}
+		info.Stage = &lastStage{Stage: events[n-1].Stage, Detail: events[n-1].Detail, Since: since}
 	}
 	return info, nil
 }

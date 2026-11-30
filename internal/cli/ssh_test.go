@@ -76,7 +76,7 @@ func TestSSHStreamsStderrAndPreservesAgentFallback(t *testing.T) {
 			io.WriteString(w, `[{"running":true,"spec":{"name":"dev1","role":"user"}}]`)
 		case "/v1/vms/dev1":
 			io.WriteString(w, `{"running":true,"gw_ssh_port":2222,"gw_user":"baker","spec":{"name":"dev1","user":"baker","ip":"203.0.113.7"}}`)
-		case "/v1/vms/dev1/exec":
+		case "/v1/vms/dev1/exec", "/v1/vms/dev1/exec/stdin":
 			execCalls.Add(1)
 			io.WriteString(w, "{\"done\":true,\"exit_code\":0}\n")
 		default:

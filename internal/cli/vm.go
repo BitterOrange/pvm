@@ -47,8 +47,9 @@ type vmInfoView struct {
 	GatewaySSHKeyName string `json:"gw_ssh_key_name"`
 	Ready             bool   `json:"ready"`
 	Stage             struct {
-		Stage  string `json:"stage"`
-		Detail string `json:"detail"`
+		Stage  string    `json:"stage"`
+		Detail string    `json:"detail"`
+		Since  time.Time `json:"since"`
 	} `json:"stage"`
 	Stages []struct {
 		Stage  string `json:"stage"`
@@ -456,11 +457,18 @@ func CmdList(args []string) int {
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "NAME\tIMAGE\tROLE\tSTATUS\tIP\tCPU\tMEM\tUSER\tUPTIME")
-	var failed []string
+	var failed, slow []string
+	now := time.Now()
 	for _, in := range infos {
 		status, hint := vmState(in)
 		if hint != "" {
 			failed = append(failed, fmt.Sprintf("%s failed: %s", in.Spec.Name, hint))
+		}
+		if d, ok := stageAge(in, now); ok {
+			status = strings.TrimSuffix(status, ")") + ", " + shortAge(d) + ")"
+			if d >= slowStage && in.Stage.Detail != "" {
+				slow = append(slow, fmt.Sprintf("%s in %s for %s: %s; follow it: pvm logs %s --follow", in.Spec.Name, in.Stage.Stage, shortAge(d), in.Stage.Detail, in.Spec.Name))
+			}
 		}
 		ip := in.Spec.IP
 		if ip == "" {
@@ -475,10 +483,37 @@ func CmdList(args []string) int {
 			in.Spec.Name, in.Spec.Image, role, status, ip, in.Spec.CPUs, mem, in.Spec.User, in.Uptime)
 	}
 	tw.Flush()
-	for _, line := range failed {
+	for _, line := range append(failed, slow...) {
 		fmt.Fprintln(os.Stderr, "pvm:", line)
 	}
 	return 0
+}
+
+// slowStage is how long a start stage runs before list says what it is
+// doing, such as cloud-init installing packages over a slow mirror.
+const slowStage = 2 * time.Minute
+
+// stageAge is how long a starting VM has been in its current stage; a
+// daemon that does not report it, or a VM not starting, gives false.
+func stageAge(in vmInfoView, now time.Time) (time.Duration, bool) {
+	if !in.Running || in.Ready || in.Spec.Role == "gateway" || in.Stage.Since.IsZero() {
+		return 0, false
+	}
+	switch in.Stage.Stage {
+	case "", "ready", "failed":
+		return 0, false
+	}
+	return max(now.Sub(in.Stage.Since), 0), true
+}
+
+func shortAge(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	}
+	return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
 }
 
 // vmState maps a list entry to its STATUS cell and, for a failed VM, the
