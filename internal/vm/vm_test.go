@@ -29,6 +29,7 @@ func TestSeedImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer d.Close()
 	fs, err := d.GetFilesystem(0)
 	if err != nil {
 		t.Fatal(err)

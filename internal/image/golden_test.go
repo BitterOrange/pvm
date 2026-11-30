@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -334,6 +335,9 @@ func TestLatestGoldenDoesNotHideStatError(t *testing.T) {
 }
 
 func TestGoldenCatalogPermissionError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission bits; Windows has no unreadable mode")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses file read permissions")
 	}

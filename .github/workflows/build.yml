@@ -243,13 +243,14 @@ jobs:
           key: go-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.GO_VERSION }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
           restore-keys: |
             go-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.GO_VERSION }}-${{ hashFiles('go.sum') }}-
-      # The suite is written for Unix; these packages and cli tests pass on
-      # Windows. Grow the lists as tests are fixed or skipped one by one.
+      # The suite is written for Unix: tests that need Unix permission bits,
+      # sockets or shell scripts skip on Windows with the reason. Of cli, which
+      # spawns itself, only these tests run here.
       - name: Test and vet on Windows
         run: |
           go vet ./...
           go build ./...
-          go test ./cmd/agent ./cmd/assetpack ./cmd/pvm ./internal/agent ./internal/assets ./internal/cluster ./internal/config ./internal/desktop             ./internal/gw/policy ./internal/gw/rules ./internal/stream ./internal/tunnel ./internal/warp             ./internal/workspace ./internal/workspace/guest ./internal/workspace/sftpd ./internal/workspace/threeway
+          go test $(go list ./... | grep -v '/internal/cli$')
           go test ./internal/cli -run '^(TestClip|TestExtractClip|TestResolveVM|TestResolveImageSpec|TestWorkspace|TestVMWorkspaceNotes|TestRewriteWorkspaceArgsForWSL)'
 
   network:
