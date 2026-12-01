@@ -115,6 +115,7 @@ Check "the older MSI was replaced, not installed beside ($($installs.Count) entr
 Check 'msi uninstall exit 0' ((Msi '/x' "$New\pvm_windows_amd64_setup.msi" $null) -eq 0)
 Uninstalled
 $left = @(Get-ChildItem $Dir -Recurse -Force -ErrorAction SilentlyContinue)
+$left | Select-Object -First 20 | ForEach-Object { Write-Host "  left: $($_.FullName)" }
 Check "nothing left in the install folder ($($left.Count))" ($left.Count -eq 0)
 
 Write-Host "failures: $script:Fail"
