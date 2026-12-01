@@ -243,7 +243,7 @@ Update checks are off by default; set `update_check: true` in `~/.pvm/config.yam
 
 Recent releases (all versions are in [docs/release-notes](docs/release-notes)):
 
-- **v1.5.0** (in progress): a QEMU build per VM and AVX on WHPX; `noexit` and `default` routes, and split rules that block; exit routing that never falls through to another exit; `pvm exit-agent` and the QEMU takeover of v1.4.x removed.
+- **v1.5.0**: a QEMU build per VM and AVX on WHPX; `noexit` and `default` routes, and split rules that block; exit routing that never falls through to another exit; `pvm exit-agent` and the QEMU takeover of v1.4.x removed.
 - **v1.4.1**: upstream v1.3.0-1.3.1 merged, bringing Mihomo exits, `pvm check`, `pvm diag`, `pvm dashboard`, `--json`, `pvm job`, `pvm ssh-config`, `pvm-exit` with `pvm exit deploy` and invites, `pvm image default`, VMs restarted after a daemon restart, the memory balloon, DoH failover, and the clipboard bridge on macOS and Linux. A route switch sets the timezone of the exit's public IP. The installers and `install.sh` no longer carry QEMU: PVM Desktop, `pvm qemu install` or `PVM_QEMU` sets it up. The installers, `pvm upgrade` and `pvm exit deploy` verify release attestations with `gh` but need no GitHub login. Tested end to end on Windows (WHPX), Linux (KVM) and an M1 Mac, with the project QEMU build and the official ones.
 - **v1.4.0**: `pvm qemu`, with pinned pvm-qemu builds or the platform's official QEMU; the gateway boots on M1 Macs.
 - **v1.3.x**: PVM Desktop, the app catalog, the keyring setting, window scale and input methods in `pvm app`.
@@ -254,7 +254,7 @@ Next:
 - PVM Desktop: tested from the installers, updating itself, a tray icon, and screens for snapshots, port maps and mounts
 - `pvm desktop` as a host window, like `pvm app`
 - `pvm app` on WSL2
-- Windows CI for the remaining packages, and an installer smoke test
+- AVX on WHPX for new VMs by default, after longer soaks on Intel and AMD hosts
 
 Details and candidates are in [docs/roadmap.md](docs/roadmap.md).
 
