@@ -898,9 +898,12 @@ type CreateWorkspaceRequest struct {
 	Mode     string `json:"mode"` // mount, sync or copy
 	HostPath string `json:"host_path"`
 	ReadOnly bool   `json:"read_only"`
-	// Confirmed lets the CLI start a stopped VM and upload more than
-	// 1 GiB, which it otherwise asks about.
+	// Confirmed lets the CLI upload more than 1 GiB, which it otherwise
+	// asks about.
 	Confirmed bool `json:"confirmed"`
+	// Start starts a stopped VM first, or waits for a starting one: the
+	// CLI needs it running.
+	Start bool `json:"start"`
 }
 
 func (a *App) CreateWorkspace(r CreateWorkspaceRequest) (Task, error) {
@@ -930,7 +933,11 @@ func (a *App) CreateWorkspace(r CreateWorkspaceRequest) (Task, error) {
 	if r.Confirmed {
 		argv = append(argv, "-y")
 	}
-	return a.runTask("Create workspace "+r.ID, one(argv...)), nil
+	steps, err := a.upSteps(r.VM, r.Start)
+	if err != nil {
+		return Task{}, err
+	}
+	return a.runTask("Create workspace "+r.ID, append(steps, one(argv...)...)), nil
 }
 
 // RemoveWorkspace needs confirmed. It forgets the workspace; the files

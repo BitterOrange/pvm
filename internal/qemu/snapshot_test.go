@@ -206,7 +206,7 @@ func TestRemoveSnapshotPreservesActiveDisk(t *testing.T) {
 }
 
 func TestSnapshotReattachesSharesAfterPartialDetach(t *testing.T) {
-	dir, err := os.MkdirTemp("/tmp", "psnap")
+	dir, err := os.MkdirTemp(shortTemp(), "psnap")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -575,21 +575,23 @@ const backend: Backend = {
       }
     }),
   CreateWorkspace: (r) =>
-    one(
-      "Create workspace " + r.id,
-      "pvm workspace create " + r.id + " " + r.vm + " --mode " + r.mode + " --path " + r.host_path + (r.read_only ? " --read-only" : "") + (r.confirmed ? " -y" : ""),
-      ["created " + r.id],
-      () =>
-        workspaces.push({
-          id: r.id,
-          vm: r.vm,
-          mode: r.mode as Workspace["mode"],
-          host_path: r.host_path,
-          guest_path: "/workspace/" + r.id,
-          read_only: r.read_only,
-          last_transfer: r.mode === "mount" ? "" : new Date().toISOString(),
-        }),
-    ),
+    runTask("Create workspace " + r.id, [
+      ...startFirst(r.vm, r.start),
+      said(
+        "pvm workspace create " + r.id + " " + r.vm + " --mode " + r.mode + " --path " + r.host_path + (r.read_only ? " --read-only" : "") + (r.confirmed ? " -y" : ""),
+        ["created " + r.id],
+        () =>
+          workspaces.push({
+            id: r.id,
+            vm: r.vm,
+            mode: r.mode as Workspace["mode"],
+            host_path: r.host_path,
+            guest_path: "/workspace/" + r.id,
+            read_only: r.read_only,
+            last_transfer: r.mode === "mount" ? "" : new Date().toISOString(),
+          }),
+      ),
+    ]),
   RemoveWorkspace: (id, confirmed) =>
     confirmed ? one("Remove workspace " + id, "pvm workspace rm " + id + " -y", ["removed " + id], () => (workspaces = workspaces.filter((w) => w.id !== id))) : refuse("removing workspace " + id + " was not confirmed"),
   SetDaemonAtLogin: (on) =>

@@ -596,6 +596,11 @@ func startXpraClientAt(vm, client string, att appAttach) error {
 	if runtime.GOOS == "windows" {
 		c.Env = append(os.Environ(), "XPRA_METADATA_SUPPORTED="+xpraWindowMetadata)
 	}
+	if runtime.GOOS == "darwin" && !att.Drop {
+		// without file transfer, the 6.5 macOS menu fails while building
+		// its Server menu on an attribute only file transfer sets
+		c.Env = append(os.Environ(), "XPRA_SHOW_UPLOAD_MENU=0")
+	}
 	logPath := filepath.Join(filepath.Dir(att.PasswordFile), "client.log")
 	if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600); err == nil {
 		c.Stdout, c.Stderr = f, f

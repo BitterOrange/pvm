@@ -200,7 +200,7 @@ pvm app stop dev1 notes | --all
 pvm app config dev1 --clipboard both --drop on --audio both
 ```
 
-Closing a host window closes that app in the guest. Quitting the client detaches without stopping apps. `pvm stop` and `pvm rm` stop the VM's Xpra server first, so the client hears it shut down and closes its windows; before, it kept reconnecting with the windows left on the host. A VM restart ends its apps; `pvm app ls` reports them as exited once.
+Closing a host window closes that app in the guest. Quitting the client detaches without stopping apps. `pvm stop` and `pvm rm` stop the VM's Xpra server first, so the client hears it shut down and closes its windows; before, it kept reconnecting with the windows left on the host. The server's unit has `KillMode=mixed`: a stop signals only the Xpra server, which says goodbye to its clients and then ends its X server. With the default, the X server got the signal too and went first, the Xpra server died on the X error, and clients saw a lost connection and retried for 20 seconds. A VM restart ends its apps; `pvm app ls` reports them as exited once.
 
 ## Not done
 

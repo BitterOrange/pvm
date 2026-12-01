@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,6 +33,7 @@ func testCfg(accel Accel) *VMConfig {
 func joined(args []string) string { return strings.Join(args, " ") }
 
 func TestBuildArgsDynamicMountSlots(t *testing.T) {
+	no9p(t)
 	cfg := testCfg(AccelHVF)
 	cfg.ExtraMounts = []Mount{{Tag: "pvm2", HostPath: "/d/mounts/slot3"}}
 	args, err := BuildArgs(&Toolchain{FirmwareDir: "/fw"}, cfg)
@@ -288,7 +290,7 @@ func TestBuildArgsCommaPathsWithQEMU(t *testing.T) {
 	if native.Arch == "arm64" && tc.FirmwareDir == "" {
 		t.Skip("UEFI firmware unavailable")
 	}
-	dir, err := os.MkdirTemp("/tmp", "pvm,qemu")
+	dir, err := os.MkdirTemp(shortTemp(), "pvm,qemu")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -453,5 +455,13 @@ func TestBuildArgsWHPXWithoutNoxsaveKeepsQemu64(t *testing.T) {
 	j := joined(args)
 	if !strings.Contains(j, "-cpu qemu64") || strings.Contains(j, "-cpu host") {
 		t.Fatalf("guest without noxsave must keep qemu64: %s", j)
+	}
+}
+
+// no9p skips a test on Windows: Windows QEMU has no virtio-9p.
+func no9p(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows QEMU has no virtio-9p")
 	}
 }

@@ -448,7 +448,9 @@ export const zh: Messages = {
     chooseError: "无法选择文件夹：",
     hostBad: "请选择宿主机文件夹，或输入完整路径，例如 C:\\Users\\me\\project。",
     readOnlyCheck: "只读：虚拟机不能修改宿主机文件夹",
-    confirmCheck: "允许 pvm 在虚拟机已停止时启动它，并上传超过 1 GiB 的内容",
+    confirmCheck: "上传超过 1 GiB 的内容时不再询问",
+    startCreate: (vm): Part[] => [vm, " 已停止。PVM Desktop 会先启动它，就绪后再创建工作区。"],
+    waitCreate: (vm): Part[] => [vm, " 正在启动，就绪后再创建工作区。"],
     newSubmit: "创建工作区",
 
     removeTitle: (id): Part[] => ["移除工作区 ", id, "？"],

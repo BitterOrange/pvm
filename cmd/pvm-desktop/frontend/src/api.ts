@@ -167,6 +167,7 @@ export interface CreateWorkspaceRequest {
   host_path: string;
   read_only: boolean;
   confirmed: boolean;
+  start: boolean;
 }
 
 export interface Step {

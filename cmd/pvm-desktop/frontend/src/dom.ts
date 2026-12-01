@@ -464,14 +464,17 @@ export interface DialogOptions {
   // validate marks what is wrong, with setFieldError or fail, and returns
   // whether to go on.
   validate?: () => boolean;
-  onSubmit: () => void;
+  // onSubmit closes the dialog at once, unless it returns a promise: then
+  // the dialog stays open until it settles, closes on "", and otherwise
+  // shows the problem with what was entered kept.
+  onSubmit: () => void | Promise<string>;
 }
 
 // dialog shows a modal form. The native dialog element keeps the focus
 // inside, closes on Escape and returns the focus to where it was; when
 // that control was redrawn meanwhile, the focus goes to its successor.
 // fail shows a problem in the dialog: a toast would sit under it.
-export function dialog(opts: DialogOptions): { close: () => void; fail: (text: string) => void } {
+export function dialog(opts: DialogOptions): { close: () => void; fail: (text: string) => void; isOpen: () => boolean } {
   const opener = (document.activeElement as HTMLElement | null)?.dataset.key;
   const problem = h("span", { lang: "en" });
   const error = h("div", { class: "callout callout--danger", role: "alert", hidden: true }, icon("alert"), problem);
@@ -519,8 +522,24 @@ export function dialog(opts: DialogOptions): { close: () => void; fail: (text: s
           form.querySelector<HTMLElement>("[aria-invalid]")?.focus();
           return;
         }
-        el.close();
-        opts.onSubmit();
+        if (submit.disabled) {
+          return;
+        }
+        const pending = opts.onSubmit();
+        if (!(pending instanceof Promise)) {
+          el.close();
+          return;
+        }
+        submit.disabled = true;
+        void pending.then((problem) => {
+          submit.disabled = false;
+          settle();
+          if (problem === "") {
+            el.close();
+          } else {
+            fail(problem);
+          }
+        });
       },
     },
     h(
@@ -555,7 +574,7 @@ export function dialog(opts: DialogOptions): { close: () => void; fail: (text: s
   if (first && !opts.danger) {
     first.focus();
   }
-  return { close: () => el.close(), fail };
+  return { close: () => el.close(), fail, isOpen: () => el.open };
 }
 
 // edges marks a box that scrolls with what lies past its top and bottom

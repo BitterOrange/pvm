@@ -68,9 +68,11 @@
 
     <!-- PVM Desktop writes this value to open at login; the MSI never does,
          so only an action can take it away. The command avoids braces and
-         brackets, which MSI would format. -->
+         brackets, which MSI would format. A missing Run key is not an error:
+         a failed Get-Item alone would fail the uninstall; a failed removal
+         still stops before exit 0. -->
     <CustomAction Id="RemoveDesktopRun" Property="POWERSHELL" Execute="deferred" Impersonate="yes" Return="check"
-                  ExeCommand="-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;Get-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' | Where-Object Property -contains 'pvm-desktop' | Remove-ItemProperty -Name 'pvm-desktop' -ErrorAction Stop&quot;"/>
+                  ExeCommand="-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;Get-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction Ignore | Where-Object Property -contains 'pvm-desktop' | Remove-ItemProperty -Name 'pvm-desktop' -ErrorAction Stop; exit 0&quot;"/>
 
     <InstallUISequence>
       <Custom Action="SetPvmHomeEnv" Sequence="985">NOT PVMHOME AND %PVM_HOME</Custom>
