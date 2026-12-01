@@ -114,7 +114,9 @@ $installs | ForEach-Object { Write-Host "  installed: $($_.DisplayName) $($_.Dis
 Check "the older MSI was replaced, not installed beside ($($installs.Count) entries)" ($installs.Count -le 1)
 Check 'msi uninstall exit 0' ((Msi '/x' "$New\pvm_windows_amd64_setup.msi" $null) -eq 0)
 Uninstalled
-$left = @(Get-ChildItem $Dir -Recurse -Force -ErrorAction SilentlyContinue)
+# on a missing path, -Recurse takes the last part as a name to find
+# under the parent, such as Xpra's own pycache\...\pvm folder
+$left = @(if (Test-Path $Dir) { Get-ChildItem $Dir -Recurse -Force })
 $left | Select-Object -First 20 | ForEach-Object { Write-Host "  left: $($_.FullName)" }
 Check "nothing left in the install folder ($($left.Count))" ($left.Count -eq 0)
 
