@@ -25,7 +25,11 @@ attest() {
   else
     digest=$(sha256sum "$1" | cut -d' ' -f1)
   fi
-  code=$(curl -sS -D att.hdr -o att.json -w '%{http_code}' -H 'Accept: application/vnd.github+json' "$ATTEST_API/sha256:$digest") ||
+  # GH_TOKEN, if set, lifts the anonymous limit on a shared address; it is
+  # read from a private file so it stays out of the process list
+  printf 'Accept: application/vnd.github+json\n' > att.req
+  [ -z "${GH_TOKEN:-}" ] || printf 'Authorization: Bearer %s\n' "$GH_TOKEN" >> att.req
+  code=$(curl -sS -D att.hdr -o att.json -w '%{http_code}' -H @att.req "$ATTEST_API/sha256:$digest") ||
     die "cannot reach api.github.com for the attestation of $2"
   case "$code" in
     200) ;;
@@ -33,7 +37,7 @@ attest() {
     403|429)
       if [ "$(header x-ratelimit-remaining)" = 0 ]; then
         reset=$(header x-ratelimit-reset)
-        die "the GitHub API allows 60 requests an hour without a login and they are used up; retry after $(date -d "@$reset" 2>/dev/null || date -r "$reset" 2>/dev/null || echo "an hour")"
+        die "the GitHub API allows 60 requests an hour without a login and they are used up; retry after $(date -d "@$reset" 2>/dev/null || date -r "$reset" 2>/dev/null || echo "an hour"), or set GH_TOKEN to a GitHub token"
       fi
       die "api.github.com refused the attestation request for $2 (HTTP $code)" ;;
     *) die "api.github.com answered HTTP $code for the attestation of $2" ;;

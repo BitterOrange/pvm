@@ -73,6 +73,8 @@ jobs:
       - name: Install with master's install.sh
         env:
           TAG: ${{ needs.release.outputs.tag }}
+          # runners share addresses, which use up the anonymous API limit
+          GH_TOKEN: ${{ github.token }}
         run: |
           export INSTALL_DIR="$RUNNER_TEMP/bin" PVM_HOME="$RUNNER_TEMP/home"
           sh scripts/install.sh
