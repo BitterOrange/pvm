@@ -133,9 +133,11 @@ func TestServeSpeedConn(t *testing.T) {
 // handshake, ping, download, and the intercept-carried speed endpoint.
 func TestProbeInProcessUserspace(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		// exit servers run on Linux; on Windows the in-process server's UDP
-		// download stalls and ends in EOF, cause not found yet (roadmap)
-		t.Skip("the in-process exit server's UDP download stalls on Windows")
+		// exit servers run on Linux only. Here the server runs on Windows
+		// too, and its userspace stack stalls sending a download past
+		// 64 KiB over either transport; a Windows client against a Linux
+		// server downloads 32 MiB over both
+		t.Skip("an exit server on Windows stalls sending a download")
 	}
 	srv := startUserspaceServer(t, "both")
 	fp, err := ProbeFingerprint(srv.ControlAddr())
