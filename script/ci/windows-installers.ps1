@@ -15,6 +15,8 @@ param(
   [Parameter(Mandatory)] [string] $Xpra
 )
 $ErrorActionPreference = 'Stop'
+# msiexec fails on mixed separators such as D:\a\_temp/new\x.msi
+$New, $Old, $Skill = ($New, $Old, $Skill | ForEach-Object { (Resolve-Path $_).Path })
 $Dir = Join-Path $env:LOCALAPPDATA 'pvm'
 $Pvm = Join-Path $Dir 'pvm.exe'
 $Key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\pvm'
@@ -27,7 +29,12 @@ function Check($name, $ok) {
 }
 function Run($exe, $argList, $sec) {
   $o = Join-Path $Logs ([guid]::NewGuid().ToString() + '.out')
-  $p = Start-Process -FilePath $exe -ArgumentList $argList -PassThru -NoNewWindow -RedirectStandardOutput $o -RedirectStandardError "$o.err"
+  try {
+    $p = Start-Process -FilePath $exe -ArgumentList $argList -PassThru -NoNewWindow -RedirectStandardOutput $o -RedirectStandardError "$o.err"
+  } catch {
+    Write-Host "  cannot run $exe`: $_"
+    return @{ Code = -1; Text = '' }
+  }
   if (-not $p.WaitForExit($sec * 1000)) {
     $p.Kill()
     Write-Host "  timeout: $exe $argList"
@@ -59,6 +66,7 @@ function Uninstalled() {
 }
 function Program($hm) {
   Check 'pvm, PVM Desktop and Xpra installed' (Installed)
+  if (-not (Installed)) { return }
   Check "pvm version is $Version" ((Pvm $hm @('version') 30).Text -like "$Version*")
   $env:PVM_HOME = $hm
   $skillOut = & $Pvm skill | Out-String
