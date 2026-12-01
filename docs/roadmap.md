@@ -21,10 +21,9 @@ Planned work for the next release of this fork. Items move to the release notes 
   - An update never changes a VM's exit identity on its own: the selected node and the `--chain` nodes are kept by name, and when one of them is gone the exit fails closed with an explicit error instead of switching to another node.
   - A failed download or parse, or a result with no usable node, keeps the old config and reports the error. A new config goes through the same `proxyimport` sanitizing as a file and replaces the old one atomically.
 
-- **`pvm-exit`: v1.5.0 and later.** v1.4.1 shipped `pvm-exit`; see its release notes. Left:
+- **`pvm-exit`: after v1.5.0.** v1.4.1 shipped `pvm-exit` and v1.5.0 removed `pvm exit-agent`; see their release notes. Left:
   - A short pairing code in place of the invite string, for when there is no SSH and no safe channel for a long string: a PAKE such as SPAKE2 or CPace binds a few words read aloud to the server's fingerprint, so a guessed code allows one attempt only. Needs a vetted Go implementation.
   - Homebrew for Linux, if asked for.
-  - Tested for v1.5.0-rc1, with WSL as the VPS: a v1.4.1 `pvm exit-agent install` service whose pvm was then replaced by the v1.5.0 build fails on every restart and logs the way out, and the VM using it has no egress; `pvm-exit init --migrate` then takes over the token, certificate and peers, runs as the `pvm-exit` user, keeps the old unit as `.migrated`, and the client works again without changes. Stopping either server cut the VM off.
 
 - **WHPX: AVX on by default, and the upstream CET fix.** v1.5.0 gives a VM AVX on WHPX when asked (`pvm create --avx`, `pvm qemu use --vm <vm> --avx`) on a build `pvmqemu.json` declares `whpx_avx_ok`: `host,-cet-ss,-cet-ibt` with the guest kernel arg `clearcpuid=user_shstk,ibt`, because QEMU's WHPX backend passes Hyper-V's CET bits through CPUID and ignores `-cet-ss,-cet-ibt` ([qemu-project/qemu#5031](https://gitlab.com/qemu-project/qemu/-/work_items/5031)). The AVX profile passed 90-minute soaks on 10 vCPUs; AES-GCM doubles and 7-Zip gains 6 to 8%. Left: a soak of hours in real use and on an AMD host, then AVX for new VMs by default unless `whpx_avx: off` (phase 2c of [docs/design/qemu.md](design/qemu.md#phase-2c-v15x)); and once upstream fixes the bug, a build declaring `whpx_cpuid_cet`, on which the AVX profile needs no guest kernel args.
 
