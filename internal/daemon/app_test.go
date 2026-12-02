@@ -123,7 +123,17 @@ func TestAppScriptsParse(t *testing.T) {
 	if strings.Contains(keyringPy, "\n"+appKeyringEnd+"\n") {
 		t.Error("keyring.py contains the line that ends it on stdin")
 	}
-	if !strings.Contains(scripts["cmd"], `'it'"'"'s a file; rm -rf ~'`) || !strings.Contains(scripts["cmd"], `'$(id)'`) {
+	// a snap app has its own home and finds the display's cookie only
+	// through XAUTHORITY
+	for _, name := range []string{"cmd", "url"} {
+		if !strings.Contains(scripts[name], ` -E DISPLAY=`+appDisplay+` -E XAUTHORITY="$HOME/.Xauthority" `) {
+			t.Errorf("%s script does not pass the X cookie:\n%s", name, scripts[name])
+		}
+	}
+	if !strings.Contains(scripts["url"], `export DISPLAY=`+appDisplay+` XAUTHORITY="$HOME/.Xauthority"`) {
+		t.Errorf("url script runs firefox without the X cookie:\n%s", scripts["url"])
+	}
+	if !strings.Contains(scripts["cmd"], `'it'"'"'s a file; rm -rf ~'`)|| !strings.Contains(scripts["cmd"], `'$(id)'`) {
 		t.Errorf("cmd arguments not quoted:\n%s", scripts["cmd"])
 	}
 	if strings.Contains(scripts["cmd"], "--working-directory") {
@@ -149,7 +159,8 @@ func TestAppScriptsParse(t *testing.T) {
 	}
 	// every web app shares one profile; a running Firefox gets a new window
 	url := scripts["url"]
-	for _, want := range []string{`/pvm/webapps/profile"`, `--new-window 'https://example.com/?a=1&b='"'"'2'"'"''`, "--class " + webappClass, "add,fullscreen", `echo "WINDOW=$win"`} {
+	// the snap's Firefox may not use hidden directories in the home
+	for _, want := range []string{`/pvm/webapps/profile"`, `profile="$HOME/snap/firefox/common/pvm-webapps"`, `mv "$old" "$profile"`, `--new-window 'https://example.com/?a=1&b='"'"'2'"'"''`, "--class " + webappClass, "add,fullscreen", `echo "WINDOW=$win"`} {
 		if !strings.Contains(url, want) {
 			t.Errorf("url launch lacks %q:\n%s", want, url)
 		}
