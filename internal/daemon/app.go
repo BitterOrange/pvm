@@ -34,6 +34,10 @@ import (
 // process tree. The host reaches the server's unix socket over pvm.stream.
 const (
 	appDisplay    = ":100"
+	// where Xpra writes the display's cookie; a snap app, such as Firefox
+	// on core26, has its own home and finds no cookie unless told
+	appXauthority = `"$HOME/.Xauthority"`
+	appXEnv       = `-E DISPLAY=` + appDisplay + ` -E XAUTHORITY=` + appXauthority
 	appServerUnit = "pvm-xpra"
 	appUnitPrefix = "pvm-app-"
 	// All web apps of a VM are windows of one Firefox, so they share
@@ -453,7 +457,20 @@ exit 1
 // or first-run pages, and links that open a new tab open a new window,
 // because tabs are hidden. Popups, marked popup-window by Firefox, keep
 // their read-only address bar, so a sign-in window shows where it is.
+// The snap's AppArmor profile denies Firefox hidden directories in the
+// home, so it could not lock a profile under ~/.local: a second Firefox
+// did not find the running one and stopped at "Firefox is already
+// running". With the snap the profile lives in the snap's own directory,
+// and one made before moves there with its logins.
 const webappProfile = `profile="$HOME/.local/share/pvm/webapps/profile"
+if [ -e /snap/bin/firefox ]; then
+  old=$profile
+  profile="$HOME/snap/firefox/common/pvm-webapps"
+  if [ -d "$old" ] && [ ! -e "$profile" ]; then
+    mkdir -p "${profile%/*}"
+    mv "$old" "$profile"
+  fi
+fi
 mkdir -p "$profile/chrome"
 cat > "$profile/user.js" <<'EOF'
 user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
@@ -494,14 +511,14 @@ if ! command -v firefox >/dev/null 2>&1; then
   echo "NOT_INSTALLED"
   exit 3
 fi
-export DISPLAY=` + appDisplay + `
+export DISPLAY=` + appDisplay + ` XAUTHORITY=` + appXauthority + `
 ` + webappProfile + webappWindows + `before=$(mktemp)
 webapp_windows > "$before"
 if systemctl --user is-active --quiet ` + webappUnit + `; then
   firefox --profile "$profile" --new-window ` + url + ` >/dev/null 2>&1
 else
   systemctl --user reset-failed ` + webappUnit + ` >/dev/null 2>&1 || true
-  systemd-run --user --quiet --collect --unit=` + webappUnit + ` -E DISPLAY=` + appDisplay + ` -- firefox --profile "$profile" --class ` + webappClass + ` --name ` + webappClass + ` ` + url + `
+  systemd-run --user --quiet --collect --unit=` + webappUnit + ` ` + appXEnv + ` -- firefox --profile "$profile" --class ` + webappClass + ` --name ` + webappClass + ` ` + url + `
 fi
 win=
 for i in $(seq 1 60); do
@@ -649,7 +666,7 @@ fi
 ` + workDir + appNoCSD + appChromium + pin + `prog=$1
 shift
 systemctl --user reset-failed ` + unit + ` >/dev/null 2>&1 || true
-systemd-run --user --quiet --collect --unit=` + unit + workDirOpt + ` -E DISPLAY=` + appDisplay + ` $nocsd -- "$prog" $nogpu "$@"
+systemd-run --user --quiet --collect --unit=` + unit + workDirOpt + ` ` + appXEnv + ` $nocsd -- "$prog" $nogpu "$@"
 ` + pinWait + `sleep 2
 if ! systemctl --user is-active --quiet ` + unit + `; then
   echo "app exited right away:" >&2
