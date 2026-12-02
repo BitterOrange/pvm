@@ -1,4 +1,4 @@
-# pvm starts the Xpra server through this file, which changes three
+# pvm starts the Xpra server through this file, which changes four
 # things in it before it runs, and one in its audio processes.
 #
 # Text a host input method commits, such as Chinese from Microsoft Pinyin,
@@ -28,6 +28,12 @@
 # A maximum window size larger than any screen is dropped: the Windows
 # client applied it and removed the window's maximize button, and GTK
 # gives Firefox 16366x16337.
+#
+# Small updates, and the first update after a pause, go out lossless as
+# rgb. At pvm's fixed quality Xpra sent every update lossy and the same
+# area lossless again at least 100 ms after the window stopped changing,
+# so a selection being dragged trailed the pointer and sharpened late.
+# Updates that keep coming, such as scrolling, stay lossy.
 #
 # Xpra starts its audio processes through this file too
 # (XPRA_AUDIO_COMMAND), and the sound the VM plays is read every 50 ms and
@@ -375,6 +381,47 @@ def get_keycode(self, ss, client_keycode, keyname, pressed, modifiers, keyval, k
 
 
 KeyboardServer.get_keycode = get_keycode
+
+from xpra.server.window.compress import WindowSource  # noqa: E402
+
+# a selection line or a few lines of text; Xpra caps its own rgb
+# threshold at 16384 pixels
+_LOSSLESS_PIXELS = 256 * 1024
+# a click repaints up to a whole message, about 1.1 megapixels in a
+# maximized Claude Desktop; whole-window repaints stay lossy
+_QUIET_LOSSLESS_PIXELS = 1200 * 1000
+_QUIET_SECONDS = 0.3
+_update_encoding_options = WindowSource.update_encoding_options
+_do_get_auto_encoding = WindowSource.do_get_auto_encoding
+
+
+def update_encoding_options(self, force_reload=False):
+    _update_encoding_options(self, force_reload)
+    self._rgb_auto_threshold = max(self._rgb_auto_threshold, _LOSSLESS_PIXELS)
+
+
+WindowSource.update_encoding_options = update_encoding_options
+
+
+def do_get_auto_encoding(self, w, h, options, current_encoding, encoding_options):
+    n = w * h
+    if n <= _QUIET_LOSSLESS_PIXELS and not self.has_shape and self.encoding != "grayscale":
+        lossless = n <= _LOSSLESS_PIXELS
+        if not lossless:
+            # the damage being encoded is among the recorded events
+            now = monotonic()
+            recent = sum(ew * eh for when, _x, _y, ew, eh in tuple(self.statistics.last_damage_events)
+                         if now - when < _QUIET_SECONDS)
+            lossless = recent <= 2 * n
+        if lossless:
+            if self.image_depth > 24 and self.client_bit_depth > 24 and "rgb32" in encoding_options:
+                return "rgb32"
+            if "rgb24" in encoding_options:
+                return "rgb24"
+    return _do_get_auto_encoding(self, w, h, options, current_encoding, encoding_options)
+
+
+WindowSource.do_get_auto_encoding = do_get_auto_encoding
 
 from xpra.scripts.main import main  # noqa: E402
 

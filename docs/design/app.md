@@ -72,6 +72,24 @@ The video encoders gave no gain under WHPX, where the guest has no AVX, and cost
 
 For small updates (a terminal printing every 30 ms) the frame latency was 10 to 15 ms at 105 fps.
 
+### Lossless small updates
+
+`--quality=80` is a fixed quality to Xpra: every update went out lossy, as jpeg or webp, and the same area went out lossless again once the window had stopped changing, no sooner than 100 ms (the larger of 100 ms, the auto-refresh delay, 50 ms per square root of megapixels and four batch delays). Dragging a selection in Claude Desktop, the highlight showed blurred and sharpened about 0.2 s after the pointer stopped. Xpra's own switch to lossless rgb for small updates is capped at 16384 pixels, and a window's content type can only be set before Xpra manages the window (6.5.6 drops a later `_XPRA_CONTENT_TYPE` change before its handler).
+
+`xpra_start.py` changes Xpra's choice of encoding: an update of up to 262144 pixels goes out as rgb (lz4-compressed), and so does one of up to 1.2 megapixels when the window's damage in the last 0.3 s is at most twice the update, which is the first update after a pause, such as the 1718x637 message Claude Desktop repaints when a drag starts. Updates that keep coming, such as scrolling, stay at quality 80. Leaving the quality to Xpra instead was worse: it settled at 86, above its lossless threshold of 77, so scrolled frames went out as lossless webp and scrolling fell to 9 to 10 fps.
+
+Measured on a native Windows host with WHPX, Claude Desktop maximized at scale 1.25 (2048x1081 in the VM), with host input from `SendInput` and the host screen read back about every 5 ms; scrolling as in the scale table below:
+
+| | Screen updates while dragging | Picture settled after the last pointer move | Scrolling |
+|---|---|---|---|
+| Before | 11 to 15 a second | 200 to 230 ms | 17 to 19 fps, frame latency 90 to 171 ms |
+| After | 22 to 24 a second | 90 to 130 ms | 15 to 18 fps, frame latency 117 to 221 ms |
+| Every update lossless (`min-quality` 100) | 11 a second | 75 to 105 ms | 13 fps, frame latency 531 ms |
+
+- After the change no update in a drag was sent twice; what changed after the last move was Claude Desktop's quote button appearing.
+- A single pointer move still reached the host screen 60 to 85 ms later, before and after.
+- A switch between conversations painted the new one 250 to 350 ms after the click, as before; the time is Claude Desktop's own (about 500 ms of its renderer's main thread per switch).
+
 ## Input methods
 
 Text a host input method commits, such as Chinese from Microsoft Pinyin, reaches the Xpra server as a key event with keycode 0, the character as its string and a name such as `U+4F60`. The server only presses keycodes its keymap already has, and the keymap it builds from the client fills every keycode, so it dropped most of these characters. Some it mistook for keys: Xpra parses the name `U+FF08` as the X keysym 0xff08, which is BackSpace, so the full-width parenthesis Microsoft Pinyin types for Shift+9 deleted a character. Measured with Xpra 6.5.5's own name parsing: `U+FF08` gives BackSpace, `U+FF09` Tab, `U+FF1B` Escape, and `U+FFE5` (the full-width yen sign) Caps_Lock.
