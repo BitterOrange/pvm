@@ -381,7 +381,7 @@ func TestActionArgv(t *testing.T) {
 		{"create, default exit", task(func() (Task, error) {
 			return app.CreateVM(CreateRequest{Name: "dev9", Image: "debian:13", User: "pvm", CPUs: 2, MemMB: 2048, DiskGB: 20})
 		}), []string{
-			"create --name dev9 --image debian:13 --user pvm --cpus 2 --mem 2048 --disk 20 --no-start",
+			"create --name dev9 --image debian:13 --user pvm --cpus 2 --mem 2048 --disk 20 --no-start --no-avx",
 			"start dev9 --no-wait",
 		}, ""},
 		{"create, pinned", task(func() (Task, error) {
@@ -700,7 +700,7 @@ func TestCreateSetsTheExitBeforeTheFirstBoot(t *testing.T) {
 		t.Fatalf("create: %+v, %v", tk, err)
 	}
 	want := []string{
-		"create --name dev9 --image ubuntu:24.04 --user dev --cpus 4 --mem 4096 --disk 40 --no-start",
+		"create --name dev9 --image ubuntu:24.04 --user dev --cpus 4 --mem 4096 --disk 40 --no-start --no-avx",
 		"route dev9 --via my-exit",
 		"app config dev9 --clipboard both --drop on --audio out",
 		"start dev9 --no-wait",
@@ -734,7 +734,7 @@ func TestCreatePinsTheDefaultExit(t *testing.T) {
 		t.Fatalf("create: %+v, %v", tk, err)
 	}
 	want := []string{
-		"create --name dev9 --image ubuntu:24.04 --user dev --cpus 4 --mem 4096 --disk 40 --no-start",
+		"create --name dev9 --image ubuntu:24.04 --user dev --cpus 4 --mem 4096 --disk 40 --no-start --no-avx",
 		"route dev9 --via my-exit",
 		"start dev9 --no-wait",
 	}
@@ -759,7 +759,7 @@ func TestCreateStopsAtTheFailedStep(t *testing.T) {
 		ID: tk.ID, Title: "Create dev9", Done: true,
 		Error: "pvm: it broke (exit status 1)",
 		Steps: []Step{
-			{"pvm create --name dev9 --image ubuntu:24.04 --user dev --cpus 4 --mem 4096 --disk 40 --no-start", stepDone},
+			{"pvm create --name dev9 --image ubuntu:24.04 --user dev --cpus 4 --mem 4096 --disk 40 --no-start --no-avx", stepDone},
 			{"pvm route dev9 --via my-exit", stepFailed},
 			{"pvm app config dev9 --clipboard both --drop on --audio out", stepPending},
 			{"pvm start dev9", stepPending},

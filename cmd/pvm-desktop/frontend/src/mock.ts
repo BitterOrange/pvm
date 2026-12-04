@@ -355,7 +355,7 @@ function createSteps(r: CreateRequest): Step[] {
   const flags = configFlags(r.app_config);
   return [
     said(
-      "pvm create --name " + r.name + " --image " + r.image + " --user " + r.user + " --cpus " + r.cpus + " --mem " + r.mem_mb + " --disk " + r.disk_gb + " --no-start" + (r.qemu === "" ? "" : " --qemu " + r.qemu) + (r.avx ? " --avx" : ""),
+      "pvm create --name " + r.name + " --image " + r.image + " --user " + r.user + " --cpus " + r.cpus + " --mem " + r.mem_mb + " --disk " + r.disk_gb + " --no-start" + (r.qemu === "" ? "" : " --qemu " + r.qemu) + (r.avx ? " --avx" : " --no-avx"),
       [...(golden ? [] : ["no prepared image for " + r.image + " yet", "downloading the base image", "baking the prepared image", "prepared " + r.image]), "created " + r.name],
       () => machines.push({ name: r.name, image: r.image, cpus: r.cpus, mem_mb: r.mem_mb, disk_gb: r.disk_gb, state: "stopped", stage: "", hint: "", route: "", qemu: r.qemu, avx: r.avx }),
       golden ? 500 : 900,

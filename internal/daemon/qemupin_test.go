@@ -127,3 +127,31 @@ func TestStatusListsPinnedBuilds(t *testing.T) {
 		t.Fatalf("status: %d %s", rr.Code, rr.Body.String())
 	}
 }
+
+func TestAVXByDefault(t *testing.T) {
+	ok := map[string]bool{qemu.DeclareWHPXAVX: true}
+	for _, c := range []struct {
+		name     string
+		accel    qemu.Accel
+		declares map[string]bool
+		config   string
+		want     bool
+	}{
+		{"whpx, validated build", qemu.AccelWHPX, ok, "", true},
+		{"whpx, auto", qemu.AccelWHPX, ok, "whpx_avx: auto\n", true},
+		{"kill switch", qemu.AccelWHPX, ok, "whpx_avx: off\n", false},
+		{"build not validated", qemu.AccelWHPX, nil, "", false},
+		{"kvm", qemu.AccelKVM, ok, "", false},
+	} {
+		s, _ := newPinTestServer(t, c.accel, c.declares)
+		if c.config != "" {
+			if err := os.WriteFile(s.P.ConfigFile(), []byte(c.config), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := s.avxByDefault(s.TC, c.accel)
+		if err != nil || got != c.want {
+			t.Errorf("%s: avxByDefault = %v, %v; want %v", c.name, got, err, c.want)
+		}
+	}
+}

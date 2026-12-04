@@ -119,6 +119,20 @@ func (s *Server) cpuProfile(spec *vm.Spec, tc *qemu.Toolchain, accel qemu.Accel)
 // validBuildID reports whether id can name a registered build.
 func validBuildID(id string) bool { return id == qemu.OfficialID || qemu.ValidTag(id) }
 
+// avxByDefault is whether a new VM gets the WHPX AVX profile when its
+// create request does not say: under WHPX, on a build validated for it,
+// unless config.yaml sets whpx_avx: off.
+func (s *Server) avxByDefault(tc *qemu.Toolchain, accel qemu.Accel) (bool, error) {
+	if accel != qemu.AccelWHPX || !tc.Declares[qemu.DeclareWHPXAVX] {
+		return false, nil
+	}
+	cfg, err := config.Load(s.P.ConfigFile())
+	if err != nil {
+		return false, fmt.Errorf("read %s for whpx_avx: %w", s.P.ConfigFile(), err)
+	}
+	return cfg.AVXAllowed(), nil
+}
+
 // checkAVXRequest refuses AVX for a VM that cannot get it, instead of
 // recording a setting that would have no effect.
 func checkAVXRequest(want bool, accel qemu.Accel, tc *qemu.Toolchain) error {
