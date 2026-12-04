@@ -1,4 +1,4 @@
-# pvm starts the Xpra server through this file, which changes five
+# pvm starts the Xpra server through this file, which changes six
 # things in it before it runs, and one in its audio processes.
 #
 # Text a host input method commits, such as Chinese from Microsoft Pinyin,
@@ -36,6 +36,15 @@
 # at the right and bottom, its controls with it. The window models need
 # the X display, so they are patched as the server imports them.
 #
+# The X screen has the client's monitors. Xvfb has one output, so the
+# screen was one monitor as large as all of the host's together: a menu
+# near the edge of the lower one ran into the area that no host monitor
+# shows, and apps centred new windows across both. The monitors are set
+# as RandR monitors before the screen is resized for the client, because
+# apps read them again when the screen's size changes, not when only the
+# monitors do; each names the one output, as GTK leaves out a monitor
+# without one.
+#
 # Small updates, and the first update after a pause, go out lossless as
 # rgb. At pvm's fixed quality Xpra sent every update lossy and the same
 # area lossless again at least 100 ms after the window stopped changing,
@@ -50,6 +59,8 @@
 # packet wakes processes on other vCPUs, and under WHPX each wakeup exits
 # to QEMU. Unless the VM's audio_silence is send, nothing goes out while
 # the VM plays nothing.
+import ctypes
+import ctypes.util
 import importlib.abc
 import importlib.machinery
 import os
@@ -478,11 +489,124 @@ def _patch_frames(window_module):
     BaseWindowModel.update_wm_state = update_wm_state
 
 
+class _MonitorInfo(ctypes.Structure):
+    _fields_ = [("name", ctypes.c_ulong), ("primary", ctypes.c_int), ("automatic", ctypes.c_int),
+                ("noutput", ctypes.c_int), ("x", ctypes.c_int), ("y", ctypes.c_int),
+                ("width", ctypes.c_int), ("height", ctypes.c_int),
+                ("mwidth", ctypes.c_int), ("mheight", ctypes.c_int),
+                ("outputs", ctypes.POINTER(ctypes.c_ulong))]
+
+
+class _Monitors:
+    """The client's monitors as RandR monitors of the X screen, which Xvfb
+    keeps only while the connection that set them is open."""
+
+    def __init__(self):
+        x11 = ctypes.CDLL(ctypes.util.find_library("X11"))
+        xrr = ctypes.CDLL(ctypes.util.find_library("Xrandr"))
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x11.XDefaultRootWindow.restype = ctypes.c_ulong
+        x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+        x11.XInternAtom.restype = ctypes.c_ulong
+        x11.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+        x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        for f in (x11.XDisplayWidth, x11.XDisplayHeight, x11.XDisplayWidthMM, x11.XDisplayHeightMM):
+            f.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        xrr.XRRGetMonitors.restype = ctypes.POINTER(_MonitorInfo)
+        xrr.XRRGetMonitors.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.POINTER(ctypes.c_int)]
+        xrr.XRRFreeMonitors.argtypes = [ctypes.POINTER(_MonitorInfo)]
+        xrr.XRRSetMonitor.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(_MonitorInfo)]
+        xrr.XRRDeleteMonitor.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong]
+        self.x11, self.xrr = x11, xrr
+        self.display = x11.XOpenDisplay(None)
+        if not self.display:
+            raise RuntimeError("cannot open the display")
+        self.root = x11.XDefaultRootWindow(self.display)
+        self.count = 0
+
+    def _list(self):
+        n = ctypes.c_int()
+        mons = self.xrr.XRRGetMonitors(self.display, self.root, 0, ctypes.byref(n))
+        try:
+            return [(m.automatic, tuple(m.outputs[i] for i in range(m.noutput)))
+                    for m in mons[:n.value]]
+        finally:
+            if mons:
+                self.xrr.XRRFreeMonitors(mons)
+
+    def set(self, geometries, primary):
+        """Sets one monitor per (x, y, width, height). Each names the
+        screen's one output: GTK leaves out a monitor without an output, and
+        the monitor RandR makes of an output no monitor names goes away."""
+        outputs = next((o for _auto, o in self._list() if o), ())
+        out = (ctypes.c_ulong * 1)(*outputs[:1])
+        # millimetres at the screen's own DPI, which Xpra sets for the client
+        xmm = self.x11.XDisplayWidthMM(self.display, 0) / self.x11.XDisplayWidth(self.display, 0)
+        ymm = self.x11.XDisplayHeightMM(self.display, 0) / self.x11.XDisplayHeight(self.display, 0)
+        for i, (x, y, w, h) in enumerate(geometries):
+            mon = _MonitorInfo(
+                name=self.x11.XInternAtom(self.display, f"pvm-{i}".encode(), 0),
+                primary=int(i == primary), noutput=len(outputs[:1]),
+                x=x, y=y, width=w, height=h, mwidth=round(w * xmm), mheight=round(h * ymm),
+                outputs=ctypes.cast(out, ctypes.POINTER(ctypes.c_ulong)))
+            self.xrr.XRRSetMonitor(self.display, self.root, ctypes.byref(mon))
+        for i in range(len(geometries), self.count):
+            self.xrr.XRRDeleteMonitor(self.display, self.root,
+                                      self.x11.XInternAtom(self.display, f"pvm-{i}".encode(), 0))
+        self.count = len(geometries)
+        self.x11.XSync(self.display, 0)
+
+
+def _patch_monitors(seamless):
+    from xpra.server.source.display import DisplayConnection
+    from xpra.server.common import get_sources_by_type
+    set_screen_size = seamless.SeamlessServer.set_screen_size
+    monitors = []
+
+    def set_monitors(self, w, h):
+        clients = get_sources_by_type(self, DisplayConnection)
+        if len(clients) != 1:
+            return
+        mdefs = clients[0].get_monitor_definitions() or {}
+        geometries, primary = [], 0
+        for i in sorted(mdefs):
+            x, y, mw, mh = mdefs[i].get("geometry", (0, 0, 0, 0))
+            # clipped to the screen
+            mw, mh = min(mw, w - x), min(mh, h - y)
+            if mw > 0 and mh > 0:
+                if mdefs[i].get("primary"):
+                    primary = len(geometries)
+                geometries.append((x, y, mw, mh))
+        if len(geometries) < 2:
+            geometries = [(0, 0, w, h)]
+        if not monitors:
+            monitors.append(_Monitors())
+        monitors[0].set(geometries, primary)
+
+    def try_set_monitors(self, w, h):
+        try:
+            set_monitors(self, w, h)
+        except Exception as e:
+            print(f"pvm: cannot set the monitors: {e}", file=sys.stderr)
+
+    def set_screen_size_monitors(self, desired_w, desired_h):
+        # before the resize: apps read the monitors again when the screen
+        # changes size, and not when only the monitors change
+        try_set_monitors(self, desired_w, desired_h)
+        size = set_screen_size(self, desired_w, desired_h)
+        if tuple(size) != (desired_w, desired_h):
+            try_set_monitors(self, *size)
+        return size
+
+    seamless.SeamlessServer.set_screen_size = set_screen_size_monitors
+
+
 class _AfterImport(importlib.abc.MetaPathFinder):
     """Patches a module as it is imported: the window models need the X
     display, which the server opens only after this file has run."""
 
-    hooks = {"xpra.x11.models.window": _patch_frames}
+    hooks = {"xpra.x11.models.window": _patch_frames, "xpra.x11.server.seamless": _patch_monitors}
 
     def find_spec(self, name, path, target=None):
         hook = self.hooks.get(name)

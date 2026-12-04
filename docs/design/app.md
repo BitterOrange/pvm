@@ -129,6 +129,12 @@ Firefox's maximize button could not be clicked on Windows hosts. GTK gives Firef
 
 Xpra gives each window `_NET_FRAME_EXTENTS`, the size of the frame the client draws around it: 9, 9, 38, 9 from Windows at 125% display scaling, 7, 7, 30, 7 with a window scale of 1.25 on top. It kept them when a window went fullscreen, where the client draws no frame. Firefox lays a fullscreen page out over the window plus that frame, so in a 2048x1152 window it was 2062x1189, placed at -7,-30: a fullscreen video was cut off by 37 pixels at the bottom and 14 at the right, and its controls with it. `xpra_start.py` sets the extents to 0 while a window is fullscreen and back when it leaves. The window models need the X display, which the server opens after the script has run, so the change is made as Xpra imports them. Measured in Firefox with a fullscreen page: the page filled the window exactly, with its corners on the screen's corners, and the frame came back on leaving fullscreen.
 
+## Monitors
+
+Xpra's server sizes the X screen to cover all of the client's monitors, but Xvfb has a single RandR output, so apps saw one monitor of that size: 2560x2640 for a 2560x1440 monitor above a 1920x1200 one. Parts of it are on no host monitor, here everything right of x 2249 below y 1440. GTK placed a menu that opened near the right edge of the lower monitor into that area, and apps centred new windows across both monitors. Xpra matches the client's monitors only with its patched Xdummy driver (RandR 1.6 CRTCs), and the images block Xorg.
+
+`xpra_start.py` sets the client's monitors as RandR monitors (`XRRSetMonitor`) on a connection of its own, which it keeps open because Xvfb drops the monitors of a connection that closes. Each monitor names the screen's one output: GTK leaves out a monitor without an output, and RandR keeps listing the whole output as a monitor unless one names it. A running app reads the monitors again when the screen changes size, not when only the monitors change, so they are set before the server resizes the screen for a client; a new server starts at 8192x4096, so the first client always resizes it. Measured with a host of 2560x1440 above 1920x1200: `xrandr --listmonitors` and GTK list both monitors, also in a GTK app that was running before the client attached; a GTK menu opened 50 pixels from the lower monitor's right edge flipped to the left; Firefox made fullscreen on the lower monitor was 1920x1200 at 329,1440.
+
 ## Window scale
 
 `pvm app config <vm> --scale 1|1.25|1.5|2`, 1 by default, becomes the client's `--desktop-scaling`. The server's screen and windows shrink by the scale and the client enlarges them, so the VM draws fewer pixels: 64% of them at 1.25, 44% at 1.5 and 25% at 2. Xpra also lowers the DPI it gives the VM by the same factor, from 120 to 96 at 1.25 on a host at 125%. Claude Desktop then drew at 1x without a restart, so its text kept its size on the host and only looked softer. Xpra's own default, `on`, scales nothing, so pvm passes the option only above 1.
@@ -255,3 +261,4 @@ Closing a host window closes that app in the guest. Quitting the client detaches
 - WSL2 backend: not supported.
 - Drops into a specific application, and dragging out of the VM.
 - Firefox memory caps per web app.
+- A video encoder for video. In a 4-vCPU VM without AVX, a 2560x1440 fullscreen animation went out at 10 to 15 frames a second as rgb24 or jpeg, 4 with x264 (165 ms a frame) and 3 with openh264, and `--video-scaling` did not shrink it.
