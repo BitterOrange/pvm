@@ -90,13 +90,20 @@ pvm_prefetch() {
     echo "[provision] could not list package downloads; apt downloads them itself" >&2
   fi
   sed -n "s/^'\([^']*\)' \([^ ]*\) \([0-9]*\) \([A-Za-z0-9]*\):\([0-9a-fA-F]*\)$/\1 \2 \4 \5 \3/p" "$list.uris" | sort -u -k2,2 > "$list"
+  # apt 3 lists only MD5, too weak to trust a download by: take each file's
+  # SHA256 from the signed index instead, by the name apt gives the file
+  # (package_version_arch.deb, with the epoch's colon as %3a)
+  awk '{split($2, f, "_"); v = f[2]; gsub(/%3a/, ":", v); print f[1] "=" v}' "$list" | sort -u |
+    xargs -r apt-cache show --no-all-versions 2>/dev/null |
+    awk '/^Package: /{p = $2} /^Architecture: /{a = $2} /^Version: /{v = $2; gsub(/:/, "%3a", v)} /^SHA256: /{print p "_" v "_" a ".deb", $2}' > "$list.sha256"
+  awk 'FILENAME == ARGV[1] {s[$1] = $2; next} $3 != "SHA256" && $3 != "SHA512" && ($2 in s) {$3 = "SHA256"; $4 = s[$2]} {print}' "$list.sha256" "$list" > "$list.new" && mv -f "$list.new" "$list"
   echo "[provision] $(wc -l < "$list") packages, $(awk '{s+=$5} END {printf "%.0f", s/1048576}' "$list") MiB"
   cut -d' ' -f1-4 "$list" | xargs -r -n 4 -P ` + strconv.Itoa(prefetchDownloads) + ` bash -c 'pvm_fetch_one "$@"' _
   if [ -s "$pvm_prefetch_failed" ]; then
     echo "[provision] $(wc -l < "$pvm_prefetch_failed") packages were not prefetched; apt downloads them itself:" >&2
     sed 's/^/  /' "$pvm_prefetch_failed" >&2
   fi
-  rm -f "$list" "$list.uris" "$pvm_prefetch_failed"
+  rm -f "$list" "$list.uris" "$list.sha256" "$pvm_prefetch_failed"
   unset pvm_prefetch_failed
 }`
 }
