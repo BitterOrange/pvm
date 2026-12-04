@@ -206,6 +206,25 @@ Measured: dev1 moved to `host` with its keyring items and Claude's sign-in intac
 
 The synchronous OSCrypt is also what Electron's `safeStorage` uses, and with `BASIC_TEXT` it reports itself unavailable. Claude Desktop then logged `safeStorage not available, tokens will not persist`, could not keep its allowlist cache or its link signing key, and fetched new tokens at every start. The server script therefore puts `XDG_CURRENT_DESKTOP=XFCE`, the VM's desktop, in the user manager's environment, where the app units take it from; for Xfce Chromium selects the Secret Service. Measured in dev1 with `host`: the `login` keyring got a `Claude Safe Storage` item, the errors were gone, and the next start loaded the token cache without a new authorization.
 
+### Launch time
+
+`pvm app` took 6 seconds to show Thunar and 9 to show Firefox with the client running, and 16 to 19 seconds when it had to start the Xpra server and client (e2e img2 on WHPX, Windows host). Where it went, and what changed:
+
+- Five ssh sessions in a row through the gateway, at 0.6 to 1.8 s each: the check for Xpra, the running apps, the install check, the server script and the launch. The daemon now runs these scripts through the guest agent, as the VM's user with its systemd manager (`guestrun.go`), at 40 to 150 ms each. The windows reach the host through the agent anyway. Installing Xpra still goes over ssh for its streamed output.
+- The launch script waited a fixed 2 s for an app to fail at once. It now ends as soon as the app shows a new window, and still fails when the unit ends within the 2 s.
+- The CLI ran `Xpra_cmd --version` before anything else, 0.6 s; it runs alongside the daemon calls now, and still before the app starts.
+- The Windows client spent 4 of its 8 s testing its video decoders (Media Foundation made a D3D11 device for each codec and size). The server sends pictures only (`--video-encoders=none`), so the client starts with `--video-decoders=none`.
+- A client that has to start is started before the app (`/apps/attach?serve=1` starts the server) and connects while the app starts. The server and the client still take about 4 s each to start: Python and Xvfb in the VM, Python, GTK and the audio query on the host.
+
+| Window shown after | before | after |
+|---|---|---|
+| Thunar, client running | 6 s | 0.9 to 1 s |
+| Firefox, client running | 9 s | 2.8 to 3.1 s |
+| Thunar, no server or client | 17 to 19 s | 9 to 10 s |
+| Firefox, no server or client | 19 s | 11 to 17 s |
+
+The rest of Firefox's time is its own start in the VM (snap, about 2 s warm). Starting the server when the VM boots would take the first app down to the client's start; not done, as it costs every VM memory whether it runs apps or not.
+
 The first app in a VM installs what came after the VM's Xpra: `gtk3-nocsd`, `xpra-audio-server` and the Noto fonts for all major scripts and color emoji (about 25 MB). Packages the release lacks do not block, and an install that fails leaves a warning. `pvm app` shows the install's output.
 
 ## Clipboard
@@ -254,6 +273,17 @@ pvm app config dev1 --clipboard both --drop on --audio both
 ```
 
 Closing a host window closes that app in the guest. Quitting the client detaches without stopping apps. `pvm stop` and `pvm rm` stop the VM's Xpra server first, so the client hears it shut down and closes its windows; before, it kept reconnecting with the windows left on the host. The server's unit has `KillMode=mixed`: a stop signals only the Xpra server, which says goodbye to its clients and then ends its X server. With the default, the X server got the signal too and went first, the Xpra server died on the X error, and clients saw a lost connection and retried for 20 seconds. That was measured with the Linux client on WSL; on a native Windows host the client closed within 5 seconds of `pvm stop` or `pvm app stop` with either kill mode, for a reason not looked into. A VM restart ends its apps; `pvm app ls` reports them as exited once.
+
+## Desktop window
+
+`pvm desktop --modern` shows the VM's XFCE desktop in one Xpra window on the host. A second Xpra server runs in desktop mode (`start-desktop`) on `:101`, as the user unit `pvm-xpra-desktop`, with the app server's options and `xpra-start.py`, `--start-child=startxfce4 --exit-with-children=yes` and `--resize-display`, so that the window's size is the desktop's. Its socket is `$XDG_RUNTIME_DIR/pvm/xpra-desktop.sock`, and the daemon's listener reaches it through the stream target `xpradesk:<uid>`. Xpra starts a D-Bus session of its own for the display, as the VNC desktop's `startxfce4` did, apart from the app server's. The client takes the VM's app settings, and `pvm app config` reopens a connected desktop window as it does the app windows.
+
+- Clipboard: the bridge serves the desktop's display through the targets `clip:<kind>:desktop` and `clipout:files:desktop`, which the agent maps to `:101`. On Windows it took the foreground window for the VM's by the suffix ` [<vm>]` of its title, which the desktop window lacks; it now takes the client's own windows by process id, as on macOS. Content any Xpra client of the VM put on the host clipboard still counts as the VM's: the clients pass it to their servers and take the clipboard back, the other client possibly last.
+- Input method: the image's XFCE autostart ran `ibus-daemon -drx`, whose `-r` replaced the ibus Xpra starts with pvm's engine, and whose panel then set `xkb:us::eng`. The autostart now leaves out sessions with `XPRA_SESSION_DIR`; `--modern` rewrites a user's autostart file that is still the image's.
+- Logging out ends `startxfce4`, so the server, and the client with it; the next `pvm desktop --modern` starts a new session. `pvm desktop --stop`, `pvm stop` and stopping the daemon stop the server, which closes the client. The daemon stops every VM's Xpra servers before any VM, as they are reached through the gateways, which stop with the VMs; a server left running had its clients reconnecting.
+- The noVNC desktop and this one can run at once, as two XFCE sessions of the same user. TigerVNC 1.15 reads its files from `~/.config/tigervnc` and moves `~/.vnc` there only while that does not exist, so the noVNC desktop's password went unread and `vncserver` asked for one; pvm now names its password and startup files on the command line.
+
+Measured in e2e img2 (golden ubuntu 26.04 v2, Windows host): the window shows the desktop about 15 s after the command; resizing it to 1400x900 made the display 1382x853; text and files copied in the desktop reached the host and host text reached it; typing reached a GTK entry through ibus with pvm's engine active; sound reached the client; the client closed on logout, `--stop`, `pvm stop`, and when the daemon stopped, and reconnected after the daemon was killed and restarted. Host input method text (Chinese) into the desktop was not tried.
 
 ## Not done
 

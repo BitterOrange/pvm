@@ -56,8 +56,10 @@ type Server struct {
 	mu      sync.Mutex // guards vms cache and desktopForwards
 	vms     map[string]*vm.Spec
 
-	// desktopForwards are the per-VM pvm desktop listeners
-	desktopForwards map[string]*streamForward
+	// desktopForwards are the per-VM pvm desktop listeners, for noVNC
+	// and for Xpra
+	desktopForwards     map[string]*streamForward
+	desktopXpraForwards map[string]*streamForward
 	apps            appHost
 
 	agentDialLocks sync.Map   // name -> chan struct{}
@@ -363,6 +365,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/vms/{name}/require-check", s.handleRequireCheck)
 	mux.HandleFunc("POST /v1/vms/{name}/desktop", s.handleDesktop)
 	mux.HandleFunc("DELETE /v1/vms/{name}/desktop", s.handleDesktopStop)
+	mux.HandleFunc("POST /v1/vms/{name}/desktop/xpra", s.handleDesktopXpra)
 	mux.HandleFunc("POST /v1/vms/{name}/apps", s.handleAppStart)
 	mux.HandleFunc("GET /v1/vms/{name}/apps", s.handleAppList)
 	mux.HandleFunc("GET /v1/apps", s.handleAppList)
@@ -1114,6 +1117,7 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.stopDesktopForward(name)
+	s.stopDesktopXpraForward(name)
 	s.stopAppForward(name)
 	s.invalidateAgent(name)
 	s.resetStages(name)
@@ -1173,6 +1177,11 @@ func (s *Server) StopAllVMs() {
 	if err != nil {
 		log.Printf("VM enumeration incomplete during shutdown: %v", err)
 	}
+	// The Xpra servers are stopped over ssh through the gateways, which go
+	// down below as well: a server left running lost its clients, which
+	// started again and kept reconnecting. So all of them stop first,
+	// while every gateway runs.
+	stopInfosParallel(infos, 8, s.closeAppClients)
 	stopInfosParallel(infos, 8, func(spec *vm.Spec) {
 		s.cancelAgentInstall(spec.Name)
 		lock := qemu.LockVM(spec.Name)
@@ -1281,6 +1290,7 @@ func (s *Server) recoverClustersOnce() bool {
 			}
 		}
 		s.recoverDesktopForwards(members)
+		s.recoverDesktopXpraForwards(members)
 		s.recoverAppForwards(members)
 		var running []*vm.Spec
 		for _, vn := range cl.VMs {

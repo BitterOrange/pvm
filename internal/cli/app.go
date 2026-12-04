@@ -50,6 +50,9 @@ type appAttach struct {
 	Audio        string  `json:"audio"`
 	Scale        float64 `json:"scale"`
 	Connected    bool    `json:"connected"`
+	// Desktop is set for pvm desktop's server: the clipboard bridge then
+	// serves the desktop's display.
+	Desktop bool `json:"desktop"`
 }
 
 func CmdApp(args []string) int {
@@ -264,6 +267,8 @@ func CmdApp(args []string) int {
 			// why its windows were not sized for a new scale.
 			Attached     bool   `json:"attached"`
 			RescaleError string `json:"rescale_error"`
+			// DesktopAttached is a client of pvm desktop --modern.
+			DesktopAttached bool `json:"desktop_attached"`
 		}
 		if err := c.Put("/v1/vms/"+vmName+"/apps/config", body, &out); err != nil {
 			return fatalf("%v", err)
@@ -302,8 +307,20 @@ func CmdApp(args []string) int {
 			return 0
 		}
 		// the rest is the client's: a connected one is attached again
+		if out.DesktopAttached {
+			var att appAttach
+			if err := c.Post("/v1/vms/"+vmName+"/desktop/xpra?force=1", nil, &att); err != nil {
+				return fatalf("the setting is saved, but opening the desktop again failed: %v; run pvm desktop %s --modern", err, vmName)
+			}
+			if err := startXpraClient(vmName, att); err != nil {
+				return fatalf("the setting is saved, but opening the desktop again failed: %v; run pvm desktop %s --modern", err, vmName)
+			}
+			fmt.Printf("opened the desktop of %s again, so it applies there now\n", vmName)
+		}
 		if !out.Attached {
-			fmt.Printf("it applies the next time its windows are attached: pvm app attach %s\n", vmName)
+			if !out.DesktopAttached {
+				fmt.Printf("it applies the next time its windows are attached: pvm app attach %s\n", vmName)
+			}
 			return 0
 		}
 		if out.RescaleError != "" {
@@ -363,12 +380,17 @@ func cmdAppStart(p *paths.Paths, args []string) int {
 		return fatalf("usage: pvm app %s", appUsage)
 	}
 	client := ""
+	versionOK := make(chan error, 1)
 	if !*noAttach {
-		// fail before starting anything in the guest
+		// fail before starting anything in the guest; the version check
+		// runs meanwhile
 		var err error
-		if client, err = findXpraClient(); err != nil {
+		if client, err = locateXpraClient(); err != nil {
 			return fatalf("%v", err)
 		}
+		go func() { versionOK <- xpraVersionOK(client) }()
+	} else {
+		versionOK <- nil
 	}
 	c, err := ensureDaemon(p)
 	if err != nil {
@@ -388,6 +410,26 @@ func cmdAppStart(p *paths.Paths, args []string) int {
 	if err := prepareApp(c, vmName); err != nil {
 		return fatalf("%v", err)
 	}
+	if err := <-versionOK; err != nil {
+		return fatalf("%v", err)
+	}
+	// a client that has to start does so while the app starts: each
+	// took seconds
+	clientStarted := false
+	clientErr := make(chan error, 1)
+	if !*noAttach {
+		var att appAttach
+		if err := c.Post("/v1/vms/"+vmName+"/apps/attach?serve=1", nil, &att); err != nil {
+			return fatalf("%v", err)
+		}
+		if !att.Connected {
+			clientStarted = true
+			go func() { clientErr <- startXpraClientAt(vmName, client, att) }()
+		}
+	}
+	if !clientStarted {
+		clientErr <- nil
+	}
 	fmt.Fprintf(os.Stderr, "starting in %s...\n", vmName)
 	var out struct {
 		App    appView   `json:"app"`
@@ -397,6 +439,9 @@ func cmdAppStart(p *paths.Paths, args []string) int {
 	if err := c.Post("/v1/vms/"+vmName+"/apps", body, &out); err != nil {
 		return fatalf("%v", err)
 	}
+	if err := <-clientErr; err != nil {
+		return fatalf("%v; the app runs, retry with `pvm app attach %s`", err, vmName)
+	}
 	if out.Note != "" {
 		fmt.Fprintf(os.Stderr, "pvm: %s\n", out.Note)
 	}
@@ -404,6 +449,8 @@ func cmdAppStart(p *paths.Paths, args []string) int {
 	switch {
 	case *noAttach:
 		fmt.Printf("open its window with: pvm app attach %s\n", vmName)
+	case clientStarted && out.Attach.Connected:
+		fmt.Println("xpra client started; its window opens shortly")
 	case out.Attach.Connected:
 		fmt.Println("its window opens in the running xpra client")
 	default:
@@ -454,11 +501,21 @@ func indexOf(args []string, s string) int {
 // findXpraClient returns the host Xpra client: PVM_XPRA, the copy the
 // Windows installer puts next to pvm, or a system install.
 func findXpraClient() (string, error) {
+	p, err := locateXpraClient()
+	if err != nil {
+		return "", err
+	}
+	return p, xpraVersionOK(p)
+}
+
+// locateXpraClient finds the client without checking its version, which
+// runs it and so takes most of a second.
+func locateXpraClient() (string, error) {
 	if p := os.Getenv("PVM_XPRA"); p != "" {
 		if _, err := os.Stat(p); err != nil {
 			return "", fmt.Errorf("PVM_XPRA: %w", err)
 		}
-		return p, xpraVersionOK(p)
+		return p, nil
 	}
 	var cands []string
 	switch runtime.GOOS {
@@ -480,7 +537,7 @@ func findXpraClient() (string, error) {
 	}
 	for _, p := range cands {
 		if _, err := os.Stat(p); err == nil {
-			return p, xpraVersionOK(p)
+			return p, nil
 		}
 	}
 	hint := map[string]string{
@@ -571,6 +628,9 @@ func startXpraClientAt(vm, client string, att appAttach) error {
 		"--notifications=no", "--tray=no", "--splash=no", "--reconnect=yes",
 		// the client's defaults win over the server's: keep encoding fast
 		"--min-speed=80", "--min-quality=50",
+		// the server sends pictures only; testing the video decoders
+		// took the Windows client 4 of its 8 s to start
+		"--video-decoders=none",
 	)
 	// the host's default output and input devices
 	switch att.Audio {
@@ -627,8 +687,16 @@ func startXpraClientAt(vm, client string, att appAttach) error {
 		if err != nil {
 			return err
 		}
-		b := exec.Command(self, "app", "__clipboard", vm, strconv.Itoa(c.Process.Pid), filepath.Dir(client), att.Clipboard)
-		if f, err := os.OpenFile(filepath.Join(filepath.Dir(att.PasswordFile), "clipboard.log"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600); err == nil {
+		bargs := []string{"app", "__clipboard", vm, strconv.Itoa(c.Process.Pid), filepath.Dir(client), att.Clipboard}
+		if att.Desktop {
+			bargs = append(bargs, "desktop")
+		}
+		b := exec.Command(self, bargs...)
+		logName := "clipboard.log"
+		if att.Desktop {
+			logName = "clipboard-desktop.log"
+		}
+		if f, err := os.OpenFile(filepath.Join(filepath.Dir(att.PasswordFile), logName), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600); err == nil {
 			b.Stdout, b.Stderr = f, f
 			defer f.Close()
 		}
@@ -648,8 +716,13 @@ func startXpraClientAt(vm, client string, att appAttach) error {
 // cmdAppClipboardBridge runs until the Xpra client exits; see
 // runClipboardBridge.
 func cmdAppClipboardBridge(p *paths.Paths, args []string) int {
-	if len(args) != 4 {
-		return fatalf("usage: pvm app __clipboard <vm> <client-pid> <client-dir> <clipboard-mode>")
+	if len(args) != 4 && (len(args) != 5 || args[4] != "desktop") {
+		return fatalf("usage: pvm app __clipboard <vm> <client-pid> <client-dir> <clipboard-mode> [desktop]")
+	}
+	// the desktop's Xpra server has a display of its own
+	suffix := ""
+	if len(args) == 5 {
+		suffix = ":desktop"
 	}
 	pid, err := strconv.Atoi(args[1])
 	if err != nil {
@@ -657,7 +730,7 @@ func cmdAppClipboardBridge(p *paths.Paths, args []string) int {
 	}
 	c := daemon.NewClient(p)
 	open := func(kind string) (io.ReadWriteCloser, error) {
-		return c.Upgrade("/v1/vms/" + args[0] + "/stream?target=clip:" + kind)
+		return c.Upgrade("/v1/vms/" + args[0] + "/stream?target=clip:" + kind + suffix)
 	}
 	mode := args[3]
 	b := clipBridge{
@@ -665,7 +738,7 @@ func cmdAppClipboardBridge(p *paths.Paths, args []string) int {
 		toHost:  mode == "to-host" || mode == "both",
 		send:    func(cc clipContent) error { return sendClipboard(open, cc) },
 		openFiles: func() (io.ReadWriteCloser, error) {
-			return c.Upgrade("/v1/vms/" + args[0] + "/stream?target=clipout:files")
+			return c.Upgrade("/v1/vms/" + args[0] + "/stream?target=clipout:files" + suffix)
 		},
 		stage: filepath.Join(p.VMDir(args[0]), "app", "clipboard"),
 	}
