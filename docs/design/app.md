@@ -181,6 +181,8 @@ What Claude Desktop does with it was found with Chromium's logging (`--vmodule=*
 
 Measured: dev1 moved to `host` with its keyring items and Claude's sign-in intact, and Claude stayed signed in, with no new `v10` cookie, after restarting the app, the Xpra server, the VM and the daemon; after each VM restart the keyring was locked until `pvm app` unlocked it. In a VM without a keyring, `host` made an encrypted one, and a stored secret read back without a prompt after a restart. With another password set in the VM, `pvm app` refused with exit 3 and left the keyring file unchanged. With `off`, the keyring file stayed unchanged and locked.
 
+The synchronous OSCrypt is also what Electron's `safeStorage` uses, and with `BASIC_TEXT` it reports itself unavailable. Claude Desktop then logged `safeStorage not available, tokens will not persist`, could not keep its allowlist cache or its link signing key, and fetched new tokens at every start. The server script therefore puts `XDG_CURRENT_DESKTOP=XFCE`, the VM's desktop, in the user manager's environment, where the app units take it from; for Xfce Chromium selects the Secret Service. Measured in dev1 with `host`: the `login` keyring got a `Claude Safe Storage` item, the errors were gone, and the next start loaded the token cache without a new authorization.
+
 The first app in a VM installs what came after the VM's Xpra: `gtk3-nocsd`, `xpra-audio-server` and the Noto fonts for all major scripts and color emoji (about 25 MB). Packages the release lacks do not block, and an install that fails leaves a warning. `pvm app` shows the install's output.
 
 ## Clipboard

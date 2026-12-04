@@ -100,6 +100,9 @@ func TestAppScriptsParse(t *testing.T) {
 	}
 	// the audio processes read the setting when a client attaches, and
 	// start through xpra-start.py
+	if !strings.Contains(appServerScript("skip", "off"), `env="DISPLAY=:100 XDG_CURRENT_DESKTOP=XFCE"`) {
+		t.Error("server script does not name the desktop for apps")
+	}
 	if send := appServerScript("send", "off"); !strings.Contains(send, `printf %s 'send' > "$d/audio-silence"`) || !strings.Contains(send, `-E "XPRA_AUDIO_COMMAND=python3 $d/xpra-start.py"`) {
 		t.Errorf("server script does not pass the audio silence setting:\n%s", send)
 	}

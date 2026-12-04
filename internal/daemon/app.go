@@ -415,7 +415,11 @@ printf %s ` + shellQuote(silence) + ` > "$d/audio-silence"
 # backend, need the display; without it the portal hung until a timeout
 # and GTK apps waited a minute for it before showing a window. Apps play
 # sound into the PulseAudio of the Xpra server, not the session's.
-env="DISPLAY=` + appDisplay + `"
+# Chromium picks its key store by the desktop: with none named it keeps
+# keys in plain text, and Electron's safeStorage, which Claude Desktop
+# needs to keep its sign-in, reports itself unavailable. The VM's desktop
+# is Xfce, for which Chromium uses the Secret Service.
+env="DISPLAY=` + appDisplay + ` XDG_CURRENT_DESKTOP=XFCE"
 command -v pulseaudio >/dev/null && env="$env PULSE_SERVER=unix:${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/xpra/` + strings.TrimPrefix(appDisplay, ":") + `/pulse/native"
 dbus-update-activation-environment --systemd $env 2>/dev/null || systemctl --user set-environment $env
 systemctl --user reset-failed xdg-desktop-portal.service xdg-desktop-portal-gtk.service >/dev/null 2>&1 || true
