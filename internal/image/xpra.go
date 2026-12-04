@@ -19,6 +19,25 @@ var XpraPackages = []string{"xpra-server", "xpra-x11", "xpra-codecs", "xclip", "
 
 // XpraMaskScript masks the packaged system-wide Xpra service, whose socket
 // listens on every interface; pvm runs its own server per user.
+// IbusAutostart starts ibus for the VNC desktop's Xfce session. Under
+// Xpra, which runs ibus for its display with pvm's engine, it stays out:
+// its -r replaced that ibus, and its panel took pvm's engine away.
+const IbusAutostart = `[Desktop Entry]
+Type=Application
+Name=IBus
+Exec=sh -c 'test -n "$XPRA_SESSION_DIR" || exec ibus-daemon -drx'
+X-GNOME-Autostart-enabled=true
+`
+
+// IbusAutostartV1 is the IbusAutostart of images before v1.5.2, which
+// started ibus under Xpra too.
+const IbusAutostartV1 = `[Desktop Entry]
+Type=Application
+Name=IBus
+Exec=ibus-daemon -drx
+X-GNOME-Autostart-enabled=true
+`
+
 const XpraMaskScript = `systemctl mask --now xpra-server.socket xpra-server.service
 `
 

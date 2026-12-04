@@ -188,12 +188,7 @@ EOF
 
 mkdir -p /etc/skel/.config/autostart
 cat > /etc/skel/.config/autostart/ibus.desktop <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=IBus
-Exec=ibus-daemon -drx
-X-GNOME-Autostart-enabled=true
-EOF
+` + IbusAutostart + `EOF
 
 cat > /etc/skel/.config/autostart/xfce4-screensaver.desktop <<'EOF'
 [Desktop Entry]

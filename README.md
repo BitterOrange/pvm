@@ -135,9 +135,11 @@ pvm app stop dev1 --all
 
 Changes made with `pvm app config` apply to open windows at once. See [docs/design/app.md](docs/design/app.md).
 
-### Browser desktop
+### Desktop
 
 `pvm desktop dev1` opens the VM's XFCE desktop in a browser tab through noVNC, on a loopback URL. `--public` listens on all interfaces and still requires the VNC password.
+
+`pvm desktop dev1 --modern` opens the same desktop in one window on the host, through Xpra like `pvm app`, with the VM's `pvm app config` settings for the clipboard, file drops and sound, and the host input method. Resizing the window resizes the desktop. It is opt-in for now; `--legacy` names the noVNC page, which is the default until 1.6.x makes `--modern` the default. `pvm desktop dev1 --stop` stops either.
 
 ### Workspaces
 
@@ -254,7 +256,7 @@ Next:
 
 - Mihomo exits from a subscription link, with manual and automatic updates that never switch the selected node
 - PVM Desktop: tested from the installers, updating itself, a tray icon, and screens for snapshots, port maps and mounts
-- `pvm desktop` as a host window, like `pvm app`
+- `pvm desktop --modern`, the desktop as a host window, by default (1.6.x)
 - `pvm app` on WSL2
 - AVX on WHPX for new VMs by default, after longer soaks on Intel and AMD hosts
 

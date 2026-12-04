@@ -140,6 +140,9 @@ pvm desktop dev1
 pvm desktop dev1 --public
 # optional: listen on 0.0.0.0 so another device can use http://<host-ip>:<port>/vnc.html#password=...
 pvm desktop dev1 --stop
+# stops the noVNC page and the --modern window alike
+pvm desktop dev1 --modern
+# the same desktop as one Xpra window on the host, like pvm app (opt-in until 1.6.x)
 ```
 
 - Requires a VM built from a **golden image** (XFCE + TigerVNC + noVNC preinstalled). Base images lack the desktop packages and `pvm desktop` says so (a 503 means the VM is still booting — retry shortly).
@@ -147,6 +150,7 @@ pvm desktop dev1 --stop
 - The session persists inside the VM (closing the browser changes nothing); timezone/locale follow the VM's region profile. `--open` opens the system browser. The desktop follows the browser window size; `--size 2560x1440` sets the size it starts with.
 - On VMs with `pvm.stream`, the desktop is not a port map and does not show in `pvm map ls`: the daemon's listener carries it over the channel, bypassing the gateway VM. Desktop maps created by older versions are removed the next time `pvm desktop` runs. VMs without the port keep their existing gateway map/relay and migrate automatically after a restart; app and other stream-only features need that restart first.
 - `--public` makes the daemon's listener listen on `0.0.0.0` and returns an `0.0.0.0` URL; use the host's actual LAN/VPN IP when connecting remotely. Switching between public and loopback keeps the same desktop session.
+- `--modern` runs a second Xpra server, in desktop mode on display `:101`, next to the `pvm app` one on `:100`; the window follows the VM's `pvm app config` (clipboard, drop, audio, scale) and takes the host input method, and `pvm app config` reopens it to apply a change. Resizing the window resizes the desktop; `--size` is the size it starts with. `--public` and `--open` belong to the noVNC page and are refused with `--modern`, and so is `--legacy`. Logging out of XFCE closes the window. Both desktops can run at once, as two XFCE sessions of the same user.
 - Clipboard is enabled by default in noVNC. Open the Clipboard panel on the left and grant clipboard read/write permission in Chrome when prompted; loopback URLs are considered secure contexts. Golden images include Noto fonts for CJK and the other major scripts, color emoji, and an IBus pinyin input method, with `ibus-daemon` started in each desktop session. This only adds display support and Chinese input; the default locale remains `en_US.UTF-8`.
 
 ### 5. Single apps as host windows (pvm app)

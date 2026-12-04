@@ -135,9 +135,11 @@ pvm app stop dev1 --all
 
 用 `pvm app config` 修改的设置对已打开的窗口立即生效。详见 [docs/design/app.md](docs/design/app.md)。
 
-### 浏览器桌面
+### 桌面
 
 `pvm desktop dev1` 通过 noVNC 在浏览器标签页里打开虚拟机的 XFCE 桌面，地址只在本机回环上。`--public` 监听所有网卡，仍需要 VNC 密码。
+
+`pvm desktop dev1 --modern` 把同一个桌面作为宿主机上的一个窗口打开，和 `pvm app` 一样经由 Xpra，沿用该虚拟机 `pvm app config` 的剪贴板、文件拖放和声音设置，并支持宿主机输入法。调整窗口大小时桌面随之改变。目前需要显式选择；`--legacy` 表示 noVNC 页面，在 1.6.x 把 `--modern` 改为默认之前它仍是默认。`pvm desktop dev1 --stop` 停止任一种。
 
 ### 工作区
 
@@ -254,7 +256,7 @@ ufw route allow in on pvmexit1 out on eth0
 
 - Mihomo 出口支持订阅链接导入，以及手动和自动更新，更新时绝不自动切换已选节点
 - PVM Desktop：从安装包完整测试、自行更新、托盘图标，以及快照、端口映射和挂载的界面
-- `pvm desktop` 像 `pvm app` 一样作为宿主机窗口
+- `pvm desktop --modern`（桌面作为宿主机窗口）成为默认（1.6.x）
 - WSL2 上的 `pvm app`
 - 在 Intel 和 AMD 主机上完成更长时间的测试后，WHPX 上新建的虚拟机默认启用 AVX
 

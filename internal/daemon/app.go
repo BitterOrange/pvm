@@ -224,6 +224,9 @@ type appAttach struct {
 	// Connected is true while a client is attached or one was started in
 	// the last appAttachGrace; the CLI then starts no second client.
 	Connected bool `json:"connected"`
+	// Desktop is set for pvm desktop's server, whose clipboard is that of
+	// its own display.
+	Desktop bool `json:"desktop,omitempty"`
 }
 
 type appStartRequest struct {
@@ -374,6 +377,27 @@ const appKeyringEnd = "# pvm: end of keyring.py"
 //go:embed keyring.py
 var keyringPy string
 
+// xpraServerOpts are the options of both Xpra servers, the app server's
+// and pvm desktop's.
+func xpraServerOpts() []string {
+	return []string{
+		// the server runs its own PulseAudio; the client decides whether
+		// sound and the microphone flow
+		"--daemon=no", "--mdns=no", "--pulseaudio=yes", "--speaker=on", "--microphone=on",
+		"--webcam=no", "--printing=no", "--notifications=no", "--html=off", "--http-scripts=off",
+		// the client decides whether files flow; uploads are never opened
+		"--file-transfer=yes", "--open-files=no", "--open-url=no", "--file-size-limit=" + appDropLimit,
+		// guest to host only; host content enters the guest through pvm's
+		// focus-gated bridge, and the client decides whether it accepts
+		"--clipboard=yes", "--clipboard-direction=to-client",
+		"--systemd-run=no",
+		// latency first: no video encoder (the guest has no AVX under
+		// WHPX), fast lossless or near-lossless picture encodings
+		"--speed=100", "--min-speed=80", "--quality=80", "--min-quality=50",
+		"--encodings=rgb,webp,jpeg,png", "--video-encoders=none",
+	}
+}
+
 // appServerScript starts the Xpra server unit unless it runs, and waits
 // for its display. Its stdin is appServerInput: the passwords, which stay
 // off the guest's process list, and the scripts, as the ssh command line
@@ -384,22 +408,7 @@ var keyringPy string
 // keyring is unlocked on every run, before any app starts, and a keyring
 // that cannot be unlocked fails the script.
 func appServerScript(silence, keyring string) string {
-	opts := []string{
-		// the server runs its own PulseAudio; the client decides whether
-		// sound and the microphone flow
-		"--daemon=no", "--mdns=no", "--pulseaudio=yes", "--speaker=on", "--microphone=on",
-		"--webcam=no", "--printing=no", "--notifications=no", "--html=off", "--http-scripts=off",
-		// the client decides whether files flow; uploads are never opened
-		"--file-transfer=yes", "--open-files=no", "--open-url=no", "--file-size-limit=" + appDropLimit,
-		// guest to host only; host content enters the guest through pvm's
-		// focus-gated bridge, and the client decides whether it accepts
-		"--clipboard=yes", "--clipboard-direction=to-client",
-		"--systemd-run=no", "--dbus-launch=no", "--exit-with-children=no",
-		// latency first: no video encoder (the guest has no AVX under
-		// WHPX), fast lossless or near-lossless picture encodings
-		"--speed=100", "--min-speed=80", "--quality=80", "--min-quality=50",
-		"--encodings=rgb,webp,jpeg,png", "--video-encoders=none",
-	}
+	opts := append(xpraServerOpts(), "--dbus-launch=no", "--exit-with-children=no")
 	return `set -e
 loginctl show-user "$USER" -p Linger 2>/dev/null | grep -qx Linger=yes || sudo -n loginctl enable-linger "$USER"
 d="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/pvm"
@@ -446,10 +455,10 @@ if ! systemctl --user is-active --quiet ` + appServerUnit + `; then
   # kept reconnecting.
   systemd-run --user --quiet --collect --unit=` + appServerUnit + ` -p KillMode=mixed -E DISPLAY=` + appDisplay + ` -E "XPRA_AUDIO_COMMAND=python3 $d/xpra-start.py" -- env -u PULSE_SERVER python3 "$d/xpra-start.py" start ` + appDisplay + ` --bind="$d/xpra.sock,auth=file:filename=$d/xpra.secret" ` + strings.Join(opts, " ") + `
 fi
-for i in $(seq 1 60); do
+for i in $(seq 1 300); do
   if [ -S "$d/xpra.sock" ] && DISPLAY=` + appDisplay + ` xset q >/dev/null 2>&1; then exit 0; fi
   systemctl --user is-active --quiet ` + appServerUnit + ` || break
-  sleep 0.5
+  sleep 0.1
 done
 echo "xpra server did not come up:" >&2
 journalctl --user -u ` + appServerUnit + ` -n 30 --no-pager >&2 || true
@@ -525,10 +534,10 @@ else
   systemd-run --user --quiet --collect --unit=` + webappUnit + ` ` + appXEnv + ` -- firefox --profile "$profile" --class ` + webappClass + ` --name ` + webappClass + ` ` + url + `
 fi
 win=
-for i in $(seq 1 60); do
+for i in $(seq 1 300); do
   win=$(webapp_windows | grep -vxF -f "$before" | head -1 || true)
   [ -n "$win" ] && break
-  sleep 0.5
+  sleep 0.1
 done
 rm -f "$before"
 if [ -z "$win" ]; then
@@ -670,8 +679,14 @@ fi
 ` + workDir + appNoCSD + appChromium + pin + `prog=$1
 shift
 systemctl --user reset-failed ` + unit + ` >/dev/null 2>&1 || true
+before=$(DISPLAY=` + appDisplay + ` wmctrl -l 2>/dev/null | awk '{print $1}')
 systemd-run --user --quiet --collect --unit=` + unit + workDirOpt + ` ` + appXEnv + ` $nocsd -- "$prog" $nogpu "$@"
-` + pinWait + `sleep 2
+` + pinWait + `# up to 2 s for the app to fail at once, which a new window ends early
+for i in $(seq 1 25); do
+  systemctl --user is-active --quiet ` + unit + ` || break
+  DISPLAY=` + appDisplay + ` wmctrl -l 2>/dev/null | before="$before" awk 'BEGIN {n = split(ENVIRON["before"], w, "\n"); for (i = 1; i <= n; i++) old[w[i]] = 1} !($1 in old) {f = 1} END {exit !f}' && break
+  sleep 0.05
+done
 if ! systemctl --user is-active --quiet ` + unit + `; then
   echo "app exited right away:" >&2
   journalctl --user -u ` + unit + ` -n 30 --no-pager >&2 || true
@@ -780,7 +795,7 @@ func (s *Server) appVM(w http.ResponseWriter, name string) (*vm.Spec, bool) {
 
 // ensureAppServer installs and starts the VM's Xpra server.
 func (s *Server) ensureAppServer(ctx context.Context, spec *vm.Spec, st *appState) error {
-	if out, err := s.sshRunCtx(ctx, spec, appInstallScript(false)); err != nil {
+	if out, err := s.guestRunCtx(ctx, spec, appInstallScript(false)); err != nil {
 		return fmt.Errorf("install xpra in %s: %v%s", spec.Name, err, indentOutput(out))
 	}
 	_, secret, err := s.appSecret(spec.Name)
@@ -796,7 +811,7 @@ func (s *Server) ensureAppServer(ctx context.Context, spec *vm.Spec, st *appStat
 			return err
 		}
 	}
-	out, err := s.sshRunInputCtx(ctx, spec, appServerScript(st.audioSilence(), keyring), appServerInput(secret, keyringPassword))
+	out, err := s.guestRunInputCtx(ctx, spec, appServerScript(st.audioSilence(), keyring), appServerInput(secret, keyringPassword))
 	if err != nil {
 		return fmt.Errorf("start xpra server in %s: %v%s", spec.Name, err, indentOutput(out))
 	}
@@ -855,6 +870,7 @@ func (s *Server) stopAppForward(name string) {
 // would otherwise keep reconnecting to a VM that is gone, with a window
 // left on the host.
 func (s *Server) closeAppClients(spec *vm.Spec) {
+	s.closeDesktopXpra(spec)
 	s.apps.mu.Lock()
 	f := s.apps.fwd[spec.Name]
 	s.apps.mu.Unlock()
@@ -864,7 +880,7 @@ func (s *Server) closeAppClients(spec *vm.Spec) {
 	if run, err := s.instance(spec).Running(); err == nil && run != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		if out, err := s.sshRunCtx(ctx, spec, "if systemctl --user is-active --quiet "+appServerUnit+"; then systemctl --user stop "+appServerUnit+"; fi"); err != nil {
+		if out, err := s.guestRunCtx(ctx, spec, "if systemctl --user is-active --quiet "+appServerUnit+"; then systemctl --user stop "+appServerUnit+"; fi"); err != nil {
 			log.Printf("stop xpra server in %s: %v%s", spec.Name, err, indentOutput(out))
 		}
 	}
@@ -957,12 +973,12 @@ func (s *Server) handleAppStart(w http.ResponseWriter, r *http.Request) {
 	}
 	rollback := func() {
 		st.Apps = slices.DeleteFunc(st.Apps, func(a appRecord) bool { return a.ID == id })
-		s.sshRunCtx(context.Background(), spec, appStopScript([]appRecord{rec}, st.hasWebapps()))
+		s.guestRunCtx(context.Background(), spec, appStopScript([]appRecord{rec}, st.hasWebapps()))
 		if err := s.saveAppState(spec.Name, st); err != nil {
 			log.Printf("app %s/%s: roll back record: %v", spec.Name, id, err)
 		}
 	}
-	out, err := s.sshRunCtx(ctx, spec, appLaunchScript(&rec, req.Cwd, req.CwdRoot, st.renderCPUs()))
+	out, err := s.guestRunCtx(ctx, spec, appLaunchScript(&rec, req.Cwd, req.CwdRoot, st.renderCPUs()))
 	if err != nil {
 		rollback()
 		if hasLine(out, appCwdMissing) {
@@ -1035,7 +1051,7 @@ func hasLine(out, line string) bool {
 // app with its own unit runs while the unit is active, a web app while
 // its window exists in the shared Firefox.
 func (s *Server) appUnitsActive(ctx context.Context, spec *vm.Spec, apps []appRecord) map[string]bool {
-	out, err := s.sshRunCtx(ctx, spec, "systemctl --user list-units --no-legend --plain --state=active '"+appUnitPrefix+"*' 2>/dev/null || true; echo ---; "+webappWindows+"DISPLAY="+appDisplay+" webapp_windows")
+	out, err := s.guestRunCtx(ctx, spec, "systemctl --user list-units --no-legend --plain --state=active '"+appUnitPrefix+"*' 2>/dev/null || true; echo ---; "+webappWindows+"DISPLAY="+appDisplay+" webapp_windows")
 	if err != nil {
 		return nil
 	}
@@ -1089,7 +1105,7 @@ func (s *Server) listApps(ctx context.Context, spec *vm.Spec) ([]appView, []stri
 	up := err == nil && run != nil
 	changed := false
 	if up {
-		if out, err := s.sshRunCtx(ctx, spec, catalogProbe(apps.List())); err == nil {
+		if out, err := s.guestRunCtx(ctx, spec, catalogProbe(apps.List())); err == nil {
 			if found := catalogFound(out); !slices.Equal(found, st.Installed) {
 				st.Installed, changed = found, true
 			}
@@ -1211,7 +1227,7 @@ func (s *Server) handleAppStop(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	st.Apps = slices.DeleteFunc(st.Apps, func(a appRecord) bool { return slices.Contains(stop, a.ID) })
 	if vmUp && len(stop) > 0 {
-		if out, err := s.sshRunCtx(ctx, spec, appStopScript(stopRecs, st.hasWebapps())); err != nil {
+		if out, err := s.guestRunCtx(ctx, spec, appStopScript(stopRecs, st.hasWebapps())); err != nil {
 			writeErr(w, 500, fmt.Errorf("stop apps in %s: %v%s", name, err, indentOutput(out)))
 			return
 		}
@@ -1223,7 +1239,7 @@ func (s *Server) handleAppStop(w http.ResponseWriter, r *http.Request) {
 	if len(st.Apps) == 0 {
 		// the last app is gone: the server and its client go too
 		if vmUp {
-			if out, err := s.sshRunCtx(ctx, spec, "if systemctl --user is-active --quiet "+appServerUnit+"; then systemctl --user stop "+appServerUnit+"; fi"); err != nil {
+			if out, err := s.guestRunCtx(ctx, spec, "if systemctl --user is-active --quiet "+appServerUnit+"; then systemctl --user stop "+appServerUnit+"; fi"); err != nil {
 				writeErr(w, 500, fmt.Errorf("stop xpra server in %s: %v%s", name, err, indentOutput(out)))
 				return
 			}
@@ -1246,7 +1262,15 @@ func (s *Server) handleAppAttach(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
-	if len(st.Apps) == 0 {
+	// serve: pvm app, before it starts an app, so that a new client
+	// starts while the app does; with a client connected, there is
+	// nothing to do
+	serve := r.URL.Query().Get("serve") == "1"
+	if serve && s.appAttached(spec.Name) {
+		writeJSON(w, 200, appAttach{Connected: true})
+		return
+	}
+	if len(st.Apps) == 0 && !serve {
 		writeErr(w, 404, fmt.Errorf("no apps run in %s; start one with `pvm app %s -- <command>`", spec.Name, spec.Name))
 		return
 	}
@@ -1378,10 +1402,11 @@ func (s *Server) handleAppConfig(w http.ResponseWriter, r *http.Request) {
 	// settings; before that, the windows are sized for the new scale
 	attached := s.appAttached(name)
 	out["attached"] = attached
+	out["desktop_attached"] = s.desktopXpraAttached(name)
 	if attached && st.scale() != oldScale {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
-		if msg, err := s.sshRunCtx(ctx, spec, appRescaleScript(oldScale/st.scale())); err != nil {
+		if msg, err := s.guestRunCtx(ctx, spec, appRescaleScript(oldScale/st.scale())); err != nil {
 			out["rescale_error"] = strings.TrimSpace(err.Error() + " " + msg)
 		}
 	}
@@ -1412,7 +1437,7 @@ func (s *Server) handleAppConfigGet(w http.ResponseWriter, r *http.Request) {
 // clipout:<uid>:files, refused unless the VM's clipboard may reach the
 // host.
 func (s *Server) clipTarget(spec *vm.Spec, target string) (string, int, error) {
-	if target == "clipout:files" {
+	if target == "clipout:files" || target == "clipout:files:desktop" {
 		st, err := s.loadAppState(spec.Name)
 		if err != nil {
 			return "", 500, err
@@ -1420,11 +1445,16 @@ func (s *Server) clipTarget(spec *vm.Spec, target string) (string, int, error) {
 		if !st.clipToHost() {
 			return "", 403, fmt.Errorf("the clipboard of %s may not reach the host; allow it with `pvm app config %s --clipboard to-host`", spec.Name, spec.Name)
 		}
-		return "clipout:" + strconv.Itoa(spec.GuestUID) + ":files", 0, nil
+		return "clipout:" + strconv.Itoa(spec.GuestUID) + strings.TrimPrefix(target, "clipout"), 0, nil
 	}
 	kind, ok := strings.CutPrefix(target, "clip:")
 	if !ok {
 		return target, 0, nil
+	}
+	kind, desktop := strings.CutSuffix(kind, ":desktop")
+	suffix := ""
+	if desktop {
+		suffix = ":desktop"
 	}
 	if kind != "text" && kind != "png" && kind != "files" {
 		return "", 400, fmt.Errorf("unknown clipboard kind %q", kind)
@@ -1436,7 +1466,7 @@ func (s *Server) clipTarget(spec *vm.Spec, target string) (string, int, error) {
 	if !st.clipToGuest() {
 		return "", 403, fmt.Errorf("the host clipboard may not enter %s; allow it with `pvm app config %s --clipboard to-guest`", spec.Name, spec.Name)
 	}
-	return "clip:" + strconv.Itoa(spec.GuestUID) + ":" + kind, 0, nil
+	return "clip:" + strconv.Itoa(spec.GuestUID) + ":" + kind + suffix, 0, nil
 }
 
 // appPrepareFrame is one line of the prepare stream: output, or the end.
@@ -1484,7 +1514,7 @@ func (s *Server) handleAppPrepare(w http.ResponseWriter, r *http.Request) {
 // there, passing the installer's output to out line by line. It reports
 // whether it installed anything.
 func (s *Server) prepareAppSupport(ctx context.Context, spec *vm.Spec, out func(string)) (bool, error) {
-	if _, err := s.sshRunCtx(ctx, spec, appInstalledCheck()); err == nil {
+	if _, err := s.guestRunCtx(ctx, spec, appInstalledCheck()); err == nil {
 		return false, nil
 	}
 	if err := s.sshStreamCtx(ctx, spec, appInstallScript(true), lineWriter(out)); err != nil {
