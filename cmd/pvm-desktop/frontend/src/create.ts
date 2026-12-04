@@ -20,7 +20,7 @@ const cpus = cpuControl("create:cpus");
 const mem = number({ min: limits.mem[0], max: limits.mem[1] });
 const disk = number({ min: limits.disk[0], max: limits.disk[1] });
 const exit = select([], "");
-const qemu = qemuControls();
+const qemu = qemuControls(true);
 // the App settings in the same groups and controls as the dialog
 const settings = appSettingsForm("create", { live: false });
 settings.load(newAppConfig);

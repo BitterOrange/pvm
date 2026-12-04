@@ -191,14 +191,14 @@ pvm qemu use official       # Homebrew, your distribution or MSYS2
 pvm qemu check --default    # exit 0 ok, 3 not set up, 1 failing
 pvm qemu gc -y              # remove folders left by older versions
 pvm qemu use official --vm dev1   # pin one stopped VM; "default" follows the default again
-pvm qemu use --vm dev1 --avx      # Windows: AVX on a build validated for it
+pvm qemu use --vm dev1 --no-avx   # Windows: AVX off for one VM; --avx turns it back on
 ```
 
 Every build must pass version, accelerator, device, test-start and firmware checks before first use and after its binary changes; a project build whose files changed is refused. RAM snapshots restore only into the build that wrote them. The daemon runs without QEMU and picks up a new build without a restart.
 
 Each VM runs on the default build unless you pin it, with `pvm create --qemu <tag>|official` or `pvm qemu use ... --vm`. A pinned build that is missing or fails its checks stops that VM with an error; pvm never runs it on another build, and `pvm qemu rm` refuses a build a VM is pinned to.
 
-On Windows (WHPX), VMs run without AVX by default. `pvm create --avx` or `pvm qemu use --vm dev1 --avx` gives a VM the host's AVX on a build this pvm validated for it (the WHPX-AVX column of `pvm qemu ls`); pvm sets the guest kernel args, checks them on a restart, and restarts the VM with AVX. `whpx_avx: off` in `~/.pvm/config.yaml` turns AVX off for every VM at its next start.
+On Windows (WHPX), a new VM gets the host's AVX on a build this pvm validated for it (the WHPX-AVX column of `pvm qemu ls`); pvm sets the guest kernel args, checks them on a restart, and restarts the VM with AVX. `pvm create --no-avx` creates a VM without AVX, and `pvm qemu use --vm dev1 --avx` or `--no-avx` changes an existing one; VMs created before v1.5.2 keep their setting. `whpx_avx: off` in `~/.pvm/config.yaml` turns AVX off for every VM at its next start, and new VMs are created without it.
 
 ## Supported images and hosts
 
@@ -243,7 +243,7 @@ Update checks are off by default; set `update_check: true` in `~/.pvm/config.yam
 
 Recent releases (all versions are in [docs/release-notes](docs/release-notes)):
 
-- **v1.5.2** (in progress): `pvm app` sends small updates and the first one after a pause lossless, so a dragged selection follows the pointer without sharpening late; the Firefox snap on core26 starts again, and web apps share one Firefox; a fullscreen video in Firefox fills the screen instead of running off its bottom edge, and text in gedit and Firefox goes out lossless and faster: about 23 instead of 13 fps when scrolling a page of text; Claude Desktop keeps its sign-in tokens, as apps now see the VM's Xfce desktop and Chromium keeps its keys in the keyring.
+- **v1.5.2** (in progress): `pvm app` sends small updates and the first one after a pause lossless, so a dragged selection follows the pointer without sharpening late; the Firefox snap on core26 starts again, and web apps share one Firefox; a fullscreen video in Firefox fills the screen instead of running off its bottom edge, and text in gedit and Firefox goes out lossless and faster: about 23 instead of 13 fps when scrolling a page of text; Claude Desktop keeps its sign-in tokens, as apps now see the VM's Xfce desktop and Chromium keeps its keys in the keyring; on Windows (WHPX) new VMs get AVX by default on a build validated for it (`pvm create --no-avx` to leave it out).
 - **v1.5.1**: the macOS clipboard bridge for `pvm app` sends only to the VM in front, never back, and every file, at a fraction of its CPU cost.
 - **v1.5.0**: a QEMU build per VM and AVX on WHPX; `noexit` and `default` routes, and split rules that block; exit routing that never falls through to another exit; `pvm exit-agent` and the QEMU takeover of v1.4.x removed.
 - **v1.4.1**: upstream v1.3.0-1.3.1 merged, bringing Mihomo exits, `pvm check`, `pvm diag`, `pvm dashboard`, `--json`, `pvm job`, `pvm ssh-config`, `pvm-exit` with `pvm exit deploy` and invites, `pvm image default`, VMs restarted after a daemon restart, the memory balloon, DoH failover, and the clipboard bridge on macOS and Linux. A route switch sets the timezone of the exit's public IP. The installers and `install.sh` no longer carry QEMU: PVM Desktop, `pvm qemu install` or `PVM_QEMU` sets it up. The installers, `pvm upgrade` and `pvm exit deploy` verify release attestations with `gh` but need no GitHub login. Tested end to end on Windows (WHPX), Linux (KVM) and an M1 Mac, with the project QEMU build and the official ones.
@@ -256,7 +256,7 @@ Next:
 - PVM Desktop: tested from the installers, updating itself, a tray icon, and screens for snapshots, port maps and mounts
 - `pvm desktop` as a host window, like `pvm app`
 - `pvm app` on WSL2
-- AVX on WHPX for new VMs by default, after longer soaks on Intel and AMD hosts
+- AVX on WHPX: a long soak on an AMD host
 
 Details and candidates are in [docs/roadmap.md](docs/roadmap.md).
 

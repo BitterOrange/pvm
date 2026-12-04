@@ -213,7 +213,7 @@ func resolveImageSpec(image, distro, version string) (string, error) {
 }
 
 func CmdCreate(args []string) int {
-	fs := newFlagSet("create", "--image ubuntu:26.04 | --distro ubuntu --version 26.04 --name dev1 [--user U] [--cpus 2] [--mem 4096] [--disk 20] [--qemu <tag>|official] [--avx] [--no-start]")
+	fs := newFlagSet("create", "--image ubuntu:26.04 | --distro ubuntu --version 26.04 --name dev1 [--user U] [--cpus 2] [--mem 4096] [--disk 20] [--qemu <tag>|official] [--avx|--no-avx] [--no-start]")
 	imageSpec := fs.String("image", "", "image spec, e.g. ubuntu:26.04 or debian:13")
 	distro := fs.String("distro", "", "distro alias for --image (e.g. debian)")
 	version := fs.String("version", "", "version alias for --image (e.g. 13)")
@@ -232,7 +232,8 @@ func CmdCreate(args []string) int {
 	share := fs.String("share", "private", "share mode: private | global | none")
 	smbiosSpoof := fs.Bool("smbios-spoof", false, "present commodity PC hardware in DMI instead of QEMU defaults")
 	qemuBuild := fs.String("qemu", "", "pin the VM to a QEMU build: a pvm-qemu tag or official (default: follow the default build)")
-	avx := fs.Bool("avx", false, "WHPX only: give the VM AVX, on a QEMU build validated for it")
+	avx := fs.Bool("avx", false, "WHPX only: give the VM AVX, on a QEMU build validated for it (the default there)")
+	noAVX := fs.Bool("no-avx", false, "WHPX only: no AVX, the safe CPU profile")
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
 		return 2
@@ -253,6 +254,9 @@ func CmdCreate(args []string) int {
 	if *name == "" {
 		fs.Usage()
 		return 2
+	}
+	if *avx && *noAVX {
+		return fatalf("--avx and --no-avx exclude each other")
 	}
 	if err := vm.ValidateName(*name); err != nil {
 		return fatalf("%v", err)
@@ -353,8 +357,11 @@ func CmdCreate(args []string) int {
 	if *qemuBuild != "" {
 		body["qemu_build"] = *qemuBuild
 	}
+	// with neither, the daemon gives a WHPX VM AVX on a build validated for it
 	if *avx {
 		body["whpx_avx"] = true
+	} else if *noAVX {
+		body["whpx_avx"] = false
 	}
 	var out vmInfoView
 	if err := describeImage(spec, p, *bare); err != nil {
