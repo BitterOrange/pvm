@@ -243,7 +243,7 @@ ufw route allow in on pvmexit1 out on eth0
 
 近期版本（全部版本见 [docs/release-notes](docs/release-notes)）：
 
-- **v1.5.2**（进行中）：`pvm app` 的小块更新和停顿后的第一帧直接无损发送，拖选文字时高亮紧跟鼠标，不再先模糊后变清晰；基于 core26 的 Firefox snap 又能启动了，网页应用也能共用同一个 Firefox。
+- **v1.5.2**（进行中）：`pvm app` 的小块更新和停顿后的第一帧直接无损发送，拖选文字时高亮紧跟鼠标，不再先模糊后变清晰；基于 core26 的 Firefox snap 又能启动了，网页应用也能共用同一个 Firefox；应用现在能识别出虚拟机的 Xfce 桌面，Chromium 会把密钥存进密钥环，Claude Desktop 因此能保存登录 token。
 - **v1.5.1**：macOS 上 `pvm app` 的剪贴板桥接只发给前台的虚拟机，不再回传，多个文件不再丢失，CPU 开销也大幅降低。
 - **v1.5.0**：按虚拟机选择 QEMU 构建，WHPX 上可用 AVX；`noexit` 和 `default` 路由，以及可屏蔽目标的分流规则；出口路由不再落到其他出口；删除 `pvm exit-agent` 和 v1.4.x 的 QEMU 收编。
 - **v1.4.1**：合并上游 v1.3.0-1.3.1，带来 Mihomo 出口、`pvm check`、`pvm diag`、`pvm dashboard`、`--json`、`pvm job`、`pvm ssh-config`、`pvm-exit` 及 `pvm exit deploy` 和邀请串、`pvm image default`、daemon 重启后恢复虚拟机、内存 balloon、DoH 主备切换，以及 macOS 和 Linux 上的剪贴板桥。切换路由时按出口公网 IP 的所在地设置时区。安装包和 `install.sh` 不再自带 QEMU，改由 PVM Desktop、`pvm qemu install` 或 `PVM_QEMU` 设置。安装脚本、`pvm upgrade` 和 `pvm exit deploy` 用 `gh` 校验发布签名，但不需要登录 GitHub。已在 Windows（WHPX）、Linux（KVM）和 M1 Mac 上端到端测试，包括项目构建和官方构建的 QEMU。
