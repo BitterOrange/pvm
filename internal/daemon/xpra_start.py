@@ -1,4 +1,4 @@
-# pvm starts the Xpra server through this file, which changes four
+# pvm starts the Xpra server through this file, which changes five
 # things in it before it runs, and one in its audio processes.
 #
 # Text a host input method commits, such as Chinese from Microsoft Pinyin,
@@ -29,11 +29,20 @@
 # client applied it and removed the window's maximize button, and GTK
 # gives Firefox 16366x16337.
 #
+# A fullscreen window has no frame. The server gave every window the
+# frame of the client's windows (_NET_FRAME_EXTENTS such as 7, 7, 30, 7)
+# and kept it in fullscreen, so Firefox laid out its page 14 px wider
+# and 37 px taller than the window: a fullscreen video was cut off
+# at the right and bottom, its controls with it. The window models need
+# the X display, so they are patched as the server imports them.
+#
 # Small updates, and the first update after a pause, go out lossless as
 # rgb. At pvm's fixed quality Xpra sent every update lossy and the same
 # area lossless again at least 100 ms after the window stopped changing,
 # so a selection being dragged trailed the pointer and sharpened late.
-# Updates that keep coming, such as scrolling, stay lossy.
+# Updates that keep coming, such as scrolling, stay lossy, unless the
+# window's text compresses well as rgb: then any update is rgb, which took
+# about a millisecond where webp took 60 for gedit's dragged selection.
 #
 # Xpra starts its audio processes through this file too
 # (XPRA_AUDIO_COMMAND), and the sound the VM plays is read every 50 ms and
@@ -41,6 +50,8 @@
 # packet wakes processes on other vCPUs, and under WHPX each wakeup exits
 # to QEMU. Unless the VM's audio_silence is send, nothing goes out while
 # the VM plays nothing.
+import importlib.abc
+import importlib.machinery
 import os
 import queue
 import re
@@ -391,6 +402,10 @@ _LOSSLESS_PIXELS = 256 * 1024
 # maximized Claude Desktop; whole-window repaints stay lossy
 _QUIET_LOSSLESS_PIXELS = 1200 * 1000
 _QUIET_SECONDS = 0.3
+# larger updates also go out as rgb while rgb shrinks the window's pixels
+# to this share of their 4 bytes, judged on updates of at least this size
+_RGB_GOOD_RATIO = 0.15
+_RGB_SAMPLE_PIXELS = 16 * 1024
 _update_encoding_options = WindowSource.update_encoding_options
 _do_get_auto_encoding = WindowSource.do_get_auto_encoding
 
@@ -403,16 +418,27 @@ def update_encoding_options(self, force_reload=False):
 WindowSource.update_encoding_options = update_encoding_options
 
 
+def _rgb_compresses(self):
+    """Whether the window's last sizeable rgb update compressed well, as
+    text does: rgb then costs about a millisecond where webp took 60."""
+    for when, coding, pixels, _bpp, csize, _elapsed in reversed(tuple(self.statistics.encoding_stats)):
+        if coding.startswith("rgb") and pixels >= _RGB_SAMPLE_PIXELS:
+            return csize <= _RGB_GOOD_RATIO * 4 * pixels
+    return False
+
+
 def do_get_auto_encoding(self, w, h, options, current_encoding, encoding_options):
     n = w * h
-    if n <= _QUIET_LOSSLESS_PIXELS and not self.has_shape and self.encoding != "grayscale":
+    if not self.has_shape and self.encoding != "grayscale":
         lossless = n <= _LOSSLESS_PIXELS
-        if not lossless:
+        if not lossless and n <= _QUIET_LOSSLESS_PIXELS:
             # the damage being encoded is among the recorded events
             now = monotonic()
             recent = sum(ew * eh for when, _x, _y, ew, eh in tuple(self.statistics.last_damage_events)
                          if now - when < _QUIET_SECONDS)
             lossless = recent <= 2 * n
+        if not lossless:
+            lossless = _rgb_compresses(self)
         if lossless:
             if self.image_depth > 24 and self.client_bit_depth > 24 and "rgb32" in encoding_options:
                 return "rgb32"
@@ -422,6 +448,58 @@ def do_get_auto_encoding(self, w, h, options, current_encoding, encoding_options
 
 
 WindowSource.do_get_auto_encoding = do_get_auto_encoding
+
+def _patch_frames(window_module):
+    from xpra.x11.error import xswallow
+    from xpra.x11.models.base import BaseWindowModel
+    from xpra.x11.models.core import CoreX11WindowModel
+
+    sync = CoreX11WindowModel._sync_frame
+    update_state = BaseWindowModel.update_wm_state
+
+    def sync_frame(self, *args):
+        if isinstance(self, BaseWindowModel) and self.get_property("fullscreen"):
+            with xswallow:
+                self.array_set("_NET_FRAME_EXTENTS", "u32", (0, 0, 0, 0))
+            return
+        sync(self, *args)
+
+    def update_wm_state(self, prop, b):
+        update_state(self, prop, b)
+        if prop == "fullscreen":
+            self._sync_frame()
+
+    CoreX11WindowModel._sync_frame = sync_frame
+    # the property handlers hold the function itself
+    for cls in (CoreX11WindowModel, BaseWindowModel, window_module.WindowModel):
+        handlers = cls.__dict__.get("_py_property_handlers")
+        if handlers and handlers.get("frame") is sync:
+            handlers["frame"] = sync_frame
+    BaseWindowModel.update_wm_state = update_wm_state
+
+
+class _AfterImport(importlib.abc.MetaPathFinder):
+    """Patches a module as it is imported: the window models need the X
+    display, which the server opens only after this file has run."""
+
+    hooks = {"xpra.x11.models.window": _patch_frames}
+
+    def find_spec(self, name, path, target=None):
+        hook = self.hooks.get(name)
+        spec = importlib.machinery.PathFinder.find_spec(name, path) if hook else None
+        if spec is None:
+            return None
+        exec_module = spec.loader.exec_module
+
+        def run(module):
+            exec_module(module)
+            hook(module)
+
+        spec.loader.exec_module = run
+        return spec
+
+
+sys.meta_path.insert(0, _AfterImport())
 
 from xpra.scripts.main import main  # noqa: E402
 

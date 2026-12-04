@@ -90,6 +90,19 @@ Measured on a native Windows host with WHPX, Claude Desktop maximized at scale 1
 - A single pointer move still reached the host screen 60 to 85 ms later, before and after.
 - A switch between conversations painted the new one 250 to 350 ms after the click, as before; the time is Claude Desktop's own (about 500 ms of its renderer's main thread per switch).
 
+Larger updates of text also go out as rgb. gedit repaints from the line under the pointer to the bottom of its window at every step of a dragged selection, and Firefox repaints its whole window when it scrolls; both were jpeg or webp at 40 to 65 ms an update, which capped them at 13 to 16 updates a second. Text compresses to about a tenth with rgb, in 1 to 16 ms, and smaller than jpeg at quality 80. So any update goes out as rgb while the window's last rgb update of at least 16384 pixels compressed to 15% or less. Photos and video compress worse with rgb: their windows keep jpeg, and a window whose content changes from text to a photo sends at most one large rgb update before it does.
+
+Measured in a VM on a native Windows host with WHPX, from the server's `compress` log; the scrolls are 60 wheel steps in Firefox at 2048x1100, on offline pages:
+
+| | Before | After |
+|---|---|---|
+| gedit drag-select, 900x700 window | webp, 55 to 65 ms an update, about 16 a second | rgb24, about 1 ms an update, as fast as the pointer moved (about 20 a second) |
+| Firefox, text page | jpeg, 49 ms and 814 KB a frame, 13.4 fps | rgb24, 16 ms and 558 KB a frame, 23.5 fps |
+| Firefox, page of photos | jpeg, 13.8 fps | jpeg, 13.3 fps |
+| Firefox, full-window animation | jpeg, 14.6 fps | jpeg, 12.2 fps |
+
+Photos, animation and video stay at Xpra's lossy encoding speed, about 45 megapixels a second.
+
 ## Input methods
 
 Text a host input method commits, such as Chinese from Microsoft Pinyin, reaches the Xpra server as a key event with keycode 0, the character as its string and a name such as `U+4F60`. The server only presses keycodes its keymap already has, and the keymap it builds from the client fills every keycode, so it dropped most of these characters. Some it mistook for keys: Xpra parses the name `U+FF08` as the X keysym 0xff08, which is BackSpace, so the full-width parenthesis Microsoft Pinyin types for Shift+9 deleted a character. Measured with Xpra 6.5.5's own name parsing: `U+FF08` gives BackSpace, `U+FF09` Tab, `U+FF1B` Escape, and `U+FFE5` (the full-width yen sign) Caps_Lock.
@@ -111,6 +124,10 @@ Characters outside the Basic Multilingual Plane, such as emoji from the Windows 
 ## Window size limits
 
 Firefox's maximize button could not be clicked on Windows hosts. GTK gives Firefox's window a maximum size of 16366x16337. The Xpra Windows client removes the maximize button of any window whose maximum size is below 32767. `xpra_start.py` wraps Xpra's `sanitize_size_hints`, before the window model imports it, so that a maximum size larger than any screen, at least 8192 on both sides, is dropped before the server passes the window's size hints on.
+
+## Fullscreen
+
+Xpra gives each window `_NET_FRAME_EXTENTS`, the size of the frame the client draws around it: 9, 9, 38, 9 from Windows at 125% display scaling, 7, 7, 30, 7 with a window scale of 1.25 on top. It kept them when a window went fullscreen, where the client draws no frame. Firefox lays a fullscreen page out over the window plus that frame, so in a 2048x1152 window it was 2062x1189, placed at -7,-30: a fullscreen video was cut off by 37 pixels at the bottom and 14 at the right, and its controls with it. `xpra_start.py` sets the extents to 0 while a window is fullscreen and back when it leaves. The window models need the X display, which the server opens after the script has run, so the change is made as Xpra imports them. Measured in Firefox with a fullscreen page: the page filled the window exactly, with its corners on the screen's corners, and the frame came back on leaving fullscreen.
 
 ## Window scale
 
