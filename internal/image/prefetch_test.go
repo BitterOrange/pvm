@@ -52,7 +52,7 @@ case "$*" in
   echo "'file://`+src+`/a.deb' e.deb 4 MD5Sum:abc" ;;
 esac
 `, 0o755)
-	script := strings.ReplaceAll(prefetchScript, "/var/cache/apt/archives", arch) + "\nset -euo pipefail\npvm_prefetch\n"
+	script := strings.ReplaceAll(prefetchScript("ubuntu"), "/var/cache/apt/archives", arch) + "\nset -euo pipefail\npvm_prefetch\n"
 	cmd := exec.Command("bash", "-c", script)
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	out, err := cmd.CombinedOutput()
