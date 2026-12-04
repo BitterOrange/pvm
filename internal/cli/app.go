@@ -544,6 +544,24 @@ const xpraWindowMetadata = "title,icon-title,pid,iconic,size-constraints,class-i
 // host content goes in through the clipboard bridge, which sends it only
 // while one of the VM's windows is in front, and the bridge also carries
 // files the guest copies.
+// xpraClientEnv is what the Xpra client's environment adds on goos at
+// the window scale.
+func xpraClientEnv(goos string, scale float64) []string {
+	var env []string
+	if goos == "windows" {
+		env = append(env, "XPRA_METADATA_SUPPORTED="+xpraWindowMetadata)
+	}
+	if scale > 1 {
+		// the client enlarges a window it takes for text, such as gedit's,
+		// with a bicubic filter at a scale like 1.25, on the CPU over the
+		// whole window at every update: its frame acks took about 110 ms
+		// for a dragged selection, and the server paces updates by them.
+		// Bilinear, which other windows get already, took about 30.
+		env = append(env, "XPRA_SCALING_FILTER=bilinear")
+	}
+	return env
+}
+
 func startXpraClientAt(vm, client string, att appAttach) error {
 	toGuest := att.Clipboard == "to-guest" || att.Clipboard == "both"
 	toHost := att.Clipboard == "to-host" || att.Clipboard == "both"
@@ -593,8 +611,8 @@ func startXpraClientAt(vm, client string, att appAttach) error {
 		args = append(args, "--opengl=no")
 	}
 	c := exec.Command(client, args...)
-	if runtime.GOOS == "windows" {
-		c.Env = append(os.Environ(), "XPRA_METADATA_SUPPORTED="+xpraWindowMetadata)
+	if env := xpraClientEnv(runtime.GOOS, att.Scale); len(env) > 0 {
+		c.Env = append(os.Environ(), env...)
 	}
 	if runtime.GOOS == "darwin" && !att.Drop {
 		// without file transfer, the 6.5 macOS menu fails while building

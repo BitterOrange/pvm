@@ -157,6 +157,19 @@ Measured with Claude Desktop in a 10-vCPU WHPX VM on a host at 125%, with the ho
 - With nothing changing, every scale was idle: about 0.2 cores and no frames.
 - A first run with an artifact preview open in Claude saw no gain at any scale. Its pulsing status dots changed a small area about 50 times a second, which cost 2 cores in the VM whatever the scale: the cost of such updates is per frame, not per pixel.
 
+The client enlarges each window with a filter it picks by the window's content type. For a window it takes for text, such as gedit's, Xpra 6.5 picks a bicubic filter (Catmull-Rom) at any scale that is not a whole number, and it runs on the CPU over the whole window at every update, with or without OpenGL. Other windows, Claude Desktop's among them, get bilinear. So above 1 pvm starts the client with `XPRA_SCALING_FILTER=bilinear`. Nearest neighbour would be as fast as no scaling, but at 1.25 it doubles every fourth row and column of pixels, so strokes of the same width come out unequal.
+
+Measured in a 1-vCPU WHPX VM on a host at 125%: gedit at 1450x849 in the VM, three drags of a selection over 40 pointer steps each, every update rgb24; the client's time to acknowledge a frame and the server's wait before the next one, from `xpra info` read from the host:
+
+| Client | Ack, average | Wait, 90th percentile |
+|---|---|---|
+| Scale 1.25, Xpra's filter | 112 ms | 72 ms |
+| Scale 1.25, Xpra's filter, OpenGL | 107 ms | 56 ms |
+| Scale 1.25, bilinear | 29 ms | 15 ms |
+| Scale 1.25, nearest | 14 ms | 19 ms |
+| Scale 1 | 14 ms | 10 ms |
+| Scale 1, gedit drawing at 1.25 itself (`GDK_DPI_SCALE=1.25`, 1812x1061) | 15 ms | 8 ms |
+
 ## Sound
 
 The server runs its own PulseAudio (`xpra-audio-server`) with `--speaker=on --microphone=on`. The guest session runs a PulseAudio of its own, with only a null sink, which apps would otherwise use; the server script puts `PULSE_SERVER` for the server's in the user manager's environment, which app units inherit, and starts the server without it, as its PulseAudio refuses to start while one is named. The client decides, from `pvm app config <vm> --audio`:
