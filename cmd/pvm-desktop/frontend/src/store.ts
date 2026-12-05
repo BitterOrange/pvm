@@ -17,6 +17,8 @@ export const data = {
   workspaces: null as Workspace[] | null,
   settings: null as Settings | null,
   qemuBuilds: null as QEMUBuild[] | null,
+  // upgrade is a newer pvm the CLI's update check found, or "".
+  upgrade: "",
   // errors holds the last failure of each list, by its key in data.
   errors: {} as Record<string, string>,
 };
@@ -57,6 +59,15 @@ const listeners: (() => void)[] = [];
 export const onChange = (f: () => void): void => void listeners.push(f);
 export const changed = (): void => listeners.forEach((f) => f());
 
+// touched redraws after a change of what a screen holds itself, such as
+// its tab or a draft, which the data alone would not show.
+let rev = 0;
+export const revision = (): number => rev;
+export function touched(): void {
+  rev++;
+  changed();
+}
+
 // ready is false while the screens cannot work: under WSL2, without a
 // daemon, or before a QEMU is set up, which the daemon does not need.
 export const ready = (): boolean => data.state?.backend === "native" && data.state.daemon_healthy && data.state.qemu.ready;
@@ -93,6 +104,12 @@ export function refresh(): Promise<void> {
           read("workspaces", () => backend().Workspaces()),
           read("settings", () => backend().Settings()),
           read("qemuBuilds", () => backend().QEMUBuilds()),
+          backend()
+            .Upgrade()
+            .then(
+              (v) => void (data.upgrade = v),
+              () => void (data.upgrade = ""),
+            ),
         ]);
       }
       changed();
@@ -167,7 +184,9 @@ export async function actStart(name: string, call: () => Promise<Task>, quiet = 
   }
 }
 
-export const nav = { current: "vms", go: (_screen: string): void => {} };
+// nav is the screen shown. vm names the VM whose page is open, and stays
+// as the last one when another screen shows.
+export const nav = { current: "apps", vm: "", go: (_screen: string, _vm?: string): void => {} };
 
 export function memory(mb: number): string {
   return mb >= 1024 ? Number((mb / 1024).toFixed(1)) + " GB" : mb + " MB";

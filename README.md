@@ -164,9 +164,11 @@ Uploads skip `.gitignore` matches and `node_modules`; `.pvmignore` adds rules. p
 
 A window for the common tasks, on Windows with the native backend. Open it from the Start menu.
 
-- **VMs**: state and startup stage; start, stop, delete, resize; open a terminal, an app or the file manager; install catalog apps.
+- **Apps**: the graphical programs of every VM in one grid, with favorites, recently used and a search; a stopped VM starts first. The app menu at the top of the window opens the same list over any screen.
+- **VMs**: state and startup stage; start, stop, delete, resize; open a terminal, an app or the file manager. Each VM has its own page with a snapshot, port maps, mounts, installed apps and the QEMU build.
 - **Create**: a new VM with its size, exit, app settings and apps to preinstall.
-- **Exits**, **Workspaces**, **QEMU** and **Settings** (default VM, start at login, English or Simplified Chinese).
+- **Exits**: the exits and the default exit; per exit its connection, a test, time zone and locale, IP drift protection and a WireGuard config for another device; import a Clash or Mihomo config; edit the routing rules and see where a VM's traffic to a domain goes.
+- **Workspaces**, **QEMU**, **Diagnostics** (`pvm doctor`, `pvm check`, `pvm audit` and a redacted diagnostic zip) and **Settings** (language, light or dark, default VM, start at login, and the update notice).
 
 Every change runs `pvm.exe`, so the app can do nothing the CLI cannot. It needs the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 normally have. It has not yet been tested end to end from the installers. See [docs/design/gui.md](docs/design/gui.md).
 
@@ -255,7 +257,7 @@ Recent releases (all versions are in [docs/release-notes](docs/release-notes)):
 Next:
 
 - Mihomo exits from a subscription link, with manual and automatic updates that never switch the selected node
-- PVM Desktop: tested from the installers, updating itself, a tray icon, and screens for snapshots, port maps and mounts
+- PVM Desktop: tested from the installers, updating itself, a tray icon, desktop shortcuts for apps, and uninstalling catalog apps
 - `pvm desktop --modern`, the desktop as a host window, by default (1.6.x)
 - `pvm app` on WSL2
 - AVX on WHPX for new VMs by default, after longer soaks on Intel and AMD hosts

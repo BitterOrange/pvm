@@ -187,3 +187,20 @@ export function settingsPanel(): HTMLElement {
       h("div", { class: "panel-notes" }, problem(), q.problem !== "" && callout("warn", "note", h("span", { lang: "en" }, q.problem))),
   );
 }
+
+// screen is the QEMU page of the sidebar: the builds, what else can be
+// set up, and an archive from a file.
+export function screen(): HTMLElement {
+  const working = busy.has("qemu");
+  return h(
+    "div",
+    { class: "page" },
+    h(
+      "header",
+      { class: "page-head" },
+      h("div", null, h("h1", { class: "page-title" }, "QEMU"), h("p", { class: "page-sub" }, t.qemu.pageText)),
+      h("div", { class: "page-actions" }, button(t.qemu.fromFile, installFile, { icon: "upload", disabled: working, key: "qemu:file" })),
+    ),
+    h("div", { class: "page-body" }, settingsPanel(), h("p", { class: "hint qemu-notice" }, t.qemu.notice)),
+  );
+}

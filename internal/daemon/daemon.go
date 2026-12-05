@@ -60,7 +60,7 @@ type Server struct {
 	// and for Xpra
 	desktopForwards     map[string]*streamForward
 	desktopXpraForwards map[string]*streamForward
-	apps            appHost
+	apps                appHost
 
 	agentDialLocks sync.Map   // name -> chan struct{}
 	agentMu        sync.Mutex // guards agents
@@ -368,6 +368,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/vms/{name}/desktop/xpra", s.handleDesktopXpra)
 	mux.HandleFunc("POST /v1/vms/{name}/apps", s.handleAppStart)
 	mux.HandleFunc("GET /v1/vms/{name}/apps", s.handleAppList)
+	mux.HandleFunc("GET /v1/vms/{name}/apps/icons", s.handleAppIcons)
 	mux.HandleFunc("GET /v1/apps", s.handleAppList)
 	mux.HandleFunc("DELETE /v1/vms/{name}/apps", s.handleAppStop)
 	mux.HandleFunc("DELETE /v1/vms/{name}/apps/{id}", s.handleAppStop)

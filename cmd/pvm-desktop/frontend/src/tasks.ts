@@ -1,10 +1,10 @@
 // Tasks are the commands the app runs. The backend sends a snapshot on
 // every step change and each output line as it is printed; this module
-// keeps them and draws them in the Activity panel. Create watches its own
+// keeps them and draws them in the task drawer. Create watches its own
 // task through watch.
 
 import { onTask, onTaskOutput, type Step, type Task } from "./api";
-import { badge, button, callout, command, dot, h, spinner } from "./dom";
+import { badge, button, callout, command, dot, h, iconButton, spinner } from "./dom";
 import { onLanguage, t } from "./i18n";
 import { icon } from "./icons";
 
@@ -215,19 +215,8 @@ export function whenStarted(title: string, found: (id: number) => void): () => v
 
 const views = new Map<number, PanelView>();
 
-const title = h("span", { class: "activity-title" });
-const latest = h("span", { class: "activity-latest" });
-const count = h("span", { class: "muted" });
-const bar = h(
-  "button",
-  { type: "button", class: "activity-bar", "aria-expanded": "false", "aria-controls": "activity-panel", onclick: () => setOpen(panel.dataset.open !== "true") },
-  icon("chevronUp"),
-  title,
-  latest,
-  count,
-);
-bar.firstElementChild?.classList.add("activity-chev");
-const intro = h("span");
+const title = h("h2", { class: "drawer-title", id: "drawer-title" });
+const intro = h("p", { class: "drawer-intro" });
 const clear = button(
   "",
   () => {
@@ -236,32 +225,59 @@ const clear = button(
         drop(id);
       }
     }
-    summarise();
-    // with nothing left to show the panel closes, and focus moves to the
-    // bar instead of staying on the hidden button
-    if (entries.size === 0) {
-      setOpen(false);
-      bar.focus();
-    }
+    setOpen(false, true);
   },
-  { size: "sm" },
+  { size: "sm", kind: "ghost" },
 );
+const close = iconButton("cross", "", () => setOpen(false, true), { small: true });
 const nothing = h("p", { class: "empty-text" });
 const list = h("div", { class: "activity-tasks" });
-const runningLine = h("span", { class: "activity-running", "aria-hidden": "true", hidden: true });
 
+// panel is the task drawer at the window's right edge. The top bar's
+// Tasks button opens it; a failed task opens it at that task.
 export const panel = h(
-  "section",
-  { class: "activity" },
-  runningLine,
-  bar,
-  h("div", { class: "activity-panel", id: "activity-panel" }, h("div", { class: "activity-tools" }, intro, clear), nothing, list),
+  "aside",
+  { class: "drawer", hidden: true, "aria-labelledby": "drawer-title", tabindex: -1 },
+  h("div", { class: "drawer-head" }, title, clear, close),
+  h("div", { class: "drawer-body" }, intro, nothing, list),
 );
+panel.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.stopPropagation();
+    setOpen(false, true);
+  }
+});
 
-function setOpen(open: boolean): void {
-  panel.dataset.open = String(open);
-  bar.setAttribute("aria-expanded", String(open));
+// a click elsewhere closes it, except on its own button, which toggles it,
+// and on dialogs, menus and notices, which belong to the task at hand
+document.addEventListener("pointerdown", (e) => {
+  if (!panel.hidden && e.target instanceof Element && !panel.contains(e.target) && !e.target.closest('[data-key="top:tasks"], dialog, .menu, .toasts')) {
+    setOpen(false);
+  }
+});
+
+const summaryListeners: ((running: number, open: boolean) => void)[] = [];
+
+// onSummary hears how many tasks run and whether the drawer is open, for
+// the top bar's button.
+export const onSummary = (f: (running: number, open: boolean) => void): void => void summaryListeners.push(f);
+
+let opener: HTMLElement | null = null;
+
+// setOpen shows or hides the drawer. Closed by the user, focus goes back
+// to what opened it.
+export function setOpen(open: boolean, byUser = false): void {
+  if (open && panel.hidden) {
+    opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
+  panel.hidden = !open;
+  if (!open && byUser) {
+    opener?.focus();
+  }
+  summarise();
 }
+
+export const toggle = (): void => setOpen(panel.hidden === true);
 
 function drop(id: number): void {
   entries.delete(id);
@@ -271,27 +287,18 @@ function drop(id: number): void {
 
 function summarise(): void {
   const all = [...entries.values()].map((e) => e.task);
-  const running = all.filter((task) => !task.done);
-  const last = all[all.length - 1];
-  const shown = running.length === 1 ? running[0] : last;
-  if (running.length > 1) {
-    latest.replaceChildren(h("span", null, t.tasks.manyRunning(running.length)), badge(t.tasks.running, "accent", dot(true)));
-  } else if (shown) {
-    latest.replaceChildren(h("span", { lang: "en" }, shown.title), statusBadge(shown));
-  } else {
-    latest.replaceChildren(h("span", null, t.tasks.none));
-  }
-  count.textContent = all.length === 0 ? "" : t.tasks.count(all.length, running.length);
-  runningLine.hidden = running.length === 0;
+  const running = all.filter((task) => !task.done).length;
   clear.disabled = all.every((task) => !task.done);
   nothing.hidden = all.length > 0;
+  summaryListeners.forEach((f) => f(running, !panel.hidden));
 }
 
 function label(): void {
-  panel.setAttribute("aria-label", t.tasks.title);
   title.textContent = t.tasks.title;
   intro.textContent = t.tasks.intro;
   clear.textContent = t.tasks.clear;
+  close.setAttribute("aria-label", t.tasks.close);
+  close.dataset.tip = t.tasks.close;
   nothing.textContent = t.tasks.none;
   summarise();
 }
@@ -327,7 +334,7 @@ export function record(task: Task): void {
   summarise();
 }
 
-// reveal opens the panel at a task, as when it failed.
+// reveal opens the drawer at a task, as when it failed.
 export function reveal(id: number): void {
   setOpen(true);
   views.get(id)?.el.scrollIntoView({ block: "nearest" });

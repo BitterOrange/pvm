@@ -1,9 +1,11 @@
 package desktop
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -227,6 +229,46 @@ func (a *App) InstalledApps(vm string) ([]CatalogApp, error) {
 	return list, nil
 }
 
+// appProgram is a program name AppIcons may ask about: the first word
+// of a command, without a path. The daemon checks it again.
+var appProgram = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
+
+// AppIcons maps programs to the icons of their desktop entries in the
+// VM, as data URLs for an image. A program without one is absent. A
+// stopped VM answers with what its guest last showed.
+func (a *App) AppIcons(vm string, programs []string) (map[string]string, error) {
+	if err := a.native(); err != nil {
+		return nil, err
+	}
+	if err := checkVM(vm); err != nil {
+		return nil, err
+	}
+	q := url.Values{}
+	for _, p := range programs {
+		if !appProgram.MatchString(p) {
+			return nil, fmt.Errorf("invalid program name %q", p)
+		}
+		q.Add("program", p)
+	}
+	if len(q) == 0 {
+		return map[string]string{}, nil
+	}
+	var icons map[string]struct {
+		Type string `json:"type"`
+		Data []byte `json:"data"`
+	}
+	if err := a.daemon.Get("/v1/vms/"+url.PathEscape(vm)+"/apps/icons?"+q.Encode(), &icons); err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for p, icon := range icons {
+		if icon.Type == "image/png" || icon.Type == "image/svg+xml" {
+			out[p] = "data:" + icon.Type + ";base64," + base64.StdEncoding.EncodeToString(icon.Data)
+		}
+	}
+	return out, nil
+}
+
 // AppSettings reads what `pvm app config` holds for a VM, with every
 // field named: the form shows them before anything is changed.
 func (a *App) AppSettings(vm string) (AppConfig, error) {
@@ -259,11 +301,24 @@ func (a *App) AppSettings(vm string) (AppConfig, error) {
 // stay in the backend.
 type Exit struct {
 	Name     string `json:"name"`
-	Kind     string `json:"kind"` // agent (pvm-exit over WireGuard) or warp
+	Kind     string `json:"kind"` // agent (pvm-exit over WireGuard), warp or mihomo
 	Endpoint string `json:"endpoint"`
-	TZ       string `json:"tz"`
-	Locale   string `json:"locale"`
-	Default  bool   `json:"default"`
+	// Transport is udp or tcp, for agent exits.
+	Transport string `json:"transport"`
+	// TZ is set, or found from the exit's address, which then ends in
+	// "(auto)".
+	TZ      string `json:"tz"`
+	Locale  string `json:"locale"`
+	Default bool   `json:"default"`
+	// IPMode is how pvm treats the exit's address moving: static, dynamic
+	// or off. IPScope is how far a dynamic one may move, and Anchor where
+	// it was first seen.
+	IPMode  string `json:"ip_mode"`
+	IPScope string `json:"ip_scope"`
+	Anchor  string `json:"anchor"`
+	// Node and Chain are a Mihomo exit's node and the hops before it.
+	Node  string   `json:"node"`
+	Chain []string `json:"chain"`
 	// VMs are the VMs whose traffic leaves through this exit, by their own
 	// route or by following the default.
 	VMs []string `json:"vms"`
@@ -315,10 +370,30 @@ func exitView(e *exit.Entry, infos []vmInfo, rt routes) Exit {
 		Name: e.Name, Kind: "agent", Endpoint: e.Endpoint,
 		TZ: e.TZ, Locale: e.Locale,
 		Default: rt.DefaultExit == e.Name,
-		VMs:     []string{}, Rules: []string{},
+		VMs:     []string{}, Rules: []string{}, Chain: []string{},
 	}
-	if e.IsWARP() {
+	switch {
+	case e.IsWARP():
 		v.Kind = "warp"
+	case e.IsMihomo():
+		v.Kind = "mihomo"
+		if e.Mihomo != nil {
+			v.Node = e.Mihomo.Selected
+			v.Chain = append(v.Chain, e.Mihomo.Chain...)
+		}
+	default:
+		v.Transport = e.Transport
+	}
+	v.IPMode = "off"
+	if p := e.Policy; p != nil {
+		v.IPMode, v.IPScope = p.Mode, p.Scope
+		var at []string
+		for _, part := range []string{p.City, p.Region, p.Country} {
+			if part != "" && !slices.Contains(at, part) {
+				at = append(at, part)
+			}
+		}
+		v.Anchor = strings.Join(at, ", ")
 	}
 	if v.TZ == "" && e.AutoTZ != "" {
 		v.TZ = e.AutoTZ + "(auto)"

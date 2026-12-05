@@ -41,6 +41,7 @@ PVM Desktop (`pvm-desktop.exe`, Windows) is another client of the same daemon an
 - The daemon's admin token, exit tokens and private keys stay in the app's Go backend and are never sent to the window. A token typed into the "add exit" form is written to a private file under the pvm run directory, passed to `pvm exit add --token-file`, and deleted afterwards, also on failure; a file left behind because the app was killed during the command is removed when the app next starts. It is never on a command line, and output lines containing it are masked.
 - A VM made with the Create form is created stopped and started only after its exit is set, so it never boots on another exit; if setting the exit fails, the VM stays stopped.
 - Text from VMs and the daemon API is shown as text and never interpreted as HTML.
+- App icons come from the VMs. The daemon accepts only PNG and SVG files of at most 256 KiB whose first bytes match their type, and the window shows them only as images, where an SVG runs no script and loads nothing; its content policy allows `data:` URLs for images and nothing else.
 - Opening the app at login is a per-user `Run` registry value that the app writes on request and the uninstaller removes.
 
 ### The guest binary and channels

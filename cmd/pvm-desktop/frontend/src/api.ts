@@ -83,11 +83,17 @@ export interface CatalogApp {
 
 export interface Exit {
   name: string;
-  kind: "agent" | "warp";
+  kind: "agent" | "warp" | "mihomo";
   endpoint: string;
-  tz: string;
+  transport: string; // udp or tcp, agent exits only
+  tz: string; // ends in "(auto)" when found from the exit's address
   locale: string;
   default: boolean;
+  ip_mode: string; // static, dynamic or off
+  ip_scope: string;
+  anchor: string; // where the address was first seen
+  node: string; // mihomo only
+  chain: string[];
   vms: string[];
   rules: string[];
 }
@@ -170,6 +176,44 @@ export interface CreateWorkspaceRequest {
   start: boolean;
 }
 
+export interface Snapshot {
+  exists: boolean;
+  cpus: number;
+  mem_mb: number;
+  created_at: string; // RFC 3339
+  consumed: boolean;
+  build: string;
+}
+
+export interface PortMap {
+  host_port: number;
+  guest_port: number;
+  proto: "tcp" | "udp";
+}
+
+export interface Mount {
+  host: string;
+  guest: string;
+  read_only: boolean;
+}
+
+export interface RouteRule {
+  type: "domain-suffix" | "domain-prefix" | "domain-keyword" | "cidr";
+  pattern: string;
+  action: "direct" | "proxy" | "internal";
+  exit: string; // proxy: an exit or noexit
+  dns: string; // internal: a resolver, "" for the host's
+}
+
+// Sent, an empty field leaves that setting as it is.
+export interface ExitOptions {
+  tz: string;
+  locale: string;
+  ip_mode: string;
+  ip_scope: string;
+  rebind: boolean;
+}
+
 export interface Step {
   command: string;
   state: "pending" | "running" | "done" | "failed";
@@ -199,6 +243,8 @@ export interface Backend {
   State(): Promise<State>;
   VMs(): Promise<VM[]>;
   InstalledApps(vm: string): Promise<CatalogApp[]>;
+  // AppIcons maps programs to data URLs of their icons in the VM.
+  AppIcons(vm: string, programs: string[]): Promise<Record<string, string>>;
   AppSettings(vm: string): Promise<AppConfig>;
   Catalog(): Promise<CatalogApp[]>;
   Exits(): Promise<Exit[]>;
@@ -211,6 +257,15 @@ export interface Backend {
   QEMUBuilds(): Promise<QEMUBuild[]>;
   PickQEMUArchive(): Promise<string>;
   CheckQEMUAgain(): Promise<void>;
+  Snapshot(vm: string): Promise<Snapshot>;
+  Ports(vm: string): Promise<PortMap[]>;
+  Mounts(vm: string): Promise<Mount[]>;
+  RouteRules(): Promise<RouteRule[]>;
+  PickMihomoFile(): Promise<string>;
+  // name is the file name the dialog suggests; "" when cancelled
+  PickSaveFile(name: string): Promise<string>;
+  // the release the CLI's last update check found, when newer, or ""
+  Upgrade(): Promise<string>;
 
   StartDaemon(): Promise<Task>;
   StopDaemon(confirmed: boolean): Promise<Task>;
@@ -245,6 +300,23 @@ export interface Backend {
   UseOfficialQEMU(): Promise<Task>;
   UseQEMU(id: string): Promise<Task>;
   RemoveQEMU(id: string, confirmed: boolean): Promise<Task>;
+  SaveSnapshot(vm: string, confirmed: boolean): Promise<Task>;
+  RemoveSnapshot(vm: string, confirmed: boolean): Promise<Task>;
+  MapPort(vm: string, hostPort: number, guestPort: number, udp: boolean): Promise<Task>;
+  UnmapPort(hostPort: number, udp: boolean): Promise<Task>;
+  AddMount(vm: string, host: string, guest: string, readOnly: boolean): Promise<Task>;
+  RemoveMount(vm: string, guest: string): Promise<Task>;
+  // was is the list the page read; a list changed since is refused
+  SaveRouteRules(was: RouteRule[], want: RouteRule[]): Promise<Task>;
+  ExplainRoute(vm: string, target: string): Promise<Task>;
+  SetExitOptions(name: string, options: ExitOptions): Promise<Task>;
+  ExportClientConfig(name: string, path: string): Promise<Task>;
+  ImportMihomoExit(name: string, path: string, node: string): Promise<Task>;
+  Doctor(): Promise<Task>;
+  CheckVM(vm: string): Promise<Task>;
+  AuditVM(vm: string): Promise<Task>;
+  ExportDiag(path: string, offline: boolean): Promise<Task>;
+  CheckForUpgrade(): Promise<Task>;
 
   OpenTerminal(name: string): Promise<void>;
   OpenWorkspaceTerminal(id: string): Promise<void>;
