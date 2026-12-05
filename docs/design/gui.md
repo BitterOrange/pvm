@@ -99,11 +99,11 @@ Beside the daemon's state in the sidebar, while it runs, a button stops it with 
 
 ## Screens
 
-The layout follows the prototype in [desktop-prototype](desktop-prototype/README.md), keeping the native window frame. A bar at the top of the window holds the app menu on the left and the Tasks button with the number of running tasks on the right. Tasks opens the Activity list as a drawer over the screen. The sidebar groups Apps, VMs, Create, Exits and Workspaces, then QEMU, Diagnostics and Settings; a VM that failed and a QEMU that needs attention put a mark beside their screen, and a newer pvm shows a note at the bottom.
+The layout follows the prototype in [desktop-prototype](desktop-prototype/README.md), keeping the native window frame. A bar at the top of the window holds the app menu on the left and the Tasks button with the number of running tasks on the right. Tasks opens the Activity list as a drawer over the screen; a click outside it, other than in a dialog, a menu or a notice, closes it. The sidebar groups Apps, VMs, Create, Exits and Workspaces, then QEMU, Diagnostics and Settings; a VM that failed and a QEMU that needs attention put a mark beside their screen, and a newer pvm shows a note at the bottom.
 
 ### Apps
 
-The first screen. Every graphical program installed in any VM, plus the file manager of each VM, as tiles marked with their VM. A program can be pinned to favorites; the recently opened ones come next, then all of them, flat or by VM, in an order the user can change by dragging or with Alt and the arrow keys. A search and a VM filter narrow the list. Opening a program whose VM is stopped starts the VM first; Settings chooses whether to ask before. A command typed in "Open a program" is kept as a tile of its own. Favorites, recent programs, commands and the order are the window's own and kept in the WebView2 profile.
+The first screen. Every graphical program installed in any VM, plus the file manager of each VM, as tiles marked with the first five letters of their VM. A tile shows the program's own icon from its desktop entry in the VM, or a letter or a glyph when there is none. A program can be pinned to favorites; the recently opened ones come next, then all of them, flat or by VM, in an order the user can change by dragging or with Alt and the arrow keys. A search and a VM filter narrow the list. Opening a program whose VM is stopped starts the VM first; Settings chooses whether to ask before. A command typed in "Open a program" is kept as a tile of its own. Favorites, recent programs, commands and the order are the window's own and kept in the WebView2 profile.
 
 The app menu in the top bar shows the same tiles over any screen, with a search; Escape or a click outside closes it.
 
@@ -276,6 +276,7 @@ These land in the CLI and daemon before the app. Each is its own commit, with te
   - `GET /v1/apps/catalog` lists the catalog.
   - `POST /v1/vms/{name}/apps/install` takes a list of ids and streams ndjson output, like `apps/prepare`. It runs each script through the agent with a time limit of 15 minutes, and records the installed ids in the VM's `app.json`. The first failure ends the run. A client sends one id per request, as the daemon client limits a whole response to 20 minutes.
   - `GET /v1/apps` and `GET /v1/vms/{name}/apps` answer `{"apps": [...], "installed": {<vm>: [<id>...]}}`.
+  - `GET /v1/vms/{name}/apps/icons?program=<name>...` answers `{<program>: {"type": ..., "data": <base64>}}` for the tiles. Program names are first words of commands without a path, at most 64 per request. On a running VM, `app_icons.py` reads each program's desktop entry through the agent and prints its icon, preferring the hicolor theme, where a program installs its own. The daemon keeps only PNG and SVG files of at most 256 KiB whose first bytes match their type. The answer is kept in the VM's `app/icons.json`, so a stopped VM answers from it.
   - A window app also runs the Xpra preparation first.
 - **CLI commands.**
   - `pvm app catalog`.

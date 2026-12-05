@@ -1,9 +1,11 @@
 package desktop
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -225,6 +227,46 @@ func (a *App) InstalledApps(vm string) ([]CatalogApp, error) {
 		}
 	}
 	return list, nil
+}
+
+// appProgram is a program name AppIcons may ask about: the first word
+// of a command, without a path. The daemon checks it again.
+var appProgram = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
+
+// AppIcons maps programs to the icons of their desktop entries in the
+// VM, as data URLs for an image. A program without one is absent. A
+// stopped VM answers with what its guest last showed.
+func (a *App) AppIcons(vm string, programs []string) (map[string]string, error) {
+	if err := a.native(); err != nil {
+		return nil, err
+	}
+	if err := checkVM(vm); err != nil {
+		return nil, err
+	}
+	q := url.Values{}
+	for _, p := range programs {
+		if !appProgram.MatchString(p) {
+			return nil, fmt.Errorf("invalid program name %q", p)
+		}
+		q.Add("program", p)
+	}
+	if len(q) == 0 {
+		return map[string]string{}, nil
+	}
+	var icons map[string]struct {
+		Type string `json:"type"`
+		Data []byte `json:"data"`
+	}
+	if err := a.daemon.Get("/v1/vms/"+url.PathEscape(vm)+"/apps/icons?"+q.Encode(), &icons); err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for p, icon := range icons {
+		if icon.Type == "image/png" || icon.Type == "image/svg+xml" {
+			out[p] = "data:" + icon.Type + ";base64," + base64.StdEncoding.EncodeToString(icon.Data)
+		}
+	}
+	return out, nil
 }
 
 // AppSettings reads what `pvm app config` holds for a VM, with every

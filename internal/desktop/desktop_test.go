@@ -1163,7 +1163,7 @@ func TestSecretsStayInTheBackend(t *testing.T) {
 // boundMethods is everything the page can call. A new exported method
 // on App is reachable from JavaScript; add it here on purpose.
 var boundMethods = []string{
-	"AddExit", "AddMount", "AddWarpExit", "AppSettings", "AuditVM", "Catalog", "CheckForUpgrade", "CheckQEMUAgain", "CheckVM",
+	"AddExit", "AddMount", "AddWarpExit", "AppIcons", "AppSettings", "AuditVM", "Catalog", "CheckForUpgrade", "CheckQEMUAgain", "CheckVM",
 	"ClearDefaultVM", "ConfigureApps", "CreateDefaults", "CreateVM", "CreateWorkspace", "DefaultExit", "DeleteVM", "Doctor",
 	"Exits", "ExplainRoute", "ExportClientConfig", "ExportDiag", "Images", "ImportMihomoExit", "InstallApps", "InstallQEMU",
 	"InstallQEMUFromFile", "InstalledApps", "MapPort", "Mounts", "OpenFiles", "OpenTerminal", "OpenWorkspaceFiles",
@@ -1391,6 +1391,20 @@ func TestVMDetailReads(t *testing.T) {
 	}
 	if rules, err := f.app.RouteRules(); err != nil || !reflect.DeepEqual(rules, []RouteRule{{Type: "cidr", Pattern: "10.0.0.0/8", Action: "direct"}}) {
 		t.Errorf("rules = %+v, %v", rules, err)
+	}
+
+	// base64 of "PNG" and of "<svg/>"; the third type is not an image
+	f.daemon.set("/v1/vms/dev1/apps/icons?program=firefox&program=thunar&program=x", `{"firefox":{"type":"image/png","data":"iVBORw=="},"thunar":{"type":"image/svg+xml","data":"PHN2Zy8+"},"x":{"type":"text/html","data":"PHA+"}}`)
+	if icons, err := f.app.AppIcons("dev1", []string{"firefox", "thunar", "x"}); err != nil || !reflect.DeepEqual(icons, map[string]string{
+		"firefox": "data:image/png;base64,iVBORw==",
+		"thunar":  "data:image/svg+xml;base64,PHN2Zy8+",
+	}) {
+		t.Errorf("icons = %+v, %v", icons, err)
+	}
+	for _, bad := range []string{"/usr/bin/firefox", "a b", "", "-x", "a;b"} {
+		if _, err := f.app.AppIcons("dev1", []string{bad}); err == nil {
+			t.Errorf("program %q was not refused", bad)
+		}
 	}
 
 	if s, err := f.app.Snapshot("dev1"); err != nil || s.Exists {

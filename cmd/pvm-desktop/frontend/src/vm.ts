@@ -5,7 +5,7 @@ import { backend, errorText, type CatalogApp, type Mount, type PortMap, type Sna
 import { badge, banner, button, callout, checkbox, command, dialog, dot, field, h, input, loading, mono, moreButton, setFieldError, type Child } from "./dom";
 import { t } from "./i18n";
 import { icon, type IconName } from "./icons";
-import { launch } from "./apps";
+import { launch, programOf } from "./apps";
 import { act, actStart, busy, data, memory, nav } from "./store";
 import {
   deleteDialog,
@@ -477,7 +477,7 @@ function appsTab(vm: VM): Child[] {
                 icon(app.window ? "window" : "terminal"),
                 h("div", { class: "grow" }, h("div", { class: "li-name", lang: "en" }, app.name), h("div", { class: "li-sub" }, app.window ? t.vm.graphical : t.vm.inTerminal(app.start))),
                 app.window &&
-                  button(t.vm.open, () => launch({ key: vm.name + "/" + app.id, vm: vm.name, kind: "catalog", id: app.id, name: app.name }), {
+                  button(t.vm.open, () => launch({ key: vm.name + "/" + app.id, vm: vm.name, kind: "catalog", id: app.id, name: app.name, program: programOf(app.start) }), {
                     size: "sm",
                     disabled: working,
                     key: "vmpage:open:" + app.id,

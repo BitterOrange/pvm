@@ -248,6 +248,14 @@ panel.addEventListener("keydown", (e) => {
   }
 });
 
+// a click elsewhere closes it, except on its own button, which toggles it,
+// and on dialogs, menus and notices, which belong to the task at hand
+document.addEventListener("pointerdown", (e) => {
+  if (!panel.hidden && e.target instanceof Element && !panel.contains(e.target) && !e.target.closest('[data-key="top:tasks"], dialog, .menu, .toasts')) {
+    setOpen(false);
+  }
+});
+
 const summaryListeners: ((running: number, open: boolean) => void)[] = [];
 
 // onSummary hears how many tasks run and whether the drawer is open, for

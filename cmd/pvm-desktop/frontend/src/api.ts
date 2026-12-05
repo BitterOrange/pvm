@@ -243,6 +243,8 @@ export interface Backend {
   State(): Promise<State>;
   VMs(): Promise<VM[]>;
   InstalledApps(vm: string): Promise<CatalogApp[]>;
+  // AppIcons maps programs to data URLs of their icons in the VM.
+  AppIcons(vm: string, programs: string[]): Promise<Record<string, string>>;
   AppSettings(vm: string): Promise<AppConfig>;
   Catalog(): Promise<CatalogApp[]>;
   Exits(): Promise<Exit[]>;

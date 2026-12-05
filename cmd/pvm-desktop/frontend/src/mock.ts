@@ -439,6 +439,11 @@ const backend: Backend = {
     await sleep(400);
     return catalog.filter((app) => (installed[vm] ?? []).includes(app.id));
   },
+  // no made-up icons: the tiles show their letters
+  AppIcons: async () => {
+    await sleep(200);
+    return {};
+  },
   AppSettings: async (vm) => {
     await sleep(250);
     machine(vm);

@@ -19,6 +19,44 @@ export interface AppEntry {
   kind: "catalog" | "files" | "command";
   id: string; // the catalog id, or the command
   name: string;
+  // program is what the entry runs, for its icon: thunar, a catalog
+  // app's command, or the first word of a command, without a path
+  program: string;
+}
+
+// programOf is the name a command runs, as the daemon takes it.
+export function programOf(command: string): string {
+  const word = command.trim().split(/\s+/)[0] ?? "";
+  return word.slice(word.lastIndexOf("/") + 1);
+}
+const programName = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+
+// The icons of the VMs' programs, from their desktop entries in the
+// guest, as data URLs. asked keeps what each VM was last asked in which
+// state: one that comes up is asked again, as a stopped VM answers with
+// what its guest showed last.
+const icons = new Map<string, Record<string, string>>();
+const asked = new Map<string, string>();
+
+function readIcons(all: AppEntry[]): void {
+  for (const vm of data.vms ?? []) {
+    const programs = [...new Set(all.filter((e) => e.vm === vm.name).map((e) => e.program))].filter((p) => programName.test(p)).sort();
+    const key = vm.state + " " + programs.join(",");
+    if (programs.length === 0 || asked.get(vm.name) === key) {
+      continue;
+    }
+    asked.set(vm.name, key);
+    backend()
+      .AppIcons(vm.name, programs)
+      .then(
+        (found) => {
+          icons.set(vm.name, found);
+          touched();
+        },
+        // an icon is decoration: the tile keeps its letter
+        (e) => console.warn("icons of " + vm.name + ": " + errorText(e)),
+      );
+  }
 }
 
 // What the VMs have installed, read from the daemon, which keeps the list
@@ -87,14 +125,14 @@ export function entries(): AppEntry[] {
   const all: AppEntry[] = [];
   for (const vm of data.vms ?? []) {
     for (const app of installed.get(vm.name) ?? []) {
-      all.push({ key: vm.name + "/" + app.id, vm: vm.name, kind: "catalog", id: app.id, name: app.name });
+      all.push({ key: vm.name + "/" + app.id, vm: vm.name, kind: "catalog", id: app.id, name: app.name, program: programOf(app.start) });
     }
-    all.push({ key: vm.name + "/files", vm: vm.name, kind: "files", id: "files", name: t.apps.files });
+    all.push({ key: vm.name + "/files", vm: vm.name, kind: "files", id: "files", name: t.apps.files, program: "thunar" });
   }
   for (const key of commands()) {
     const [vm, command] = [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/cmd:") + 5)];
     if ((data.vms ?? []).some((v) => v.name === vm)) {
-      all.push({ key, vm, kind: "command", id: command, name: command.split(/\s+/)[0] });
+      all.push({ key, vm, kind: "command", id: command, name: command.split(/\s+/)[0], program: programOf(command) });
     }
   }
   const order = list("apps.order");
@@ -207,6 +245,10 @@ function hue(name: string): string {
 }
 
 function appIcon(e: AppEntry, size = ""): HTMLElement {
+  const src = icons.get(e.vm)?.[e.program];
+  if (src) {
+    return h("span", { class: "appicon appicon--image" + (size ? " appicon--" + size : ""), "aria-hidden": "true" }, h("img", { src, alt: "", draggable: "false" }));
+  }
   const el = h(
     "span",
     { class: "appicon" + (size ? " appicon--" + size : ""), "aria-hidden": "true" },
@@ -278,7 +320,8 @@ function tile(e: AppEntry, where: string, drag?: "apps.order" | "apps.favorites"
     { class: "tile" + (st.busy ? " tile--busy" : ""), draggable: drag ? "true" : undefined, "data-app": e.key },
     open,
     fav && h("span", { class: "tile-fav", "aria-hidden": "true" }, icon("star", "sm")),
-    h("span", { class: "tile-icon" }, appIcon(e), h("span", { class: "vmtag", lang: "en" }, e.vm)),
+    // the tag keeps the first letters of the VM; the label says all of it
+    h("span", { class: "tile-icon" }, appIcon(e), h("span", { class: "vmtag", lang: "en", title: e.vm }, e.vm.slice(0, 5))),
     h("span", { class: "tile-name", lang: e.kind === "files" ? undefined : "en" }, e.name),
     st.line,
     moreButton(t.apps.moreFor(e.name, e.vm), menuItems(e), { key: "more:" + key }),
@@ -331,6 +374,7 @@ let grouped = prefs.load("apps.grouped") === "true";
 
 function results(): Child[] {
   const all = entries();
+  readIcons(all);
   const q = query.trim().toLowerCase();
   if (q !== "" || vmFilter !== "all") {
     const hits = all.filter((e) => (vmFilter === "all" || e.vm === vmFilter) && matches(e, q));
@@ -530,6 +574,7 @@ launcher.addEventListener("keydown", (e) => {
 
 function drawLauncher(): void {
   const all = entries();
+  readIcons(all);
   const q = launcherSearch.value.trim().toLowerCase();
   if (all.length === 0) {
     launcherResults.replaceChildren(h("p", { class: "hint launcher-none" }, loaded ? t.apps.emptyText : t.common.loading));

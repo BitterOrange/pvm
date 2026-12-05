@@ -41,6 +41,7 @@
   /* Text */
   --text: #141413;
   --text-2: #5E5D59;
+  --caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%235E5D59' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --text-3: #6B6A64;
   --text-disabled: #9C9A92;
 
@@ -171,6 +172,7 @@
     --switch-off: #87867F;
     --text: #F5F4ED;
     --text-2: #B0AEA5;
+    --caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23B0AEA5' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     --text-3: #9C9A92;
     --text-disabled: #73726C;
     --accent: #D97757;
@@ -224,6 +226,7 @@
   --switch-off: #87867F;
   --text: #F5F4ED;
   --text-2: #B0AEA5;
+  --caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23B0AEA5' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --text-3: #9C9A92;
   --text-disabled: #73726C;
   --accent: #D97757;
@@ -1038,6 +1041,21 @@ textarea {
   font: 600 var(--fs-subhead) / 1.3 var(--font-ui);
   overflow-wrap: anywhere;
 }
+.item-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.item-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .item-sub {
   display: flex;
   align-items: center;
@@ -1425,10 +1443,10 @@ textarea {
   appearance: none;
   padding-right: 30px;
   cursor: pointer;
-  background-image: linear-gradient(45deg, transparent 50%, var(--text-2) 50%),
-    linear-gradient(135deg, var(--text-2) 50%, transparent 50%);
-  background-position: calc(100% - 16px) 13px, calc(100% - 11px) 13px;
-  background-size: 5px 5px, 5px 5px;
+  /* one drawn chevron: two half-square gradients came apart at some widths */
+  background-image: var(--caret);
+  background-position: right 11px center;
+  background-size: 10px 6px;
   background-repeat: no-repeat;
 }
 .input-row {
@@ -3294,6 +3312,16 @@ textarea {
 .appicon .ico {
   width: 24px;
   height: 24px;
+}
+/* a VM's own icon carries its shape and colors */
+.appicon--image {
+  background: none;
+  box-shadow: none;
+}
+.appicon--image img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 .toolbar {
   display: flex;
