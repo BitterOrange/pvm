@@ -225,7 +225,7 @@ const clear = button(
         drop(id);
       }
     }
-    summarise();
+    setOpen(false, true);
   },
   { size: "sm", kind: "ghost" },
 );

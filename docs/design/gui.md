@@ -99,7 +99,7 @@ Beside the daemon's state in the sidebar, while it runs, a button stops it with 
 
 ## Screens
 
-The layout follows the prototype in [desktop-prototype](desktop-prototype/README.md), keeping the native window frame. A bar at the top of the window holds the app menu on the left and the Tasks button with the number of running tasks on the right. Tasks opens the Activity list as a drawer over the screen; a click outside it, other than in a dialog, a menu or a notice, closes it. The sidebar groups Apps, VMs, Create, Exits and Workspaces, then QEMU, Diagnostics and Settings; a VM that failed and a QEMU that needs attention put a mark beside their screen, and a newer pvm shows a note at the bottom.
+The layout follows the prototype in [desktop-prototype](desktop-prototype/README.md), keeping the native window frame. A bar at the top of the window holds the app menu on the left and the Tasks button with the number of running tasks on the right. Tasks opens the Activity list as a drawer over the screen; a click outside it, other than in a dialog, a menu or a notice, closes it, and so does "Clear finished". The sidebar groups Apps, VMs, Create, Exits and Workspaces, then QEMU, Diagnostics and Settings; a VM that failed and a QEMU that needs attention put a mark beside their screen, and a newer pvm shows a note at the bottom.
 
 ### Apps
 
