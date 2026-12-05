@@ -4,7 +4,7 @@
 // the recent list and the order are the window's own, kept by prefs.
 
 import { backend, errorText, type CatalogApp, type Task, type VM } from "./api";
-import { button, empty, h, loading, menuButton, moreButton, type Child, type MenuItem } from "./dom";
+import { banner, button, empty, h, loading, menuButton, moreButton, type Child, type MenuItem } from "./dom";
 import { t } from "./i18n";
 import { icon } from "./icons";
 import * as prefs from "./prefs";
@@ -467,6 +467,10 @@ export function render(): HTMLElement {
     h("div", null, h("h1", { class: "page-title" }, t.apps.title), h("p", { class: "page-sub" }, t.apps.text)),
     h("div", { class: "page-actions" }, openButton(), installButton()),
   );
+  if (data.vms === null && data.errors.vms) {
+    body.replaceChildren(banner(t.vms.readError, data.errors.vms));
+    return page;
+  }
   if (data.vms !== null && vms.length === 0) {
     body.replaceChildren(empty("grid", t.apps.emptyTitle, t.apps.emptyText, button(t.apps.newVM, () => nav.go("create"), { kind: "primary", icon: "plus", key: "apps:create" })));
     return page;

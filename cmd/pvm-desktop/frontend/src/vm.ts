@@ -221,6 +221,8 @@ function overview(vm: VM): Child[] {
 
 function snapshotTab(vm: VM): Child[] {
   const s = detail.snapshot;
+  // QEMU cannot migrate a WHPX VM, so `pvm snapshot create` refuses there
+  const whpx = data.state?.accel === "whpx";
   const working = busy.has("vm:" + vm.name);
   const save = (): void =>
     void dialog({
@@ -246,9 +248,10 @@ function snapshotTab(vm: VM): Child[] {
       "div",
       { class: "block-head" },
       h("p", { class: "hint" }, t.vm.snapText),
-      button(t.vm.saveSnap, save, { kind: "primary", size: "sm", icon: "camera", disabled: working || vm.state !== "ready", key: "vmpage:snap" }),
+      button(t.vm.saveSnap, save, { kind: "primary", size: "sm", icon: "camera", disabled: working || vm.state !== "ready" || whpx, key: "vmpage:snap" }),
     ),
-    vm.state !== "ready" && h("p", { class: "hint" }, t.vm.snapNeedsRunning),
+    whpx && callout("info", "note", t.vm.snapWHPX),
+    !whpx && vm.state !== "ready" && h("p", { class: "hint" }, t.vm.snapNeedsRunning),
     detail.errors.snapshot && banner(t.vm.readError, detail.errors.snapshot),
     !s && !detail.errors.snapshot && loading(),
     s &&
@@ -391,8 +394,12 @@ function mountsTab(vm: VM): Child[] {
   const working = busy.has("vm:" + vm.name);
   const mounts = detail.mounts;
   const spaces = (data.workspaces ?? []).filter((w) => w.vm === vm.name);
+  // `pvm mount` needs virtio-9p, which no QEMU for Windows has
+  const build = data.qemuBuilds?.find((b) => (vm.qemu !== "" ? b.id === vm.qemu : b.default));
+  const no9p = build !== undefined && !build.virtio_9p;
   return [
-    h("div", { class: "block-head" }, h("p", { class: "hint" }, t.vm.mountsText), button(t.vm.mountFolder, () => mountDialog(vm), { size: "sm", icon: "plus", disabled: working, key: "vmpage:mount" })),
+    h("div", { class: "block-head" }, h("p", { class: "hint" }, t.vm.mountsText), button(t.vm.mountFolder, () => mountDialog(vm), { size: "sm", icon: "plus", disabled: working || no9p, key: "vmpage:mount" })),
+    no9p && callout("info", "note", t.vm.no9p),
     detail.errors.mounts && banner(t.vm.readError, detail.errors.mounts),
     !mounts && !detail.errors.mounts && loading(),
     mounts &&
@@ -558,7 +565,7 @@ export function render(): HTMLElement {
         ),
       );
     }
-    return h("div", { class: "page" }, loading());
+    return h("div", { class: "page" }, h("div", { class: "page-body" }, data.errors.vms ? banner(t.vms.readError, data.errors.vms) : loading()));
   }
   draw();
   return page;

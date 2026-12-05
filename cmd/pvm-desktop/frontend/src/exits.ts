@@ -211,7 +211,7 @@ function tzCard(exit: Exit): HTMLElement {
   return h(
     "section",
     { class: "panel panel--pad" },
-    h("div", { class: "block-head" }, h("h3", { class: "block-title" }, t.exits.tzTitle), h("p", { class: "hint" }, auto ? t.exits.tzAuto : t.exits.tzSet)),
+    h("div", { class: "block-head" }, h("h3", { class: "block-title" }, t.exits.tzTitle), h("p", { class: "hint" }, exit.tz === "" ? t.exits.tzNone : auto ? t.exits.tzAuto : t.exits.tzSet)),
     h("div", { class: "form-row" }, field(t.exits.tz, tz), field(t.exits.locale, locale)),
     h(
       "div",

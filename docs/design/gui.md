@@ -112,9 +112,9 @@ The app menu in the top bar shows the same tiles over any screen, with a search;
 A VM's name in the list opens its page. The head has the state, the start stages and the actions of the list. The tabs:
 
 - **Overview**: state, CPU and memory, disk, snapshot, the exit with a "Change" button, time zone and locale, image and QEMU build.
-- **Snapshot**: the one RAM snapshot pvm keeps per VM, read from its `snapshot.json`. Save runs `pvm snapshot create <vm>` on a ready VM, after saying that it stops the VM and replaces the snapshot it has; Remove runs `pvm snapshot rm <vm>`. A snapshot taken on another QEMU build is marked, since it restores only into that build.
+- **Snapshot**: the one RAM snapshot pvm keeps per VM, read from its `snapshot.json`. Save runs `pvm snapshot create <vm>` on a ready VM, after saying that it stops the VM and replaces the snapshot it has; Remove runs `pvm snapshot rm <vm>`. A snapshot taken on another QEMU build is marked, since it restores only into that build. Under WHPX, Save is off with a note that snapshots need the WSL2 backend, since QEMU cannot migrate a WHPX VM.
 - **Port maps**: from `/v1/maps`. Add runs `pvm map <vm> <host>:<guest> [--udp]`; Remove runs `pvm map rm <host> [--udp]`.
-- **Mounts**: from `/v1/vms/<vm>/mounts`. Mount asks for a host folder with the folder picker, a guest path and read-only, then runs `pvm mount <vm> [--read-only] <host>:<guest>`; Unmount runs `pvm mount rm <vm> <guest>`. The workspaces of the VM are listed below with a link to their screen.
+- **Mounts**: from `/v1/vms/<vm>/mounts`. Mount asks for a host folder with the folder picker, a guest path and read-only, then runs `pvm mount <vm> [--read-only] <host>:<guest>`; Unmount runs `pvm mount rm <vm> <guest>`. The workspaces of the VM are listed below with a link to their screen. When the VM's QEMU build has no virtio-9p, as no QEMU for Windows has, Mount is off with a note pointing to sync and copy workspaces.
 - **Apps**: the installed catalog programs; window programs open from here, and Install opens the catalog.
 - **Advanced**: QEMU build, resources, default VM and delete, each with the dialog of the list.
 
