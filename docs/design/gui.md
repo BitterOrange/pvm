@@ -34,7 +34,7 @@ Not in M1:
 - The WSL2 backend.
 - macOS and Linux.
 - Exit lists with failover.
-- Screens for snapshots, port maps, mounts and logs.
+- Logs.
 - A push or event API; the app polls.
 
 ## Architecture
@@ -98,6 +98,29 @@ Beside the daemon's state in the sidebar, while it runs, a button stops it with 
 - **Never interpreted.** Nothing from VMs or the API is rendered as HTML; text goes through `textContent`.
 
 ## Screens
+
+The layout follows the prototype in [desktop-prototype](desktop-prototype/README.md), keeping the native window frame. A bar at the top of the window holds the app menu on the left and the Tasks button with the number of running tasks on the right. Tasks opens the Activity list as a drawer over the screen. The sidebar groups Apps, VMs, Create, Exits and Workspaces, then QEMU, Diagnostics and Settings; a VM that failed and a QEMU that needs attention put a mark beside their screen, and a newer pvm shows a note at the bottom.
+
+### Apps
+
+The first screen. Every graphical program installed in any VM, plus the file manager of each VM, as tiles marked with their VM. A program can be pinned to favorites; the recently opened ones come next, then all of them, flat or by VM, in an order the user can change by dragging or with Alt and the arrow keys. A search and a VM filter narrow the list. Opening a program whose VM is stopped starts the VM first; Settings chooses whether to ask before. A command typed in "Open a program" is kept as a tile of its own. Favorites, recent programs, commands and the order are the window's own and kept in the WebView2 profile.
+
+The app menu in the top bar shows the same tiles over any screen, with a search; Escape or a click outside closes it.
+
+### VM page
+
+A VM's name in the list opens its page. The head has the state, the start stages and the actions of the list. The tabs:
+
+- **Overview**: state, CPU and memory, disk, snapshot, the exit with a "Change" button, time zone and locale, image and QEMU build.
+- **Snapshot**: the one RAM snapshot pvm keeps per VM, read from its `snapshot.json`. Save runs `pvm snapshot create <vm>` on a ready VM, after saying that it stops the VM and replaces the snapshot it has; Remove runs `pvm snapshot rm <vm>`. A snapshot taken on another QEMU build is marked, since it restores only into that build.
+- **Port maps**: from `/v1/maps`. Add runs `pvm map <vm> <host>:<guest> [--udp]`; Remove runs `pvm map rm <host> [--udp]`.
+- **Mounts**: from `/v1/vms/<vm>/mounts`. Mount asks for a host folder with the folder picker, a guest path and read-only, then runs `pvm mount <vm> [--read-only] <host>:<guest>`; Unmount runs `pvm mount rm <vm> <guest>`. The workspaces of the VM are listed below with a link to their screen.
+- **Apps**: the installed catalog programs; window programs open from here, and Install opens the catalog.
+- **Advanced**: QEMU build, resources, default VM and delete, each with the dialog of the list.
+
+### Diagnostics
+
+Read-only checks, each a task whose output shows under its card: `pvm doctor` for this computer, and `pvm check <vm>` (on a ready VM) and `pvm audit <vm> --privacy` for a chosen VM. "Export a diagnostic zip" asks where to save with the save dialog and runs `pvm diag <file> [--offline]`.
 
 ### VMs
 
@@ -177,12 +200,16 @@ When a step fails, the app stops there and shows the error. It also shows the re
 
 ### Exits
 
-The exit list shows the name, kind, endpoint and the VMs using each exit. The default exit is marked. `pvm exit rm` leaves the cluster default as it is, so the default can name an exit that no longer exists; VMs that follow it are then blocked. The screen warns about that, and `direct` or `noexit` can be set as the default to repair it. `direct` and `noexit` are listed after the exits as routes that are always there and cannot be removed. The Create form and the "Change exit" dialog warn in the same way.
+The screen has the default exit as a choice at the top, then two views: Exits and Routing rules. The exit list on the left shows the name, kind and the VMs using each exit, then `direct` and `noexit`; the exit chosen in it is shown on the right. The default exit is marked. `pvm exit rm` leaves the cluster default as it is, so the default can name an exit that no longer exists; VMs that follow it are then blocked. The screen warns about that, and `direct` or `noexit` can be set as the default to repair it. `direct` and `noexit` are listed after the exits as routes that are always there and cannot be removed. The Create form and the "Change exit" dialog warn in the same way.
 
 - **Add** runs `pvm exit add <name> --server <host:port> --token-file <file>`, or `pvm exit add-warp <name>`. The token field is a password field; see Secrets above. The transport stays the CLI's `auto`.
 - **Test** runs `pvm exit test <exit>`; the speed test is an option.
 - **Remove** warns when the default exit, a VM or a route rule still uses the exit, then runs `pvm exit rm`. The CLI does no such check; the app works it out from `/v1/clusters`.
 - **Default** runs `pvm route default --via <exit>`.
+- **Import** asks for a name, a Clash, Mihomo or Surge config from the file picker and an optional node, then runs `pvm exit import <name> --file <file> [--select <node>]`. A Mihomo exit shows its node and chain.
+- **Time zone and locale**, and **IP drift protection** (off, the same address, or within a city, region, country or anywhere), run `pvm exit set <exit>` with `--tz`, `--locale`, `--ip-mode` and `--ip-scope`; "Take the current address" adds `--rebind`. The first-seen place is shown; the tunnel addresses are not.
+- **Export a WireGuard config** asks where to save, then runs `pvm exit client-config <exit> --output <file>`.
+- **Routing rules** are edited as a draft: add, remove, reorder, change the match, the pattern and where it goes (direct, an exit, noexit, or internal DNS with an optional resolver). Save shows the commands first. `pvm route add` only appends, so the app removes the rules from the first change on, last first, with `pvm route rm <n>`, then adds the rest in order; when the rules changed since the page read them, it refuses. "Try it" runs `pvm route explain <vm> <target>`.
 - **Per VM** runs `pvm route <vm> --via <exit|direct|noexit|default>`, from the VM list or here; `default` makes the VM follow the default exit again. The app warns that a running VM restarts.
 
 ### Workspaces
@@ -204,7 +231,9 @@ The workspace list shows the id, VM, mode, host folder and last transfer.
 - **Start the daemon at login** runs `pvm daemon install` or `pvm daemon uninstall`, which manage the existing `pvm-daemon` scheduled task.
 - **Open PVM Desktop at login** writes or removes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\pvm-desktop`.
 - **Language** shows the window in English or Simplified Chinese, or follows the language of Windows. The choice is the window's own: it is kept in the WebView2 profile, not in `config.yaml`, and runs no command. What pvm prints stays as it is in both: task titles, commands, output, error messages and the hint of a failed VM.
-- **About** shows the app version, the daemon version, accelerator and TCG fallback warning, and the data folder. When the two versions differ, it says to run the installer again.
+- **Appearance** is light, dark, or follows Windows; kept in the WebView2 profile.
+- **Apps** chooses whether opening a program on a stopped VM starts it right away or asks first.
+- **About** shows the app version, the daemon version, the QEMU build with a link to its screen, accelerator and TCG fallback warning, and the data folder. When the two versions differ, it says to run the installer again. When `pvm` found a newer release, read from the CLI's own update check cache so that the app itself makes no network request, it says so and shows `pvm upgrade`; "Check for updates" runs `pvm upgrade --check`.
 
 ## Core changes first (M0)
 
@@ -264,7 +293,7 @@ These land in the CLI and daemon before the app. Each is its own commit, with te
   - The backend is `internal/desktop`. Its `App` struct is bound to the window, so the frontend calls `window.go.desktop.App.<Method>`; every exported method of that struct is callable from the frontend, and nothing else is.
   - `cmd/pvm-desktop` holds the Wails window (Windows only; elsewhere the program says so and exits) and the frontend in `cmd/pvm-desktop/frontend` (TypeScript and Vite, no framework).
   - The look of the frontend follows [desktop-design-prompt.md](desktop-design-prompt.md): one stylesheet whose colours and sizes are CSS variables, a light and a dark theme that follow the system, and icons drawn inline. It loads nothing from outside. Headings use one bundled font, Newsreader, from the `@fontsource-variable/newsreader` package (SIL OFL 1.1); the build copies its licence next to it. The text of the window is in `src/en.ts` and `src/zh.ts`.
-  - `npm run dev` in the frontend folder serves the page in a browser with a made-up backend (`src/mock.ts`), for working on the screens without Windows. A build leaves that file out.
+  - `npm run dev` in the frontend folder serves the page in a browser with a made-up backend (`src/mock.ts`), for working on the screens without Windows. A build leaves that file out. With the made-up backend, `?screen=<screen>&vm=<vm>` opens a screen and `?click=<key>,<key>` clicks the controls with those `data-key` values, for screenshots; `?mock=<scene>` picks a scene such as `empty`, `noqemu` or `upgrade`.
   - Wails is pinned in `go.mod` and the frontend dependencies in `package-lock.json`. Choose the latest stable versions released at least two weeks before.
   - The built frontend is not committed. It is embedded only with the `production` build tag, so `go build ./...`, `go vet ./...` and `go test ./...` need no Node.
 - **Build.** `script/build-desktop.sh` runs on any host with Go and Node:
@@ -316,7 +345,7 @@ These land in the CLI and daemon before the app. Each is its own commit, with te
 3. **Later:**
    - A tray icon with VM state.
    - A daemon event stream in place of polling.
-   - Screens for snapshots, port maps, mounts and logs.
+   - A screen for logs.
    - The WSL2 backend through a bridge to the daemon in WSL.
    - Exit lists with failover.
    - macOS and Linux builds.

@@ -36,3 +36,7 @@
 - `pvm exit invite`：现在的邀请由服务器上的 `pvm-exit invite` 生成
 - `pvm exit import --subscription - [--list] [--select]`：从标准输入读订阅链接
 - 有名字的快照：`pvm snapshot create/restore/rm <name>`，以及 `--disk-only`
+
+## 应用里的实现
+
+PVM Desktop 已按这个原型改版，保留系统窗口边框（没有自绘标题栏），应用菜单和任务按钮放在窗口内的顶栏。说明见 [gui.md](../gui.md) 的 Screens 一节。已实现的部分只用现有的 CLI 命令；上一节列出的命令在 CLI 加上之前，应用里没有对应的功能：桌面快捷方式、卸载应用、订阅更新与链路设置、客户端邀请和多个快照。

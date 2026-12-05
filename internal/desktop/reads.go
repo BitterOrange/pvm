@@ -259,11 +259,24 @@ func (a *App) AppSettings(vm string) (AppConfig, error) {
 // stay in the backend.
 type Exit struct {
 	Name     string `json:"name"`
-	Kind     string `json:"kind"` // agent (pvm-exit over WireGuard) or warp
+	Kind     string `json:"kind"` // agent (pvm-exit over WireGuard), warp or mihomo
 	Endpoint string `json:"endpoint"`
-	TZ       string `json:"tz"`
-	Locale   string `json:"locale"`
-	Default  bool   `json:"default"`
+	// Transport is udp or tcp, for agent exits.
+	Transport string `json:"transport"`
+	// TZ is set, or found from the exit's address, which then ends in
+	// "(auto)".
+	TZ      string `json:"tz"`
+	Locale  string `json:"locale"`
+	Default bool   `json:"default"`
+	// IPMode is how pvm treats the exit's address moving: static, dynamic
+	// or off. IPScope is how far a dynamic one may move, and Anchor where
+	// it was first seen.
+	IPMode  string `json:"ip_mode"`
+	IPScope string `json:"ip_scope"`
+	Anchor  string `json:"anchor"`
+	// Node and Chain are a Mihomo exit's node and the hops before it.
+	Node  string   `json:"node"`
+	Chain []string `json:"chain"`
 	// VMs are the VMs whose traffic leaves through this exit, by their own
 	// route or by following the default.
 	VMs []string `json:"vms"`
@@ -315,10 +328,30 @@ func exitView(e *exit.Entry, infos []vmInfo, rt routes) Exit {
 		Name: e.Name, Kind: "agent", Endpoint: e.Endpoint,
 		TZ: e.TZ, Locale: e.Locale,
 		Default: rt.DefaultExit == e.Name,
-		VMs:     []string{}, Rules: []string{},
+		VMs:     []string{}, Rules: []string{}, Chain: []string{},
 	}
-	if e.IsWARP() {
+	switch {
+	case e.IsWARP():
 		v.Kind = "warp"
+	case e.IsMihomo():
+		v.Kind = "mihomo"
+		if e.Mihomo != nil {
+			v.Node = e.Mihomo.Selected
+			v.Chain = append(v.Chain, e.Mihomo.Chain...)
+		}
+	default:
+		v.Transport = e.Transport
+	}
+	v.IPMode = "off"
+	if p := e.Policy; p != nil {
+		v.IPMode, v.IPScope = p.Mode, p.Scope
+		var at []string
+		for _, part := range []string{p.City, p.Region, p.Country} {
+			if part != "" && !slices.Contains(at, part) {
+				at = append(at, part)
+			}
+		}
+		v.Anchor = strings.Join(at, ", ")
 	}
 	if v.TZ == "" && e.AutoTZ != "" {
 		v.TZ = e.AutoTZ + "(auto)"

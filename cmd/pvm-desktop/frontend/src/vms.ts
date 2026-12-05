@@ -31,7 +31,7 @@ import * as prefs from "./prefs";
 import { cpuControl, limits, number, outside, renderControl, scaleControl, type RenderControl } from "./resources";
 import { act, actStart, busy, data, memory, nav, onlyFollowed } from "./store";
 
-const stateKind = { stopped: "", starting: "info", ready: "ok", failed: "danger" } as const;
+export const stateKind = { stopped: "", starting: "info", ready: "ok", failed: "danger" } as const;
 
 // The stages a starting VM goes through, as the daemon names them.
 const stageNames = ["boot", "provision", "ssh", "agent"];
@@ -152,7 +152,7 @@ export function qemuControls(): QEMUControls {
 
 // qemuDialog reads the registered builds first; a running VM restarts to
 // take the change, as it does for a resize.
-function qemuDialog(vm: VM): void {
+export function qemuDialog(vm: VM): void {
   const running = vm.state !== "stopped";
   const q = qemuControls();
   const slot = h("div", { class: "slot" }, loading());
@@ -559,7 +559,7 @@ export function appDialog(o: AppDialogOptions): void {
   o.programs?.(list, d.close);
 }
 
-function vmAppDialog(vm: VM): void {
+export function vmAppDialog(vm: VM): void {
   const need = readiness(vm);
   const run = (call: (start: boolean) => Promise<Task>) => runIn(vm.name, ["vm:" + vm.name], need, call);
   appDialog({
@@ -611,7 +611,7 @@ function vmAppDialog(vm: VM): void {
   });
 }
 
-function openFiles(vm: VM): void {
+export function openFiles(vm: VM): void {
   const need = readiness(vm);
   const run = () => runIn(vm.name, ["vm:" + vm.name], need, (start) => backend().OpenFiles(vm.name, start));
   if (need === "start") {
@@ -621,7 +621,7 @@ function openFiles(vm: VM): void {
   }
 }
 
-function installDialog(vm: VM): void {
+export function installDialog(vm: VM): void {
   const list = h("div", { class: "pick-grid pick-grid--stack", role: "group", "aria-labelledby": "dialog-title" }, loading());
   let boxes: HTMLInputElement[] = [];
   const chosen = () => boxes.filter((b) => b.checked).map((b) => b.value);
@@ -657,7 +657,7 @@ function installDialog(vm: VM): void {
 // The settings are per VM and kept by the daemon, so the dialog reads
 // them first and shows what is set now. The groups stand in two columns,
 // so that every setting shows at once in the smallest window.
-function settingsDialog(vm: VM): void {
+export function settingsDialog(vm: VM): void {
   const form = appSettingsForm("settings", { live: true, vm: vm.name });
   // the renderer slider ends at the VM's vCPUs
   form.render.setMost(vm.cpus);
@@ -698,7 +698,7 @@ function settingsDialog(vm: VM): void {
     );
 }
 
-function resizeDialog(vm: VM): void {
+export function resizeDialog(vm: VM): void {
   const running = vm.state !== "stopped";
   const cpus = cpuControl("resize:cpus");
   cpus.set(vm.cpus);
@@ -752,7 +752,7 @@ function resizeDialog(vm: VM): void {
   });
 }
 
-function deleteDialog(vm: VM): void {
+export function deleteDialog(vm: VM): void {
   dialog({
     title: t.vms.deleteTitle(mono(vm.name)),
     content: [h("p", null, ...t.vms.deleteText(h("strong", { lang: "en" }, vm.name)))],
@@ -767,7 +767,7 @@ function deleteDialog(vm: VM): void {
 const sep = (): HTMLElement => h("span", { class: "sep", "aria-hidden": "true" }, "·");
 
 // status is what decides how a VM's row looks, besides the VM itself.
-function status(vm: VM): { working: boolean; waiting: boolean } {
+export function status(vm: VM): { working: boolean; waiting: boolean } {
   const working = busy.has("vm:" + vm.name);
   // a VM that is only being waited for can be stopped, looked at and
   // deleted, which ends the wait
@@ -794,7 +794,11 @@ function row(vm: VM): HTMLElement {
           "div",
           { class: "item-title" },
           h("span", { class: "glyph", "data-state": vm.state, "aria-hidden": "true" }),
-          h("h2", { class: "item-name", lang: "en" }, vm.name),
+          h(
+            "h2",
+            { class: "item-name", lang: "en" },
+            h("button", { type: "button", class: "item-link", "data-key": k("open"), "aria-label": t.vms.details(vm.name), onclick: () => nav.go("vm", vm.name) }, vm.name),
+          ),
           vm.default && badge(t.common.isDefault, "accent"),
         ),
         h(
@@ -857,7 +861,8 @@ function row(vm: VM): HTMLElement {
         moreButton(
           t.common.moreFor(vm.name),
           [
-            { label: t.vms.resize, icon: "cpu", action: () => resizeDialog(vm), disabled: waiting },
+            { label: t.vms.detailsItem, icon: "server", action: () => nav.go("vm", vm.name) },
+            { label: t.vms.resize, icon: "cpu", action: () => resizeDialog(vm), disabled: waiting, divided: true },
             { label: t.vms.appSettings, icon: "sliders", action: () => settingsDialog(vm), disabled: waiting },
             { label: t.vms.install, icon: "download", action: () => installDialog(vm), disabled: vm.state !== "ready" },
             { label: t.vms.changeExit, icon: "route", action: () => exitDialog(vm), disabled: waiting },

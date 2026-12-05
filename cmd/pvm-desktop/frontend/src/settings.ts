@@ -1,9 +1,9 @@
 import { backend, type Settings } from "./api";
-import { badge, banner, callout, h, loading, mono, select, tag, type Child } from "./dom";
+import { badge, banner, button, callout, command, h, loading, mono, select, tag, type Child } from "./dom";
 import { choice, choose, t, type Choice } from "./i18n";
 import { icon } from "./icons";
-import * as qemu from "./qemu";
-import { act, busy, data } from "./store";
+import { act, busy, data, nav } from "./store";
+import { chooseTheme, chooseWhenStopped, theme, whenStopped, type Theme, type WhenStopped } from "./theme";
 
 const panel = (title: string, ...content: Child[]): HTMLElement =>
   h("section", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", { class: "fieldset-title" }, title)), ...content);
@@ -91,9 +91,9 @@ function signIn(s: Settings): HTMLElement {
   );
 }
 
-// The language is the window's own setting: it is not in pvm's config,
-// and choosing it runs no command.
-function languagePanel(): HTMLElement {
+// The language and the look are the window's own settings: they are not
+// in pvm's config, and choosing them runs no command.
+function general(): HTMLElement {
   const lang = select(
     [
       { value: "system", label: t.settings.followSystem },
@@ -103,7 +103,28 @@ function languagePanel(): HTMLElement {
     choice(),
     { id: "settings-language", "data-key": "settings:language", onchange: () => choose(lang.value as Choice) },
   );
-  return panel(t.settings.language, stacked(t.settings.languageLabel, t.settings.languageHint, lang));
+  const look = select(
+    [
+      { value: "system", label: t.settings.followSystem },
+      { value: "light", label: t.settings.light },
+      { value: "dark", label: t.settings.dark },
+    ],
+    theme(),
+    { id: "settings-theme", "data-key": "settings:theme", onchange: () => chooseTheme(look.value as Theme) },
+  );
+  return panel(t.settings.general, stacked(t.settings.languageLabel, t.settings.languageHint, lang), stacked(t.settings.themeLabel, t.settings.themeHint, look));
+}
+
+function appsPanel(): HTMLElement {
+  const when = select(
+    [
+      { value: "start", label: t.settings.whenStart },
+      { value: "ask", label: t.settings.whenAsk },
+    ],
+    whenStopped(),
+    { id: "settings-when-stopped", "data-key": "settings:when-stopped", onchange: () => chooseWhenStopped(when.value as WhenStopped) },
+  );
+  return panel(t.settings.apps, stacked(t.settings.whenLabel, t.settings.whenHint, when));
 }
 
 function about(): HTMLElement {
@@ -117,11 +138,16 @@ function about(): HTMLElement {
       "dl",
       { class: "kv" },
       h("dt", { lang: "en" }, "PVM Desktop"),
-      h("dd", null, value(st.app_version)),
+      h("dd", null, value(st.app_version), data.upgrade !== "" && badge(t.settings.newer(data.upgrade), "accent", icon("sparkle"))),
       h("dt", null, t.settings.daemon),
       h("dd", null, value(st.daemon_version), mismatch && badge(t.settings.differs, "warn")),
       h("dt", { lang: "en" }, t.qemu.label),
-      h("dd", null, st.qemu.default_label === "" ? h("span", { class: "muted" }, t.qemu.none) : mono(st.qemu.default_label)),
+      h(
+        "dd",
+        null,
+        st.qemu.default_label === "" ? h("span", { class: "muted" }, t.qemu.none) : mono(st.qemu.default_label),
+        button(t.settings.toQemu, () => nav.go("qemu"), { size: "sm", kind: "ghost", key: "settings:qemu" }),
+      ),
       h("dt", null, t.settings.accelerator),
       h("dd", null, st.accel === "" ? value("") : tag(st.accel), accelerator !== "" && h("span", { class: "muted" }, accelerator)),
       h("dt", null, t.settings.dataFolder),
@@ -134,7 +160,17 @@ function about(): HTMLElement {
         mismatch && callout("warn", "note", ...t.settings.versions(st.app_version, st.daemon_version, mono("pvm upgrade"))),
         st.tcg_fallback > 0 && callout("warn", "note", t.settings.fallback(st.tcg_fallback)),
       ),
-    h("div", { class: "panel-notes" }, h("p", { class: "hint" }, t.qemu.notice)),
+    h(
+      "div",
+      { class: "panel-notes" },
+      data.upgrade !== "" && h("div", { class: "upgrade-note" }, h("p", { class: "hint" }, t.settings.upgradeHow), command("pvm upgrade")),
+      button(t.settings.checkUpgrade, () => void act(["settings:upgrade"], () => backend().CheckForUpgrade()), {
+        size: "sm",
+        icon: "refresh",
+        disabled: busy.has("settings:upgrade"),
+        key: "settings:upgrade",
+      }),
+    ),
   );
 }
 
@@ -152,8 +188,8 @@ export function render(): HTMLElement {
       h(
         "div",
         { class: "cols" },
-        h("div", { class: "col" }, s ? defaultVM(s) : error === "" && loading(), s && signIn(s), languagePanel()),
-        h("div", { class: "col" }, data.state && qemu.settingsPanel(), data.state && about()),
+        h("div", { class: "col" }, general(), s ? signIn(s) : error === "" && loading(), appsPanel(), s && defaultVM(s)),
+        h("div", { class: "col" }, data.state && about()),
       ),
     ),
   );

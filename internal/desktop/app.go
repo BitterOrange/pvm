@@ -58,6 +58,9 @@ type Options struct {
 	// PickFile shows a file dialog for files matching pattern and returns
 	// "" when cancelled.
 	PickFile func(title, pattern string) (string, error)
+	// SaveFile shows a save dialog that suggests name and returns "" when
+	// cancelled.
+	SaveFile func(name string) (string, error)
 }
 
 // App is bound to the frontend as window.go.desktop.App. Every exported
@@ -72,6 +75,7 @@ type App struct {
 	backend func() (string, error)
 
 	pickFile       func(title, pattern string) (string, error)
+	saveFile       func(name string) (string, error)
 	detectOfficial func() (*qemu.Official, error)
 	officialMu     sync.Mutex
 	officialCache  *QEMUOfficial
@@ -97,6 +101,7 @@ func New(p *paths.Paths, o Options) *App {
 		emit:           o.Emit,
 		pick:           o.PickFolder,
 		pickFile:       o.PickFile,
+		saveFile:       o.SaveFile,
 		detectOfficial: qemu.DetectOfficial,
 		backend:        func() (string, error) { return cli.ResolveWindowsBackend(p) },
 		followTimeout:  followTimeout,

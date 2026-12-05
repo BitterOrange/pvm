@@ -79,6 +79,13 @@ func run() error {
 			}
 			return runtime.OpenFileDialog(*ctx, runtime.OpenDialogOptions{Title: title, Filters: []runtime.FileFilter{{DisplayName: pattern, Pattern: pattern}}})
 		},
+		SaveFile: func(name string) (string, error) {
+			ctx := window.Load()
+			if ctx == nil {
+				return "", nil
+			}
+			return runtime.SaveFileDialog(*ctx, runtime.SaveDialogOptions{DefaultFilename: name})
+		},
 	})
 
 	messages := windows.DefaultMessages()

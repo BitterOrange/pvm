@@ -18,6 +18,10 @@ import {
   type CreateRequest,
   type Exit,
   type Image,
+  type Mount,
+  type PortMap,
+  type RouteRule,
+  type Snapshot,
   type QEMUBuild,
   type Resources,
   type Settings,
@@ -70,18 +74,58 @@ interface ExitNode {
   tz: string;
   locale: string;
   rules: string[];
+  transport?: string;
+  ip_mode?: string;
+  ip_scope?: string;
+  anchor?: string;
+  node?: string;
+  chain?: string[];
 }
 
 let nodes: ExitNode[] = empty
   ? []
   : [
-      { name: "my-exit", kind: "agent", endpoint: "vps.example.com:18443", tz: "Asia/Tokyo", locale: "ja_JP.UTF-8", rules: ["domain example.com"] },
-      { name: "my-warp", kind: "warp", endpoint: "", tz: "America/Los_Angeles", locale: "en_US.UTF-8", rules: [] },
+      { name: "my-exit", kind: "agent", endpoint: "vps.example.com:18443", tz: "Asia/Tokyo", locale: "ja_JP.UTF-8", rules: ["domain example.com"], transport: "tcp", ip_mode: "dynamic", ip_scope: "country", anchor: "Tokyo, JP" },
+      { name: "my-warp", kind: "warp", endpoint: "", tz: "America/Los_Angeles(auto)", locale: "en_US.UTF-8", rules: [], transport: "udp" },
+      { name: "my-sub", kind: "mihomo", endpoint: "", tz: "Asia/Hong_Kong", locale: "zh_HK.UTF-8", rules: [], node: "JP 01", chain: ["HK 01", "JP 01"] },
     ];
 if (scene === "orphan") {
   nodes = nodes.filter((n) => n.name !== "my-exit");
 }
 let defaultExit = empty ? "direct" : "my-exit";
+
+interface Detail {
+  snapshot: Snapshot | null;
+  ports: PortMap[];
+  mounts: Mount[];
+}
+const details: Record<string, Detail> = empty
+  ? {}
+  : {
+      dev1: {
+        snapshot: null,
+        ports: [
+          { host_port: 8080, guest_port: 80, proto: "tcp" },
+          { host_port: 5353, guest_port: 53, proto: "udp" },
+        ],
+        mounts: [{ host: "C:\\Users\\me\\data", guest: "/mnt/data", read_only: true }],
+      },
+      dev2: {
+        snapshot: { exists: true, cpus: 2, mem_mb: 2048, created_at: new Date(Date.now() - 26 * 3600000).toISOString(), consumed: false, build: "11.1.3-pvm1" },
+        ports: [],
+        mounts: [],
+      },
+    };
+const detail = (name: string): Detail => (details[name] ??= { snapshot: null, ports: [], mounts: [] });
+const noSnapshot: Snapshot = { exists: false, cpus: 0, mem_mb: 0, created_at: "", consumed: false, build: "" };
+
+let routeRules: RouteRule[] = empty
+  ? []
+  : [
+      { type: "domain-suffix", pattern: "example.com", action: "proxy", exit: "my-exit", dns: "" },
+      { type: "cidr", pattern: "10.0.0.0/8", action: "direct", exit: "", dns: "" },
+      { type: "domain-suffix", pattern: "corp.example.com", action: "internal", exit: "", dns: "" },
+    ];
 
 let workspaces: Workspace[] = empty
   ? []
@@ -408,6 +452,12 @@ const backend: Backend = {
       endpoint: n.endpoint,
       tz: n.tz,
       locale: n.locale,
+      transport: n.transport ?? "",
+      ip_mode: n.ip_mode ?? "off",
+      ip_scope: n.ip_scope ?? "",
+      anchor: n.anchor ?? "",
+      node: n.node ?? "",
+      chain: n.chain ?? [],
       default: defaultExit === n.name,
       vms: machines.filter((m) => (m.route === "" ? defaultExit : m.route) === n.name).map((m) => m.name).sort(),
       rules: n.rules,
@@ -603,6 +653,73 @@ const backend: Backend = {
   OpenWorkspaceTerminal: async () => {},
   OpenWorkspaceFolder: async () => {},
   SetAppAtLogin: async (on) => void (settings.app_at_login = on),
+
+  Snapshot: async (vm) => {
+    await sleep(200);
+    machine(vm);
+    return { ...(detail(vm).snapshot ?? noSnapshot) };
+  },
+  Ports: async (vm) => structuredClone(detail(machine(vm).name).ports),
+  Mounts: async (vm) => structuredClone(detail(machine(vm).name).mounts),
+  RouteRules: async () => structuredClone(routeRules),
+  PickMihomoFile: async () => "C:\\Users\\me\\Downloads\\sub.yaml",
+  PickSaveFile: async (name) => "C:\\Users\\me\\Downloads\\" + name,
+  Upgrade: async () => (scene === "upgrade" ? "v1.6.0" : ""),
+  SaveSnapshot: (vm, confirmed) => {
+    if (!confirmed) {
+      return refuse("saving a snapshot of " + vm + " was not confirmed");
+    }
+    const m = machine(vm);
+    return one("Snapshot " + vm, "pvm snapshot create " + vm, ["saving RAM and disk", "stopped " + vm], () => {
+      detail(vm).snapshot = { exists: true, cpus: m.cpus, mem_mb: m.mem_mb, created_at: new Date().toISOString(), consumed: false, build: m.qemu ?? tag };
+      m.state = "stopped";
+    });
+  },
+  RemoveSnapshot: (vm, confirmed) =>
+    confirmed ? one("Remove the snapshot of " + vm, "pvm snapshot rm " + vm, ["removed"], () => (detail(vm).snapshot = null)) : refuse("removing the snapshot was not confirmed"),
+  MapPort: (vm, host, guest, udp) => {
+    const all = Object.values(details).flatMap((d) => d.ports);
+    if (all.some((p) => p.host_port === host && p.proto === (udp ? "udp" : "tcp"))) {
+      return refuse("host port " + host + " is already mapped");
+    }
+    return one("Map port " + host + " to " + vm, "pvm map " + vm + " " + host + ":" + guest + (udp ? " --udp" : ""), ["127.0.0.1:" + host + " -> " + vm + ":" + guest], () =>
+      detail(vm).ports.push({ host_port: host, guest_port: guest, proto: udp ? "udp" : "tcp" }),
+    );
+  },
+  UnmapPort: (host, udp) =>
+    one("Remove the map of port " + host, "pvm map rm " + host + (udp ? " --udp" : ""), ["removed"], () => {
+      for (const d of Object.values(details)) {
+        d.ports = d.ports.filter((p) => !(p.host_port === host && p.proto === (udp ? "udp" : "tcp")));
+      }
+    }),
+  AddMount: (vm, host, guest, readOnly) =>
+    one("Mount a folder in " + vm, "pvm mount " + vm + (readOnly ? " --read-only " : " ") + host + ":" + guest, ["mounted " + guest], () => detail(vm).mounts.push({ host, guest, read_only: readOnly })),
+  RemoveMount: (vm, guest) => one("Unmount " + guest, "pvm mount rm " + vm + " " + guest, ["unmounted"], () => (detail(vm).mounts = detail(vm).mounts.filter((m) => m.guest !== guest))),
+  SaveRouteRules: (_was, want) => runTask("Save the routing rules", [said("pvm route ...", ["saved " + want.length + " rules"], () => (routeRules = structuredClone(want)))]),
+  ExplainRoute: (vm, target) =>
+    one("Where " + vm + " sends " + target, "pvm route explain " + vm + " " + target, [
+      target + " -> " + (target.endsWith("example.com") ? "rule 1: proxy via my-exit" : "no rule matches; the route of " + vm + ": " + defaultExit),
+    ]),
+  SetExitOptions: (name, o) =>
+    one("Change exit " + name, "pvm exit set " + name, ["saved"], () => {
+      const n = nodes.find((x) => x.name === name);
+      if (n) {
+        n.tz = o.tz || n.tz;
+        n.locale = o.locale || n.locale;
+        n.ip_mode = o.ip_mode || n.ip_mode;
+        n.ip_scope = o.ip_scope || n.ip_scope;
+      }
+    }),
+  ExportClientConfig: (name, path) => one("Export a WireGuard config of " + name, "pvm exit client-config " + name + " --output " + path, ["wrote " + path]),
+  ImportMihomoExit: (name, path, node) =>
+    one("Import exit " + name, "pvm exit import " + name + " --file " + path + (node ? " --select " + node : ""), ["42 nodes", "selected " + (node || "HK 01"), "added " + name], () =>
+      nodes.push({ name, kind: "mihomo", endpoint: "", tz: "", locale: "", rules: [], node: node || "HK 01" }),
+    ),
+  Doctor: () => one("Check this computer", "pvm doctor", ["accelerator: WHPX ok", "qemu: " + tag + " ok", "daemon: running", "state files: ok"]),
+  CheckVM: (vm) => one("Check " + vm, "pvm check " + vm, ["isolation: ok", "egress via exit: ok", "kill switch: ok"]),
+  AuditVM: (vm) => one("Audit " + vm, "pvm audit " + vm + " --privacy", ["ports: 2 maps on 127.0.0.1", "clipboard: off", "tz: Asia/Tokyo matches the exit"]),
+  ExportDiag: (path, offline) => one("Export diagnostics", "pvm diag " + path + (offline ? " --offline" : ""), ["wrote " + path]),
+  CheckForUpgrade: () => one("Check for updates", "pvm upgrade --check", ["pvm is up to date"]),
 };
 
 // past shows a task that ended before the page opened.
