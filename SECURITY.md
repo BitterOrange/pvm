@@ -121,6 +121,7 @@ Mihomo exits:
 
 - Mihomo exits (`pvm exit import`) run as an independent GPL-3.0 process inside the gateway VM under a locked-down systemd unit (`DynamicUser=yes`, `ProtectSystem=strict`, `NoNewPrivileges=yes`) with a root-only config (`/etc/pvm/mihomo/<name>.yaml`, `0600`) and a loopback-only SOCKS5 listener.
 - Subscription credentials are stored `0600` on the host and pushed only to the gateway, never into dev VMs.
+- A subscription link (`pvm exit import --subscription`) holds the provider's token: pvm reads it from stdin or a file, never from its own command line, stores it alone in `~/.pvm/exits/sources/<name>.url` (`0600`), and shows only its host in output, errors, logs and PVM Desktop. The host downloads it directly over https, at import and on each update, so the provider sees the host's public address; the request names no pvm. An update never switches nodes on its own: a node of the chain that leaves the subscription stays with its old settings until the user picks another, and an update that fails or that the gateway's Mihomo refuses keeps the previous config.
 - If the Mihomo listener is unreachable or the exit violates its `--ip-mode` drift baseline (or resolves to mainland China), `MarkForExit` fails closed and live relay connections are reset.
 
 DNS and IPv6:

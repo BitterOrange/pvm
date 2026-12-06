@@ -54,6 +54,61 @@ type MihomoSpec struct {
 	Selected string   `json:"selected"`
 	Chain    []string `json:"chain,omitempty"`
 	Port     int      `json:"port"`
+	// File is the config file the nodes came from, when they came from one.
+	File         string              `json:"file,omitempty"`
+	Subscription *MihomoSubscription `json:"subscription,omitempty"`
+}
+
+// Hops are the nodes traffic passes, the exit node last.
+func (m *MihomoSpec) Hops() []string {
+	if len(m.Chain) > 0 {
+		return m.Chain
+	}
+	return []string{m.Selected}
+}
+
+// MihomoSubscription is what pvm keeps of a subscription besides its
+// link, which holds the provider's token and is stored on its own.
+type MihomoSubscription struct {
+	Host string `json:"host"`
+	// Every is how often the daemon downloads it again; a key of
+	// UpdateIntervals.
+	Every string `json:"every"`
+	// UpdatedAt is the last download, Error why it failed, "" when it
+	// worked.
+	UpdatedAt time.Time `json:"updated_at"`
+	Error     string    `json:"error,omitempty"`
+	// Added and Removed are the nodes the last update brought and took.
+	Added   []string `json:"added,omitempty"`
+	Removed []string `json:"removed,omitempty"`
+	// Kept are hops that left the subscription: the exit keeps using
+	// them, with their old settings, until the user picks others.
+	Kept []string `json:"kept,omitempty"`
+}
+
+// UpdateIntervals are the choices of `pvm exit set --update-every`.
+var UpdateIntervals = map[string]time.Duration{
+	"off": 0,
+	"6h":  6 * time.Hour,
+	"12h": 12 * time.Hour,
+	"24h": 24 * time.Hour,
+	"7d":  7 * 24 * time.Hour,
+}
+
+// DefaultUpdateInterval is how often a new subscription is updated.
+const DefaultUpdateInterval = "24h"
+
+// UpdateDue reports whether the daemon downloads the subscription again
+// at now. A failed download is retried within the hour.
+func (s *MihomoSubscription) UpdateDue(now time.Time) bool {
+	every := UpdateIntervals[s.Every]
+	if every == 0 {
+		return false
+	}
+	if s.Error != "" {
+		every = min(every, time.Hour)
+	}
+	return !now.Before(s.UpdatedAt.Add(every))
 }
 
 type WARPAccount struct {

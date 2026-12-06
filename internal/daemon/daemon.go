@@ -81,7 +81,12 @@ type Server struct {
 	mapForwards map[string]*streamForward // key: proto/hostPort for pvm.stream maps
 
 	routeMu sync.Mutex // serializes route transactions
-	deskMu  sync.Mutex // serializes desktop start/stop per daemon
+	// mihomoMu serializes changes to Mihomo exits: imports, updates,
+	// chain changes and removal.
+	mihomoMu sync.Mutex
+	// mihomoDeploy stands in for the gateway when set (tests).
+	mihomoDeploy func(name string, cfg []byte) error
+	deskMu       sync.Mutex // serializes desktop start/stop per daemon
 
 	progMu       sync.Mutex // guards prog, vmStatus, statusSaved
 	prog         map[string][]StageEvent
@@ -387,6 +392,8 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/exits/import", s.handleExitImport)
 	mux.HandleFunc("GET /v1/exits/{name}/nodes", s.handleMihomoNodes)
 	mux.HandleFunc("DELETE /v1/exits/{name}/mihomo", s.handleMihomoRemove)
+	mux.HandleFunc("POST /v1/exits/{name}/mihomo", s.handleMihomoSet)
+	mux.HandleFunc("POST /v1/exits/{name}/update", s.handleMihomoUpdate)
 	mux.HandleFunc("GET /v1/diag/gateway/{id}", s.handleGatewayDiag)
 	mux.HandleFunc("GET /v1/jobs", s.handleJobList)
 	mux.HandleFunc("GET /v1/jobs/{id}", s.handleJobGet)
@@ -1480,6 +1487,7 @@ func Run(p *paths.Paths, srv *Server) error {
 	go srv.recoverClusters(serveCtx)
 	go srv.watchQEMU(serveCtx.Done())
 	go srv.runAdmissionLoop(serveCtx)
+	go srv.runMihomoUpdates(serveCtx)
 	wsMountsDone := make(chan struct{})
 	go func() {
 		srv.workspaceMounts().run(serveCtx, 5*time.Second)

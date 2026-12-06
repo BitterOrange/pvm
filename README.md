@@ -93,6 +93,8 @@ Register an exit and route the whole VM through it. TCP, UDP and ICMP go through
 pvm exit add my-exit --server vps.example.com:18443 --token YOUR_TOKEN   # your own VPS
 pvm exit add-warp my-warp                                                # Cloudflare WARP, nothing to deploy
 pvm exit import my-sub --file clash.yaml --select NODE                   # a Clash/Mihomo/Surge node
+pvm exit import my-sub --subscription - --select NODE < link.txt         # from a subscription link, updated daily
+pvm exit set my-sub --chain RELAY,NODE                                   # switch node or chain
 pvm route dev1 --via my-exit
 pvm route default --via my-exit                       # every VM without its own route
 pvm route dev1 --via noexit                           # no external network; SSH and maps stay up

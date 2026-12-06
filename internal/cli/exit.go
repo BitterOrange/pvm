@@ -31,7 +31,7 @@ func CmdExitAgent(args []string) int {
 
 func CmdExit(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: pvm exit <add|add-warp|deploy|set|ls|rm|test|client-config> [args]")
+		fmt.Fprintln(os.Stderr, "usage: pvm exit <add|add-warp|import|update|nodes|deploy|set|ls|rm|test|client-config> [args]")
 		return 2
 	}
 	switch args[0] {
@@ -39,6 +39,8 @@ func CmdExit(args []string) int {
 		return exitImport(args[1:])
 	case "nodes":
 		return exitNodes(args[1:])
+	case "update":
+		return exitUpdate(args[1:])
 	case "add":
 		return exitAdd(args[1:])
 	case "add-warp":
@@ -301,12 +303,14 @@ func exitAdd(args []string) int {
 }
 
 func exitSet(args []string) int {
-	fs := newFlagSet("exit set", "<name> [--tz TZ] [--locale L] [--ip-mode static|dynamic|off] [--ip-scope city|region|country|any] [--rebind]")
-	tz := fs.String("tz", "", "IANA timezone of this exit's region")
-	locale := fs.String("locale", "", "locale matching this exit's region")
+	fs := newFlagSet("exit set", "<name> [--tz TZ] [--locale L] [--ip-mode static|dynamic|off] [--ip-scope city|region|country|any] [--rebind] [--chain relay,exit] [--update-every off|6h|12h|24h|7d]")
+	tz := fs.String("tz", "", "IANA timezone of this exit's region; auto: the zone of the exit's address")
+	locale := fs.String("locale", "", "locale matching this exit's region; auto: en_US.UTF-8")
 	ipMode := fs.String("ip-mode", "", "exit drift protection: static | dynamic | off")
 	ipScope := fs.String("ip-scope", "", "dynamic scope: city | region | country | any")
 	rebind := fs.Bool("rebind", false, "explicitly re-anchor an existing exit baseline")
+	chain := fs.String("chain", "", "Mihomo exit: comma-separated nodes from first hop to exit; one node is used alone")
+	every := fs.String("update-every", "", "Mihomo subscription: how often the daemon downloads it again: off, 6h, 12h, 24h or 7d")
 	name := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		name = args[0]
@@ -326,18 +330,27 @@ func exitSet(args []string) int {
 		fs.Usage()
 		return 2
 	}
-	if *tz != "" {
+	if *tz != "" && *tz != "auto" {
 		if err := vm.ValidateTZ(*tz); err != nil {
 			return fatalf("%v", err)
 		}
 	}
-	if *locale != "" {
+	if *locale != "" && *locale != "auto" {
 		l, err := vm.NormalizeLocale(*locale)
 		if err != nil {
 			return fatalf("%v", err)
 		}
 		*locale = l
 	}
+	if *chain != "" || *every != "" {
+		if err := setMihomo(name, *chain, *every); err != nil {
+			return fatalf("%v", err)
+		}
+		if *tz == "" && *locale == "" && *ipMode == "" {
+			return 0
+		}
+	}
+	// loaded after the daemon's change, which writes the entry too
 	dir, err := exitsDir()
 	if err != nil {
 		return fatalf("%v", err)
@@ -346,10 +359,19 @@ func exitSet(args []string) int {
 	if err != nil {
 		return fatalf("exit %q not found", name)
 	}
-	if *tz != "" {
+	// auto drops the choice: pvm picks again
+	switch *tz {
+	case "":
+	case "auto":
+		e.TZ = ""
+	default:
 		e.TZ = *tz
 	}
-	if *locale != "" {
+	switch *locale {
+	case "":
+	case "auto":
+		e.Locale = ""
+	default:
 		e.Locale = *locale
 	}
 	needPush := false
@@ -397,6 +419,12 @@ func exitSet(args []string) int {
 		}
 		needPush = true
 	}
+	// the daemon may have changed the entry meanwhile, as a subscription
+	// update does; keep its part
+	if fresh, err := exit.LoadEntry(dir, name); err == nil {
+		fresh.TZ, fresh.Locale, fresh.Policy = e.TZ, e.Locale, e.Policy
+		e = fresh
+	}
 	if err := exit.SaveEntry(dir, e); err != nil {
 		return fatalf("save entry: %v", err)
 	}
@@ -411,7 +439,13 @@ func exitSet(args []string) int {
 	if e.Policy != nil {
 		fmt.Printf("exit %q policy: mode=%s scope=%s anchor_ip=%s country=%s region=%s city=%s\n", name, e.Policy.Mode, e.Policy.Scope, e.Policy.AnchorIP, e.Policy.Country, e.Policy.Region, e.Policy.City)
 	}
-	fmt.Printf("exit %q updated: tz=%s locale=%s (region applies on next `pvm route <vm> --via %s`)\n", name, e.TZ, e.Locale, name)
+	shown := func(v string) string {
+		if v == "" {
+			return "auto"
+		}
+		return v
+	}
+	fmt.Printf("exit %q updated: tz=%s locale=%s (region applies on next `pvm route <vm> --via %s`)\n", name, shown(e.TZ), shown(e.Locale), name)
 	return 0
 }
 
@@ -519,6 +553,38 @@ func exitRm(args []string) int {
 	return 0
 }
 
+// exitTestMihomo samples the public address through the Mihomo core on
+// the gateway: a Mihomo exit has no tunnel of its own to dial from here.
+func exitTestMihomo(name string) int {
+	p, err := paths.Default()
+	if err != nil {
+		return fatalf("%v", err)
+	}
+	c := daemon.NewClient(p)
+	if !c.Healthy() {
+		return fatalf("the daemon is not running, and a Mihomo exit is tested through the gateway: pvm daemon start")
+	}
+	fmt.Printf("probing %s through its Mihomo core on the gateway...\n", name)
+	var res struct {
+		IP      string            `json:"ip"`
+		Service string            `json:"service"`
+		Geo     *netcheck.GeoInfo `json:"geo"`
+	}
+	if err := c.Post("/v1/exits/"+url.PathEscape(name)+"/probe", nil, &res); err != nil {
+		var ae *daemon.APIError
+		if errors.As(err, &ae) && ae.Code == "exit_not_routed" {
+			return fatalf("%s; to test it: %s", ae.Message, ae.NextAction)
+		}
+		return fatalf("no internet through %s: %v", name, err)
+	}
+	loc := ""
+	if res.Geo != nil {
+		loc = fmt.Sprintf(" country=%s tz=%s", res.Geo.CountryCode, res.Geo.Timezone)
+	}
+	fmt.Printf("egress=ok: public exit ip=%s via %s%s\n", res.IP, res.Service, loc)
+	return 0
+}
+
 func exitTest(args []string) int {
 	fs := newFlagSet("exit test", "<name> [--speed]")
 	speed := fs.Bool("speed", false, "also measure tunneled download throughput and RTT")
@@ -546,8 +612,11 @@ func exitTest(args []string) int {
 	if err != nil {
 		return fatalf("exit %q not found", name)
 	}
-	if e.IsWARP() && *speed {
+	if (e.IsWARP() || e.IsMihomo()) && *speed {
 		return fatalf("--speed is available only for pvm-exit nodes")
+	}
+	if e.IsMihomo() {
+		return exitTestMihomo(name)
 	}
 	fmt.Printf("dialing %s (%s %s)...\n", e.Name, e.Transport, e.Endpoint)
 	if e.ServerIP == "" && !e.IsWARP() {
