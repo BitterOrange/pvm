@@ -1,14 +1,18 @@
-import { backend, bound, errorText, windowIsMinimised } from "./api";
+import { backend, bound, closeWindow, errorText, minimiseWindow, onLaunch, toggleMaximised, windowIsMaximised, windowIsMinimised } from "./api";
+import * as apps from "./apps";
 import * as create from "./create";
-import { button, callout, command, dialog, dropTip, focusKey, h, held, iconButton, mono, refocus, spinner } from "./dom";
+import * as diag from "./diag";
+import * as launches from "./launch";
+import { button, callout, command, dialog, dropTip, fadeEdges, focusKey, h, held, iconButton, mono, refocus, spinner, tickClocks } from "./dom";
 import * as exits from "./exits";
 import { language, onLanguage, t } from "./i18n";
 import { icon, type IconName } from "./icons";
 import * as prefs from "./prefs";
 import * as qemu from "./qemu";
 import * as settings from "./settings";
-import { act, busy, changed, data, following, nav, onChange, readVMs, ready, refresh, toastArea } from "./store";
+import { act, busy, changed, data, following, nav, onChange, readVMs, ready, refresh, revision, toastArea } from "./store";
 import * as tasks from "./tasks";
+import * as vmPage from "./vm";
 import * as vms from "./vms";
 import * as workspaces from "./workspaces";
 
@@ -23,24 +27,35 @@ interface Screen {
 }
 
 const screens: Record<string, Screen> = {
+  apps: { icon: "grid", label: () => t.nav.apps, render: apps.render, enter: apps.enter },
   vms: { icon: "server", label: () => t.nav.vms, render: vms.render, enter: vms.enter },
   create: { icon: "plusCircle", label: () => t.nav.create, render: create.render, enter: create.enter },
-  exits: { icon: "route", label: () => t.nav.exits, render: exits.render, enter: exits.enter },
+  exits: { icon: "globe", label: () => t.nav.exits, render: exits.render, enter: exits.enter },
   workspaces: { icon: "folder", label: () => t.nav.workspaces, render: workspaces.render, enter: workspaces.enter },
+  qemu: { icon: "cpu", label: () => t.nav.qemu, render: qemu.screen },
+  diag: { icon: "pulse", label: () => t.nav.diag, render: diag.render, enter: diag.enter },
   settings: { icon: "gear", label: () => t.nav.settings, render: settings.render },
+  // one VM's page, reached from the VM list; the list stays marked
+  vm: { icon: "server", label: () => t.nav.vms, render: vmPage.render, enter: vmPage.enter },
 };
-const order = Object.keys(screens);
+// The two groups of the sidebar, apart by a line.
+const groups = [
+  ["apps", "vms", "create", "exits", "workspaces"],
+  ["qemu", "diag", "settings"],
+];
+const marked = (id: string): string => (id === "vm" ? "vms" : id);
 
 const view = h("main", { class: "view", tabindex: -1 });
-const links = order.map((id) =>
+const links = groups.flat().map((id) =>
   h(
     "button",
     { type: "button", class: "nav-item", "data-screen": id, "data-tip-rail": true, onclick: () => nav.go(id) },
     icon(screens[id].icon, "lg"),
     h("span", { class: "nav-label" }),
+    h("span", { class: "nav-badge", hidden: true }, icon("alert", "sm")),
   ),
 );
-// The bar that marks the current screen; it slides when --i changes.
+// The bar that marks the current screen; it slides to the marked link.
 const indicator = h("span", { class: "nav-indicator", "aria-hidden": "true" });
 const daemonText = h("span", { class: "daemon-text" });
 const daemonStatus = h("div", { class: "daemon", role: "status", "data-tip-rail": true }, h("span", { class: "daemon-dot", "aria-hidden": "true" }), daemonText);
@@ -49,18 +64,87 @@ daemonStop.classList.add("daemon-stop");
 const version = h("span", { class: "nav-version" });
 const collapse = iconButton("sidebar", "", () => setCollapsed(side.dataset.collapsed !== "true"), { small: true });
 collapse.classList.add("nav-toggle");
+const updateTitle = h("span", { class: "update-title" });
+const updateText = h("small");
+// update names a newer pvm the CLI's update check found; it leads to About.
+const update = h(
+  "button",
+  { type: "button", class: "update-hint", hidden: true, "data-tip-rail": true, onclick: () => nav.go("settings") },
+  icon("sparkle"),
+  h("span", { class: "update-words" }, updateTitle, updateText),
+);
 const side = h(
   "nav",
   { class: "nav" },
   h("div", { class: "nav-top" }, h("span", { class: "nav-mark", "aria-hidden": "true" }, icon("box")), h("span", { class: "nav-name", lang: "en" }, "PVM Desktop"), collapse),
-  h("div", { class: "nav-list" }, indicator, ...links),
-  h("div", { class: "nav-foot" }, h("div", { class: "daemon-row" }, daemonStatus, daemonStop), version),
+  h(
+    "div",
+    { class: "nav-list" },
+    indicator,
+    ...groups.flatMap((ids, i) => [i > 0 && h("div", { class: "nav-sep", role: "separator" }), ...links.filter((l) => ids.includes(l.dataset.screen!))]),
+  ),
+  h("div", { class: "nav-foot" }, update, h("div", { class: "daemon-row" }, daemonStatus, daemonStop), version),
 );
+
+// The top bar over the screens: the app's mark and name while the
+// sidebar is collapsed, which then keeps only its button to expand, and
+// the task drawer.
+const topBrand = h(
+  "div",
+  { class: "top-brand" },
+  h("span", { class: "nav-mark top-mark", "aria-hidden": "true" }, icon("box")),
+  h("span", { class: "top-name", lang: "en" }, "PVM Desktop"),
+);
+const tasksLabel = h("span", { class: "topbar-label" });
+const tasksCount = h("span", { class: "count count--idle" }, "0");
+const tasksButton = h(
+  "button",
+  { type: "button", class: "topbar-btn", "aria-expanded": "false", "data-key": "top:tasks", onclick: () => tasks.toggle() },
+  icon("list"),
+  tasksLabel,
+  tasksCount,
+);
+// The window has no frame: this bar is its title bar. Its empty parts
+// move the window (--wails-draggable in style.css); a double click there
+// maximises it.
+const winMin = iconButton("minus", "", minimiseWindow, { key: "top:min" });
+const winMax = iconButton("square", "", toggleMaximised, { key: "top:max" });
+const winClose = iconButton("cross", "", closeWindow, { key: "top:close" });
+winClose.classList.add("win-close");
+const topbar = h(
+  "header",
+  { class: "topbar" },
+  topBrand,
+  h("span", { class: "topbar-space" }),
+  tasksButton,
+  h("div", { class: "win-buttons" }, winMin, winMax, winClose),
+);
+topbar.addEventListener("dblclick", (e) => {
+  if (e.target instanceof Element && !e.target.closest("button")) {
+    toggleMaximised();
+  }
+});
+let maximised = false;
+// labelWindow shows maximise or restore, as the window is
+async function labelWindow(): Promise<void> {
+  maximised = await windowIsMaximised();
+  winMax.replaceChildren(icon(maximised ? "restore" : "square"));
+  const label = maximised ? t.top.restore : t.top.maximise;
+  winMax.setAttribute("aria-label", label);
+  winMax.dataset.tip = label;
+}
+window.addEventListener("resize", () => void labelWindow());
+tasks.onSummary((running, open) => {
+  tasksCount.textContent = String(running);
+  tasksCount.classList.toggle("count--idle", running === 0);
+  tasksButton.setAttribute("aria-expanded", String(open));
+  tasksButton.setAttribute("aria-label", t.top.tasks(running));
+});
 
 // The sidebar narrows to its icons; a window below 860px does that by
 // itself, in style.css.
 function setCollapsed(collapsed: boolean): void {
-  side.dataset.collapsed = String(collapsed);
+  side.dataset.collapsed = topbar.dataset.collapsed = String(collapsed);
   prefs.save("sidebar", collapsed ? "collapsed" : null);
   labelShell();
 }
@@ -70,7 +154,7 @@ function labelShell(): void {
   side.setAttribute("aria-label", t.nav.label);
   for (const link of links) {
     const label = screens[link.dataset.screen!].label();
-    link.lastElementChild!.textContent = label;
+    link.querySelector(".nav-label")!.textContent = label;
     // the name is hidden in the narrow rail
     link.setAttribute("aria-label", label);
     link.dataset.tip = label;
@@ -80,9 +164,24 @@ function labelShell(): void {
   collapse.dataset.tip = toggle;
   daemonStop.setAttribute("aria-label", t.nav.daemonStop);
   daemonStop.dataset.tip = t.nav.daemonStop;
+  tasksLabel.textContent = t.top.tasksLabel;
+  for (const [button, label] of [
+    [winMin, t.top.minimise],
+    [winClose, t.top.close],
+  ] as const) {
+    button.setAttribute("aria-label", label);
+    button.dataset.tip = label;
+  }
+  void labelWindow();
+  updateText.textContent = t.nav.updateMore;
 }
 
-nav.go = (id) => {
+nav.go = (id, vm, tab) => {
+  if (vm !== undefined) {
+    nav.vm = vm;
+  }
+  nav.tab = tab ?? "";
+  apps.toggleLauncher(false);
   nav.current = id;
   screens[id].enter?.();
   render(true);
@@ -199,6 +298,19 @@ function gate(): HTMLElement {
   );
 }
 
+// navBadges says which screens need the user, and why.
+function navBadges(): Record<string, string> {
+  const out: Record<string, string> = {};
+  if ((data.vms ?? []).some((vm) => vm.state === "failed")) {
+    out.vms = t.nav.badgeVMs;
+  }
+  const st = data.state;
+  if (st && (st.qemu.problem !== "" || st.qemu.blocked.length > 0)) {
+    out.qemu = t.nav.badgeQemu;
+  }
+  return out;
+}
+
 let shown = "";
 let waiting = false;
 
@@ -212,17 +324,37 @@ function typing(): boolean {
 function render(force = false): void {
   const st = data.state;
   const gated = !ready();
-  side.hidden = tasks.panel.hidden = st !== null && st.backend !== "native";
+  // the bar stays: it holds the window buttons
+  side.hidden = topBrand.hidden = tasksButton.hidden = st !== null && st.backend !== "native";
+  if (side.hidden) {
+    tasks.setOpen(false);
+  }
+  const badges = navBadges();
+  let current: HTMLElement | undefined;
   for (const link of links) {
+    const id = link.dataset.screen!;
     link.disabled = gated;
-    if (!gated && link.dataset.screen === nav.current) {
+    if (!gated && id === marked(nav.current)) {
       link.setAttribute("aria-current", "page");
+      current = link;
     } else {
       link.removeAttribute("aria-current");
     }
+    const why = badges[id];
+    const badgeEl = link.querySelector<HTMLElement>(".nav-badge")!;
+    badgeEl.hidden = !why;
+    if (why) {
+      badgeEl.setAttribute("aria-label", why);
+      badgeEl.setAttribute("role", "img");
+    }
   }
-  indicator.hidden = gated;
-  indicator.style.setProperty("--i", String(order.indexOf(nav.current)));
+  indicator.hidden = gated || !current;
+  if (current) {
+    indicator.style.setProperty("--y", current.offsetTop + "px");
+  }
+  update.hidden = !data.upgrade;
+  updateTitle.textContent = data.upgrade ? t.nav.update(data.upgrade) : "";
+  update.dataset.tip = updateTitle.textContent;
   const daemon = st === null ? "unknown" : ready() ? "running" : "stopped";
   daemonStatus.dataset.state = daemon;
   daemonStatus.dataset.tip = daemonText.textContent = daemon === "running" ? t.nav.daemonUp : daemon === "stopped" ? t.nav.daemonDown : t.nav.daemonUnknown;
@@ -230,7 +362,7 @@ function render(force = false): void {
   daemonStop.setAttribute("aria-disabled", String(busy.has("daemon")));
   version.textContent = st?.app_version ?? "";
 
-  const signature = JSON.stringify([language(), nav.current, data, busy.entries(), following.entries()]);
+  const signature = JSON.stringify([language(), nav.current, nav.vm, data, busy.entries(), following.entries(), revision()]);
   if (!force && signature === shown) {
     return;
   }
@@ -245,7 +377,10 @@ function render(force = false): void {
   const node = gated ? gate() : screens[nav.current].render();
   if (view.firstElementChild !== node) {
     view.replaceChildren(node);
+    // a screen shown again may have been away for a while
+    tickClocks();
   }
+  apps.redrawLauncher();
   dropTip();
   if (focused !== undefined) {
     focusKey(focused);
@@ -291,10 +426,20 @@ async function boot(): Promise<void> {
   if (import.meta.env.DEV && !bound()) {
     // `npm run dev` in a browser: no Wails window, so a made-up backend
     (await import("./mock")).install();
+    // ?screen=exits or ?screen=vm&vm=dev1 opens that screen
+    const ask = new URLSearchParams(location.search);
+    const screen = ask.get("screen");
+    if (screen) {
+      nav.go(screen, ask.get("vm") ?? undefined);
+    }
+    // ?click=a,b clicks the controls of those data-key values, in turn
+    const clicks = (ask.get("click") ?? "").split(",").filter(Boolean);
+    clicks.forEach((key, i) => setTimeout(() => document.querySelector<HTMLElement>('[data-key="' + key + '"]')?.click(), 900 + i * 500));
   }
-  side.dataset.collapsed = String(prefs.load("sidebar") === "collapsed");
+  side.dataset.collapsed = topbar.dataset.collapsed = String(prefs.load("sidebar") === "collapsed");
   labelShell();
-  document.getElementById("app")!.append(side, h("div", { class: "app-main" }, h("div", { class: "app-stage" }, view, toastArea), tasks.panel));
+  document.getElementById("app")!.append(side, h("div", { class: "app-main" }, topbar, h("div", { class: "app-stage" }, view, apps.launcher, tasks.panel, toastArea)), launches.cardBox);
+  fadeEdges();
   onChange(() => render());
   onLanguage(() => {
     labelShell();
@@ -304,6 +449,10 @@ async function boot(): Promise<void> {
   view.addEventListener("focusout", () => setTimeout(renderWaiting));
   window.addEventListener("focus", () => void refresh());
   tasks.listen();
+  launches.listen();
+  // a shortcut asks while the app runs, or asked before the page loaded
+  onLaunch(() => void apps.takeLaunches());
+  void apps.takeLaunches();
   render();
   void loop();
 }

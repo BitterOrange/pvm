@@ -11,16 +11,6 @@ Planned work for the next release of this fork. Items move to the release notes 
 
 - **Release checks for the installers and `install.sh`.** v1.4.1 ships both without QEMU. `installers.yml` runs master's `install.sh` against a release on Linux and macOS, and installs the Windows installers silently: NSIS fresh with `pvm qemu install -y` and `pvm qemu check --default`, the MSI over the same data, and an MSI upgrade from v1.3.6, each uninstalled with data and builds kept, checking `pvm version`, `pvm skill` against SKILL.md and the bundled Xpra client's 6.5.x line. It runs weekly against Latest, on PRs that touch the installers, after every tag's release and by hand. Left: its first green runs, against v1.5.0-rc2 and then Latest. See [docs/design/qemu.md](design/qemu.md).
 
-- **Mihomo exits from a subscription link, and updates.** Today `pvm exit import` takes only a config file, so a user downloads the subscription by hand and the nodes go stale when the provider changes them. Planned in two steps:
-  - `pvm exit import my-exit --url` (the link also from stdin, so it stays out of shell history) and `pvm exit update my-exit`, which shows the nodes added and removed and the state of the selected node.
-  - Then `--auto-update <interval>`, run by the daemon under the same rules, with each result in the audit log and the last update shown in PVM Desktop.
-
-  The rules:
-  - The link carries the subscription's token, so it is stored like a key (0600) and never printed in full: `diag`, logs, `exit ls` and PVM Desktop show only its host.
-  - The host fetches it directly by default, so the provider sees the host's address; this is documented. The request uses a fixed client User-Agent that asks for the Clash/Mihomo format and does not name pvm.
-  - An update never changes a VM's exit identity on its own: the selected node and the `--chain` nodes are kept by name, and when one of them is gone the exit fails closed with an explicit error instead of switching to another node.
-  - A failed download or parse, or a result with no usable node, keeps the old config and reports the error. A new config goes through the same `proxyimport` sanitizing as a file and replaces the old one atomically.
-
 - **`pvm-exit`: after v1.5.0.** v1.4.1 shipped `pvm-exit` and v1.5.0 removed `pvm exit-agent`; see their release notes. Left:
   - A short pairing code in place of the invite string, for when there is no SSH and no safe channel for a long string: a PAKE such as SPAKE2 or CPace binds a few words read aloud to the server's fingerprint, so a guessed code allows one attempt only. Needs a vetted Go implementation.
   - Homebrew for Linux, if asked for.

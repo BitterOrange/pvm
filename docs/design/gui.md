@@ -34,7 +34,7 @@ Not in M1:
 - The WSL2 backend.
 - macOS and Linux.
 - Exit lists with failover.
-- Screens for snapshots, port maps, mounts and logs.
+- Logs.
 - A push or event API; the app polls.
 
 ## Architecture
@@ -57,7 +57,7 @@ pvm-desktop.exe
   - `Get("/v1/clusters")` gives the default exit and each VM's exit.
 - **Files.** Some state has no daemon route and is read from the store packages:
   - Workspaces from `internal/workspace`'s `Store.List`.
-  - Exits from `internal/exit`'s store. Only the name, kind (`agent` for a WireGuard exit agent, or `warp`), endpoint, TZ and locale reach the frontend. Tokens and private keys never leave the backend.
+  - Exits from `internal/exit`'s store: the name, kind (`agent` for pvm-exit over WireGuard, `warp` or `mihomo`), server, endpoint and transport, time zone and locale, the drift policy, a Mihomo exit's chain and source (the subscription host, never its link), and who uses the exit. Tokens, links and private keys never leave the backend; a Mihomo exit's nodes come from the daemon (`/v1/exits/<name>/nodes`).
   - Images from `image.Supported()`, each marked when its golden image is cached. `pvm image list` prints file names, not the specs that `pvm create --image` takes.
   - Settings from `internal/config`.
 - **Polling.** The frontend drives it: it asks the backend for the VMs every 2 seconds while the window is visible, and every 10 seconds when minimized. Workspaces and exits are re-read after the app changes them and when the window gains focus. A VM's installed catalog apps are read when its app menu opens, as that request asks the guest.
@@ -99,6 +99,35 @@ Beside the daemon's state in the sidebar, while it runs, a button stops it with 
 
 ## Screens
 
+The layout follows the prototype in [desktop-prototype](desktop-prototype/README.md). The window has no frame of its own (`Frameless`): the bar at the top is its title bar. While the sidebar is collapsed, its left end shows the mark and the name PVM Desktop, and the sidebar keeps only the button that expands it on top (a window narrower than 860px collapses the sidebar with no way to expand it: the mark stays in the sidebar and the bar shows only the name). No line sets the bar apart from the screen. Screens to read and fill in (Create, Workspaces, QEMU, Diagnostics, Settings, a VM) keep one measure, 924px, and their title's buttons end where it does; the screens of tiles, cards and columns (Apps, VMs, Exits) use the whole width. A screen's buttons stand at the right of its title; in a window narrower than 860px they keep to the title's line and the line under the title goes below both. Every box that scrolls (a screen, a column, the task drawer, an output, a command) fades out at an edge it can scroll past, so there is visibly more. On the right are the Tasks button with the number of running tasks, then minimise, maximise (restore) and close. The empty parts of the bar and the name above the sidebar move the window, and a double click on the bar maximises it. Close goes through Wails' `Quit`, so the question about running tasks below still comes first. Tasks opens the task list as a drawer over the screen: the running tasks with the step they are at and a bar, then the recent ones with how they ended. A task opens to its steps, each with its command and output, and a failed one to its error and the commands that did not run. "Cancel the remaining steps" (`StopTask`) lets the command at work finish and skips the steps after it, which the task then lists to run by hand; a pvm command is never killed halfway. A click outside the drawer, other than in a dialog, a menu or a notice, closes it, and so does "Clear finished". The sidebar groups Apps, VMs, Create, Exits and Workspaces, then QEMU, Diagnostics and Settings; a VM that failed and a QEMU that needs attention put a mark beside their screen, and a newer pvm shows a note at the bottom.
+
+### Apps
+
+The first screen. Every graphical program installed in any VM, plus the file manager of each VM, as tiles marked with their VM. A tile shows the program's own icon from its desktop entry in the VM, or a letter or a glyph when there is none. A program can be pinned to favorites; the recently opened ones come next, then all of them, flat or by VM, in an order the user can change by dragging or with Alt and the arrow keys. A search and a VM filter narrow the list. Opening a program whose VM is stopped starts the VM first; Settings chooses whether to ask before. A command typed in "Open a program" is kept as a tile of its own. Favorites, recent programs, commands and the order are the window's own and kept in the WebView2 profile.
+
+A program that opens shows how far it is as a bar under its tile, in place of words: while its VM starts the bar follows the VM's stage (boot, provision, ssh, agent) to about three quarters, and while `pvm app` runs, which reports no progress, it eases on until the window is up. A tile whose VM starts on its own shows the stage the same way.
+
+A program opened from a shortcut also shows a card at the bottom right, as in the design: the program and its VM, what is happening (starting the VM at a stage, opening the program, opened, failed, cancelled), the bar, and Cancel, "Show in PVM Desktop", Details and Retry as they apply. Cancel is offered only while the VM starts: it skips `pvm app`, and the VM keeps starting; a running `pvm app` is never cut. When the start would ask first (Settings), the card asks. An opened program's card goes by itself. Wails v2 has one window: when it is minimised, as a shortcut that starts the app leaves it, the window itself becomes the card (`LaunchCard`): it takes the card's size at the bottom right of the work area of the screen under the cursor, stays on top, and does not take the focus; when the last card goes, `EndLaunchCard` puts the window back as it was, minimised or not, or shows it for "Show in PVM Desktop" and Details. An open window is never taken away for the card: it shows the card inside, at its bottom right, even when other windows cover it.
+
+The app menu shows the same tiles over the whole window, with a search; Escape or a click outside closes it. Nothing opens it yet: its button left the top bar, and the menu is kept for the quick launch of a PVM Desktop that stays running in the background.
+
+A program's menu, from its More button or a right click on the tile, opens it, pins it, adds or removes its desktop and Start menu shortcuts, opens the App settings of its VM or a terminal in it, and goes to the VM. "Add a desktop shortcut" and "Add to the Start menu" open a dialog with the shortcut's name, both places, the target `pvm-desktop.exe --launch <vm>/<program>` and a preview of its icon: the program's icon with a small pvm badge at the bottom right, so the shortcut says that the program runs in a VM (the bottom left is where Windows draws the shortcut arrow). Uninstalling a catalog program has no pvm command yet; the menu shows it greyed out. A right click on an exit in the Exits list opens that exit's menu; the top of its detail has a Test button in place of a More button, which runs the test and scrolls smoothly to the test section, where its output shows.
+
+### VM page
+
+A VM's name in the list opens its page. The head has the state, the start stages and the actions of the list. The tabs:
+
+- **Overview**: state, CPU and memory, disk, snapshot, the exit with a "Change" button, time zone and locale, image and QEMU build.
+- **Snapshot**: the one RAM snapshot pvm keeps per VM, read from its `snapshot.json`. Save runs `pvm snapshot create <vm>` on a ready VM, after saying that it stops the VM and replaces the snapshot it has; Remove runs `pvm snapshot rm <vm>`. A snapshot taken on another QEMU build is marked, since it restores only into that build. Under WHPX, Save is off with a note that snapshots need the WSL2 backend, since QEMU cannot migrate a WHPX VM.
+- **Port maps**: from `/v1/maps`. Add runs `pvm map <vm> <host>:<guest> [--udp]`; Remove runs `pvm map rm <host> [--udp]`.
+- **Mounts**: from `/v1/vms/<vm>/mounts`. Mount asks for a host folder with the folder picker, a guest path and read-only, then runs `pvm mount <vm> [--read-only] <host>:<guest>`; Unmount runs `pvm mount rm <vm> <guest>`. The workspaces of the VM are listed below with a link to their screen. When the VM's QEMU build has no virtio-9p, as no QEMU for Windows has, Mount is off with a note pointing to sync and copy workspaces.
+- **Apps**: the installed catalog programs; window programs open from here, and Install opens the catalog.
+- **Advanced**: QEMU build, resources, default VM and delete, each with the dialog of the list.
+
+### Diagnostics
+
+Read-only checks, each a task whose output shows under its card: `pvm doctor` for this computer, and `pvm check <vm>` (on a ready VM) and `pvm audit <vm> --privacy` for a chosen VM. "Export a diagnostic zip" asks where to save with the save dialog and runs `pvm diag <file> [--offline]`.
+
 ### VMs
 
 The VM list shows, per VM:
@@ -113,7 +142,7 @@ The VM list shows, per VM:
 - The exit.
 - Whether it is the default VM.
 
-Gateway VMs (`role: gateway`) are hidden. The list shows as rows or as cards; the window remembers which.
+Gateway VMs (`role: gateway`) are hidden. The list shows as rows or as cards; the window remembers which. A click on a row or card, other than on its buttons, opens the VM, as its name does; the VM's page leads back with a plain "VMs" button in larger type, right of the VM's name when the header has room between the name and the buttons, else on a line above them.
 
 Actions on a VM:
 
@@ -132,7 +161,7 @@ Actions on a VM:
   - Either way the start is followed like Start: the row shows the stages, and Stop or Delete stay on and end the wait. A failed start, or a stop meanwhile, leaves the action undone, with the usual notice and its command left to copy.
 - **Resize** changes vCPUs, memory and disk with `pvm resize <vm> [<disk-gb>] [--cpus N] [--mem MB]`, passing only what differs. The disk field refuses a smaller size. `pvm resize` takes a stopped VM, so for a running one the dialog says so and the task is `pvm stop <vm>`, the resize, then the start with its wait; a failed step leaves the rest as commands to copy.
 - **App settings** sets clipboard, drop, audio, silence, the window scale, the renderer CPUs and the keyring with `pvm app config <vm> ...`. The dialog first reads what the VM has (`GET /v1/vms/{name}/apps/config`) and shows it, and passes only the flags that were changed. The settings are per VM; there is none for the host.
-  - The settings stand in three groups: Interaction (clipboard, drop files, audio), Performance (window scale, renderer CPUs, silence) and Security (keyring). The dialog is wide and puts them in two columns, so all seven show at once down to the smallest window of 800 by 540.
+  - The settings stand in three groups: Interaction (clipboard, drop files, audio), Performance (window scale, renderer CPUs, silence) and Security (keyring). The dialog is wide and puts them in two columns, so all seven show at once in a window 800 wide; a narrower one, down to the smallest of 500 by 540, stacks them in one column that scrolls.
   - Each setting says when a change applies: now, for programs started afterwards (renderer CPUs), or at the next start of an app (keyring). The long explanations open with a button beside the name.
   - A changed setting is marked and says what it was and what the change does, and Apply counts the changes. A switch away from the kept keyring password warns as it is chosen that apps sign in again once the VM restarts.
   - A dialog whose body does not fit, as when explanations are open, fades at the edge where there is more.
@@ -177,13 +206,22 @@ When a step fails, the app stops there and shows the error. It also shows the re
 
 ### Exits
 
-The exit list shows the name, kind, endpoint and the VMs using each exit. The default exit is marked. `pvm exit rm` leaves the cluster default as it is, so the default can name an exit that no longer exists; VMs that follow it are then blocked. The screen warns about that, and `direct` or `noexit` can be set as the default to repair it. `direct` and `noexit` are listed after the exits as routes that are always there and cannot be removed. The Create form and the "Change exit" dialog warn in the same way.
+The screen has the default exit as a choice at the top, with the VMs that follow it, then two views: Exits and Routing rules. The exit list on the left shows the name, kind and place (the first-seen place of a pvm-exit, the chain of a Mihomo exit) and the number of VMs, then `direct` and `noexit`; the exit chosen in it is shown on the right with the VMs and rules that use it. Unlike the prototype, the list and the detail scroll apart, so a long detail keeps the list in view, and a divider between them sets the list's width: by a drag or the arrow keys, back to 260px by a double click; the window remembers it and keeps the detail at least 360px wide. A window narrower than 860px shows only the list; an exit opens in its place, under the default exit and the tabs, with the way back to the list right of the tabs. The default exit is marked. `pvm exit rm` leaves the cluster default as it is, so the default can name an exit that no longer exists; VMs that follow it are then blocked. The screen warns about that, and `direct` or `noexit` can be set as the default to repair it. `direct` and `noexit` are listed after the exits as routes that are always there and cannot be removed. The Create form and the "Change exit" dialog warn in the same way.
 
-- **Add** runs `pvm exit add <name> --server <host:port> --token-file <file>`, or `pvm exit add-warp <name>`. The token field is a password field; see Secrets above. The transport stays the CLI's `auto`.
-- **Test** runs `pvm exit test <exit>`; the speed test is an option.
-- **Remove** warns when the default exit, a VM or a route rule still uses the exit, then runs `pvm exit rm`. The CLI does no such check; the app works it out from `/v1/clusters`.
+- **Add an exit** is a small wizard: first the kind, then its details, each step with the command it runs.
+  - An invite runs `pvm exit add <name> --invite-file <file>`.
+  - Your own VPS runs `pvm exit add <name> --server <host:port> --token-file <file>`, or deploys pvm-exit over SSH with `pvm exit deploy <name> --ssh <target>`; both take a transport (auto, UDP or TCP). The deploy passes `BatchMode=yes` to ssh, so it never waits for a question the app cannot show: it signs in with the user's own SSH key, and a server whose host key ssh has not seen yet, or sudo that asks for a password, fails with the reason.
+  - Cloudflare WARP runs `pvm exit add-warp <name>`.
+  - Mihomo takes a subscription link or a config file, reads the nodes with `pvm exit import <name> ... --list --json`, and then offers them to pick one, with a search: `pvm exit import <name> --subscription-file <file> --select <node>` or `--file <file> --select <node>`. The link is a password field and reaches the CLI in a private file, as a token does; the page shows only its host.
+  - The token, the invite and the link are secrets; see Secrets above. A new exit shows in the list while it is being added.
+- **Test** runs `pvm exit test <exit>`, with `--speed` for a pvm-exit. A Mihomo exit is tested through its core on the gateway, so a VM has to use it first.
+- **Remove** asks where the default route, the VMs routed through the exit and the rules naming it go instead (another exit, `direct` or `noexit`, `noexit` by default), lists the commands, and names the running VMs that restart for the new route. It runs `pvm route default --via <to>`, `pvm route <vm> --via <to>` and, for the rules, the same rewrite as saving rules does (a proxy rule moved to `direct` becomes a direct rule), then `pvm exit rm <exit>`. The CLI does no such check; the app works it out from `/v1/clusters` and `/v1/routes`.
 - **Default** runs `pvm route default --via <exit>`.
-- **Per VM** runs `pvm route <vm> --via <exit|direct|noexit|default>`, from the VM list or here; `default` makes the VM follow the default exit again. The app warns that a running VM restarts.
+- **A pvm-exit** shows its server and endpoint, its transport, the time zone and locale, IP drift protection, the test, and "Other devices": **Export a WireGuard config** asks where to save, then runs `pvm exit client-config <exit> --output <file>`. Changing the transport and creating an invite for another computer have no pvm command yet: the app shows them greyed out (the browser mock lets them be tried).
+- **A Mihomo exit** shows where its nodes come from (the subscription host, or the file), the chain and the nodes with a search; "Use only this" runs `pvm exit set <exit> --chain <node>`, and **Edit chain** orders relays before the exit node and runs `pvm exit set <exit> --chain <relay,...,exit>`. A subscription exit adds **Subscription updates**: "Update now" runs `pvm exit update <exit>`, the last update with its added and removed nodes or its error, and the automatic update (off, 6, 12 or 24 hours, 7 days) runs `pvm exit set <exit> --update-every <interval>`. A node of the chain that left the subscription is kept with its old settings; the page warns and offers to pick another.
+- **Time zone and locale** are lists with Automatic first (the zone found from the exit's address, and en_US.UTF-8), and **IP drift protection** (static, dynamic within a city, region, country or anywhere, or off) runs `pvm exit set <exit>` with `--tz`, `--locale` (`auto` drops a choice), `--ip-mode` and `--ip-scope`; "Rebind" adds `--rebind`. The baseline address and place are shown; the tunnel addresses are not.
+- **Routing rules** are a table edited as a draft: add, remove, reorder by dragging the grip or with the arrows, change the match, the pattern and where it goes (an exit, direct, noexit, or internal DNS with an optional resolver). The state line says whether the rules are saved, changed or which rule is wrong, and "Commands that will run" lists them. `pvm route add` only appends, so the app removes the rules from the first change on, last first, with `pvm route rm <n>`, then adds the rest in order; when the rules changed since the page read them, it refuses. "Try an address" runs `pvm route explain <vm> <target>`.
+- **Per VM** the exit is changed on the VM's page or from the VM list: `pvm route <vm> --via <exit|direct|noexit|default>`; `default` makes the VM follow the default exit again. The app warns that a running VM restarts.
 
 ### Workspaces
 
@@ -204,7 +242,9 @@ The workspace list shows the id, VM, mode, host folder and last transfer.
 - **Start the daemon at login** runs `pvm daemon install` or `pvm daemon uninstall`, which manage the existing `pvm-daemon` scheduled task.
 - **Open PVM Desktop at login** writes or removes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\pvm-desktop`.
 - **Language** shows the window in English or Simplified Chinese, or follows the language of Windows. The choice is the window's own: it is kept in the WebView2 profile, not in `config.yaml`, and runs no command. What pvm prints stays as it is in both: task titles, commands, output, error messages and the hint of a failed VM.
-- **About** shows the app version, the daemon version, accelerator and TCG fallback warning, and the data folder. When the two versions differ, it says to run the installer again.
+- **Appearance** is light, dark, or follows Windows; kept in the WebView2 profile.
+- **Apps** chooses whether opening a program on a stopped VM starts it right away or asks first.
+- **About** shows the app version, the daemon version, the QEMU build with a link to its screen, accelerator and TCG fallback warning, and the data folder. When the two versions differ, it says to run the installer again. When `pvm` found a newer release, read from the CLI's own update check cache so that the app itself makes no network request, it says so and shows `pvm upgrade`; "Check for updates" runs `pvm upgrade --check`.
 
 ## Core changes first (M0)
 
@@ -247,6 +287,7 @@ These land in the CLI and daemon before the app. Each is its own commit, with te
   - `GET /v1/apps/catalog` lists the catalog.
   - `POST /v1/vms/{name}/apps/install` takes a list of ids and streams ndjson output, like `apps/prepare`. It runs each script through the agent with a time limit of 15 minutes, and records the installed ids in the VM's `app.json`. The first failure ends the run. A client sends one id per request, as the daemon client limits a whole response to 20 minutes.
   - `GET /v1/apps` and `GET /v1/vms/{name}/apps` answer `{"apps": [...], "installed": {<vm>: [<id>...]}}`.
+  - `GET /v1/vms/{name}/apps/icons?program=<name>...` answers `{<program>: {"type": ..., "data": <base64>}}` for the tiles. Program names are first words of commands without a path, at most 64 per request. On a running VM, `app_icons.py` reads each program's desktop entry through the agent and prints its icon, preferring the hicolor theme, where a program installs its own. The daemon keeps only PNG and SVG files of at most 256 KiB whose first bytes match their type. The answer is kept in the VM's `app/icons.json`, so a stopped VM answers from it.
   - A window app also runs the Xpra preparation first.
 - **CLI commands.**
   - `pvm app catalog`.
@@ -264,7 +305,7 @@ These land in the CLI and daemon before the app. Each is its own commit, with te
   - The backend is `internal/desktop`. Its `App` struct is bound to the window, so the frontend calls `window.go.desktop.App.<Method>`; every exported method of that struct is callable from the frontend, and nothing else is.
   - `cmd/pvm-desktop` holds the Wails window (Windows only; elsewhere the program says so and exits) and the frontend in `cmd/pvm-desktop/frontend` (TypeScript and Vite, no framework).
   - The look of the frontend follows [desktop-design-prompt.md](desktop-design-prompt.md): one stylesheet whose colours and sizes are CSS variables, a light and a dark theme that follow the system, and icons drawn inline. It loads nothing from outside. Headings use one bundled font, Newsreader, from the `@fontsource-variable/newsreader` package (SIL OFL 1.1); the build copies its licence next to it. The text of the window is in `src/en.ts` and `src/zh.ts`.
-  - `npm run dev` in the frontend folder serves the page in a browser with a made-up backend (`src/mock.ts`), for working on the screens without Windows. A build leaves that file out.
+  - `npm run dev` in the frontend folder serves the page in a browser with a made-up backend (`src/mock.ts`), for working on the screens without Windows. A build leaves that file out. With the made-up backend, `?screen=<screen>&vm=<vm>` opens a screen and `?click=<key>,<key>` clicks the controls with those `data-key` values, for screenshots; `?mock=<scene>` picks a scene such as `empty`, `noqemu` or `upgrade`.
   - Wails is pinned in `go.mod` and the frontend dependencies in `package-lock.json`. Choose the latest stable versions released at least two weeks before.
   - The built frontend is not committed. It is embedded only with the `production` build tag, so `go build ./...`, `go vet ./...` and `go test ./...` need no Node.
 - **Build.** `script/build-desktop.sh` runs on any host with Go and Node:
@@ -297,7 +338,7 @@ These land in the CLI and daemon before the app. Each is its own commit, with te
   - The resolve order with `default_vm`, including a deleted default VM.
   - The app working directory.
   - Catalog parsing and the install stream.
-- **Run on a native WHPX host** against a real daemon, from a local build in WebView2: the VM list with start and its stages, the file manager, an app and a URL as host windows, the Activity panel, the Create, Exits, Workspaces and Settings screens with live data, the dark theme and the card view, and, before the redesign, creating a VM and deleting it. Terminal, App and Files on a stopped VM, and Files of a workspace whose VM was stopped: the question, the start with its stages in the row, and the terminal in the home directory or the window once the VM was ready, with no question in the console; Files on a VM started from the CLI, which only waited; and a stop during the wait, which left the file manager unopened, with its command to copy.
+- **Run on a native WHPX host** against a real daemon, from a local build in WebView2: the VM list with start and its stages, the file manager, an app and a URL as host windows, the task drawer, the Create, Exits, Workspaces and Settings screens with live data, the dark theme and the card view, and, before the redesign, creating a VM and deleting it. Terminal, App and Files on a stopped VM, and Files of a workspace whose VM was stopped: the question, the start with its stages in the row, and the terminal in the home directory or the window once the VM was ready, with no question in the console; Files on a VM started from the CLI, which only waited; and a stop during the wait, which left the file manager unopened, with its command to copy.
 - **End to end from the installers**, not done yet:
   - Install with both installers and open the app from the Start menu.
   - Create a VM with Claude Code preinstalled, from an empty data folder (golden bake) and again with the golden present.
@@ -316,7 +357,7 @@ These land in the CLI and daemon before the app. Each is its own commit, with te
 3. **Later:**
    - A tray icon with VM state.
    - A daemon event stream in place of polling.
-   - Screens for snapshots, port maps, mounts and logs.
+   - A screen for logs.
    - The WSL2 backend through a bridge to the daemon in WSL.
    - Exit lists with failover.
    - macOS and Linux builds.

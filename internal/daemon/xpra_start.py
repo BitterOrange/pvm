@@ -1,4 +1,4 @@
-# pvm starts the Xpra server through this file, which changes six
+# pvm starts the Xpra server through this file, which changes seven
 # things in it before it runs, and one in its audio processes.
 #
 # Text a host input method commits, such as Chinese from Microsoft Pinyin,
@@ -44,6 +44,13 @@
 # apps read them again when the screen's size changes, not when only the
 # monitors do; each names the one output, as GTK leaves out a monitor
 # without one.
+#
+# A dialog that does not place itself, or asks for 0, 0, opens centred on
+# the window it belongs to (WM_TRANSIENT_FOR), or on the monitor under the
+# pointer if it belongs to none, and inside that monitor. The X screen has
+# no window manager to place it, and the server reads the position from
+# the size hints, where it is obsolete and 0, 0: dialogs opened in the top
+# left corner of the screen.
 #
 # Small updates, and the first update after a pause, go out lossless as
 # rgb. At pvm's fixed quality Xpra sent every update lossy and the same
@@ -489,6 +496,71 @@ def _patch_frames(window_module):
     BaseWindowModel.update_wm_state = update_wm_state
 
 
+def _patch_placement(window_module):
+    from xpra.x11.bindings.core import X11CoreBindings
+    from xpra.x11.bindings.window import X11WindowBindings
+    from xpra.x11.error import xswallow
+
+    read = window_module.WindowModel._read_initial_X11_properties
+
+    def parent_area(xid):
+        """Where the parent is on the screen: a managed window sits at 0, 0
+        in its frame, which is where the client shows it."""
+        x11 = X11WindowBindings()
+        root = _monitors().root
+        if not xid or not x11.is_mapped(xid):
+            return None
+        geom = x11.getGeometry(xid)
+        frame = x11.getParent(xid)
+        if not geom or not frame:
+            return None
+        if frame == root:
+            return tuple(geom[:4])
+        # a frame that is not shown is parked off the root
+        framegeom = x11.getGeometry(frame)
+        if not framegeom or x11.getParent(frame) != root or not x11.is_mapped(frame):
+            return None
+        return framegeom[0], framegeom[1], geom[2], geom[3]
+
+    def read_initial(self):
+        read(self)
+        # the server takes a window's position from its size hints, where
+        # it is obsolete and 0, 0: GTK dialogs came with 0, 0 to keep
+        if self.get_property("set-initial-position") and tuple(self.get_property("requested-position") or ()) != (0, 0):
+            return
+        try:
+            place(self)
+        except Exception as e:
+            print(f"pvm: cannot place window {self.xid:#x}: {e}", file=sys.stderr)
+
+    def place(self):
+        parent = self.get_property("transient-for") or 0
+        if not parent and "DIALOG" not in (self.get_property("window-type") or ()):
+            return
+        w, h = self.get_property("requested-size")
+        with xswallow:
+            screens = _monitors().geometries()
+            area = parent_area(parent)
+            if area:
+                cx, cy = area[0] + area[2] // 2, area[1] + area[3] // 2
+            else:
+                cx, cy = X11CoreBindings().query_pointer()[:2]
+            mx, my, mw, mh = next((m for m in screens if m[0] <= cx < m[0] + m[2] and m[1] <= cy < m[1] + m[3]),
+                                  screens[0])
+            if not area:
+                area = mx, my, mw, mh
+            x = area[0] + (area[2] - w) // 2
+            y = area[1] + (area[3] - h) // 2
+            # inside the monitor, its top left first so the title stays on it
+            x = max(mx, min(x, mx + mw - w))
+            y = max(my, min(y, my + mh - h))
+            X11WindowBindings().MoveWindow(self.xid, x, y)
+            self._internal_set_property("set-initial-position", True)
+            self._internal_set_property("requested-position", (x, y))
+
+    window_module.WindowModel._read_initial_X11_properties = read_initial
+
+
 class _MonitorInfo(ctypes.Structure):
     _fields_ = [("name", ctypes.c_ulong), ("primary", ctypes.c_int), ("automatic", ctypes.c_int),
                 ("noutput", ctypes.c_int), ("x", ctypes.c_int), ("y", ctypes.c_int),
@@ -525,6 +597,17 @@ class _Monitors:
         self.root = x11.XDefaultRootWindow(self.display)
         self.count = 0
 
+    def geometries(self):
+        """The monitors as (x, y, width, height), or the screen."""
+        n = ctypes.c_int()
+        mons = self.xrr.XRRGetMonitors(self.display, self.root, 1, ctypes.byref(n))
+        try:
+            found = [(m.x, m.y, m.width, m.height) for m in mons[:n.value] if m.width > 0 and m.height > 0]
+        finally:
+            if mons:
+                self.xrr.XRRFreeMonitors(mons)
+        return found or [(0, 0, self.x11.XDisplayWidth(self.display, 0), self.x11.XDisplayHeight(self.display, 0))]
+
     def _list(self):
         n = ctypes.c_int()
         mons = self.xrr.XRRGetMonitors(self.display, self.root, 0, ctypes.byref(n))
@@ -558,11 +641,20 @@ class _Monitors:
         self.x11.XSync(self.display, 0)
 
 
+_monitor_conn = []
+
+
+def _monitors():
+    """The one connection that sets the monitors and reads them."""
+    if not _monitor_conn:
+        _monitor_conn.append(_Monitors())
+    return _monitor_conn[0]
+
+
 def _patch_monitors(seamless):
     from xpra.server.source.display import DisplayConnection
     from xpra.server.common import get_sources_by_type
     set_screen_size = seamless.SeamlessServer.set_screen_size
-    monitors = []
 
     def set_monitors(self, w, h):
         clients = get_sources_by_type(self, DisplayConnection)
@@ -580,9 +672,7 @@ def _patch_monitors(seamless):
                 geometries.append((x, y, mw, mh))
         if len(geometries) < 2:
             geometries = [(0, 0, w, h)]
-        if not monitors:
-            monitors.append(_Monitors())
-        monitors[0].set(geometries, primary)
+        _monitors().set(geometries, primary)
 
     def try_set_monitors(self, w, h):
         try:
@@ -606,7 +696,10 @@ class _AfterImport(importlib.abc.MetaPathFinder):
     """Patches a module as it is imported: the window models need the X
     display, which the server opens only after this file has run."""
 
-    hooks = {"xpra.x11.models.window": _patch_frames, "xpra.x11.server.seamless": _patch_monitors}
+    hooks = {
+        "xpra.x11.models.window": lambda m: (_patch_frames(m), _patch_placement(m)),
+        "xpra.x11.server.seamless": _patch_monitors,
+    }
 
     def find_spec(self, name, path, target=None):
         hook = self.hooks.get(name)

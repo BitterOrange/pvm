@@ -81,6 +81,7 @@ func (a *App) runTask(title string, steps []step) Task {
 	defer func() {
 		a.runningMu.Lock()
 		delete(a.running, t.ID)
+		delete(a.stopping, t.ID)
 		a.runningMu.Unlock()
 	}()
 	for i, s := range steps {
@@ -92,6 +93,14 @@ func (a *App) runTask(title string, steps []step) Task {
 		a.send(eventTask, snapshot)
 	}
 	for i, s := range steps {
+		if a.stopAsked(t.ID) {
+			t.Done, t.Error = true, "stopped before this step; the steps from here on did not run"
+			for _, rest := range steps[i:] {
+				t.Remaining = append(t.Remaining, rest.display)
+			}
+			publish()
+			return t
+		}
 		t.Steps[i].State = stepRunning
 		publish()
 		if err := a.runStep(t.ID, i, s); err != nil {
@@ -108,6 +117,28 @@ func (a *App) runTask(title string, steps []step) Task {
 	t.Done, t.OK = true, true
 	publish()
 	return t
+}
+
+func (a *App) stopAsked(id int64) bool {
+	a.runningMu.Lock()
+	defer a.runningMu.Unlock()
+	return a.stopping[id]
+}
+
+// StopTask stops a running task once the step at work ends. A pvm
+// command is never killed halfway, so what it changes stays whole; the
+// steps after it do not run and the task lists them to run by hand.
+func (a *App) StopTask(id int64) error {
+	if err := a.native(); err != nil {
+		return err
+	}
+	a.runningMu.Lock()
+	defer a.runningMu.Unlock()
+	if _, ok := a.running[id]; !ok {
+		return fmt.Errorf("task %d is not running", id)
+	}
+	a.stopping[id] = true
+	return nil
 }
 
 func (a *App) runStep(id int64, index int, s step) error {

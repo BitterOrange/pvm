@@ -82,7 +82,7 @@ type Leftover struct {
 func Leftovers(p *paths.Paths) []Leftover {
 	var out []Leftover
 	add := func(path, reason string) {
-		out = append(out, Leftover{Path: path, Reason: reason, Size: dirSize(path)})
+		out = append(out, Leftover{Path: path, Reason: reason, Size: DirSize(path)})
 	}
 	if entries, err := os.ReadDir(p.QEMUBuilds()); err == nil {
 		st, _ := LoadState(p)
@@ -118,7 +118,8 @@ func Leftovers(p *paths.Paths) []Leftover {
 	return out
 }
 
-func dirSize(path string) int64 {
+// DirSize is the bytes of the regular files under path.
+func DirSize(path string) int64 {
 	var n int64
 	filepath.Walk(path, func(_ string, fi os.FileInfo, err error) error {
 		if err == nil && fi.Mode().IsRegular() {
