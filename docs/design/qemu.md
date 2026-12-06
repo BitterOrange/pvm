@@ -40,7 +40,7 @@ Every step leaves every platform with a way to get a working QEMU.
 | 1b | new `install.sh` once v1.4.0 is Latest; v1.4.1 | Installers without QEMU; QEMU is set up on first run. |
 | 2a | pvm-qemu `11.2.0-pvm1` or `11.1.4-pvm1` | The next stock build, released for its own fixes. WHPX AVX does not depend on it. |
 | 2b | pvm v1.5.0 | A build per VM, CPU arguments from capabilities, WHPX AVX opt-in per VM with a global kill switch. The transitional code is deleted, so v1.3.x users upgrade through a v1.4.x release. |
-| 2c | v1.5.x | AVX becomes the default for new VMs after a soak on both CPU vendors. |
+| 2c | v1.5.2 | AVX is the default for new VMs; an AMD soak is still open. |
 
 Tags with a `-` are published as GitHub prereleases, so v1.3.6 clients can test `pvm upgrade --to v1.4.0-rc1` without moving `/releases/latest`.
 
@@ -417,7 +417,7 @@ The safe profile does not hide AVX from CPUID. Phase 0 found that under WHPX the
 - A golden image's kernel args seed its clones, and each clone reconciles at first start.
 - Snapshots are invalidated through `qemu_args`.
 
-AVX is opt-in in v1.5.0. It becomes the default for new VMs on capable builds in v1.5.x, after at least 8 hours per CPU vendor (10 vCPUs, Claude Desktop, `stress-ng --verify`) with no guest crash. Existing VMs are unchanged.
+AVX is opt-in in v1.5.0 and the default for new VMs on capable builds from v1.5.2, after about 20 hours of real use on an Intel host (10 vCPUs, Claude Desktop) with no guest crash. A create request without `whpx_avx` gets it under WHPX on a build declaring `whpx_avx_ok` unless `whpx_avx: off`; `pvm create --no-avx` and Desktop's unticked box send `false`. Existing VMs are unchanged. An AMD host has not been soaked.
 
 ## Phases and exit criteria
 
@@ -455,7 +455,7 @@ The per-VM pin, the profiles and kill switch, the reconciler, Desktop's per-VM Q
 
 ### Phase 2c: v1.5.x
 
-v1.5.x gives new VMs on capable builds `whpx_avx=true` unless the kill switch is set, with the soak results in the notes. Exit: the soak passed on both CPU vendors.
+v1.5.2 gives new VMs on capable builds `whpx_avx=true` unless the kill switch is set, with the soak results in the notes. Exit: the soak passed on both CPU vendors; the Intel soak was real use, the AMD one is still open.
 
 ## Rule changes
 
@@ -576,7 +576,7 @@ Taken on 2026-11-27. Decisions 2, 4 and 14 took the simpler alternative; the oth
 20. **What v1.4.0 pins.** The newest stock tag that passed the phase 0 run on all three hosts, today `11.1.3-pvm1`, with the phase 1 WHPX arguments unchanged.
 21. **Update cadence and revocation.** Re-pin within 14 days of an upstream stable or security release that affects the shipped configuration; revoke builds with a known security or data-loss bug.
 22. **Phase 2 build.** AVX uses whichever pinned build passed the soak, `11.1.3-pvm1` today; `11.1.3-pvm2` is not released.
-23. **AVX policy.** Opt-in in v1.5.0 with CET cleared in the guest, the default after at least 8 hours per CPU vendor. Who provides the second-vendor WHPX host is still open.
+23. **AVX policy.** Opt-in in v1.5.0 with CET cleared in the guest, the default for new VMs from v1.5.2 after real use on an Intel host. Who provides the second-vendor WHPX host is still open.
 24. **No self-hosted runner** for this work.
 25. **Uninstall keeps builds** and documents `pvm qemu rm --all -y`.
 26. **The GPL gap in past releases** gets a licensing review before v1.4.0.

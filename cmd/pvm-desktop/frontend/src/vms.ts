@@ -110,9 +110,13 @@ export interface QEMUControls {
   label(): void;
 }
 
-export function qemuControls(): QEMUControls {
+// With avxByDefault (the Create page) the box is ticked on a validated build
+// until the user changes it, as pvm create gives AVX by default.
+export function qemuControls(avxByDefault = false): QEMUControls {
   const build = select([], "default");
   const box = h("input", { type: "checkbox", class: "switch", role: "switch" });
+  let avxTouched = false;
+  box.addEventListener("input", () => (avxTouched = true));
   const avxTitle = h("span", { class: "label" });
   const avxNote = h("span", { class: "hint" });
   const avxField = h("div", { class: "field" }, avxTitle, h("label", { class: "check check--switch" }, box, avxNote));
@@ -127,6 +131,8 @@ export function qemuControls(): QEMUControls {
     avx.box.disabled = !ok;
     if (!ok) {
       avx.box.checked = false;
+    } else if (avxByDefault && !avxTouched) {
+      avx.box.checked = true;
     }
     avxNote.textContent = ok ? t.vms.qemuAVXShort : t.vms.qemuAVXNo;
   };

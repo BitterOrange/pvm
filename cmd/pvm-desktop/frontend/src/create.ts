@@ -22,7 +22,7 @@ const disk = sizeControl("create:disk", () => t.create.disk, 10, 1);
 // the disk slider ends here; the CLI takes more
 const diskMost = 500;
 const exit = select([], "");
-const qemu = qemuControls();
+const qemu = qemuControls(true);
 // the App settings in the same groups and controls as the dialog
 const settings = appSettingsForm("create", { live: false });
 settings.load(newAppConfig);

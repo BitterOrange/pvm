@@ -197,14 +197,14 @@ pvm qemu use official       # 使用 Homebrew、发行版或 MSYS2 的 QEMU
 pvm qemu check --default    # 退出码 0 正常，3 未配置，1 不合格
 pvm qemu gc -y              # 清理旧版本留下的目录
 pvm qemu use official --vm dev1   # 固定一台已停止的虚拟机；用 default 恢复跟随默认构建
-pvm qemu use --vm dev1 --avx      # Windows：在通过验证的构建上启用 AVX
+pvm qemu use --vm dev1 --no-avx   # Windows：关闭一台虚拟机的 AVX；--avx 重新启用
 ```
 
 每个构建在首次使用前和二进制变化后，都必须通过版本、加速器、设备、试启动和固件检查；文件被改动的项目构建会被拒绝。RAM 快照只能恢复到写入它的同一构建。没有 QEMU 时 daemon 照常运行，装好新构建后无需重启即可使用。
 
 每台虚拟机默认使用默认构建，也可以用 `pvm create --qemu <tag>|official` 或 `pvm qemu use ... --vm` 固定到某个构建。固定的构建缺失或检查不通过时，这台虚拟机会报错无法启动；pvm 绝不换用其他构建运行它，`pvm qemu rm` 也会拒绝删除被固定的构建。
 
-在 Windows（WHPX）上，虚拟机默认不带 AVX。`pvm create --avx` 或 `pvm qemu use --vm dev1 --avx` 会在本 pvm 验证过的构建上（见 `pvm qemu ls` 的 WHPX-AVX 列）让虚拟机使用宿主机的 AVX；pvm 会设置客户机内核参数，重启一次检查参数，再以 AVX 重启虚拟机。在 `~/.pvm/config.yaml` 里设置 `whpx_avx: off`，所有虚拟机下次启动时都会关闭 AVX。
+在 Windows（WHPX）上，新建的虚拟机在本 pvm 验证过的构建上（见 `pvm qemu ls` 的 WHPX-AVX 列）默认使用宿主机的 AVX；pvm 会设置客户机内核参数，重启一次检查参数，再以 AVX 重启虚拟机。`pvm create --no-avx` 新建不带 AVX 的虚拟机，`pvm qemu use --vm dev1 --avx` 或 `--no-avx` 修改已有的虚拟机；v1.5.2 之前创建的虚拟机保持原来的设置。在 `~/.pvm/config.yaml` 里设置 `whpx_avx: off`，所有虚拟机下次启动时都会关闭 AVX，新建的虚拟机也不带 AVX。
 
 ## 支持的镜像和宿主机
 
@@ -249,6 +249,7 @@ ufw route allow in on pvmexit1 out on eth0
 
 近期版本（全部版本见 [docs/release-notes](docs/release-notes)）：
 
+- **v1.5.3**（进行中）：Windows（WHPX）上新建的虚拟机在验证过的构建上默认启用 AVX（`pvm create --no-avx` 可不启用）。
 - **v1.5.2**（进行中）：`pvm app` 的小块更新和停顿后的第一帧直接无损发送，拖选文字时高亮紧跟鼠标，不再先模糊后变清晰；基于 core26 的 Firefox snap 又能启动了，网页应用也能共用同一个 Firefox；Firefox 全屏播放视频时画面正好铺满屏幕，不再超出下边缘；gedit 和 Firefox 里的文字改为无损发送，速度也更快：滚动文字页面从约 13 fps 提高到约 23 fps；应用现在能识别出虚拟机的 Xfce 桌面，Chromium 会把密钥存进密钥环，Claude Desktop 因此能保存登录 token；镜像改用各发行版自带的 Firefox（Ubuntu 上是 snap 版），旧的 Ubuntu 虚拟机运行 `pvm app install firefox` 也会换过去，此前 unattended-upgrades 会让它在 Mozilla 的 deb 和 snap 之间来回切换；应用能看到宿主的多个显示器，菜单和全屏窗口都会落在所属的显示器上。
 - **v1.5.1**：macOS 上 `pvm app` 的剪贴板桥接只发给前台的虚拟机，不再回传，多个文件不再丢失，CPU 开销也大幅降低。
 - **v1.5.0**：按虚拟机选择 QEMU 构建，WHPX 上可用 AVX；`noexit` 和 `default` 路由，以及可屏蔽目标的分流规则；出口路由不再落到其他出口；删除 `pvm exit-agent` 和 v1.4.x 的 QEMU 收编。
@@ -262,7 +263,7 @@ ufw route allow in on pvmexit1 out on eth0
 - PVM Desktop：从安装包完整测试、自行更新、托盘图标、应用的桌面快捷方式，以及卸载目录应用
 - `pvm desktop --modern`（桌面作为宿主机窗口）成为默认（1.6.x）
 - WSL2 上的 `pvm app`
-- 在 Intel 和 AMD 主机上完成更长时间的测试后，WHPX 上新建的虚拟机默认启用 AVX
+- WHPX 上的 AVX：在 AMD 主机上做长时间测试
 
 细节和候选项见 [docs/roadmap.md](docs/roadmap.md)。
 

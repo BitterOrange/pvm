@@ -126,7 +126,7 @@ create options:
   --smbios-spoof  spoof dmi as a dell optiplex desktop
   --share MODE  private (default), global, or none
   --qemu BUILD  pin the vm to a QEMU build: a pvm-qemu tag or official (default: follow the default build)
-  --avx         windows (whpx) only: give the vm avx, on a build validated for it (pvm qemu ls)
+  --avx|--no-avx  windows (whpx) only: avx, the default on a build validated for it (pvm qemu ls), or none
   --no-start    create disk and metadata without starting the vm
   --no-wait     return before cloud-init finishes
 

@@ -623,8 +623,11 @@ func (a *App) CreateVM(r CreateRequest) (Task, error) {
 	if r.QEMU != "" {
 		create = append(create, "--qemu", r.QEMU)
 	}
+	// pvm create alone gives AVX where it can
 	if r.AVX {
 		create = append(create, "--avx")
+	} else {
+		create = append(create, "--no-avx")
 	}
 	steps := one(create...)
 	if route {
