@@ -15,6 +15,7 @@ import (
 	"github.com/huangzheng2016/pvm/internal/config"
 	"github.com/huangzheng2016/pvm/internal/exit"
 	"github.com/huangzheng2016/pvm/internal/image"
+	"github.com/huangzheng2016/pvm/internal/qemu"
 	"github.com/huangzheng2016/pvm/internal/workspace"
 )
 
@@ -33,6 +34,10 @@ type vmInfo struct {
 		Name   string `json:"name"`
 		Image  string `json:"image"`
 		Role   string `json:"role"`
+		User   string `json:"user"`
+		IP     string `json:"ip"`
+		TZ     string `json:"tz"`
+		Locale string `json:"locale"`
 		CPUs   int    `json:"cpus"`
 		MemMB  int    `json:"mem_mb"`
 		DiskGB int    `json:"disk_gb"`
@@ -42,8 +47,10 @@ type vmInfo struct {
 		WHPXAVX   bool   `json:"whpx_avx"`
 	} `json:"spec"`
 	Running bool `json:"running"`
-	Ready   bool `json:"ready"`
-	Stage   struct {
+	// Uptime is a Go duration, for a running VM.
+	Uptime string `json:"uptime"`
+	Ready  bool   `json:"ready"`
+	Stage  struct {
 		Stage  string `json:"stage"`
 		Detail string `json:"detail"`
 	} `json:"stage"`
@@ -131,8 +138,19 @@ type VM struct {
 	Default bool `json:"default"`
 	// QEMU is the build the VM is pinned to; empty follows the default.
 	QEMU string `json:"qemu"`
+	// QEMUMissing: the build it is pinned to is not installed.
+	QEMUMissing bool `json:"qemu_missing"`
 	// AVX: the VM asked for the WHPX AVX profile.
 	AVX bool `json:"avx"`
+	// User is the login user pvm made in the guest; IP its address on
+	// the cluster network, empty before it has one.
+	User string `json:"user"`
+	IP   string `json:"ip"`
+	// UptimeS is how long a running VM has run, in seconds.
+	UptimeS int64 `json:"uptime_s"`
+	// TZ and Locale are the region the VM's exit gave it.
+	TZ     string `json:"tz"`
+	Locale string `json:"locale"`
 }
 
 // VMs lists the user VMs; gateways are hidden.
@@ -152,6 +170,11 @@ func (a *App) VMs() ([]VM, error) {
 	if err != nil {
 		return nil, err
 	}
+	// an unreadable registry shows on the QEMU page, not on every VM
+	builds, err := qemu.LoadState(a.p)
+	if err != nil {
+		builds = nil
+	}
 	list := []VM{}
 	for _, in := range infos {
 		if in.Spec.Role == "gateway" {
@@ -162,7 +185,12 @@ func (a *App) VMs() ([]VM, error) {
 			CPUs: in.Spec.CPUs, MemMB: in.Spec.MemMB, DiskGB: in.Spec.DiskGB,
 			Default: in.Spec.Name == cfg.DefaultVM,
 			QEMU:    in.Spec.QEMUBuild, AVX: in.Spec.WHPXAVX,
+			User: in.Spec.User, IP: in.Spec.IP, TZ: in.Spec.TZ, Locale: in.Spec.Locale,
 		}
+		if d, err := time.ParseDuration(in.Uptime); err == nil && in.Running {
+			v.UptimeS = int64(d / time.Second)
+		}
+		v.QEMUMissing = builds != nil && v.QEMU != "" && builds.Find(v.QEMU) == nil
 		v.State, v.Stage, v.Hint = vmState(in)
 		v.Exit, v.ExitOwn = rt.exitOf(v.Name)
 		list = append(list, v)
@@ -303,11 +331,15 @@ type Exit struct {
 	Name     string `json:"name"`
 	Kind     string `json:"kind"` // agent (pvm-exit over WireGuard), warp or mihomo
 	Endpoint string `json:"endpoint"`
+	// Server is an agent exit's control plane.
+	Server string `json:"server"`
 	// Transport is udp or tcp, for agent exits.
 	Transport string `json:"transport"`
-	// TZ is set, or found from the exit's address, which then ends in
-	// "(auto)".
+	// TZ and Locale are the ones set, "" for automatic: TZAuto is the
+	// zone found from the exit's address, "" before a VM used the exit,
+	// and the locale is then en_US.UTF-8.
 	TZ      string `json:"tz"`
+	TZAuto  string `json:"tz_auto"`
 	Locale  string `json:"locale"`
 	Default bool   `json:"default"`
 	// IPMode is how pvm treats the exit's address moving: static, dynamic
@@ -316,14 +348,39 @@ type Exit struct {
 	IPMode  string `json:"ip_mode"`
 	IPScope string `json:"ip_scope"`
 	Anchor  string `json:"anchor"`
-	// Node and Chain are a Mihomo exit's node and the hops before it.
+	// AnchorIP is the exit address the policy was anchored to.
+	AnchorIP string `json:"anchor_ip"`
+	// Node is a Mihomo exit's exit node, and Chain the nodes its traffic
+	// passes, Node last.
 	Node  string   `json:"node"`
 	Chain []string `json:"chain"`
+	// File is the config file a Mihomo exit's nodes came from, and
+	// Subscription the link they come from instead.
+	File         string        `json:"file"`
+	Subscription *Subscription `json:"subscription"`
 	// VMs are the VMs whose traffic leaves through this exit, by their own
 	// route or by following the default.
 	VMs []string `json:"vms"`
 	// Rules are the split rules that name this exit.
 	Rules []string `json:"rules"`
+}
+
+// Subscription is a Mihomo exit's subscription. Its link holds the
+// provider's token and stays in the backend: the page shows the host.
+type Subscription struct {
+	Host string `json:"host"`
+	// Every is off, 6h, 12h, 24h or 7d.
+	Every string `json:"every"`
+	// UpdatedAt is RFC 3339, "" before the first update; Error is why it
+	// failed.
+	UpdatedAt string `json:"updated_at"`
+	Error     string `json:"error"`
+	// Added and Removed are the nodes the last update brought and took.
+	Added   []string `json:"added"`
+	Removed []string `json:"removed"`
+	// Kept are nodes of the chain that left the subscription; the exit
+	// keeps using them until the user picks others.
+	Kept []string `json:"kept"`
 }
 
 // DefaultExit is the exit VMs without their own follow: direct or a
@@ -368,7 +425,7 @@ func (a *App) Exits() ([]Exit, error) {
 func exitView(e *exit.Entry, infos []vmInfo, rt routes) Exit {
 	v := Exit{
 		Name: e.Name, Kind: "agent", Endpoint: e.Endpoint,
-		TZ: e.TZ, Locale: e.Locale,
+		TZ: e.TZ, TZAuto: e.AutoTZ, Locale: e.Locale,
 		Default: rt.DefaultExit == e.Name,
 		VMs:     []string{}, Rules: []string{}, Chain: []string{},
 	}
@@ -377,16 +434,27 @@ func exitView(e *exit.Entry, infos []vmInfo, rt routes) Exit {
 		v.Kind = "warp"
 	case e.IsMihomo():
 		v.Kind = "mihomo"
-		if e.Mihomo != nil {
-			v.Node = e.Mihomo.Selected
-			v.Chain = append(v.Chain, e.Mihomo.Chain...)
+		if m := e.Mihomo; m != nil {
+			v.Node = m.Selected
+			v.Chain = append(v.Chain, m.Hops()...)
+			v.File = m.File
+			if s := m.Subscription; s != nil {
+				v.Subscription = &Subscription{
+					Host: s.Host, Every: s.Every, Error: s.Error,
+					Added: nonNil(s.Added), Removed: nonNil(s.Removed), Kept: nonNil(s.Kept),
+				}
+				if !s.UpdatedAt.IsZero() {
+					v.Subscription.UpdatedAt = s.UpdatedAt.UTC().Format(time.RFC3339)
+				}
+			}
 		}
 	default:
 		v.Transport = e.Transport
+		v.Server = e.Server
 	}
 	v.IPMode = "off"
 	if p := e.Policy; p != nil {
-		v.IPMode, v.IPScope = p.Mode, p.Scope
+		v.IPMode, v.IPScope, v.AnchorIP = p.Mode, p.Scope, p.AnchorIP
 		var at []string
 		for _, part := range []string{p.City, p.Region, p.Country} {
 			if part != "" && !slices.Contains(at, part) {
@@ -394,9 +462,6 @@ func exitView(e *exit.Entry, infos []vmInfo, rt routes) Exit {
 			}
 		}
 		v.Anchor = strings.Join(at, ", ")
-	}
-	if v.TZ == "" && e.AutoTZ != "" {
-		v.TZ = e.AutoTZ + "(auto)"
 	}
 	for _, in := range infos {
 		if in.Spec.Role == "gateway" {
@@ -535,4 +600,12 @@ func (a *App) CreateDefaults() (CreateDefaults, error) {
 		CPUs: cfg.Defaults.CPUs, MemMB: cfg.Defaults.MemMB, DiskGB: cfg.Defaults.DiskGB,
 		Exit: rt.defaultExit(),
 	}, nil
+}
+
+// nonNil keeps a list a JSON array for the page.
+func nonNil(list []string) []string {
+	if list == nil {
+		return []string{}
+	}
+	return list
 }

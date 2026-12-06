@@ -73,7 +73,7 @@ function exportDialog(): void {
   });
 }
 
-const page = h("div", { class: "page" });
+const page = h("div", { class: "page page--measure" });
 
 export function enter(): void {
   const names = (data.vms ?? []).map((vm) => vm.name);

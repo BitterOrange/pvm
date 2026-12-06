@@ -140,7 +140,7 @@ const DLG = {
       const none = !d.form.desk && !d.form.start;
       return { title: L('添加快捷方式', 'Add a shortcut'), icon: 'monitor',
         body: `<div class="preview-sc" aria-hidden="true"><div class="desk-icon">${appIcon(pid, '', '<span class="scut">p</span>')}<span class="nm" id="scPrev">${esc(d.form.name)}</span></div>
-            <p class="hint" style="margin:0;color:var(--text)">${L('程序图标，左下角带一个小 pvm 角标，一看就知道它在虚拟机里。', 'The program’s icon with a small pvm badge at the bottom left, so it’s clear it runs in a VM.')}</p></div>
+            <p class="hint" style="margin:0;color:var(--text)">${L('程序图标，右下角带一个小 pvm 角标，一看就知道它在虚拟机里。', 'The program’s icon with a small pvm badge at the bottom right, so it’s clear it runs in a VM.')}</p></div>
           ${fld('name', L('名称', 'Name'), d.form.name, { auto: true })}
           <fieldset style="border:0;padding:0;margin:0" class="form-stack"><legend class="flabel" style="margin-bottom:6px">${L('放在', 'Put it on')}</legend>
             <label class="check"><input type="checkbox" data-c="dlg" data-key="desk" data-k="dlg-desk" ${d.form.desk ? 'checked' : ''}><span>${L('桌面', 'The desktop')}</span></label>

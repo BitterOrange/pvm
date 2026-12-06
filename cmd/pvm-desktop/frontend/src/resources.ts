@@ -30,15 +30,55 @@ export interface CpuControl {
 
 let controls = 0;
 
+export interface SizeControl {
+  field: HTMLElement;
+  range: HTMLInputElement;
+  value(): number;
+  // set moves the thumb; most is where the range ends, at least value.
+  set(value: number, most: number): void;
+  label(): void;
+}
+
+// sizeControl is a slider of whole gigabytes from least, in steps of step.
+export function sizeControl(key: string, name: () => string, least: number, step: number): SizeControl {
+  const id = "size-" + ++controls;
+  const range = h("input", { type: "range", class: "slider-range", id, min: least, max: least, step, "data-key": key });
+  const out = h("output", { class: "slider-value", for: id });
+  const title = h("label", { class: "label", for: id });
+  const draw = () => {
+    const value = Number(range.value);
+    const most = Number(range.max);
+    out.replaceChildren(h("strong", null, String(value)), " GB");
+    range.setAttribute("aria-valuetext", value + " GB");
+    range.style.setProperty("--at", String(most > least ? (value - least) / (most - least) : 1));
+  };
+  range.addEventListener("input", draw);
+  draw();
+  return {
+    field: h("div", { class: "field" }, title, h("div", { class: "slider" }, range, out)),
+    range,
+    value: () => Number(range.value),
+    set(value, most) {
+      range.max = String(Math.max(most, value));
+      range.value = String(value);
+      draw();
+    },
+    label: () => (title.textContent = name()),
+  };
+}
+
 // cpuControl is the vcpu slider. It ends at the host's logical processors,
 // or at what the VM already has, and warns when the VM would take them
 // all: the host then has none left for itself.
-export function cpuControl(key: string): CpuControl {
+export function cpuControl(key: string, compact = false): CpuControl {
   const id = "cpus-" + ++controls;
   const s = slider((value, most) => t.resources.cpusOf(value, most), { id, "data-key": key, "aria-describedby": id + "-hint" });
   const name = h("label", { class: "label", for: id });
   const hint = h("p", { class: "hint", id: id + "-hint" });
   const warning = h("div", { class: "slot", "aria-live": "polite" });
+  // compact leaves the host's count to the form around it
+  hint.hidden = compact;
+  s.el.classList.toggle("slider--bare", compact);
   const value = () => Number(s.range.value);
   const host = () => data.state?.host_cpus ?? 1;
 

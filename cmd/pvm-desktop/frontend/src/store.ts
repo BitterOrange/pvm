@@ -186,7 +186,8 @@ export async function actStart(name: string, call: () => Promise<Task>, quiet = 
 
 // nav is the screen shown. vm names the VM whose page is open, and stays
 // as the last one when another screen shows.
-export const nav = { current: "apps", vm: "", go: (_screen: string, _vm?: string): void => {} };
+// tab is the tab a VM's page opens on, "" for its first.
+export const nav = { current: "apps", vm: "", tab: "", go: (_screen: string, _vm?: string, _tab?: string): void => {} };
 
 export function memory(mb: number): string {
   return mb >= 1024 ? Number((mb / 1024).toFixed(1)) + " GB" : mb + " MB";

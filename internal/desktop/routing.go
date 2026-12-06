@@ -1,15 +1,20 @@
 package desktop
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/huangzheng2016/pvm/internal/exit"
+	"github.com/huangzheng2016/pvm/internal/proxyimport"
 )
 
 // Split routing rules and the settings of one exit.
@@ -101,10 +106,8 @@ func sameRule(x, y RouteRule) bool {
 	return x == y
 }
 
-// SaveRouteRules turns the rules the page read (was) into want. `pvm route
-// add` only appends, so the rules from the first difference on are
-// removed, last first, and the rest of want added in order. A list that
-// changed since the page read it is refused rather than overwritten.
+// SaveRouteRules turns the rules the page read (was) into want. A list
+// that changed since the page read it is refused rather than overwritten.
 func (a *App) SaveRouteRules(was, want []RouteRule) (Task, error) {
 	if err := a.native(); err != nil {
 		return Task{}, err
@@ -121,6 +124,17 @@ func (a *App) SaveRouteRules(was, want []RouteRule) (Task, error) {
 	if !slices.EqualFunc(now, was, sameRule) {
 		return Task{}, errors.New("the rules changed since this page read them; look at them again before saving")
 	}
+	steps := ruleSteps(was, want)
+	if len(steps) == 0 {
+		return Task{}, errors.New("the rules are unchanged")
+	}
+	return a.runTask("Save the routing rules", steps), nil
+}
+
+// ruleSteps turns rules was into want: `pvm route add` only appends, so
+// the rules from the first difference on are removed, last first, and
+// the rest of want added in order.
+func ruleSteps(was, want []RouteRule) []step {
 	first := 0
 	for first < len(was) && first < len(want) && sameRule(was[first], want[first]) {
 		first++
@@ -132,10 +146,7 @@ func (a *App) SaveRouteRules(was, want []RouteRule) (Task, error) {
 	for _, r := range want[first:] {
 		steps = append(steps, one(ruleArgv(r)...)...)
 	}
-	if len(steps) == 0 {
-		return Task{}, errors.New("the rules are unchanged")
-	}
-	return a.runTask("Save the routing rules", steps), nil
+	return steps
 }
 
 // ExplainRoute prints which rule or route a VM's traffic to target takes.
@@ -240,4 +251,212 @@ func (a *App) ImportMihomoExit(name, path, node string) (Task, error) {
 		argv = append(argv, "--select", node)
 	}
 	return a.runTask("Import exit "+name+" from "+filepath.Base(path), one(argv...)), nil
+}
+
+// checkNode refuses what cannot be one node in a --chain list.
+func checkNode(node string) error {
+	if strings.TrimSpace(node) == "" || strings.ContainsAny(node, ",\n\r") {
+		return fmt.Errorf("%q cannot be a node of a chain", node)
+	}
+	return nil
+}
+
+// MihomoNodes lists the nodes of a Mihomo exit.
+func (a *App) MihomoNodes(name string) ([]string, error) {
+	if err := a.native(); err != nil {
+		return nil, err
+	}
+	if err := checkExit(name); err != nil {
+		return nil, err
+	}
+	var out struct {
+		Nodes []string `json:"nodes"`
+	}
+	if err := a.daemon.Get("/v1/exits/"+url.PathEscape(name)+"/nodes", &out); err != nil {
+		return nil, err
+	}
+	if out.Nodes == nil {
+		out.Nodes = []string{}
+	}
+	return out.Nodes, nil
+}
+
+// MihomoSource is where a new Mihomo exit takes its nodes from: a config
+// file or a subscription link.
+type MihomoSource struct {
+	Name string `json:"name"`
+	File string `json:"file"`
+	Link string `json:"link"`
+}
+
+// mihomoImport is the `pvm exit import` of a source, with the link in a
+// private file that done removes: on the command line it would show in
+// the process list.
+func (a *App) mihomoImport(r MihomoSource) (argv []string, display []string, secrets []string, done func(), err error) {
+	done = func() {}
+	if err := checkNewExit(r.Name); err != nil {
+		return nil, nil, nil, done, err
+	}
+	if exit.Reserved(r.Name) {
+		return nil, nil, nil, done, fmt.Errorf("exit name %q is reserved for routes; choose another name", r.Name)
+	}
+	switch {
+	case r.File != "" && r.Link == "":
+		if !filepath.IsAbs(r.File) {
+			return nil, nil, nil, done, fmt.Errorf("%q is not a full path", r.File)
+		}
+		argv = []string{"exit", "import", r.Name, "--file", r.File}
+		return argv, argv, nil, done, nil
+	case r.Link != "" && r.File == "":
+		if _, err := proxyimport.CheckLink(r.Link); err != nil {
+			return nil, nil, nil, done, err
+		}
+		f, err := a.secretFile(r.Link)
+		if err != nil {
+			return nil, nil, nil, done, errors.New("cannot write the subscription file")
+		}
+		return []string{"exit", "import", r.Name, "--subscription-file", f},
+			[]string{"exit", "import", r.Name, "--subscription", "-"},
+			[]string{r.Link}, func() { os.Remove(f) }, nil
+	}
+	return nil, nil, nil, done, errors.New("give a config file or a subscription link")
+}
+
+// ReadMihomoNodes lists the nodes of a source before the exit is made;
+// nothing is saved. A link is downloaded by this host.
+func (a *App) ReadMihomoNodes(r MihomoSource) ([]string, error) {
+	if err := a.native(); err != nil {
+		return nil, err
+	}
+	argv, _, _, done, err := a.mihomoImport(r)
+	defer done()
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Nodes []string `json:"nodes"`
+	}
+	if err := a.runJSON(append(argv, "--list", "--json"), &out); err != nil {
+		return nil, err
+	}
+	if out.Nodes == nil {
+		out.Nodes = []string{}
+	}
+	return out.Nodes, nil
+}
+
+// ImportMihomoSubscription adds an exit from a subscription link; the
+// daemon downloads it again every 24 hours. node picks the exit node, ""
+// the first.
+func (a *App) ImportMihomoSubscription(name, link, node string) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if node != "" {
+		if err := checkNode(node); err != nil {
+			return Task{}, err
+		}
+	}
+	argv, display, secrets, done, err := a.mihomoImport(MihomoSource{Name: name, Link: link})
+	defer done()
+	if err != nil {
+		return Task{}, err
+	}
+	if node != "" {
+		argv = append(argv, "--select", node)
+		display = append(display, "--select", node)
+	}
+	return a.runTask("Import exit "+name, []step{{argv: argv, display: commandLine(display...), secrets: secrets}}), nil
+}
+
+func (a *App) UpdateMihomoExit(name string) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if err := checkExit(name); err != nil {
+		return Task{}, err
+	}
+	return a.runTask("Update the subscription of "+name, one("exit", "update", name)), nil
+}
+
+// SetMihomoChain sets the nodes traffic passes, the exit node last; a
+// single node is used alone.
+func (a *App) SetMihomoChain(name string, chain []string) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if err := checkExit(name); err != nil {
+		return Task{}, err
+	}
+	if len(chain) == 0 {
+		return Task{}, errors.New("the chain names no node")
+	}
+	for i, n := range chain {
+		if err := checkNode(n); err != nil {
+			return Task{}, err
+		}
+		if slices.Contains(chain[:i], n) {
+			return Task{}, fmt.Errorf("the chain names %s twice", n)
+		}
+	}
+	return a.runTask("Set the chain of "+name, one("exit", "set", name, "--chain", strings.Join(chain, ","))), nil
+}
+
+// SetMihomoUpdateEvery sets how often the daemon downloads the
+// subscription again: off, 6h, 12h, 24h or 7d.
+func (a *App) SetMihomoUpdateEvery(name, every string) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if err := checkExit(name); err != nil {
+		return Task{}, err
+	}
+	if _, ok := exit.UpdateIntervals[every]; !ok {
+		return Task{}, fmt.Errorf("invalid update interval %q", every)
+	}
+	title := "Update the subscription of " + name + " every " + every
+	if every == "off" {
+		title = "Stop updating the subscription of " + name
+	}
+	return a.runTask(title, one("exit", "set", name, "--update-every", every)), nil
+}
+
+// runJSON runs pvm with --json and decodes the data it prints, for reads
+// the daemon API does not offer.
+func (a *App) runJSON(argv []string, out any) error {
+	var mu sync.Mutex
+	var lines []string
+	code, err := a.run.run(command{argv: argv}, func(l string) {
+		mu.Lock()
+		lines = append(lines, l)
+		mu.Unlock()
+	})
+	if err != nil {
+		return err
+	}
+	// the document runs from a line "{" to a line "}"; other lines are
+	// notes on stderr
+	var doc []string
+	for _, l := range lines {
+		if l == "{" || len(doc) > 0 {
+			doc = append(doc, l)
+		}
+		if l == "}" && len(doc) > 0 {
+			break
+		}
+	}
+	var res struct {
+		Status string          `json:"status"`
+		Data   json.RawMessage `json:"data"`
+		Error  struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal([]byte(strings.Join(doc, "\n")), &res) != nil {
+		return fmt.Errorf("pvm %s ended with exit code %d and no result", argv[0]+" "+argv[1], code)
+	}
+	if res.Status != "completed" {
+		return errors.New(res.Error.Message)
+	}
+	return json.Unmarshal(res.Data, out)
 }

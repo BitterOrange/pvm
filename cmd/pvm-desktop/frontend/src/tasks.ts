@@ -3,8 +3,9 @@
 // keeps them and draws them in the task drawer. Create watches its own
 // task through watch.
 
-import { onTask, onTaskOutput, type Step, type Task } from "./api";
+import { backend, errorText, onTask, onTaskOutput, type Step, type Task } from "./api";
 import { badge, button, callout, command, dot, h, iconButton, spinner } from "./dom";
+import { toast } from "./store";
 import { onLanguage, t } from "./i18n";
 import { icon } from "./icons";
 
@@ -69,6 +70,8 @@ function since(from: number, now: string, minutes: (n: number) => string, hours:
 interface PanelView extends Observer {
   el: HTMLElement;
   tick(): void;
+  // open shows the steps and their output
+  open(on: boolean): void;
 }
 
 interface Row {
@@ -83,32 +86,61 @@ interface Row {
   chosen: boolean | undefined;
 }
 
+// A task is a line with its state, a bar while it runs, and its steps
+// with their output under it once opened.
 function panelView(entry: Entry): PanelView {
-  const status = h("span");
+  const mark = h("span", { class: "task-mark", "aria-hidden": "true" });
+  const status = h("span", { class: "task-status" });
   const time = h("span", { class: "task-time" });
+  const head = h(
+    "button",
+    { type: "button", class: "task-head", "aria-expanded": "false", onclick: () => open(head.getAttribute("aria-expanded") !== "true") },
+    mark,
+    h("span", { class: "task-words" }, h("span", { class: "task-title", lang: "en" }, entry.task.title), status),
+    time,
+  );
+  const fill = h("i");
+  const bar = h("div", { class: "meter task-bar", "aria-hidden": "true" }, fill);
   const steps = h("ol", { class: "steps" });
   const result = h("div", { class: "task-result" });
-  const el = h(
-    "article",
-    { class: "task" },
-    h("header", { class: "task-head" }, h("h3", { class: "task-title", lang: "en" }, entry.task.title), status, time),
-    steps,
-    result,
+  let asked = false;
+  const stop = button(
+    t.tasks.stop,
+    () => {
+      asked = true;
+      stop.disabled = true;
+      stop.textContent = t.tasks.stopping;
+      backend()
+        .StopTask(entry.task.id)
+        .catch((e) => {
+          asked = false;
+          toast(t.tasks.stop, errorText(e));
+        });
+    },
+    { size: "sm" },
   );
+  const stopRow = h("div", { class: "task-stop" }, stop, h("span", { class: "hint" }, t.tasks.stopHint));
+  const detail = h("div", { class: "task-detail", hidden: true }, steps, result, stopRow);
+  const el = h("article", { class: "task" }, head, bar, detail);
   const rows: Row[] = [];
+
+  function open(on: boolean): void {
+    head.setAttribute("aria-expanded", String(on));
+    detail.hidden = !on;
+  }
 
   // the step at work and a failed one show their output
   function draw(row: Row): void {
-    const open = row.lines > 0 && (row.chosen ?? (row.is === "running" || row.is === "failed"));
+    const shown = row.lines > 0 && (row.chosen ?? (row.is === "running" || row.is === "failed"));
     const wasHidden = row.log.hidden === true;
-    row.log.hidden = !open;
-    if (open && wasHidden) {
+    row.log.hidden = !shown;
+    if (shown && wasHidden) {
       // shown again: start at the newest line
       row.log.scrollTop = row.log.scrollHeight;
     }
     row.toggle.hidden = row.lines === 0;
-    row.toggle.textContent = open ? t.tasks.hideOutput : t.tasks.showOutput(row.lines);
-    row.toggle.setAttribute("aria-expanded", String(open));
+    row.toggle.textContent = shown ? t.tasks.hideOutput : t.tasks.showOutput(row.lines);
+    row.toggle.setAttribute("aria-expanded", String(shown));
   }
 
   function newRow(step: Step): Row {
@@ -123,14 +155,13 @@ function panelView(entry: Entry): PanelView {
       },
     });
     const state = h("span", { class: "step-state" });
-    const mark = h("span");
     const item = h(
       "li",
       { class: "step" },
-      mark,
+      h("span"),
       h("div", { class: "step-body" }, h("div", { class: "step-line" }, h("code", { class: "step-cmd", lang: "en" }, step.command), state), toggle, log),
     );
-    const row: Row = { item, mark, state, toggle, log, is: "", lines: 0, chosen: undefined };
+    const row: Row = { item, mark: item.firstElementChild as HTMLElement, state, toggle, log, is: "", lines: 0, chosen: undefined };
     return row;
   }
 
@@ -161,13 +192,30 @@ function panelView(entry: Entry): PanelView {
         row.is = step.state;
         row.item.dataset.state = step.state;
         row.state.textContent = t.common.stepState[step.state];
-        const mark = stepMark(step.state);
-        row.mark.replaceWith(mark);
-        row.mark = mark;
+        const sign = stepMark(step.state);
+        row.mark.replaceWith(sign);
+        row.mark = sign;
         draw(row);
       }
     });
-    status.replaceChildren(statusBadge(task));
+    const at = task.steps.findIndex((s) => s.state === "running");
+    const done = task.steps.filter((s) => s.state === "done").length;
+    el.dataset.state = !task.done ? "running" : task.ok ? "done" : "failed";
+    mark.replaceChildren(!task.done ? spinner(true) : icon(task.ok ? "check" : "cross", "sm"));
+    status.classList.toggle("err-text", task.done && !task.ok);
+    status.textContent = !task.done
+      ? t.tasks.stepOf(Math.max(at, done) + 1, task.steps.length) + (at >= 0 ? " · " + task.steps[at].command : "")
+      : task.ok
+        ? t.tasks.done
+        : t.tasks.failedWith(task.error.split("\n")[0]);
+    bar.hidden = task.done;
+    fill.style.width = Math.round(((done + (at >= 0 ? 0.5 : 0)) / task.steps.length) * 100) + "%";
+    // only steps that have not started can still be skipped
+    stopRow.hidden = task.done || task.steps.length - done - (at >= 0 ? 1 : 0) === 0;
+    if (!asked) {
+      stop.disabled = false;
+      stop.textContent = t.tasks.stop;
+    }
     tick();
     result.replaceChildren();
     if (task.done && !task.ok) {
@@ -178,7 +226,7 @@ function panelView(entry: Entry): PanelView {
     }
   }
 
-  return { el, update, append, tick };
+  return { el, update, append, tick, open };
 }
 
 // replay brings an observer up to what a task has shown so far.
@@ -230,8 +278,11 @@ const clear = button(
   { size: "sm", kind: "ghost" },
 );
 const close = iconButton("cross", "", () => setOpen(false, true), { small: true });
-const nothing = h("p", { class: "empty-text" });
-const list = h("div", { class: "activity-tasks" });
+const runningHead = h("h3", { class: "drawer-group" });
+const noneRunning = h("p", { class: "hint" });
+const runningList = h("div", { class: "activity-tasks" });
+const recentHead = h("h3", { class: "drawer-group" });
+const recentList = h("div", { class: "activity-tasks" });
 
 // panel is the task drawer at the window's right edge. The top bar's
 // Tasks button opens it; a failed task opens it at that task.
@@ -239,7 +290,7 @@ export const panel = h(
   "aside",
   { class: "drawer", hidden: true, "aria-labelledby": "drawer-title", tabindex: -1 },
   h("div", { class: "drawer-head" }, title, clear, close),
-  h("div", { class: "drawer-body" }, intro, nothing, list),
+  h("div", { class: "drawer-body" }, runningHead, noneRunning, runningList, recentHead, recentList, intro),
 );
 panel.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
@@ -288,8 +339,10 @@ function drop(id: number): void {
 function summarise(): void {
   const all = [...entries.values()].map((e) => e.task);
   const running = all.filter((task) => !task.done).length;
-  clear.disabled = all.every((task) => !task.done);
-  nothing.hidden = all.length > 0;
+  clear.hidden = all.every((task) => !task.done);
+  runningHead.textContent = t.tasks.runningHead(running);
+  noneRunning.hidden = running > 0;
+  recentHead.hidden = running === all.length;
   summaryListeners.forEach((f) => f(running, !panel.hidden));
 }
 
@@ -299,7 +352,8 @@ function label(): void {
   clear.textContent = t.tasks.clear;
   close.setAttribute("aria-label", t.tasks.close);
   close.dataset.tip = t.tasks.close;
-  nothing.textContent = t.tasks.none;
+  noneRunning.textContent = t.tasks.noneRunning;
+  recentHead.textContent = t.tasks.recent;
   summarise();
 }
 
@@ -316,7 +370,7 @@ export function record(task: Task): void {
     const view = panelView(entry);
     entry.observers.add(view);
     views.set(task.id, view);
-    list.prepend(view.el);
+    (task.done ? recentList : runningList).prepend(view.el);
     const done = [...entries].filter(([, e]) => e.task.done).map(([id]) => id);
     for (const id of done.slice(0, Math.max(0, entries.size - keptTasks))) {
       drop(id);
@@ -329,6 +383,11 @@ export function record(task: Task): void {
   entry.task = task;
   if (task.done && entry.ended === 0) {
     entry.ended = Date.now();
+    // an ended task goes to the top of the recent ones
+    const el = views.get(task.id)?.el;
+    if (el) {
+      recentList.prepend(el);
+    }
   }
   entry.observers.forEach((o) => o.update(task));
   summarise();
@@ -337,6 +396,7 @@ export function record(task: Task): void {
 // reveal opens the drawer at a task, as when it failed.
 export function reveal(id: number): void {
   setOpen(true);
+  views.get(id)?.open(true);
   views.get(id)?.el.scrollIntoView({ block: "nearest" });
 }
 
@@ -366,6 +426,7 @@ onLanguage(() => {
     const view = panelView(entry);
     if (old) {
       entry.observers.delete(old);
+      view.open(old.el.querySelector(".task-head")?.getAttribute("aria-expanded") === "true");
       old.el.replaceWith(view.el);
     }
     entry.observers.add(view);

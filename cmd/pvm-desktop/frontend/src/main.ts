@@ -1,8 +1,9 @@
-import { backend, bound, errorText, windowIsMinimised } from "./api";
+import { backend, bound, closeWindow, errorText, minimiseWindow, onLaunch, toggleMaximised, windowIsMaximised, windowIsMinimised } from "./api";
 import * as apps from "./apps";
 import * as create from "./create";
 import * as diag from "./diag";
-import { button, callout, command, dialog, dropTip, focusKey, h, held, iconButton, mono, refocus, spinner } from "./dom";
+import * as launches from "./launch";
+import { button, callout, command, dialog, dropTip, fadeEdges, focusKey, h, held, iconButton, mono, refocus, spinner, tickClocks } from "./dom";
 import * as exits from "./exits";
 import { language, onLanguage, t } from "./i18n";
 import { icon, type IconName } from "./icons";
@@ -85,13 +86,14 @@ const side = h(
   h("div", { class: "nav-foot" }, update, h("div", { class: "daemon-row" }, daemonStatus, daemonStop), version),
 );
 
-// The top bar over the screens: the app menu and the task drawer.
-const launcherLabel = h("span", { class: "topbar-label" });
-const launcherButton = h(
-  "button",
-  { type: "button", class: "topbar-btn", "aria-haspopup": "dialog", "aria-expanded": "false", "data-key": "top:apps", onclick: () => apps.toggleLauncher() },
-  icon("grid"),
-  launcherLabel,
+// The top bar over the screens: the app's mark and name while the
+// sidebar is collapsed, which then keeps only its button to expand, and
+// the task drawer.
+const topBrand = h(
+  "div",
+  { class: "top-brand" },
+  h("span", { class: "nav-mark top-mark", "aria-hidden": "true" }, icon("box")),
+  h("span", { class: "top-name", lang: "en" }, "PVM Desktop"),
 );
 const tasksLabel = h("span", { class: "topbar-label" });
 const tasksCount = h("span", { class: "count count--idle" }, "0");
@@ -102,19 +104,47 @@ const tasksButton = h(
   tasksLabel,
   tasksCount,
 );
-const topbar = h("header", { class: "topbar" }, launcherButton, h("span", { class: "topbar-space" }), tasksButton);
+// The window has no frame: this bar is its title bar. Its empty parts
+// move the window (--wails-draggable in style.css); a double click there
+// maximises it.
+const winMin = iconButton("minus", "", minimiseWindow, { key: "top:min" });
+const winMax = iconButton("square", "", toggleMaximised, { key: "top:max" });
+const winClose = iconButton("cross", "", closeWindow, { key: "top:close" });
+winClose.classList.add("win-close");
+const topbar = h(
+  "header",
+  { class: "topbar" },
+  topBrand,
+  h("span", { class: "topbar-space" }),
+  tasksButton,
+  h("div", { class: "win-buttons" }, winMin, winMax, winClose),
+);
+topbar.addEventListener("dblclick", (e) => {
+  if (e.target instanceof Element && !e.target.closest("button")) {
+    toggleMaximised();
+  }
+});
+let maximised = false;
+// labelWindow shows maximise or restore, as the window is
+async function labelWindow(): Promise<void> {
+  maximised = await windowIsMaximised();
+  winMax.replaceChildren(icon(maximised ? "restore" : "square"));
+  const label = maximised ? t.top.restore : t.top.maximise;
+  winMax.setAttribute("aria-label", label);
+  winMax.dataset.tip = label;
+}
+window.addEventListener("resize", () => void labelWindow());
 tasks.onSummary((running, open) => {
   tasksCount.textContent = String(running);
   tasksCount.classList.toggle("count--idle", running === 0);
   tasksButton.setAttribute("aria-expanded", String(open));
   tasksButton.setAttribute("aria-label", t.top.tasks(running));
 });
-apps.onLauncher((open) => launcherButton.setAttribute("aria-expanded", String(open)));
 
 // The sidebar narrows to its icons; a window below 860px does that by
 // itself, in style.css.
 function setCollapsed(collapsed: boolean): void {
-  side.dataset.collapsed = String(collapsed);
+  side.dataset.collapsed = topbar.dataset.collapsed = String(collapsed);
   prefs.save("sidebar", collapsed ? "collapsed" : null);
   labelShell();
 }
@@ -134,16 +164,23 @@ function labelShell(): void {
   collapse.dataset.tip = toggle;
   daemonStop.setAttribute("aria-label", t.nav.daemonStop);
   daemonStop.dataset.tip = t.nav.daemonStop;
-  launcherLabel.textContent = t.top.apps;
-  launcherButton.dataset.tip = t.top.appsTip;
   tasksLabel.textContent = t.top.tasksLabel;
+  for (const [button, label] of [
+    [winMin, t.top.minimise],
+    [winClose, t.top.close],
+  ] as const) {
+    button.setAttribute("aria-label", label);
+    button.dataset.tip = label;
+  }
+  void labelWindow();
   updateText.textContent = t.nav.updateMore;
 }
 
-nav.go = (id, vm) => {
+nav.go = (id, vm, tab) => {
   if (vm !== undefined) {
     nav.vm = vm;
   }
+  nav.tab = tab ?? "";
   apps.toggleLauncher(false);
   nav.current = id;
   screens[id].enter?.();
@@ -287,7 +324,8 @@ function typing(): boolean {
 function render(force = false): void {
   const st = data.state;
   const gated = !ready();
-  side.hidden = topbar.hidden = st !== null && st.backend !== "native";
+  // the bar stays: it holds the window buttons
+  side.hidden = topBrand.hidden = tasksButton.hidden = st !== null && st.backend !== "native";
   if (side.hidden) {
     tasks.setOpen(false);
   }
@@ -314,7 +352,6 @@ function render(force = false): void {
   if (current) {
     indicator.style.setProperty("--y", current.offsetTop + "px");
   }
-  launcherButton.disabled = gated;
   update.hidden = !data.upgrade;
   updateTitle.textContent = data.upgrade ? t.nav.update(data.upgrade) : "";
   update.dataset.tip = updateTitle.textContent;
@@ -340,6 +377,8 @@ function render(force = false): void {
   const node = gated ? gate() : screens[nav.current].render();
   if (view.firstElementChild !== node) {
     view.replaceChildren(node);
+    // a screen shown again may have been away for a while
+    tickClocks();
   }
   apps.redrawLauncher();
   dropTip();
@@ -397,9 +436,10 @@ async function boot(): Promise<void> {
     const clicks = (ask.get("click") ?? "").split(",").filter(Boolean);
     clicks.forEach((key, i) => setTimeout(() => document.querySelector<HTMLElement>('[data-key="' + key + '"]')?.click(), 900 + i * 500));
   }
-  side.dataset.collapsed = String(prefs.load("sidebar") === "collapsed");
+  side.dataset.collapsed = topbar.dataset.collapsed = String(prefs.load("sidebar") === "collapsed");
   labelShell();
-  document.getElementById("app")!.append(side, h("div", { class: "app-main" }, topbar, h("div", { class: "app-stage" }, view, apps.launcher, tasks.panel, toastArea)));
+  document.getElementById("app")!.append(side, h("div", { class: "app-main" }, topbar, h("div", { class: "app-stage" }, view, apps.launcher, tasks.panel, toastArea)), launches.cardBox);
+  fadeEdges();
   onChange(() => render());
   onLanguage(() => {
     labelShell();
@@ -409,6 +449,10 @@ async function boot(): Promise<void> {
   view.addEventListener("focusout", () => setTimeout(renderWaiting));
   window.addEventListener("focus", () => void refresh());
   tasks.listen();
+  launches.listen();
+  // a shortcut asks while the app runs, or asked before the page loaded
+  onLaunch(() => void apps.takeLaunches());
+  void apps.takeLaunches();
   render();
   void loop();
 }

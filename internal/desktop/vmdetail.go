@@ -19,6 +19,38 @@ var (
 	mountWords = []string{"ls", "rm"}
 )
 
+// Disk is how much of its disk a VM's guest uses, in MiB.
+type Disk struct {
+	UsedMB  int64 `json:"used_mb"`
+	TotalMB int64 `json:"total_mb"`
+}
+
+// Disk reads the use of a running VM's root file system in the guest.
+func (a *App) Disk(name string) (Disk, error) {
+	if err := a.native(); err != nil {
+		return Disk{}, err
+	}
+	if err := checkVM(name); err != nil {
+		return Disk{}, err
+	}
+	out, err := a.daemon.Exec(name, []string{"df", "-B1M", "--output=used,size", "/"})
+	if err != nil {
+		return Disk{}, err
+	}
+	// a header line, then the numbers
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	f := strings.Fields(lines[len(lines)-1])
+	if len(lines) != 2 || len(f) != 2 {
+		return Disk{}, fmt.Errorf("unexpected df output %q", out)
+	}
+	used, err1 := strconv.ParseInt(f[0], 10, 64)
+	total, err2 := strconv.ParseInt(f[1], 10, 64)
+	if err1 != nil || err2 != nil {
+		return Disk{}, fmt.Errorf("unexpected df output %q", out)
+	}
+	return Disk{UsedMB: used, TotalMB: total}, nil
+}
+
 // Snapshot is the VM's RAM snapshot. A VM has at most one; `pvm start`
 // restores it.
 type Snapshot struct {

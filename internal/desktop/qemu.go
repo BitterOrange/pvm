@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/huangzheng2016/pvm/internal/qemu"
 )
@@ -56,6 +58,27 @@ type QEMUBuild struct {
 	Withdrawn string `json:"withdrawn"`
 	// AVX: this pvm validated the build for the WHPX AVX profile.
 	AVX bool `json:"whpx_avx_ok"`
+	// SizeMB and InstalledAt (RFC 3339) are known for project builds only:
+	// pvm keeps their files.
+	SizeMB      int64  `json:"size_mb"`
+	InstalledAt string `json:"installed_at"`
+}
+
+// QEMUPinned is a project build this pvm pins for the host, which
+// `pvm qemu install <tag>` can download.
+type QEMUPinned struct {
+	ID          string `json:"id"`
+	SizeMB      int64  `json:"size_mb"`
+	Recommended bool   `json:"recommended"`
+	Installed   bool   `json:"installed"`
+	Withdrawn   string `json:"withdrawn"`
+}
+
+// QEMULeftover is a folder `pvm qemu gc` removes.
+type QEMULeftover struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+	SizeMB int64  `json:"size_mb"`
 }
 
 // qemuEnv makes the CLI set up native QEMU even where the auto backend
@@ -137,7 +160,47 @@ func (a *App) QEMUBuilds() ([]QEMUBuild, error) {
 		if b.Source == qemu.SourceProject {
 			qb.Withdrawn = pins.RevokedReason(b.ID)
 		}
+		if b.Dir != "" {
+			// builds/<tag>, which holds the files of every arch
+			dir := filepath.Dir(b.Dir)
+			qb.SizeMB = qemu.DirSize(dir) >> 20
+			if fi, err := os.Stat(dir); err == nil {
+				qb.InstalledAt = fi.ModTime().UTC().Format(time.RFC3339)
+			}
+		}
 		out = append(out, qb)
+	}
+	return out, nil
+}
+
+// QEMUPinned lists the builds this pvm pins for the host, newest first.
+func (a *App) QEMUPinned() ([]QEMUPinned, error) {
+	st, err := qemu.LoadState(a.p)
+	if err != nil {
+		return nil, err
+	}
+	pins, err := qemu.LoadPins()
+	if err != nil {
+		return nil, err
+	}
+	out := []QEMUPinned{}
+	for tag := range pins.Builds {
+		h, ok := pins.Host(tag)
+		if !ok {
+			continue
+		}
+		out = append(out, QEMUPinned{ID: tag, SizeMB: (h.Size + 1<<20 - 1) >> 20, Recommended: tag == pins.RecommendedTag(),
+			Installed: st.Find(tag) != nil, Withdrawn: pins.RevokedReason(tag)})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
+	return out, nil
+}
+
+// QEMULeftovers lists what `pvm qemu gc` would remove.
+func (a *App) QEMULeftovers() ([]QEMULeftover, error) {
+	out := []QEMULeftover{}
+	for _, l := range qemu.Leftovers(a.p) {
+		out = append(out, QEMULeftover{Path: l.Path, Reason: l.Reason, SizeMB: l.Size >> 20})
 	}
 	return out, nil
 }
@@ -156,6 +219,24 @@ func (a *App) qemuTask(title string, argv ...string) Task {
 // default.
 func (a *App) InstallQEMU() (Task, error) {
 	return a.qemuTask("Install QEMU", "qemu", "install", "--use", "-y"), nil
+}
+
+// InstallQEMUBuild downloads a pinned build without making it the
+// default.
+func (a *App) InstallQEMUBuild(tag string) (Task, error) {
+	if !qemu.ValidTag(tag) {
+		return Task{}, fmt.Errorf("%q is not a QEMU build", tag)
+	}
+	return a.qemuTask("Install QEMU "+tag, "qemu", "install", tag, "-y"), nil
+}
+
+// CleanQEMU runs `pvm qemu gc`, which deletes the folders QEMULeftovers
+// lists; the page lists them before it asks.
+func (a *App) CleanQEMU(confirmed bool) (Task, error) {
+	if !confirmed {
+		return Task{}, errors.New("removing the QEMU leftovers was not confirmed")
+	}
+	return a.qemuTask("Remove QEMU leftovers", "qemu", "gc", "-y"), nil
 }
 
 // InstallQEMUFromFile installs a downloaded pvm-qemu archive; pvm accepts

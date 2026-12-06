@@ -1,14 +1,14 @@
-import { backend, errorText, type AppConfig, type CatalogApp, type QEMUBuild, type Task, type VM } from "./api";
+import { backend, errorText, type AppConfig, type CatalogApp, type Exit, type QEMUBuild, type Task, type VM } from "./api";
 import {
   badge,
   banner,
   button,
   callout,
-  checkbox,
+  contextMenu,
   dialog,
-  dot,
   empty,
   field,
+  fold,
   focusKey,
   h,
   iconButton,
@@ -20,9 +20,11 @@ import {
   redraw,
   select,
   setFieldError,
+  since,
   stagger,
   tag,
   type Child,
+  type MenuItem,
 } from "./dom";
 import type { Part } from "./en";
 import { t } from "./i18n";
@@ -34,7 +36,7 @@ import { act, actStart, busy, data, memory, nav, onlyFollowed } from "./store";
 export const stateKind = { stopped: "", starting: "info", ready: "ok", failed: "danger" } as const;
 
 // The stages a starting VM goes through, as the daemon names them.
-const stageNames = ["boot", "provision", "ssh", "agent"];
+export const stageNames = ["boot", "provision", "ssh", "agent"];
 
 // stageBars draws where a starting VM is: one bar per stage, with the
 // names under them where there is room. A stage the list does not know
@@ -60,11 +62,20 @@ export function stageBars(stage: string, named = false): HTMLElement | null {
 // "default" follows the default exit; only a VM's route takes it.
 export function exitChoices(followable: boolean): { value: string; label: string }[] {
   return [
-    ...(followable ? [{ value: "default", label: t.common.followDefault(data.defaultExit ?? "") }] : []),
-    { value: "direct", label: t.common.direct },
-    { value: "noexit", label: t.common.noexit },
-    ...(data.exits ?? []).map((e) => ({ value: e.name, label: e.name })),
+    ...(followable ? [{ value: "default", label: t.common.followDefault(t.common.exitName(data.defaultExit ?? "")) }] : []),
+    ...(data.exits ?? []).map((e) => ({ value: e.name, label: e.name + " · " + kindName(e) })),
+    { value: "direct", label: t.common.exitName("direct") },
+    { value: "noexit", label: t.common.exitName("noexit") },
   ];
+}
+
+// qemuName is a build as the lists name it: a project build by its tag.
+export function qemuName(b: QEMUBuild): string {
+  return b.source === "project" ? "QEMU " + b.id : b.label;
+}
+
+export function kindName(exit: Exit): string {
+  return exit.kind === "warp" ? t.exits.warp : exit.kind === "mihomo" ? t.exits.mihomo : t.exits.agent;
 }
 
 export function exitDialog(vm: { name: string; exit: string; exit_own: boolean }): void {
@@ -101,9 +112,11 @@ export interface QEMUControls {
 
 export function qemuControls(): QEMUControls {
   const build = select([], "default");
-  const avx = checkbox([], false);
-  const avxNote = h("p", { class: "hint" });
-  const avxField = h("div", { class: "field" }, avx.el, avxNote);
+  const box = h("input", { type: "checkbox", class: "switch", role: "switch" });
+  const avxTitle = h("span", { class: "label" });
+  const avxNote = h("span", { class: "hint" });
+  const avxField = h("div", { class: "field" }, avxTitle, h("label", { class: "check check--switch" }, box, avxNote));
+  const avx = { box };
   const el = h("div", { class: "slot" });
   let builds: QEMUBuild[] = [];
   const chosen = () => (build.value === "default" ? builds.find((b) => b.default) : builds.find((b) => b.id === build.value));
@@ -115,12 +128,12 @@ export function qemuControls(): QEMUControls {
     if (!ok) {
       avx.box.checked = false;
     }
-    avxNote.textContent = ok ? t.vms.qemuAVXHint : t.vms.qemuAVXNo;
+    avxNote.textContent = ok ? t.vms.qemuAVXShort : t.vms.qemuAVXNo;
   };
   build.addEventListener("input", sync);
   const options = () => {
     const def = builds.find((b) => b.default);
-    return [{ value: "default", label: t.vms.qemuDefault(def?.label ?? "") }, ...builds.map((b) => ({ value: b.id, label: b.label }))];
+    return [{ value: "default", label: t.vms.qemuDefault(def?.id ?? "") }, ...builds.map((b) => ({ value: b.id, label: qemuName(b) }))];
   };
   const c: QEMUControls = {
     build,
@@ -141,7 +154,7 @@ export function qemuControls(): QEMUControls {
       const now = build.value;
       build.replaceChildren(...options().map((o) => h("option", { value: o.value }, o.label)));
       build.value = now;
-      avx.el.replaceChildren(avx.box, h("span", null, t.vms.qemuAVX));
+      avxTitle.textContent = t.vms.qemuAVX;
       el.replaceChildren(field(t.vms.qemuBuild, build), avxField);
       sync();
     },
@@ -280,6 +293,8 @@ function choiceControl(prefix: string, key: ChoiceSetting): SettingControl {
 export interface AppSettingsForm {
   // groups are laid out by the caller, as its room allows.
   groups: Record<SettingGroup, HTMLElement>;
+  // rows are the settings one by one, for settingRows.
+  rows: Record<Setting, HTMLElement>;
   // render is the renderer slider, which ends at the VM's vCPUs.
   render: RenderControl;
   // load shows the settings of a VM, or the ones a new VM gets.
@@ -383,9 +398,9 @@ export function appSettingsForm(prefix: string, opts: { live: boolean; vm?: stri
           return [];
         }
         if (leaving) {
-          return [callout("warn", "note", was + " " + spec.effect() + " " + t.appConfig.keyringLeave(opts.vm ?? ""))];
+          return [callout("warn", "note", was + t.common.gap + spec.effect() + t.common.gap + t.appConfig.keyringLeave(opts.vm ?? ""))];
         }
-        return [h("p", null, was + " " + spec.effect() + (key === "keyring" ? " " + t.appConfig.keyringKeep : ""))];
+        return [h("p", null, was + t.common.gap + spec.effect() + (key === "keyring" ? t.common.gap + t.appConfig.keyringKeep : ""))];
       });
     }
 
@@ -428,6 +443,7 @@ export function appSettingsForm(prefix: string, opts: { live: boolean; vm?: stri
 
   const form: AppSettingsForm = {
     groups,
+    rows: Object.fromEntries(rows.map((r) => [r.key, r.el])) as unknown as Record<Setting, HTMLElement>,
     render,
     load(config) {
       now = config;
@@ -449,6 +465,34 @@ export function appSettingsForm(prefix: string, opts: { live: boolean; vm?: stri
   };
   form.label();
   return form;
+}
+
+// configFlags are the flags `pvm app config` gets for a change, in the
+// order the backend passes them.
+export function configFlags(c: AppConfig): string[] {
+  const order: [keyof AppConfig, string][] = [
+    ["clipboard", "--clipboard"],
+    ["drop", "--drop"],
+    ["audio", "--audio"],
+    ["audio_silence", "--audio-silence"],
+    ["scale", "--scale"],
+    ["keyring", "--keyring"],
+    ["render_cpus", "--render-cpus"],
+  ];
+  return order.filter(([key]) => c[key] !== "").map(([key, flag]) => flag + " " + c[key]);
+}
+
+// settingRows lays the App settings out as the prototype does: the common
+// ones in rows, the rest folded under Advanced.
+const common: Setting[] = ["clipboard", "drop", "audio", "scale"];
+const folded: Setting[] = ["render_cpus", "audio_silence", "keyring"];
+export function settingRows(form: AppSettingsForm, key: string): HTMLElement {
+  return h(
+    "div",
+    { class: "setting-rows" },
+    h("div", { class: "setrows" }, ...common.map((k) => form.rows[k])),
+    fold(key + ":advanced", t.appConfig.advanced, t.appConfig.advancedHint, [h("div", { class: "setrows" }, ...folded.map((k) => form.rows[k]))], { flat: true }),
+  );
 }
 
 // programCard is a catalog program to tick. The name and the description
@@ -687,8 +731,7 @@ export function settingsDialog(vm: VM): void {
       (config) => {
         form.load(config);
         loaded = true;
-        const g = form.groups;
-        fields.replaceChildren(h("div", { class: "opt-cols" }, h("div", { class: "opt-col" }, g.interaction, g.security), h("div", { class: "opt-col" }, g.performance)));
+        fields.replaceChildren(settingRows(form, "settings"));
         form.focus();
       },
       (e) => {
@@ -764,8 +807,6 @@ export function deleteDialog(vm: VM): void {
   });
 }
 
-const sep = (): HTMLElement => h("span", { class: "sep", "aria-hidden": "true" }, "·");
-
 // status is what decides how a VM's row looks, besides the VM itself.
 export function status(vm: VM): { working: boolean; waiting: boolean } {
   const working = busy.has("vm:" + vm.name);
@@ -774,110 +815,133 @@ export function status(vm: VM): { working: boolean; waiting: boolean } {
   return { working, waiting: working && onlyFollowed(vm.name) && vm.state === "starting" };
 }
 
+// vmMenu is the menu of a VM, in its row, on its page and on a right click.
+export function vmMenu(vm: VM, from: "list" | "page"): MenuItem[] {
+  const key = ["vm:" + vm.name];
+  const { working, waiting } = status(vm);
+  const items: (MenuItem | false)[] = [
+    from === "list" && { label: t.vms.detailsItem, icon: "server", action: () => nav.go("vm", vm.name) },
+    { label: t.vms.runItem, icon: "window", action: () => vmAppDialog(vm), disabled: working },
+    { label: t.vms.appSettings, icon: "sliders", action: () => settingsDialog(vm), disabled: waiting, divided: true },
+    { label: t.vms.install, icon: "download", action: () => installDialog(vm), disabled: vm.state !== "ready" },
+    { label: t.vms.resize, icon: "cpu", action: () => resizeDialog(vm), disabled: waiting },
+    { label: t.vms.changeExit, icon: "globe", action: () => exitDialog(vm), disabled: waiting },
+    { label: t.vms.snapshots, icon: "camera", action: () => nav.go("vm", vm.name, "snapshot") },
+    { label: t.vms.changeQEMU, icon: "bolt", action: () => qemuDialog(vm), disabled: waiting },
+    !vm.default && { label: t.vms.setDefault, icon: "star", action: () => void act(key, () => backend().SetDefaultVM(vm.name)), disabled: waiting },
+    { label: t.vms.remove(vm.name), icon: "trash", action: () => deleteDialog(vm), danger: true, divided: true, disabled: vm.state === "starting" && !waiting },
+  ];
+  return items.filter((item): item is MenuItem => item !== false);
+}
+
+// vmStatus is the state of a VM in words, with how long it has run.
+export function vmStatus(vm: VM): HTMLElement {
+  switch (vm.state) {
+    case "ready":
+      return h(
+        "span",
+        { class: "vm-status" },
+        h("span", { class: "vm-dot", "data-state": "ready", "aria-hidden": "true" }),
+        t.vms.state.ready,
+        vm.uptime_s > 0 && " · ",
+        vm.uptime_s > 0 && since(Date.now() - vm.uptime_s * 1000, (s) => t.vms.up(t.common.uptime(s))),
+      );
+    case "starting":
+      return h(
+        "span",
+        { class: "vm-status" },
+        h("span", { class: "vm-dot", "data-state": "starting", "aria-hidden": "true" }),
+        vm.stage !== "" ? t.vms.startingAt(vm.stage) : t.vms.state.starting,
+        stageBars(vm.stage),
+      );
+    case "failed":
+      return h("span", { class: "vm-status", "data-state": "failed" }, icon("alert", "sm"), t.vms.state.failed);
+  }
+  return h("span", { class: "vm-status" }, h("span", { class: "vm-dot", "aria-hidden": "true" }), t.vms.state.stopped);
+}
+
+// vmMeta is a VM's image, size, exit and QEMU build on one wrapping line.
+function vmMeta(vm: VM): HTMLElement {
+  const build = vm.qemu !== "" ? vm.qemu : (data.state?.qemu.default ?? "");
+  return h(
+    "div",
+    { class: "vm-meta" },
+    h("span", null, icon("box", "sm"), h("span", { lang: "en" }, vm.image)),
+    h("span", null, icon("cpu", "sm"), t.vms.specs(vm.cpus, memory(vm.mem_mb), vm.disk_gb)),
+    h("span", null, icon("globe", "sm"), h("span", null, t.common.exitName(vm.exit) + (vm.exit_own ? "" : t.vms.defaultMark))),
+    h(
+      "span",
+      null,
+      icon("bolt", "sm"),
+      h("span", { lang: "en" }, "QEMU " + (build || "-")),
+      vm.qemu_missing && badge(t.vms.qemuMissing, "danger"),
+      vm.avx && h("span", { lang: "en" }, " · AVX"),
+    ),
+  );
+}
+
 function row(vm: VM): HTMLElement {
   const key = ["vm:" + vm.name];
   const { working, waiting } = status(vm);
   const locked = working && !waiting;
-  const starting = vm.state === "starting";
+  const cards = layout === "cards";
   const k = (action: string) => "vm:" + vm.name + ":" + action;
-  return h(
-    "article",
-    { class: "item", "data-busy": locked ? "true" : undefined },
-    locked && h("div", { class: "busybar", role: "progressbar", "aria-label": t.common.workingOn(vm.name) }),
+  const title = h(
+    "div",
+    { class: "vm-title" },
     h(
-      "div",
-      { class: "item-row" },
-      h(
-        "div",
-        { class: "item-id" },
-        h(
-          "div",
-          { class: "item-title" },
-          h("span", { class: "glyph", "data-state": vm.state, "aria-hidden": "true" }),
-          h(
-            "h2",
-            { class: "item-name", lang: "en" },
-            h("button", { type: "button", class: "item-link", "data-key": k("open"), "aria-label": t.vms.details(vm.name), onclick: () => nav.go("vm", vm.name) }, vm.name),
-          ),
-          vm.default && badge(t.common.isDefault, "accent"),
-        ),
-        h(
-          "p",
-          { class: "item-sub" },
-          h("span", { class: "mono" }, vm.image),
-          h(
-            "span",
-            { class: "item-specs" },
-            h("span", null, t.vms.cpus(vm.cpus)),
-            sep(),
-            h("span", null, t.vms.memory(memory(vm.mem_mb))),
-            sep(),
-            h("span", null, t.vms.disk(vm.disk_gb)),
-            vm.qemu !== "" && sep(),
-            vm.qemu !== "" && h("span", { lang: "en" }, t.vms.specQEMU(vm.qemu)),
-            vm.avx && sep(),
-            vm.avx && h("span", null, t.vms.specAVX),
-          ),
-        ),
-      ),
-      h(
-        "div",
-        { class: "item-meta" },
-        h(
-          "div",
-          { class: "meta meta--status" },
-          h("span", { class: "meta-value" }, badge(starting && vm.stage !== "" ? t.vms.startingAt(vm.stage) : t.vms.state[vm.state], stateKind[vm.state], dot(starting))),
-          starting && stageBars(vm.stage),
-        ),
-        h(
-          "div",
-          { class: "meta meta--exit" },
-          h("span", { class: "meta-value" }, icon("route", "sm"), h("span", { lang: "en", "data-tip": vm.exit }, vm.exit)),
-          !vm.exit_own && h("span", { class: "meta-note" }, t.common.defaultExit),
-        ),
-      ),
-      h(
-        "div",
-        { class: "item-actions" },
-        vm.state === "stopped"
-          ? button(t.vms.start, () => void actStart(vm.name, () => backend().StartVM(vm.name)), {
-              kind: "primary",
-              size: "sm",
-              icon: "play",
-              disabled: locked,
-              key: k("power"),
-            })
-          : button(t.vms.stop, () => void act(key, () => backend().StopVM(vm.name)), { size: "sm", icon: "stop", disabled: locked, key: k("power") }),
-        // a stopped VM is started first, once the user agrees; a starting
-        // one is waited for
-        iconButton(
-          "terminal",
-          t.vms.terminalIn(vm.name),
-          () => openTerminal(vm, vm.name, () => t.vms.startTerminal(strong(vm.name)), () => backend().OpenTerminal(vm.name)),
-          { tip: t.common.terminal, disabled: locked, key: k("terminal") },
-        ),
-        iconButton("window", t.vms.appIn(vm.name), () => vmAppDialog(vm), { tip: t.common.app, disabled: working, key: k("app") }),
-        iconButton("files", t.vms.filesOf(vm.name), () => openFiles(vm), { tip: t.common.files, disabled: working, key: k("files") }),
-        moreButton(
-          t.common.moreFor(vm.name),
-          [
-            { label: t.vms.detailsItem, icon: "server", action: () => nav.go("vm", vm.name) },
-            { label: t.vms.resize, icon: "cpu", action: () => resizeDialog(vm), disabled: waiting, divided: true },
-            { label: t.vms.appSettings, icon: "sliders", action: () => settingsDialog(vm), disabled: waiting },
-            { label: t.vms.install, icon: "download", action: () => installDialog(vm), disabled: vm.state !== "ready" },
-            { label: t.vms.changeExit, icon: "route", action: () => exitDialog(vm), disabled: waiting },
-            { label: t.vms.changeQEMU, icon: "server", action: () => qemuDialog(vm), disabled: waiting },
-            { label: t.vms.setDefault, icon: "star", action: () => void act(key, () => backend().SetDefaultVM(vm.name)), disabled: waiting || vm.default },
-            { label: t.vms.remove, icon: "trash", action: () => deleteDialog(vm), danger: true, divided: true },
-          ],
-          { disabled: locked, key: k("more") },
-        ),
-      ),
+      "h2",
+      { class: "vm-name", lang: "en" },
+      h("button", { type: "button", "data-key": k("open"), "aria-label": t.vms.details(vm.name), onclick: () => nav.go("vm", vm.name) }, vm.name),
     ),
-    vm.state === "failed" &&
-      vm.hint !== "" &&
-      h("div", { class: "item-note item-note--danger", role: "status" }, icon("alert", "sm"), h("span", { lang: "en" }, vm.hint)),
+    vm.default && badge(t.common.isDefault, "accent"),
+    vmStatus(vm),
   );
+  const actions = h(
+    "div",
+    { class: "vm-acts" },
+    vm.state === "stopped"
+      ? button(t.vms.start, () => void actStart(vm.name, () => backend().StartVM(vm.name)), { size: "sm", icon: "play", disabled: locked, key: k("power") })
+      : button(t.vms.stop, () => void act(key, () => backend().StopVM(vm.name)), { size: "sm", icon: "stop", disabled: locked, key: k("power") }),
+    // a stopped VM is started first, once the user agrees; a starting
+    // one is waited for
+    button(t.common.terminal, () => openTerminal(vm, vm.name, () => t.vms.startTerminal(strong(vm.name)), () => backend().OpenTerminal(vm.name)), {
+      size: "sm",
+      icon: "terminal",
+      label: t.vms.terminalIn(vm.name),
+      disabled: locked,
+      key: k("terminal"),
+    }),
+    !cards && button(t.common.files, () => openFiles(vm), { size: "sm", icon: "files", label: t.vms.filesOf(vm.name), disabled: working, key: k("files") }),
+    moreButton(t.common.moreFor(vm.name), vmMenu(vm, "list"), { disabled: locked, key: k("more") }),
+  );
+  const note = vm.state === "failed" && vm.hint !== "" && h("div", { class: "vm-note", role: "status" }, icon("alert", "sm"), h("span", { lang: "en" }, vm.hint));
+  const el = h(
+    "article",
+    { class: cards ? "vm-card" : "vm-row", "data-busy": locked ? "true" : undefined, "data-state": vm.state },
+    locked && h("div", { class: "busybar", role: "progressbar", "aria-label": t.common.workingOn(vm.name) }),
+    cards ? title : h("div", { class: "vm-main" }, title, vmMeta(vm)),
+    cards && vmMeta(vm),
+    cards && note,
+    actions,
+    !cards && note,
+  );
+  el.addEventListener("contextmenu", (e) => {
+    if (!locked) {
+      e.preventDefault();
+      contextMenu(e, t.common.moreFor(vm.name), vmMenu(vm, "list"));
+    }
+  });
+  // a click anywhere but on a control opens the details, as the name does;
+  // the keyboard has the name's own button
+  el.addEventListener("click", (e) => {
+    const on = e.target instanceof Element ? e.target : null;
+    if (on?.closest("button, a, input, select, textarea, [role=menu]") || (window.getSelection()?.toString() ?? "") !== "") {
+      return;
+    }
+    nav.go("vm", vm.name);
+  });
+  return el;
 }
 
 // The list shows as rows or as cards; the choice is the window's own.
@@ -910,7 +974,7 @@ function layoutSwitch(): HTMLElement {
 const head = h("header", { class: "page-head" });
 const notice = h("div", { class: "slot" });
 const rest = h("div", { class: "slot" });
-const list = h("div", { class: "list" });
+const list = h("div", { class: "vm-list" });
 const page = h("div", { class: "page" }, head, h("div", { class: "page-body" }, notice, rest, list));
 
 export function enter(): void {
@@ -922,8 +986,12 @@ export function render(): HTMLElement {
   const all = data.vms;
   const error = data.errors.vms ?? "";
   redraw(head, [all?.length, all?.filter((vm) => vm.state === "ready").length, layout], () => [
-    h("h1", { class: "page-title" }, t.vms.title),
-    all && all.length > 0 && h("span", { class: "page-sub" }, t.vms.summary(all.length, all.filter((vm) => vm.state === "ready").length)),
+    h(
+      "div",
+      null,
+      h("h1", { class: "page-title" }, t.vms.title),
+      all && all.length > 0 && h("p", { class: "page-sub" }, t.vms.summary(all.length, all.filter((vm) => vm.state === "ready").length)),
+    ),
     h(
       "div",
       { class: "page-actions" },
@@ -942,12 +1010,14 @@ export function render(): HTMLElement {
     ];
   });
   list.hidden = !all || all.length === 0;
-  list.dataset.layout = layout === "cards" ? "grid" : "rows";
+  list.dataset.layout = layout;
+  // a row is drawn again when what it shows changes, not as the uptime
+  // grows: that counts on by itself
   keyed(
     list,
     all ?? [],
     (vm) => vm.name,
-    (vm) => [vm, status(vm)],
+    (vm) => [{ ...vm, uptime_s: vm.uptime_s > 0 }, status(vm), layout, data.state?.qemu.default_label],
     row,
   );
   return page;

@@ -7,8 +7,9 @@
 // ?mock=<scene> in the address opens another state: loading, error, wsl,
 // stopped, down (the daemon is started once by itself), empty, orphan
 // (the default exit was removed), noqemu (no QEMU set up yet), installing
-// (as noqemu, with a slow download) and blocked (the default build failed
-// its check).
+// (as noqemu, with a slow download), blocked (the default build failed
+// its check) and kept (a node of my-sub's chain left the subscription).
+// &planned=off greys out what pvm has no command for yet, as the app does.
 
 import {
   connect,
@@ -18,10 +19,13 @@ import {
   type CreateRequest,
   type Exit,
   type Image,
+  type MihomoSource,
   type Mount,
+  type Planned,
   type PortMap,
   type RouteRule,
   type Snapshot,
+  type Subscription,
   type QEMUBuild,
   type Resources,
   type Settings,
@@ -36,6 +40,8 @@ const scene = new URLSearchParams(location.search).get("mock") ?? "";
 const empty = scene === "empty";
 
 const sleep = (ms: number): Promise<void> => new Promise((done) => window.setTimeout(done, ms));
+// a ?launch shortcut is taken once, as the app takes it
+let launchTaken = false;
 const never = <T>(): Promise<T> => new Promise<T>(() => {});
 
 interface Machine {
@@ -51,6 +57,9 @@ interface Machine {
   route: string;
   qemu?: string;
   avx?: boolean;
+  user?: string;
+  // started is when a running VM started
+  started?: number;
 }
 
 // The app settings of each VM; one without an entry has pvm's defaults.
@@ -61,37 +70,57 @@ const brokenHint = "provisioning stopped: the vm could not reach its exit my-war
 let machines: Machine[] = empty
   ? []
   : [
-      { name: "dev1", image: "ubuntu:26.04", cpus: 4, mem_mb: 4096, disk_gb: 20, state: "ready", stage: "", hint: "", route: "" },
+      { name: "dev1", image: "ubuntu:26.04", cpus: 4, mem_mb: 4096, disk_gb: 20, state: "ready", stage: "", hint: "", route: "", user: "dev", started: Date.now() - 8040_000 },
       { name: "dev2", image: "debian:13", cpus: 2, mem_mb: 2048, disk_gb: 20, state: "stopped", stage: "", hint: "", route: "my-warp", qemu: "11.1.3-pvm1", avx: true },
       { name: "apptest", image: "ubuntu:24.04", cpus: 4, mem_mb: 8192, disk_gb: 40, state: "starting", stage: "ssh", hint: "", route: "my-exit" },
-      { name: "broken", image: "debian:12", cpus: 2, mem_mb: 4096, disk_gb: 20, state: "failed", stage: "", hint: brokenHint, route: "my-warp" },
+      { name: "broken", image: "debian:12", cpus: 2, mem_mb: 4096, disk_gb: 20, state: "failed", stage: "", hint: brokenHint, route: "my-warp", qemu: "11.0.2-pvm1" },
     ];
 
 interface ExitNode {
   name: string;
   kind: Exit["kind"];
   endpoint: string;
-  tz: string;
-  locale: string;
-  rules: string[];
+  tz: string; // "" for automatic
+  tz_auto?: string;
+  locale: string; // "" for automatic
   transport?: string;
   ip_mode?: string;
   ip_scope?: string;
   anchor?: string;
-  node?: string;
   chain?: string[];
+  file?: string;
+  sub?: Subscription;
+  // the nodes of a mihomo exit
+  pool?: string[];
 }
+
+const pool = ["HK 01", "HK 02", "JP 01", "JP 02", "SG 01", "TW 01", "US 01", "US 02"];
+const hoursAgo = (hours: number): string => new Date(Date.now() - hours * 3600_000).toISOString();
 
 let nodes: ExitNode[] = empty
   ? []
   : [
-      { name: "my-exit", kind: "agent", endpoint: "vps.example.com:18443", tz: "Asia/Tokyo", locale: "ja_JP.UTF-8", rules: ["domain example.com"], transport: "tcp", ip_mode: "dynamic", ip_scope: "country", anchor: "Tokyo, JP" },
-      { name: "my-warp", kind: "warp", endpoint: "", tz: "America/Los_Angeles(auto)", locale: "en_US.UTF-8", rules: [], transport: "udp" },
-      { name: "my-sub", kind: "mihomo", endpoint: "", tz: "Asia/Hong_Kong", locale: "zh_HK.UTF-8", rules: [], node: "JP 01", chain: ["HK 01", "JP 01"] },
+      { name: "my-exit", kind: "agent", endpoint: "203.0.113.10:51820", tz: "", tz_auto: "Asia/Tokyo", locale: "ja_JP.UTF-8", transport: "tcp", ip_mode: "dynamic", ip_scope: "country", anchor: "Tokyo, JP" },
+      { name: "my-warp", kind: "warp", endpoint: "203.0.113.20:2408", tz: "", tz_auto: "America/Los_Angeles", locale: "" },
+      {
+        name: "my-sub",
+        kind: "mihomo",
+        endpoint: "",
+        tz: "Asia/Hong_Kong",
+        locale: "zh_HK.UTF-8",
+        chain: ["HK 01", "JP 01"],
+        pool: [...pool],
+        sub: { host: "sub.example.com", every: "24h", updated_at: hoursAgo(3), error: "", added: ["TW 01"], removed: [], kept: [] },
+      },
     ];
 if (scene === "orphan") {
   nodes = nodes.filter((n) => n.name !== "my-exit");
 }
+if (scene === "kept" && nodes[2]?.sub) {
+  Object.assign(nodes[2].sub, { added: [], removed: ["HK 01"], kept: ["HK 01"] });
+}
+const exitNode = (name: string): ExitNode | undefined => nodes.find((n) => n.name === name);
+const exitTZ = (n: ExitNode | undefined): string => n?.tz || n?.tz_auto || "";
 let defaultExit = empty ? "direct" : "my-exit";
 
 interface Detail {
@@ -132,6 +161,7 @@ let workspaces: Workspace[] = empty
   : [
       { id: "my-project", vm: "dev1", mode: "mount", host_path: "C:\\Users\\me\\projects\\my-project", guest_path: "/workspace/my-project", read_only: false, last_transfer: "" },
       { id: "notes", vm: "dev2", mode: "sync", host_path: "C:\\Users\\me\\notes", guest_path: "/workspace/notes", read_only: false, last_transfer: new Date(Date.now() - 12 * 60000).toISOString() },
+      { id: "site", vm: "apptest", mode: "copy", host_path: "C:\\Users\\me\\site", guest_path: "/workspace/site", read_only: false, last_transfer: new Date(Date.now() - 26 * 3600000).toISOString() },
     ];
 
 const settings: Settings = { default_vm: empty ? "" : "dev1", daemon_at_login: true, app_at_login: false };
@@ -149,9 +179,12 @@ const projectBuild = (): QEMUBuild => ({
   virtio_9p: false,
   withdrawn: "",
   whpx_avx_ok: true,
+  size_mb: 148,
+  installed_at: new Date(Date.now() - 15 * 86400e3).toISOString(),
 });
 
 let qemuBuilds: QEMUBuild[] = noQEMU ? [] : [projectBuild()];
+let leftovers = true;
 
 const checkFailed = tag + " failed its check: bin/qemu-system-x86_64.exe differs from SHA256SUMS; reinstall: pvm qemu rm " + tag + " -y && pvm qemu install " + tag + " --use";
 
@@ -164,7 +197,8 @@ const state: State = {
   accel: "whpx",
   tcg_fallback: 1,
   data_dir: "C:\\Users\\me\\.pvm",
-  host_cpus: 8,
+  host_cpus: 12,
+  host_mem_mb: 32768,
   qemu: {
     ready: !noQEMU,
     default: qemuBuilds.length > 0 ? tag : "",
@@ -208,9 +242,11 @@ const catalog: CatalogApp[] = [
   { id: "claude-code", name: "Claude Code", description: "Anthropic's coding agent for the terminal", homepage: "", source: "official", window: false, start: "claude" },
   { id: "claude-desktop", name: "Claude Desktop", description: "Anthropic's desktop app (Linux beta)", homepage: "", source: "official", window: true, start: "claude-desktop" },
   { id: "codex", name: "Codex CLI", description: "OpenAI's coding agent for the terminal", homepage: "", source: "official", window: false, start: "codex" },
+  { id: "firefox", name: "Firefox", description: "Mozilla's web browser", homepage: "", source: "official", window: true, start: "firefox" },
 ];
 
-const installed: Record<string, string[]> = { dev1: ["claude-code", "claude-desktop"] };
+const installed: Record<string, string[]> = { dev1: ["claude-code", "claude-desktop", "firefox"], apptest: ["claude-desktop"], dev2: ["firefox"] };
+let shortcuts: { key: string; place: "desktop" | "start" }[] = [{ key: "dev1/claude-desktop", place: "start" }];
 
 const taskListeners: ((task: Task) => void)[] = [];
 const outputListeners: ((output: TaskOutput) => void)[] = [];
@@ -228,9 +264,30 @@ const publish = (task: Task): void => taskListeners.forEach((f) => f(structuredC
 
 // runTask runs the steps in order and stops at the first that fails, as
 // runTask in internal/desktop does.
+// The tasks asked to stop after the step at work.
+const stopping = new Set<number>();
+const runningIds = new Set<number>();
+
 async function runTask(title: string, steps: Step[]): Promise<Task> {
   const task: Task = { id: ++ids, title, steps: steps.map((s) => ({ command: s.command, state: "pending" })), done: false, ok: false, error: "", remaining: [] };
+  runningIds.add(task.id);
+  try {
+    return await playTask(task, steps);
+  } finally {
+    runningIds.delete(task.id);
+    stopping.delete(task.id);
+  }
+}
+
+async function playTask(task: Task, steps: Step[]): Promise<Task> {
   for (const [i, step] of steps.entries()) {
+    if (stopping.has(task.id)) {
+      task.done = true;
+      task.error = "stopped before this step; the steps from here on did not run";
+      task.remaining = steps.slice(i).map((s) => s.command);
+      publish(task);
+      return structuredClone(task);
+    }
     task.steps[i].state = "running";
     publish(task);
     try {
@@ -297,6 +354,7 @@ function startStep(name: string, pace = 1300): Step {
         }
       }
       m.state = "ready";
+      m.started = Date.now();
       m.stage = "";
       say(name + ": ready");
     },
@@ -342,7 +400,7 @@ function startFirst(name: string, start: boolean): Step[] {
   return m.state === "stopped" ? [startStep(name)] : m.state === "starting" ? [waitStep(name)] : [];
 }
 
-// appStep is `pvm app`, which refuses a VM that is not running.
+// appStep is `pvm app`, which refuses a VM that is not running or failed.
 function appStep(name: string, args: string): Step {
   return {
     command: "pvm app " + name + args,
@@ -350,6 +408,9 @@ function appStep(name: string, args: string): Step {
       await sleep(500);
       if (machine(name).state === "stopped") {
         throw new Error("vm " + name + " is not running; pvm start " + name);
+      }
+      if (machine(name).state === "failed") {
+        throw new Error("vm " + name + " failed to start; see pvm logs " + name);
       }
     },
   };
@@ -415,6 +476,35 @@ const one = (title: string, command: string, lines: string[] = [], effect?: () =
 
 const refuse = (text: string): Promise<never> => Promise.reject(text);
 
+// linkHost is the host of an https link, or "".
+function linkHost(link: string): string {
+  try {
+    const u = new URL(link.trim());
+    return u.protocol === "https:" ? u.hostname : "";
+  } catch {
+    return "";
+  }
+}
+
+// What pvm has no command for yet: tried here, greyed out in the app.
+const planned: Planned = {
+  SetExitTransport: (name, transport) =>
+    one("Change the transport of " + name, "pvm exit set " + name + " --transport " + transport, ["saved"], () => {
+      const n = exitNode(name);
+      if (n) {
+        n.transport = transport;
+      }
+    }),
+  UninstallApp: (vm, id) =>
+    one("Uninstall " + id + " from " + vm, "pvm app uninstall " + vm + " " + id, ["removing " + id, "uninstalled " + id], () => {
+      installed[vm] = (installed[vm] ?? []).filter((x) => x !== id);
+    }),
+  CreateExitInvite: async (name) => {
+    await sleep(600);
+    return exitNode(name) ? "pvmx1:EXAMPLE-INVITE-0000" : refuse("exit " + name + " does not exist");
+  },
+};
+
 const backend: Backend = {
   State: () => (scene === "loading" ? never() : scene === "error" ? refuse("pvm.exe is not next to PVM Desktop (C:\\Users\\me\\pvm); run the pvm installer again") : Promise.resolve({ ...state })),
   VMs: async () =>
@@ -432,7 +522,13 @@ const backend: Backend = {
         exit_own: m.route !== "",
         default: m.name === settings.default_vm,
         qemu: m.qemu ?? "",
+        qemu_missing: m.qemu !== undefined && !qemuBuilds.some((b) => b.id === m.qemu),
         avx: m.avx ?? false,
+        user: m.user ?? "pvm",
+        ip: "100.99.1." + (11 + machines.indexOf(m)),
+        uptime_s: m.state === "ready" ? Math.round((Date.now() - (m.started ?? Date.now())) / 1000) : 0,
+        tz: exitTZ(exitNode(m.route === "" ? defaultExit : m.route)),
+        locale: exitNode(m.route === "" ? defaultExit : m.route)?.locale || (exitTZ(exitNode(m.route === "" ? defaultExit : m.route)) ? "en_US.UTF-8" : ""),
       }))
       .sort((a, b) => a.name.localeCompare(b.name)),
   InstalledApps: async (vm) => {
@@ -444,6 +540,28 @@ const backend: Backend = {
     await sleep(200);
     return {};
   },
+  Shortcuts: async () => shortcuts.map((s) => ({ ...s, missing: false })),
+  AddShortcut: async (key, _name, place) => {
+    await sleep(300);
+    if (!shortcuts.some((s) => s.key === key && s.place === place)) {
+      shortcuts.push({ key, place: place as "desktop" | "start" });
+    }
+  },
+  RemoveShortcut: async (key, place) => {
+    await sleep(200);
+    shortcuts = shortcuts.filter((s) => s.key !== key || s.place !== place);
+  },
+  // ?launch=<vm>/<program> is a shortcut that asked for a program
+  TakeLaunches: async () => {
+    const key = new URLSearchParams(location.search).get("launch");
+    if (key === null || launchTaken) {
+      return [];
+    }
+    launchTaken = true;
+    return [{ key, error: "" }];
+  },
+  LaunchCard: async () => undefined,
+  EndLaunchCard: async () => undefined,
   AppSettings: async (vm) => {
     await sleep(250);
     machine(vm);
@@ -455,17 +573,22 @@ const backend: Backend = {
       name: n.name,
       kind: n.kind,
       endpoint: n.endpoint,
+      server: n.kind === "agent" ? "vps.example.com:18443" : "",
+      transport: n.kind === "agent" ? (n.transport ?? "udp") : "",
       tz: n.tz,
+      tz_auto: n.tz_auto ?? "",
       locale: n.locale,
-      transport: n.transport ?? "",
+      default: defaultExit === n.name,
       ip_mode: n.ip_mode ?? "off",
       ip_scope: n.ip_scope ?? "",
       anchor: n.anchor ?? "",
-      node: n.node ?? "",
-      chain: n.chain ?? [],
-      default: defaultExit === n.name,
+      anchor_ip: n.anchor ? "203.0.113.10" : "",
+      node: n.chain?.at(-1) ?? "",
+      chain: [...(n.chain ?? [])],
+      file: n.file ?? "",
+      subscription: n.sub ? structuredClone(n.sub) : null,
       vms: machines.filter((m) => (m.route === "" ? defaultExit : m.route) === n.name).map((m) => m.name).sort(),
-      rules: n.rules,
+      rules: routeRules.filter((r) => r.action === "proxy" && r.exit === n.name).map((r) => r.type + " " + r.pattern),
     })),
   DefaultExit: async () => defaultExit,
   Workspaces: async () => structuredClone(workspaces),
@@ -474,6 +597,21 @@ const backend: Backend = {
   CreateDefaults: async () => ({ user: "pvm", cpus: 4, mem_mb: 4096, disk_gb: 20, exit: defaultExit }),
   PickFolder: async () => "C:\\Users\\me\\projects\\my-project",
   QEMUBuilds: async () => structuredClone(qemuBuilds),
+  QEMUPinned: async () => [
+    { id: tag, size_mb: 72, recommended: true, installed: qemuBuilds.some((b) => b.id === tag), withdrawn: "" },
+    { id: "11.0.2-pvm1", size_mb: 70, recommended: false, installed: qemuBuilds.some((b) => b.id === "11.0.2-pvm1"), withdrawn: "" },
+  ],
+  QEMULeftovers: async () => (leftovers ? [{ path: "C:\\Users\\me\\.pvm\\runtime\\qemu\\x86_64", reason: "used by pvm before v1.5", size_mb: 131 }] : []),
+  InstallQEMUBuild: (id) =>
+    qemuBuilds.some((b) => b.id === id)
+      ? refuse("QEMU build " + id + " is already installed")
+      : one("Install QEMU " + id, "PVM_BACKEND=native pvm qemu install " + id + " -y", ["downloading pvm-qemu-" + id + "-windows-amd64.tar.gz", "checking " + id, "installed " + id], () => {
+          qemuBuilds = [...qemuBuilds, { ...projectBuild(), id, label: id + " (project build, QEMU " + id.split("-")[0] + ")", version: id.split("-")[0], default: false, installed_at: new Date().toISOString(), size_mb: 141 }];
+        }),
+  CleanQEMU: (confirmed) =>
+    !confirmed
+      ? refuse("removing the QEMU leftovers was not confirmed")
+      : one("Remove QEMU leftovers", "PVM_BACKEND=native pvm qemu gc -y", leftovers ? ["   131 MB  C:\\Users\\me\\.pvm\\runtime\\qemu\\x86_64  (used by pvm before v1.5)"] : ["nothing to remove"], () => (leftovers = false)),
   PickQEMUArchive: async () => "C:\\Users\\me\\Downloads\\pvm-qemu-" + tag + "-windows-amd64.tar.gz",
   CheckQEMUAgain: async () => {
     await sleep(300);
@@ -485,7 +623,7 @@ const backend: Backend = {
     if (!o.found) {
       return refuse(o.problem);
     }
-    const b: QEMUBuild = { id: "official", label: "QEMU from MSYS2 UCRT64, QEMU 11.1.0", source: "official", version: "11.1.0", path: o.path, default: true, virtio_9p: false, withdrawn: "", whpx_avx_ok: false };
+    const b: QEMUBuild = { id: "official", label: "QEMU from MSYS2 UCRT64, QEMU 11.1.0", source: "official", version: "11.1.0", path: o.path, default: true, virtio_9p: false, withdrawn: "", whpx_avx_ok: false, size_mb: 0, installed_at: "" };
     return one("Use the official QEMU", "PVM_BACKEND=native pvm qemu use official", ["using " + b.label + " (" + o.path + ")"], () => setDefault(b));
   },
   UseQEMU: (id) => {
@@ -593,21 +731,56 @@ const backend: Backend = {
       ? refuse("the default exit must be an exit, direct or noexit")
       : one("Default exit: " + via, "pvm route default --via " + via, ["default -> " + via], () => (defaultExit = via)),
   CreateVM: (r) => (machines.some((m) => m.name === r.name) ? refuse("vm " + r.name + " already exists") : runTask("Create " + r.name, createSteps(r))),
-  AddExit: (r) =>
-    r.invite
-      ? one("Add exit " + r.name, "pvm exit add " + r.name + " --invite <invite>", ["invite redeemed", "added " + r.name], () =>
-          nodes.push({ name: r.name, kind: "agent", endpoint: "vps.example.com:18443", tz: "", locale: "", rules: [] }),
-        )
-      : one("Add exit " + r.name, "pvm exit add " + r.name + " --server " + r.server + " --token-file <token file>", ["probing " + r.server, "added " + r.name], () =>
-          nodes.push({ name: r.name, kind: "agent", endpoint: r.server, tz: "", locale: "", rules: [] }),
-        ),
+  AddExit: (r) => {
+    const tr = r.transport === "" || r.transport === "auto" ? "" : " --transport " + r.transport;
+    const added = (): number => nodes.push({ name: r.name, kind: "agent", endpoint: "203.0.113.40:51820", tz: "", tz_auto: "Asia/Tokyo", locale: "", transport: tr ? r.transport : "udp", ip_mode: "static", ip_scope: "country", anchor: "Osaka, JP" });
+    return r.invite
+      ? one("Add exit " + r.name, "pvm exit add " + r.name + " --invite <invite>" + tr, ["invite redeemed", "handshake ok", "added " + r.name], added)
+      : one("Add exit " + r.name, "pvm exit add " + r.name + " --server " + r.server + " --token-file <token file>" + tr, ["probing " + r.server, "handshake ok", "added " + r.name], added);
+  },
+  DeployExit: (name, ssh, transport) =>
+    one(
+      "Deploy exit " + name,
+      "pvm exit deploy " + name + " --ssh " + ssh + " --ssh-opt=-o --ssh-opt=BatchMode=yes" + (transport === "" || transport === "auto" ? "" : " --transport " + transport),
+      ["signed in to " + ssh, "installed pvm-exit", "pvm-exit is running", "added this host as a client", "added " + name],
+      () => nodes.push({ name, kind: "agent", endpoint: "203.0.113.40:51820", tz: "", tz_auto: "Asia/Tokyo", locale: "", transport: "udp", ip_mode: "static", ip_scope: "country", anchor: "Osaka, JP" }),
+    ),
   AddWarpExit: (name) =>
     one("Add exit " + name, "pvm exit add-warp " + name, ["registering a WARP device", "added " + name], () =>
-      nodes.push({ name, kind: "warp", endpoint: "", tz: "", locale: "", rules: [] }),
+      nodes.push({ name, kind: "warp", endpoint: "203.0.113.20:2408", tz: "", locale: "" }),
     ),
-  TestExit: (name, speed) => one("Test exit " + name, "pvm exit test " + name + (speed ? " --speed" : ""), ["handshake: ok", "dns: ok", ...(speed ? ["down 182 Mbit/s, up 41 Mbit/s"] : []), name + ": ok"]),
-  RemoveExit: (name, confirmed) =>
-    confirmed ? one("Remove exit " + name, "pvm exit rm " + name, ["removed " + name], () => (nodes = nodes.filter((n) => n.name !== name))) : refuse("removing exit " + name + " was not confirmed"),
+  TestExit: (name, speed) =>
+    exitNode(name)?.kind === "mihomo"
+      ? one("Test exit " + name, "pvm exit test " + name, ["probing " + name + " through its Mihomo core on the gateway...", "egress=ok: public exit ip=203.0.113.30 via cloudflare country=JP tz=Asia/Tokyo"])
+      : one("Test exit " + name, "pvm exit test " + name + (speed ? " --speed" : ""), ["handshake: ok", "dns: ok", ...(speed ? ["down 182 Mbit/s, up 41 Mbit/s"] : []), name + ": ok"]),
+  RemoveExit: (name, moveTo, confirmed) => {
+    const own = machines.filter((m) => m.route === name);
+    const first = routeRules.findIndex((r) => r.action === "proxy" && r.exit === name);
+    const used = defaultExit === name || own.length > 0 || first >= 0;
+    if (used && moveTo === "") {
+      return refuse("exit " + name + " is still used; choose where they go");
+    }
+    if (!confirmed) {
+      return refuse("removing exit " + name + " was not confirmed");
+    }
+    const moved = routeRules.map((r) => (r.action === "proxy" && r.exit === name ? (moveTo === "direct" ? { ...r, action: "direct" as const, exit: "" } : { ...r, exit: moveTo }) : r));
+    const steps: Step[] = [];
+    if (defaultExit === name) {
+      steps.push(said("pvm route default --via " + moveTo, ["default -> " + moveTo], () => (defaultExit = moveTo)));
+    }
+    own.forEach((m) => steps.push(said("pvm route " + m.name + " --via " + moveTo, [m.name + " -> " + moveTo], () => (m.route = moveTo))));
+    if (first >= 0) {
+      for (let i = routeRules.length - 1; i >= first; i--) {
+        steps.push(said("pvm route rm " + i, ["removed rule " + i]));
+      }
+      moved.slice(first).forEach((r) => steps.push(said("pvm route add " + r.action + " --" + r.type + " " + r.pattern + (r.action === "proxy" ? " --via " + r.exit : ""), ["added"])));
+    }
+    steps.push(said("pvm exit rm " + name, ["exit " + JSON.stringify(name) + " removed"], () => {
+      routeRules = moved;
+      nodes = nodes.filter((n) => n.name !== name);
+    }));
+    return runTask("Remove exit " + name, steps);
+  },
   RunWorkspaceApp: (id, target, start) => {
     const ws = workspaces.find((w) => w.id === id);
     if (!ws) {
@@ -629,6 +802,7 @@ const backend: Backend = {
         ws.last_transfer = new Date().toISOString();
       }
     }),
+  CloneWorkspace: (id, dest) => one("Workspace " + id + ": clone", "pvm workspace clone " + id + " " + dest, ["cloned 14 files into " + dest]),
   CreateWorkspace: (r) =>
     runTask("Create workspace " + r.id, [
       ...startFirst(r.vm, r.start),
@@ -654,15 +828,30 @@ const backend: Backend = {
       ? one("Start the daemon at login", "pvm daemon install", [], () => (settings.daemon_at_login = true))
       : one("Do not start the daemon at login", "pvm daemon uninstall", [], () => (settings.daemon_at_login = false)),
 
+  StopTask: async (id) => {
+    if (!runningIds.has(id)) {
+      return refuse("task " + id + " is not running");
+    }
+    stopping.add(id);
+  },
   OpenTerminal: async () => {},
   OpenWorkspaceTerminal: async () => {},
   OpenWorkspaceFolder: async () => {},
+  OpenDataFolder: async () => {},
   SetAppAtLogin: async (on) => void (settings.app_at_login = on),
 
   Snapshot: async (vm) => {
     await sleep(200);
     machine(vm);
     return { ...(detail(vm).snapshot ?? noSnapshot) };
+  },
+  Disk: async (vm) => {
+    await sleep(300);
+    const m = machine(vm);
+    if (m.state !== "ready") {
+      return refuse("vm " + vm + " is not running");
+    }
+    return { used_mb: Math.round(m.disk_gb * 1024 * 0.44), total_mb: m.disk_gb * 1024 - 512 };
   },
   Ports: async (vm) => structuredClone(detail(machine(vm).name).ports),
   Mounts: async (vm) => structuredClone(detail(machine(vm).name).mounts),
@@ -706,20 +895,71 @@ const backend: Backend = {
       target + " -> " + (target.endsWith("example.com") ? "rule 1: proxy via my-exit" : "no rule matches; the route of " + vm + ": " + defaultExit),
     ]),
   SetExitOptions: (name, o) =>
-    one("Change exit " + name, "pvm exit set " + name, ["saved"], () => {
-      const n = nodes.find((x) => x.name === name);
+    one("Change exit " + name, "pvm exit set " + name + (o.tz ? " --tz " + o.tz : "") + (o.locale ? " --locale " + o.locale : "") + (o.ip_mode ? " --ip-mode " + o.ip_mode : "") + (o.ip_scope ? " --ip-scope " + o.ip_scope : "") + (o.rebind ? " --rebind" : ""), ["saved"], () => {
+      const n = exitNode(name);
       if (n) {
-        n.tz = o.tz || n.tz;
-        n.locale = o.locale || n.locale;
+        n.tz = o.tz === "auto" ? "" : o.tz || n.tz;
+        n.locale = o.locale === "auto" ? "" : o.locale || n.locale;
         n.ip_mode = o.ip_mode || n.ip_mode;
         n.ip_scope = o.ip_scope || n.ip_scope;
+        if (n.ip_mode !== "off" && !n.anchor) {
+          n.anchor = "Tokyo, JP";
+        }
       }
     }),
   ExportClientConfig: (name, path) => one("Export a WireGuard config of " + name, "pvm exit client-config " + name + " --output " + path, ["wrote " + path]),
   ImportMihomoExit: (name, path, node) =>
-    one("Import exit " + name, "pvm exit import " + name + " --file " + path + (node ? " --select " + node : ""), ["42 nodes", "selected " + (node || "HK 01"), "added " + name], () =>
-      nodes.push({ name, kind: "mihomo", endpoint: "", tz: "", locale: "", rules: [], node: node || "HK 01" }),
+    one("Add exit " + name, "pvm exit import " + name + " --file " + path + " --select " + JSON.stringify(node), [pool.length + " nodes", "selected " + node, "Mihomo is running on the gateway", "added " + name], () =>
+      nodes.push({ name, kind: "mihomo", endpoint: "", tz: "", locale: "", chain: [node], file: path, pool: [...pool] }),
     ),
+  ImportMihomoSubscription: (name, link, node) => {
+    const host = linkHost(link);
+    return host === ""
+      ? refuse("the subscription link must start with https://")
+      : one("Add exit " + name, "pvm exit import " + name + " --subscription - --select " + JSON.stringify(node), ["downloaded " + pool.length + " nodes from " + host, "selected " + node, "Mihomo is running on the gateway", "added " + name], () =>
+          nodes.push({ name, kind: "mihomo", endpoint: "", tz: "", locale: "", chain: [node], pool: [...pool], sub: { host, every: "24h", updated_at: new Date().toISOString(), error: "", added: [], removed: [], kept: [] } }),
+        );
+  },
+  ReadMihomoNodes: async (src: MihomoSource) => {
+    if (src.link !== "" && linkHost(src.link) === "") {
+      return refuse("the subscription link must start with https://");
+    }
+    await sleep(src.link !== "" ? 1200 : 600);
+    return [...pool];
+  },
+  MihomoNodes: async (name) => {
+    const n = exitNode(name);
+    return n?.kind === "mihomo" ? [...(n.pool ?? [])] : refuse("exit " + name + " is not a Mihomo exit");
+  },
+  UpdateMihomoExit: (name) => {
+    const n = exitNode(name);
+    if (!n?.sub || !n.pool) {
+      return refuse("exit " + name + " has no subscription");
+    }
+    const fresh = n.pool.includes("US 03") ? [] : ["US 03"];
+    return one("Update the subscription of " + name, "pvm exit update " + name, ["downloaded " + (n.pool.length + fresh.length) + " nodes from " + n.sub.host, ...(fresh.length > 0 ? fresh.map((x) => "+ " + x) : ["no node changes"])], () => {
+      n.pool?.push(...fresh);
+      Object.assign(n.sub ?? {}, { updated_at: new Date().toISOString(), error: "", added: fresh, removed: [] });
+    });
+  },
+  SetMihomoChain: (name, chain) =>
+    one("Change the chain of " + name, "pvm exit set " + name + " --chain " + JSON.stringify(chain.join(",")), ["chain: " + chain.join(" -> ")], () => {
+      const n = exitNode(name);
+      if (n) {
+        n.chain = [...chain];
+        if (n.sub) {
+          n.sub.kept = n.sub.kept.filter((k) => chain.includes(k));
+          n.pool = n.pool?.filter((p) => !n.sub?.removed.includes(p) || chain.includes(p));
+        }
+      }
+    }),
+  SetMihomoUpdateEvery: (name, every) =>
+    one(every === "off" ? "Stop updating the subscription of " + name : "Update the subscription of " + name + " every " + every, "pvm exit set " + name + " --update-every " + every, ["saved"], () => {
+      const n = exitNode(name);
+      if (n?.sub) {
+        n.sub.every = every;
+      }
+    }),
   Doctor: () => one("Check this computer", "pvm doctor", ["accelerator: WHPX ok", "qemu: " + tag + " ok", "daemon: running", "state files: ok"]),
   CheckVM: (vm) => one("Check " + vm, "pvm check " + vm, ["isolation: ok", "egress via exit: ok", "kill switch: ok"]),
   AuditVM: (vm) => one("Audit " + vm, "pvm audit " + vm + " --privacy", ["ports: 2 maps on 127.0.0.1", "clipboard: off", "tz: Asia/Tokyo matches the exit"]),
@@ -778,6 +1018,7 @@ function seed(): void {
         say("apptest: starting (agent)");
         await sleep(4000);
         m.state = "ready";
+        m.started = Date.now();
         m.stage = "";
         say("apptest: ready");
       },
@@ -798,7 +1039,15 @@ export function install(): void {
     },
     onTaskOutput: (callback) => void outputListeners.push(callback),
     windowIsMinimised: async () => document.hidden,
+    onLaunch: () => undefined,
+    showWindow: () => undefined,
+    minimiseWindow: () => undefined,
+    toggleMaximised: () => undefined,
+    windowIsMaximised: async () => false,
+    closeWindow: () => undefined,
     copyText: (text) => navigator.clipboard.writeText(text).then(() => true),
     openURL: (url) => void window.open(url, "_blank", "noopener"),
+    // ?planned=off shows them greyed out, as the app does
+    planned: new URLSearchParams(location.search).get("planned") === "off" ? undefined : planned,
   });
 }

@@ -53,6 +53,17 @@ func (d *fakeDaemon) Get(path string, out any) error {
 	return json.Unmarshal([]byte(body), out)
 }
 
+// Exec answers from the route "exec <vm> <argv...>".
+func (d *fakeDaemon) Exec(vm string, argv []string) (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	body, ok := d.routes["exec "+vm+" "+strings.Join(argv, " ")]
+	if !ok {
+		return "", fmt.Errorf("no exec route for %s", vm)
+	}
+	return body, nil
+}
+
 // fakeRunner records every pvm command and fails those picked by fail.
 type fakeRunner struct {
 	mu    sync.Mutex
@@ -216,11 +227,31 @@ func TestState(t *testing.T) {
 	}
 }
 
+func TestDisk(t *testing.T) {
+	f := newFixture(t)
+	argv := "df -B1M --output=used,size /"
+	f.daemon.set("exec dev1 "+argv, " Used 1M-blocks\n 9011    20030\n")
+	d, err := f.app.Disk("dev1")
+	if err != nil || d != (Disk{UsedMB: 9011, TotalMB: 20030}) {
+		t.Fatalf("disk = %+v, %v", d, err)
+	}
+	for _, out := range []string{"", "Used 1M-blocks\n", " Used 1M-blocks\n 9011M 20030M\n", "a\nb\nc\n"} {
+		f.daemon.set("exec dev1 "+argv, out)
+		if d, err := f.app.Disk("dev1"); err == nil {
+			t.Errorf("df output %q read as %+v", out, d)
+		}
+	}
+	if _, err := f.app.Disk("../x"); err == nil {
+		t.Error("an invalid VM name was taken")
+	}
+}
+
 func TestReads(t *testing.T) {
 	f := newFixture(t)
 	f.daemon.set("/v1/vms", `[
 		{"spec":{"name":"pvm-gw1","role":"gateway"},"running":true},
-		{"spec":{"name":"dev2","role":"user","cpus":4,"mem_mb":4096,"disk_gb":40},"running":true,"stage":{"stage":"failed","detail":"cloud-init failed; pvm logs dev2"}},
+		{"spec":{"name":"dev2","role":"user","cpus":4,"mem_mb":4096,"disk_gb":40,"user":"dev","ip":"100.99.1.12","tz":"Europe/Berlin","locale":"de_DE.UTF-8","qemu_build":"11.0.2-pvm1"},
+			"running":true,"uptime":"2h14m3.5s","stage":{"stage":"failed","detail":"cloud-init failed; pvm logs dev2"}},
 		{"spec":{"name":"dev1","role":"user"},"running":true,"stage":{"stage":"ssh"}},
 		{"spec":{"name":"dev3","role":"user"}}]`)
 	f.daemon.set("/v1/clusters", `[{"id":1,"gateway":"pvm-gw1","default_exit":"my-exit",
@@ -229,7 +260,7 @@ func TestReads(t *testing.T) {
 	if err := config.SetDefaultVM(f.app.p.ConfigFile(), "dev3"); err != nil {
 		t.Fatal(err)
 	}
-	f.saveExit(t, &exit.Entry{Name: "my-exit", Endpoint: "vps.example.com:51820", Transport: "tcp", AutoTZ: "Europe/Berlin", Locale: "de_DE.UTF-8",
+	f.saveExit(t, &exit.Entry{Name: "my-exit", Server: "vps.example.com:18443", TunnelIP: "100.99.0.2", Endpoint: "vps.example.com:51820", Transport: "tcp", AutoTZ: "Europe/Berlin", Locale: "de_DE.UTF-8",
 		Policy: &netcheck.ExitPolicy{Mode: "dynamic", Scope: "country", AnchorIP: "203.0.113.10", Country: "DE", Region: "Berlin", City: "Berlin"}})
 	f.saveExit(t, &exit.Entry{Name: "my-sub", Provider: exit.ProviderMihomo, Mihomo: &exit.MihomoSpec{Selected: "JP 01", Chain: []string{"HK 01", "JP 01"}}})
 	f.saveExit(t, &exit.Entry{Name: "my-warp", Provider: exit.ProviderWARP, TZ: "Asia/Tokyo"})
@@ -240,7 +271,8 @@ func TestReads(t *testing.T) {
 	}
 	want := []VM{
 		{Name: "dev1", State: stateStarting, Stage: "ssh", Exit: "my-exit"},
-		{Name: "dev2", State: stateFailed, Hint: "cloud-init failed; pvm logs dev2", CPUs: 4, MemMB: 4096, DiskGB: 40, Exit: "direct", ExitOwn: true},
+		{Name: "dev2", State: stateFailed, Hint: "cloud-init failed; pvm logs dev2", CPUs: 4, MemMB: 4096, DiskGB: 40, Exit: "direct", ExitOwn: true,
+			QEMU: "11.0.2-pvm1", QEMUMissing: true, User: "dev", IP: "100.99.1.12", UptimeS: 8043, TZ: "Europe/Berlin", Locale: "de_DE.UTF-8"},
 		{Name: "dev3", State: stateStopped, Exit: "my-exit", Default: true},
 	}
 	if !reflect.DeepEqual(vms, want) {
@@ -252,8 +284,8 @@ func TestReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantExits := []Exit{
-		{Name: "my-exit", Kind: "agent", Endpoint: "vps.example.com:51820", Transport: "tcp", TZ: "Europe/Berlin(auto)", Locale: "de_DE.UTF-8",
-			IPMode: "dynamic", IPScope: "country", Anchor: "Berlin, DE", Chain: []string{},
+		{Name: "my-exit", Kind: "agent", Endpoint: "vps.example.com:51820", Server: "vps.example.com:18443", Transport: "tcp", TZAuto: "Europe/Berlin", Locale: "de_DE.UTF-8",
+			IPMode: "dynamic", IPScope: "country", Anchor: "Berlin, DE", AnchorIP: "203.0.113.10", Chain: []string{},
 			Default: true, VMs: []string{"dev1", "dev3", "gone"}, Rules: []string{"domain-suffix example.com"}},
 		{Name: "my-sub", Kind: "mihomo", IPMode: "off", Node: "JP 01", Chain: []string{"HK 01", "JP 01"}, VMs: []string{}, Rules: []string{}},
 		{Name: "my-warp", Kind: "warp", TZ: "Asia/Tokyo", IPMode: "off", Chain: []string{}, VMs: []string{}, Rules: []string{}},
@@ -374,12 +406,16 @@ func TestActionArgv(t *testing.T) {
 		{"add warp", task(func() (Task, error) { return app.AddWarpExit("my-warp") }), []string{"exit add-warp my-warp"}, ""},
 		{"test exit", task(func() (Task, error) { return app.TestExit("my-exit", false) }), []string{"exit test my-exit"}, ""},
 		{"speed test", task(func() (Task, error) { return app.TestExit("my-exit", true) }), []string{"exit test my-exit --speed"}, ""},
-		{"remove exit", task(func() (Task, error) { return app.RemoveExit("my-exit", true) }), []string{"exit rm my-exit"}, ""},
+		{"remove exit", task(func() (Task, error) { return app.RemoveExit("my-exit", "noexit", true) }),
+			[]string{"route rm 1", "route rm 0", "route add proxy --domain-suffix example.com --via noexit", "route add proxy --domain-suffix example.org --via noexit", "exit rm my-exit"}, ""},
+		{"deploy exit", task(func() (Task, error) { return app.DeployExit("my-vps", "root@vps.example.com", "auto") }),
+			[]string{"exit deploy my-vps --ssh root@vps.example.com --ssh-opt=-o --ssh-opt=BatchMode=yes"}, ""},
 		{"workspace app", task(func() (Task, error) { return app.RunWorkspaceApp("web", "code .", false) }), []string{"app dev1 -- code ."}, host},
 		{"workspace app, no vm", task(func() (Task, error) { return app.RunWorkspaceApp("loose", "code .", false) }), []string{"app -- code ."}, loose},
 		{"workspace files", task(func() (Task, error) { return app.OpenWorkspaceFiles("web", false) }), []string{"app dev1 -- thunar /workspace/web"}, host},
 		{"push", task(func() (Task, error) { return app.SyncWorkspace("web", "push") }), []string{"workspace push web"}, ""},
 		{"pull", task(func() (Task, error) { return app.SyncWorkspace("web", "pull") }), []string{"workspace pull web"}, ""},
+		{"clone", task(func() (Task, error) { return app.CloneWorkspace("web", host) }), []string{"workspace clone web " + host}, ""},
 		{"create workspace", task(func() (Task, error) {
 			return app.CreateWorkspace(CreateWorkspaceRequest{ID: "api", VM: "dev1", Mode: "mount", HostPath: host, ReadOnly: true})
 		}), []string{"workspace create api dev1 --mode mount --path " + host + " --read-only"}, ""},
@@ -424,6 +460,10 @@ func TestActionArgv(t *testing.T) {
 			[]string{"exit client-config my-exit --output " + filepath.Join(host, "phone.conf")}, ""},
 		{"import", task(func() (Task, error) { return app.ImportMihomoExit("my-sub", filepath.Join(host, "sub.yaml"), "JP 01") }),
 			[]string{"exit import my-sub --file " + filepath.Join(host, "sub.yaml") + " --select JP 01"}, ""},
+		{"update subscription", task(func() (Task, error) { return app.UpdateMihomoExit("my-sub") }), []string{"exit update my-sub"}, ""},
+		{"chain", task(func() (Task, error) { return app.SetMihomoChain("my-sub", []string{"HK 01", "JP 01"}) }),
+			[]string{"exit set my-sub --chain HK 01,JP 01"}, ""},
+		{"update every", task(func() (Task, error) { return app.SetMihomoUpdateEvery("my-sub", "6h") }), []string{"exit set my-sub --update-every 6h"}, ""},
 		{"doctor", task(app.Doctor), []string{"doctor"}, ""},
 		{"check", task(func() (Task, error) { return app.CheckVM("dev1") }), []string{"check dev1"}, ""},
 		{"audit", task(func() (Task, error) { return app.AuditVM("dev1") }), []string{"audit dev1 --privacy"}, ""},
@@ -522,14 +562,28 @@ func TestRefusals(t *testing.T) {
 		"rules unknown exit": task(func() (Task, error) {
 			return app.SaveRouteRules([]RouteRule{}, []RouteRule{{Type: "domain-suffix", Pattern: "a.com", Action: "proxy", Exit: "nope"}})
 		}),
-		"rules unchanged":         task(func() (Task, error) { return app.SaveRouteRules([]RouteRule{}, []RouteRule{}) }),
-		"explain flag":            task(func() (Task, error) { return app.ExplainRoute("dev1", "-x") }),
-		"exit set nothing":        task(func() (Task, error) { return app.SetExitOptions("my-exit", ExitOptions{}) }),
-		"exit set unknown":        task(func() (Task, error) { return app.SetExitOptions("nope", ExitOptions{TZ: "UTC"}) }),
-		"exit set flag":           task(func() (Task, error) { return app.SetExitOptions("my-exit", ExitOptions{TZ: "--x"}) }),
-		"client relative":         task(func() (Task, error) { return app.ExportClientConfig("my-exit", "phone.conf") }),
-		"import reserved":         task(func() (Task, error) { return app.ImportMihomoExit("direct", filepath.Join(host, "a.yaml"), "") }),
-		"import node flag":        task(func() (Task, error) { return app.ImportMihomoExit("my-sub", filepath.Join(host, "a.yaml"), "-x") }),
+		"rules unchanged":       task(func() (Task, error) { return app.SaveRouteRules([]RouteRule{}, []RouteRule{}) }),
+		"explain flag":          task(func() (Task, error) { return app.ExplainRoute("dev1", "-x") }),
+		"exit set nothing":      task(func() (Task, error) { return app.SetExitOptions("my-exit", ExitOptions{}) }),
+		"exit set unknown":      task(func() (Task, error) { return app.SetExitOptions("nope", ExitOptions{TZ: "UTC"}) }),
+		"exit set flag":         task(func() (Task, error) { return app.SetExitOptions("my-exit", ExitOptions{TZ: "--x"}) }),
+		"client relative":       task(func() (Task, error) { return app.ExportClientConfig("my-exit", "phone.conf") }),
+		"import reserved":       task(func() (Task, error) { return app.ImportMihomoExit("direct", filepath.Join(host, "a.yaml"), "") }),
+		"import node flag":      task(func() (Task, error) { return app.ImportMihomoExit("my-sub", filepath.Join(host, "a.yaml"), "-x") }),
+		"subscription http":     task(func() (Task, error) { return app.ImportMihomoSubscription("my-sub", "http://sub.example.com/s", "") }),
+		"subscription reserved": task(func() (Task, error) { return app.ImportMihomoSubscription("noexit", "https://sub.example.com/s", "") }),
+		"subscription node": task(func() (Task, error) {
+			return app.ImportMihomoSubscription("my-sub", "https://sub.example.com/s", "a,b")
+		}),
+		"read both": func() error {
+			_, err := app.ReadMihomoNodes(MihomoSource{Name: "my-sub", File: filepath.Join(host, "a.yaml"), Link: "https://sub.example.com/s"})
+			return err
+		},
+		"read none":               func() error { _, err := app.ReadMihomoNodes(MihomoSource{Name: "my-sub"}); return err },
+		"chain empty":             task(func() (Task, error) { return app.SetMihomoChain("my-sub", nil) }),
+		"chain comma":             task(func() (Task, error) { return app.SetMihomoChain("my-sub", []string{"HK 01,JP 01"}) }),
+		"chain twice":             task(func() (Task, error) { return app.SetMihomoChain("my-sub", []string{"HK 01", "HK 01"}) }),
+		"update every bad":        task(func() (Task, error) { return app.SetMihomoUpdateEvery("my-sub", "1h") }),
 		"diag not zip":            task(func() (Task, error) { return app.ExportDiag(filepath.Join(host, "a.txt"), false) }),
 		"save picker path":        func() error { _, err := app.PickSaveFile("../a.zip"); return err },
 		"terminal":                func() error { return app.OpenTerminal("-T") },
@@ -600,16 +654,24 @@ func TestRefusals(t *testing.T) {
 		"add exit invite two words": task(func() (Task, error) {
 			return app.AddExit(AddExitRequest{Name: "my-exit2", Invite: "pvmx1:abc def"})
 		}),
-		"add warp":            task(func() (Task, error) { return app.AddWarpExit("my warp") }),
-		"test exit":           task(func() (Task, error) { return app.TestExit("--speed", false) }),
-		"remove exit":         task(func() (Task, error) { return app.RemoveExit("my-exit", false) }),
-		"remove exit name":    task(func() (Task, error) { return app.RemoveExit("-x", true) }),
+		"add warp":          task(func() (Task, error) { return app.AddWarpExit("my warp") }),
+		"test exit":         task(func() (Task, error) { return app.TestExit("--speed", false) }),
+		"remove exit":       task(func() (Task, error) { return app.RemoveExit("my-exit", "noexit", false) }),
+		"remove exit name":  task(func() (Task, error) { return app.RemoveExit("-x", "noexit", true) }),
+		"deploy, ssh flag":  task(func() (Task, error) { return app.DeployExit("my-vps", "-oProxyCommand=x", "") }),
+		"deploy, two words": task(func() (Task, error) { return app.DeployExit("my-vps", "root@vps.example.com x", "") }),
+		"deploy, transport": task(func() (Task, error) { return app.DeployExit("my-vps", "root@vps.example.com", "quic") }),
+		"add, transport": task(func() (Task, error) {
+			return app.AddExit(AddExitRequest{Name: "my-vps", Server: "vps.example.com:18443", Token: "YOUR_TOKEN", Transport: "quic"})
+		}),
 		"workspace folder":    func() error { return app.OpenWorkspaceFolder("../web") },
 		"workspace missing":   func() error { return app.OpenWorkspaceTerminal("none") },
 		"workspace app vm":    task(func() (Task, error) { return app.RunWorkspaceApp("odd", "gedit", false) }),
 		"workspace app empty": task(func() (Task, error) { return app.RunWorkspaceApp("web", "", false) }),
 		"sync id":             task(func() (Task, error) { return app.SyncWorkspace("--prefer", "push") }),
 		"sync direction":      task(func() (Task, error) { return app.SyncWorkspace("web", "rm") }),
+		"clone id":            task(func() (Task, error) { return app.CloneWorkspace("--x", host) }),
+		"clone dest":          task(func() (Task, error) { return app.CloneWorkspace("web", "relative") }),
 		"new workspace id": task(func() (Task, error) {
 			return app.CreateWorkspace(CreateWorkspaceRequest{ID: "Web", VM: "dev1", Mode: "mount", HostPath: host})
 		}),
@@ -719,10 +781,31 @@ func TestRemoveExitNamesItsUsers(t *testing.T) {
 	f.saveExit(t, &exit.Entry{Name: "my-exit"})
 	f.daemon.set("/v1/clusters", `[{"id":1,"default_exit":"my-exit","vm_exits":{"dev1":"my-exit"},
 		"rules":[{"type":"cidr","pattern":"203.0.113.0/24","action":"proxy","exit":"my-exit"}]}]`)
-	_, err := f.app.RemoveExit("my-exit", false)
-	want := "removing exit my-exit was not confirmed; it is still used by: the default exit, vm dev1, rule cidr 203.0.113.0/24"
+	f.daemon.set("/v1/routes", `{"rules":[{"type":"domain-suffix","pattern":"example.com","action":"direct"},
+		{"type":"cidr","pattern":"203.0.113.0/24","action":"proxy","exit":"my-exit"}]}`)
+	_, err := f.app.RemoveExit("my-exit", "", true)
+	want := "exit my-exit is still used by: the default exit, vm dev1, rule cidr 203.0.113.0/24; choose where they go"
 	if err == nil || err.Error() != want {
 		t.Fatalf("err = %v\nwant  %s", err, want)
+	}
+	_, err = f.app.RemoveExit("my-exit", "noexit", false)
+	want = "removing exit my-exit was not confirmed; it is still used by: the default exit, vm dev1, rule cidr 203.0.113.0/24"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v\nwant  %s", err, want)
+	}
+	// to direct the proxy rule becomes a direct rule; the rule before it stays
+	tk, err := f.app.RemoveExit("my-exit", "direct", true)
+	if err != nil || !tk.OK {
+		t.Fatalf("remove: %v %+v", err, tk)
+	}
+	for _, to := range []string{"my-exit", "other"} {
+		if _, err := f.app.RemoveExit("my-exit", to, true); err == nil {
+			t.Fatalf("moved to %s", to)
+		}
+	}
+	want2 := []string{"route default --via direct", "route dev1 --via direct", "route rm 1", "route add direct --cidr 203.0.113.0/24", "exit rm my-exit"}
+	if got := f.runner.argvs(); !reflect.DeepEqual(got, want2) {
+		t.Fatalf("argv = %q\nwant   %q", got, want2)
 	}
 }
 
@@ -915,6 +998,38 @@ func TestRunningTasks(t *testing.T) {
 	}
 }
 
+// A stopped task ends its running step and skips the rest.
+func TestStopTask(t *testing.T) {
+	f := newFixture(t)
+	if err := f.app.StopTask(99); err == nil {
+		t.Fatal("a task that does not run was stopped")
+	}
+	f.runner.during = func(c command, _ func(string)) {
+		if c.argv[0] == "stop" {
+			a := f.app
+			a.runningMu.Lock()
+			var id int64
+			for id = range a.running {
+			}
+			a.runningMu.Unlock()
+			if err := a.StopTask(id); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	tk, err := f.app.ResizeVM("dev1", Resources{CPUs: 4, MemMB: 2048, DiskGB: 40}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tk.OK || !tk.Done || tk.Steps[0].State != stepDone || tk.Steps[1].State != stepPending ||
+		!slices.Equal(tk.Remaining, []string{"pvm resize dev1 40 --cpus 4", "pvm start dev1"}) {
+		t.Fatalf("task = %+v", tk)
+	}
+	if got := f.runner.argvs(); !slices.Equal(got, []string{"stop dev1"}) {
+		t.Fatalf("ran %q", got)
+	}
+}
+
 func TestRemoveTokenFiles(t *testing.T) {
 	f := newFixture(t)
 	left := filepath.Join(f.app.p.Run, "exit-token-123")
@@ -1100,7 +1215,7 @@ func TestSecretsStayInTheBackend(t *testing.T) {
 		if slices.Contains(c.argv, token) {
 			t.Errorf("the token is on the command line: %q", c.argv)
 		}
-		tokenFile = c.argv[len(c.argv)-1]
+		tokenFile = c.argv[slices.Index(c.argv, "--token-file")+1]
 		if filepath.Dir(tokenFile) != f.app.p.Run {
 			t.Errorf("token file %s is not in the run directory", tokenFile)
 		}
@@ -1119,12 +1234,12 @@ func TestSecretsStayInTheBackend(t *testing.T) {
 	var page []any
 	for _, failing := range []bool{false, true} {
 		f.runner.fail = func(command) bool { return failing }
-		tk, err := f.app.AddExit(AddExitRequest{Name: "my-exit2", Server: "vps.example.com:18443", Token: token})
+		tk, err := f.app.AddExit(AddExitRequest{Name: "my-exit2", Server: "vps.example.com:18443", Token: token, Transport: "tcp"})
 		if err != nil || tk.OK == failing {
 			t.Fatalf("add exit: %+v, %v", tk, err)
 		}
 		ran := f.runner.argvs()
-		if want := "exit add my-exit2 --server vps.example.com:18443 --token-file " + tokenFile; ran[len(ran)-1] != want {
+		if want := "exit add my-exit2 --server vps.example.com:18443 --token-file " + tokenFile + " --transport tcp"; ran[len(ran)-1] != want {
 			t.Fatalf("ran %q, want %q", ran[len(ran)-1], want)
 		}
 		if _, err := os.Stat(tokenFile); !errors.Is(err, os.ErrNotExist) {
@@ -1140,7 +1255,7 @@ func TestSecretsStayInTheBackend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, removeErr := f.app.RemoveExit("my-exit", false)
+	_, removeErr := f.app.RemoveExit("my-exit", "noexit", false)
 	state, err := f.app.State()
 	if err != nil {
 		t.Fatal(err)
@@ -1163,21 +1278,22 @@ func TestSecretsStayInTheBackend(t *testing.T) {
 // boundMethods is everything the page can call. A new exported method
 // on App is reachable from JavaScript; add it here on purpose.
 var boundMethods = []string{
-	"AddExit", "AddMount", "AddWarpExit", "AppIcons", "AppSettings", "AuditVM", "Catalog", "CheckForUpgrade", "CheckQEMUAgain", "CheckVM",
-	"ClearDefaultVM", "ConfigureApps", "CreateDefaults", "CreateVM", "CreateWorkspace", "DefaultExit", "DeleteVM", "Doctor",
-	"Exits", "ExplainRoute", "ExportClientConfig", "ExportDiag", "Images", "ImportMihomoExit", "InstallApps", "InstallQEMU",
-	"InstallQEMUFromFile", "InstalledApps", "MapPort", "Mounts", "OpenFiles", "OpenTerminal", "OpenWorkspaceFiles",
+	"AddExit", "AddMount", "AddShortcut", "AddWarpExit", "AppIcons", "AppSettings", "AuditVM", "Catalog", "CheckForUpgrade", "CheckQEMUAgain", "CheckVM",
+	"CleanQEMU", "ClearDefaultVM", "CloneWorkspace", "ConfigureApps", "CreateDefaults", "CreateVM", "CreateWorkspace", "DefaultExit", "DeleteVM", "DeployExit", "Disk", "Doctor",
+	"EndLaunchCard", "Exits", "ExplainRoute", "ExportClientConfig", "ExportDiag", "Images", "ImportMihomoExit", "ImportMihomoSubscription", "InstallApps", "InstallQEMU", "InstallQEMUBuild",
+	"InstallQEMUFromFile", "InstalledApps", "LaunchCard", "MapPort", "MihomoNodes", "Mounts", "OpenDataFolder", "OpenFiles", "OpenTerminal", "OpenWorkspaceFiles",
 	"OpenWorkspaceFolder", "OpenWorkspaceTerminal", "PickFolder", "PickMihomoFile", "PickQEMUArchive", "PickSaveFile", "Ports",
-	"QEMUBuilds", "RemoveExit", "RemoveMount", "RemoveQEMU", "RemoveSnapshot", "RemoveWorkspace", "ResizeVM", "RouteRules",
+	"QEMUBuilds", "QEMULeftovers", "QEMUPinned", "ReadMihomoNodes", "RemoveExit", "RemoveMount", "RemoveQEMU", "RemoveShortcut", "RemoveSnapshot", "RemoveWorkspace", "ResizeVM", "RouteRules",
 	"RunApp", "RunCatalogApp", "RunWorkspaceApp", "SaveRouteRules", "SaveSnapshot", "SetAppAtLogin", "SetDaemonAtLogin",
-	"SetDefaultExit", "SetDefaultVM", "SetExitOptions", "SetVMExit", "SetVMQEMU", "Settings", "Snapshot", "StartDaemon", "StartVM",
-	"State", "StopDaemon", "StopVM", "SyncWorkspace", "TestExit", "UnmapPort", "Upgrade", "UseOfficialQEMU", "UseQEMU", "VMs",
+	"SetDefaultExit", "SetDefaultVM", "SetExitOptions", "SetMihomoChain", "SetMihomoUpdateEvery", "SetVMExit", "SetVMQEMU", "Settings", "Shortcuts", "Snapshot", "StartDaemon", "StartVM",
+	"State", "StopDaemon", "StopTask", "StopVM", "SyncWorkspace", "TakeLaunches", "TestExit", "UnmapPort", "UpdateMihomoExit", "Upgrade", "UseOfficialQEMU", "UseQEMU", "VMs",
 	"Workspaces",
 }
 
 // qemuMethods set up native QEMU, which is how the WSL page moves the app
 // to the native backend, so they work under every backend.
-var qemuMethods = []string{"CheckQEMUAgain", "InstallQEMU", "InstallQEMUFromFile", "PickQEMUArchive", "QEMUBuilds", "RemoveQEMU", "UseOfficialQEMU", "UseQEMU"}
+var qemuMethods = []string{"CheckQEMUAgain", "CleanQEMU", "InstallQEMU", "InstallQEMUBuild", "InstallQEMUFromFile", "PickQEMUArchive", "QEMUBuilds",
+	"QEMULeftovers", "QEMUPinned", "RemoveQEMU", "UseOfficialQEMU", "UseQEMU"}
 
 func TestBoundMethods(t *testing.T) {
 	typ := reflect.TypeFor[*App]()
@@ -1334,6 +1450,59 @@ func TestQEMUSetupUnderWSL(t *testing.T) {
 	}
 }
 
+func TestQEMUBuildsAndPins(t *testing.T) {
+	f := newFixture(t)
+	pins, err := qemu.LoadPins()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag := pins.RecommendedTag()
+	if tag == "" {
+		t.Skip("this pvm pins no build for the host")
+	}
+	dir := filepath.Join(f.app.p.QEMUBuilds(), tag, "x86_64")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "qemu-system"), make([]byte, 3<<20), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	st := &qemu.State{Schema: 1, Default: tag, Builds: []qemu.Build{{BuildIdentity: qemu.BuildIdentity{ID: tag, Source: qemu.SourceProject}, Dir: dir}}}
+	if err := st.Save(f.app.p); err != nil {
+		t.Fatal(err)
+	}
+	builds, err := f.app.QEMUBuilds()
+	if err != nil || len(builds) != 1 || builds[0].SizeMB != 3 || builds[0].InstalledAt == "" {
+		t.Fatalf("builds = %+v, %v", builds, err)
+	}
+	pinned, err := f.app.QEMUPinned()
+	if err != nil || len(pinned) == 0 {
+		t.Fatalf("pinned = %+v, %v", pinned, err)
+	}
+	for _, p := range pinned {
+		if p.ID == tag && (!p.Recommended || !p.Installed || p.SizeMB == 0) {
+			t.Errorf("recommended build = %+v", p)
+		}
+	}
+
+	if _, err := f.app.InstallQEMUBuild("latest"); err == nil {
+		t.Error("InstallQEMUBuild took a bad tag")
+	}
+	if _, err := f.app.CleanQEMU(false); err == nil {
+		t.Error("CleanQEMU ran unconfirmed")
+	}
+	if _, err := f.app.InstallQEMUBuild(tag); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.CleanQEMU(true); err != nil {
+		t.Fatal(err)
+	}
+	ran := f.runner.argvs()
+	if want := []string{"qemu install " + tag + " -y", "qemu gc -y"}; !slices.Equal(ran, want) {
+		t.Errorf("ran %q, want %q", ran, want)
+	}
+}
+
 // An invite is a one-time secret: like a token it goes to the CLI in a
 // private file, never on the command line or to the page.
 func TestInviteStaysInTheBackend(t *testing.T) {
@@ -1421,5 +1590,71 @@ func TestVMDetailReads(t *testing.T) {
 	want := Snapshot{Exists: true, CPUs: 2, MemMB: 4096, CreatedAt: "2026-12-01T00:00:00Z", Consumed: true, Build: "11.1.3-pvm1"}
 	if s, err := f.app.Snapshot("dev1"); err != nil || s != want {
 		t.Errorf("snapshot = %+v, %v", s, err)
+	}
+}
+
+// A subscription link reaches the CLI in a private file, is cut from the
+// output and the page sees only its host.
+func TestMihomoSubscriptionLink(t *testing.T) {
+	const link = "https://sub.example.com/api/v1/client/subscribe?token=YOUR_TOKEN"
+	f := newFixture(t)
+	f.saveExit(t, &exit.Entry{Name: "my-sub", Provider: exit.ProviderMihomo, Mihomo: &exit.MihomoSpec{
+		Selected: "JP 01", Chain: []string{"HK 01", "JP 01"}, Port: 17890,
+		Subscription: &exit.MihomoSubscription{Host: "sub.example.com", Every: "24h", UpdatedAt: time.Date(2026, 12, 6, 1, 0, 0, 0, time.UTC), Kept: []string{"HK 01"}},
+	}})
+	f.runner.during = func(c command, line func(string)) {
+		if slices.Contains(c.argv, link) {
+			t.Errorf("the link is on the command line: %q", c.argv)
+		}
+		file := c.argv[slices.Index(c.argv, "--subscription-file")+1]
+		if data, _ := os.ReadFile(file); strings.TrimSpace(string(data)) != link {
+			t.Errorf("subscription file holds %q", data)
+		}
+		if slices.Contains(c.argv, "--list") {
+			line("{")
+			line(`  "status": "completed",`)
+			line(`  "data": {"name": "my-new", "host": "sub.example.com", "nodes": ["HK 01", "JP 01"]}`)
+			line("}")
+			return
+		}
+		line("downloading " + link)
+	}
+	nodes, err := f.app.ReadMihomoNodes(MihomoSource{Name: "my-new", Link: link})
+	if err != nil || !slices.Equal(nodes, []string{"HK 01", "JP 01"}) {
+		t.Fatalf("ReadMihomoNodes = %q, %v", nodes, err)
+	}
+	tk, err := f.app.ImportMihomoSubscription("my-new", link, "JP 01")
+	if err != nil || !tk.OK {
+		t.Fatalf("import: %+v, %v", tk, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(f.app.p.Run, "*")); len(left) != 0 {
+		t.Errorf("files left in the run directory: %q", left)
+	}
+	exits, err := f.app.Exits()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := exits[0].Subscription
+	if sub == nil || sub.Host != "sub.example.com" || sub.UpdatedAt != "2026-12-06T01:00:00Z" || !slices.Equal(sub.Kept, []string{"HK 01"}) ||
+		!slices.Equal(exits[0].Chain, []string{"HK 01", "JP 01"}) {
+		t.Fatalf("exit view = %+v %+v", exits[0], sub)
+	}
+	data, _ := json.Marshal([]any{tk, exits, f.events})
+	if strings.Contains(string(data), "YOUR_TOKEN") {
+		t.Fatalf("the link reached the page: %s", data)
+	}
+	if !strings.Contains(string(data), "--subscription -") {
+		t.Errorf("the shown command is not the stdin form: %s", data)
+	}
+
+	// an error the CLI prints in JSON comes back as the error
+	f.runner.during = func(c command, line func(string)) {
+		line("{")
+		line(`  "status": "error",`)
+		line(`  "error": {"message": "download the subscription from sub.example.com: the server answered 403 Forbidden"}`)
+		line("}")
+	}
+	if _, err := f.app.ReadMihomoNodes(MihomoSource{Name: "my-new", Link: link}); err == nil || !strings.Contains(err.Error(), "403") {
+		t.Errorf("ReadMihomoNodes error = %v", err)
 	}
 }

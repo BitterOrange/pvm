@@ -1,29 +1,31 @@
-import { backend, type Settings } from "./api";
-import { badge, banner, button, callout, command, h, loading, mono, select, tag, type Child } from "./dom";
+import { backend, errorText, type Settings } from "./api";
+import { badge, banner, button, callout, command, fold, h, loading, mono, select, tag, type Child } from "./dom";
 import { choice, choose, t, type Choice } from "./i18n";
 import { icon } from "./icons";
-import { act, busy, data, nav } from "./store";
+import { act, busy, data, nav, toast } from "./store";
 import { chooseTheme, chooseWhenStopped, theme, whenStopped, type Theme, type WhenStopped } from "./theme";
 
-const panel = (title: string, ...content: Child[]): HTMLElement =>
-  h("section", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", { class: "fieldset-title" }, title)), ...content);
+// A section is a titled group of rows, as on the VM's Advanced tab.
+const section = (title: string, ...rows: Child[]): HTMLElement =>
+  h("section", { class: "section" }, h("h2", { class: "h2" }, title), h("div", { class: "panel" }, ...rows));
 
-// stacked is a setting whose control sits under its text.
-function stacked(label: string, hint: string, control: HTMLElement, said?: Child): HTMLElement {
+// row is a setting with its words on the left and its control on the
+// right.
+function row(label: string, hint: string, control: HTMLElement, said?: Child): HTMLElement {
   return h(
     "div",
-    { class: "setting setting--stack" },
+    { class: "setting" },
     h(
       "div",
       { class: "setting-main" },
       h("div", { class: "setting-head" }, h("label", { class: "setting-title", for: control.id }, label), said),
-      h("p", { class: "hint" }, hint),
+      hint !== "" && h("p", { class: "hint" }, hint),
     ),
-    h("div", { class: "setting-control" }, control),
+    control,
   );
 }
 
-function defaultVM(s: Settings): HTMLElement {
+function defaultVM(s: Settings): HTMLElement[] {
   const working = busy.has("settings");
   const names = (data.vms ?? []).map((vm) => vm.name);
   const options = [{ value: "", label: t.settings.none }, ...names.map((n) => ({ value: n, label: n }))];
@@ -62,14 +64,10 @@ function defaultVM(s: Settings): HTMLElement {
       });
     },
   });
-  return panel(
-    t.settings.defaultVm,
-    stacked(t.settings.defaultVmLabel, t.settings.defaultVmHint, vm, saved),
-    missing && h("div", { class: "panel-notes" }, callout("warn", "alert", t.settings.defaultVmGone(s.default_vm))),
-  );
+  return [row(t.settings.defaultVm, t.settings.defaultVmHint, vm, saved), ...(missing ? [h("div", { class: "panel-notes" }, callout("warn", "alert", t.settings.defaultVmGone(s.default_vm)))] : [])];
 }
 
-function toggle(id: string, label: string, on: boolean, change: (on: boolean) => void): HTMLElement {
+function toggle(id: string, label: string, hint: string, on: boolean, change: (on: boolean) => void): HTMLElement {
   const box = h("input", {
     type: "checkbox",
     class: "switch",
@@ -80,14 +78,14 @@ function toggle(id: string, label: string, on: boolean, change: (on: boolean) =>
     onchange: () => change(box.checked),
   });
   box.checked = on;
-  return h("div", { class: "setting" }, h("label", { class: "setting-main", for: id }, h("span", { class: "setting-title" }, label)), box);
+  return row(label, hint, box);
 }
 
 function signIn(s: Settings): HTMLElement {
-  return panel(
+  return section(
     t.settings.signIn,
-    toggle("settings-daemon-login", t.settings.daemonAtLogin, s.daemon_at_login, (on) => void act(["settings"], () => backend().SetDaemonAtLogin(on))),
-    toggle("settings-app-login", t.settings.appAtLogin, s.app_at_login, (on) => void act(["settings"], () => backend().SetAppAtLogin(on))),
+    toggle("settings-daemon-login", t.settings.daemonAtLogin, t.settings.daemonAtLoginHint, s.daemon_at_login, (on) => void act(["settings"], () => backend().SetDaemonAtLogin(on))),
+    toggle("settings-app-login", t.settings.appAtLogin, t.settings.appAtLoginHint, s.app_at_login, (on) => void act(["settings"], () => backend().SetAppAtLogin(on))),
   );
 }
 
@@ -112,7 +110,7 @@ function general(): HTMLElement {
     theme(),
     { id: "settings-theme", "data-key": "settings:theme", onchange: () => chooseTheme(look.value as Theme) },
   );
-  return panel(t.settings.general, stacked(t.settings.languageLabel, t.settings.languageHint, lang), stacked(t.settings.themeLabel, t.settings.themeHint, look));
+  return section(t.settings.general, row(t.settings.language, t.settings.languageHint, lang), row(t.settings.themeLabel, "", look));
 }
 
 function appsPanel(): HTMLElement {
@@ -124,7 +122,7 @@ function appsPanel(): HTMLElement {
     whenStopped(),
     { id: "settings-when-stopped", "data-key": "settings:when-stopped", onchange: () => chooseWhenStopped(when.value as WhenStopped) },
   );
-  return panel(t.settings.apps, stacked(t.settings.whenLabel, t.settings.whenHint, when));
+  return section(t.settings.apps, row(t.settings.whenLabel, t.settings.whenHint, when));
 }
 
 function about(): HTMLElement {
@@ -132,44 +130,52 @@ function about(): HTMLElement {
   const mismatch = st.daemon_version !== "" && st.app_version !== st.daemon_version;
   const value = (text: string): HTMLElement => (text === "" ? h("span", { class: "muted" }, t.settings.unknown) : mono(text));
   const accelerator = st.accel === "whpx" ? t.settings.whpx : st.accel === "tcg" ? t.settings.tcg : "";
-  return panel(
-    t.settings.about,
-    h(
-      "dl",
-      { class: "kv" },
-      h("dt", { lang: "en" }, "PVM Desktop"),
-      h("dd", null, value(st.app_version), data.upgrade !== "" && badge(t.settings.newer(data.upgrade), "accent", icon("sparkle"))),
-      h("dt", null, t.settings.daemon),
-      h("dd", null, value(st.daemon_version), mismatch && badge(t.settings.differs, "warn")),
-      h("dt", { lang: "en" }, t.qemu.label),
-      h(
-        "dd",
-        null,
-        st.qemu.default_label === "" ? h("span", { class: "muted" }, t.qemu.none) : mono(st.qemu.default_label),
-        button(t.settings.toQemu, () => nav.go("qemu"), { size: "sm", kind: "ghost", key: "settings:qemu" }),
-      ),
-      h("dt", null, t.settings.accelerator),
-      h("dd", null, st.accel === "" ? value("") : tag(st.accel), accelerator !== "" && h("span", { class: "muted" }, accelerator)),
-      h("dt", null, t.settings.dataFolder),
-      h("dd", null, value(st.data_dir)),
-    ),
-    (mismatch || st.tcg_fallback > 0) &&
-      h(
-        "div",
-        { class: "panel-notes" },
-        mismatch && callout("warn", "note", ...t.settings.versions(st.app_version, st.daemon_version, mono("pvm upgrade"))),
-        st.tcg_fallback > 0 && callout("warn", "note", t.settings.fallback(st.tcg_fallback)),
-      ),
+  return h(
+    "section",
+    { class: "section" },
+    h("h2", { class: "h2" }, t.settings.about),
+    mismatch && callout("warn", "alert", ...t.settings.versions(st.app_version, st.daemon_version, mono("pvm upgrade"))),
+    st.tcg_fallback > 0 && callout("warn", "alert", t.settings.fallback(st.tcg_fallback)),
     h(
       "div",
-      { class: "panel-notes" },
-      data.upgrade !== "" && h("div", { class: "upgrade-note" }, h("p", { class: "hint" }, t.settings.upgradeHow), command("pvm upgrade")),
-      button(t.settings.checkUpgrade, () => void act(["settings:upgrade"], () => backend().CheckForUpgrade()), {
-        size: "sm",
-        icon: "refresh",
-        disabled: busy.has("settings:upgrade"),
-        key: "settings:upgrade",
-      }),
+      { class: "panel panel--pad" },
+      h(
+        "dl",
+        { class: "kv" },
+        h("dt", { lang: "en" }, "PVM Desktop"),
+        h(
+          "dd",
+          null,
+          value(st.app_version),
+          data.upgrade !== "" && badge(t.settings.newer(data.upgrade), "accent", icon("sparkle")),
+          button(t.settings.checkUpgrade, () => void act(["settings:upgrade"], () => backend().CheckForUpgrade()), {
+            size: "sm",
+            kind: "ghost",
+            icon: "refresh",
+            disabled: busy.has("settings:upgrade"),
+            key: "settings:upgrade",
+          }),
+        ),
+        h("dt", null, t.settings.daemon),
+        h("dd", null, value(st.daemon_version), mismatch && badge(t.settings.differs, "warn")),
+        h("dt", { lang: "en" }, t.qemu.label),
+        h(
+          "dd",
+          null,
+          st.qemu.default === "" ? h("span", { class: "muted" }, t.qemu.none) : mono(st.qemu.default),
+          h("button", { type: "button", class: "linkbtn", "data-key": "settings:qemu", onclick: () => nav.go("qemu") }, t.settings.toQemu),
+        ),
+        h("dt", null, t.settings.accelerator),
+        h("dd", null, st.accel === "" ? value("") : tag(st.accel), accelerator !== "" && h("span", { class: "muted" }, accelerator), st.accel === "tcg" && badge(t.settings.slow, "warn")),
+        h("dt", null, t.settings.dataFolder),
+        h(
+          "dd",
+          null,
+          value(st.data_dir),
+          st.data_dir !== "" && button(t.settings.open, () => void backend().OpenDataFolder().catch((e) => toast(t.settings.openFailed, errorText(e))), { size: "sm", kind: "ghost", key: "settings:folder" }),
+        ),
+      ),
+      data.upgrade !== "" && h("div", { class: "panel-notes" }, h("div", { class: "upgrade-note" }, h("p", { class: "hint" }, t.settings.upgradeHow), command("pvm upgrade"))),
     ),
   );
 }
@@ -179,18 +185,17 @@ export function render(): HTMLElement {
   const error = data.errors.settings ?? "";
   return h(
     "div",
-    { class: "page" },
-    h("header", { class: "page-head" }, h("h1", { class: "page-title" }, t.settings.title), h("span", { class: "page-sub" }, t.settings.subtitle)),
+    { class: "page page--measure" },
+    h("header", { class: "page-head" }, h("div", null, h("h1", { class: "page-title" }, t.settings.title))),
     h(
       "div",
       { class: "page-body" },
       error !== "" && banner(t.settings.readError, error),
-      h(
-        "div",
-        { class: "cols" },
-        h("div", { class: "col" }, general(), s ? signIn(s) : error === "" && loading(), appsPanel(), s && defaultVM(s)),
-        h("div", { class: "col" }, data.state && about()),
-      ),
+      general(),
+      s ? signIn(s) : error === "" && loading(),
+      appsPanel(),
+      s && h("section", { class: "section" }, fold("settings:advanced", t.settings.advanced, t.settings.defaultVm, [h("div", { class: "panel" }, ...defaultVM(s))])),
+      data.state && about(),
     ),
   );
 }
