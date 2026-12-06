@@ -241,7 +241,7 @@ For a phone or laptop with a standard WireGuard client, `pvm exit client-config 
 
 ## Upgrade
 
-`pvm upgrade` verifies the release, checks that the new version accepts your QEMU, saves a recovery point, replaces the binary, restarts the daemon and starts the VMs that were running. It never changes QEMU or PVM Desktop. `pvm upgrade --rollback` goes back.
+`pvm upgrade` verifies the release, checks that the new version accepts your QEMU, saves a recovery point, replaces the binary, restarts the daemon and starts the VMs that were running. It never changes QEMU or PVM Desktop. `pvm upgrade --rollback` goes back; `--no-backup` keeps no copy of the old binary to go back to.
 
 Update checks are off by default; set `update_check: true` in `~/.pvm/config.yaml` to turn them on.
 

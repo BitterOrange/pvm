@@ -241,7 +241,7 @@ ufw route allow in on pvmexit1 out on eth0
 
 ## 升级
 
-`pvm upgrade` 校验新版本，检查它能否使用你当前的 QEMU，保存恢复点，替换二进制，重启 daemon，并启动之前在运行的虚拟机。它从不改动 QEMU 或 PVM Desktop。`pvm upgrade --rollback` 可回退。
+`pvm upgrade` 校验新版本，检查它能否使用你当前的 QEMU，保存恢复点，替换二进制，重启 daemon，并启动之前在运行的虚拟机。它从不改动 QEMU 或 PVM Desktop。`pvm upgrade --rollback` 可回退；加 `--no-backup` 则不保留旧二进制，也就无法回退。
 
 自动检查更新默认关闭；在 `~/.pvm/config.yaml` 里设置 `update_check: true` 开启。
 
