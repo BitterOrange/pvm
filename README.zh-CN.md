@@ -247,7 +247,7 @@ ufw route allow in on pvmexit1 out on eth0
 
 ## 路线图
 
-近期版本（全部版本见 [docs/release-notes](docs/release-notes)）：
+近期版本（全部版本见 [docs/release-notes](docs/release-notes)，每个版本的中文版为 `vX.Y.Z.zh-CN.md`）：
 
 - **v1.5.3**（进行中）：Windows（WHPX）上新建的虚拟机在验证过的构建上默认启用 AVX（`pvm create --no-avx` 可不启用）；`pvm upgrade --no-backup` 不保留旧二进制，也就无法回退。
 - **v1.5.2**：PVM Desktop 按设计稿重做，可为虚拟机里的程序建桌面快捷方式；Mihomo 出口可以来自订阅链接，pvm 会保持更新；`pvm app` 的小块更新和停顿后的第一帧直接无损发送，拖选文字时高亮紧跟鼠标，不再先模糊后变清晰；基于 core26 的 Firefox snap 又能启动了，网页应用也能共用同一个 Firefox；Firefox 全屏播放视频时画面正好铺满屏幕，不再超出下边缘；gedit 和 Firefox 里的文字改为无损发送，速度也更快：滚动文字页面从约 13 fps 提高到约 23 fps；应用现在能识别出虚拟机的 Xfce 桌面，Chromium 会把密钥存进密钥环，Claude Desktop 因此能保存登录 token；镜像改用各发行版自带的 Firefox（Ubuntu 上是 snap 版），旧的 Ubuntu 虚拟机运行 `pvm app install firefox` 也会换过去，此前 unattended-upgrades 会让它在 Mozilla 的 deb 和 snap 之间来回切换；应用能看到宿主的多个显示器，菜单和全屏窗口都会落在所属的显示器上。

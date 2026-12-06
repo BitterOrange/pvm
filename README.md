@@ -247,7 +247,7 @@ Update checks are off by default; set `update_check: true` in `~/.pvm/config.yam
 
 ## Roadmap
 
-Recent releases (all versions are in [docs/release-notes](docs/release-notes)):
+Recent releases (all versions are in [docs/release-notes](docs/release-notes), each with a Simplified Chinese translation):
 
 - **v1.5.3** (in progress): on Windows (WHPX) new VMs get AVX by default on a build validated for it (`pvm create --no-avx` to leave it out); `pvm upgrade --no-backup` keeps no copy of the old binary to roll back to.
 - **v1.5.2**: PVM Desktop rebuilt after its design, with desktop shortcuts for VM programs; Mihomo exits from a subscription link that pvm keeps up to date; `pvm app` sends small updates and the first one after a pause lossless, so a dragged selection follows the pointer without sharpening late; the Firefox snap on core26 starts again, and web apps share one Firefox; a fullscreen video in Firefox fills the screen instead of running off its bottom edge, and text in gedit and Firefox goes out lossless and faster: about 23 instead of 13 fps when scrolling a page of text; Claude Desktop keeps its sign-in tokens, as apps now see the VM's Xfce desktop and Chromium keeps its keys in the keyring; images get each distribution's own Firefox, the snap on Ubuntu, and `pvm app install firefox` moves older Ubuntu VMs to it, which unattended-upgrades swapped in and out of Mozilla's deb; apps see the host's monitors, so menus and fullscreen windows stay on the monitor they belong to.
