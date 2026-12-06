@@ -38,6 +38,7 @@ PVM Desktop（`pvm-desktop.exe`，Windows）是同一个 daemon 和命令行的�
 - daemon 的管理 token、出口 token 和私钥只留在应用的 Go 后端，从不发送给窗口。在“添加出口”表单里输入的 token 会写入 pvm run 目录下的私有文件，传给 `pvm exit add --token-file`，之后删除，失败时也会删除；如果应用在命令执行中被杀掉而留下文件，下次启动时会删除它。token 从不出现在命令行上，包含它的输出行会被遮盖。
 - 用“创建”表单建的虚拟机先以停止状态创建，设好出口后才启动，所以不会用别的出口启动；如果设置出口失败，虚拟机保持停止。
 - 来自虚拟机和 daemon API 的文本都按文本显示，从不当作 HTML 解析。
+- 应用图标来自虚拟机。daemon 只接受开头字节与类型相符、不超过 256 KiB 的 PNG 和 SVG 文件，窗口只把它们当作图片显示，此时 SVG 不运行脚本，也不加载任何内容；窗口的内容策略只对图片允许 `data:` URL。
 - “登录时打开应用”是应用按需写入的当前用户 `Run` 注册表值，卸载程序会删除它。
 
 ### 客户机二进制和通道
@@ -117,6 +118,7 @@ Mihomo 出口：
 
 - Mihomo 出口（`pvm exit import`）作为独立的 GPL-3.0 进程在网关虚拟机内运行，使用受限的 systemd unit（`DynamicUser=yes`、`ProtectSystem=strict`、`NoNewPrivileges=yes`），配置仅 root 可读（`/etc/pvm/mihomo/<name>.yaml`，`0600`），SOCKS5 监听只在回环地址上。
 - 订阅凭据在宿主机上以 `0600` 保存，只推送到网关，从不进入开发虚拟机。
+- 订阅链接（`pvm exit import --subscription`）含有服务商的 token：pvm 从标准输入或文件读取，从不放在自己的命令行上，单独保存在 `~/.pvm/exits/sources/<name>.url`（`0600`），输出、错误、日志和 PVM Desktop 中只显示主机名。导入和每次更新时由宿主机直接通过 https 下载，因此服务商会看到宿主机的公网地址；请求中不出现 pvm 字样。更新从不自行切换节点：链路中的节点从订阅中消失后，保留旧的设置，直到用户选择其他节点；下载失败或被网关上的 Mihomo 拒绝的更新会保留之前的配置。
 - 如果 Mihomo 监听不可达，或出口违反了 `--ip-mode` 漂移基线（或解析到中国大陆），`MarkForExit` 会失败即断网，并重置正在进行的中继连接。
 
 DNS 和 IPv6：

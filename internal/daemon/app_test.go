@@ -87,6 +87,7 @@ func TestAppScriptsParse(t *testing.T) {
 		"url":        appLaunchScript(&appRecord{ID: "mail", Kind: "url", URL: "https://example.com/?a=1&b='2'", Kiosk: true}, "", "", 0),
 		"stop":       appStopScript([]appRecord{{ID: "gedit"}, {ID: "mail", Kind: "url", Window: "0x00c00003"}}, false),
 		"rescale":    appRescaleScript(1.25 / 1.5),
+		"desktop":    desktopXpraScript("1920x1080", "skip"),
 	}
 	for name, s := range scripts {
 		if out, err := exec.Command(sh, "-n", "-c", s).CombinedOutput(); err != nil {
@@ -342,6 +343,15 @@ func TestClipTargetFollowsPolicy(t *testing.T) {
 			t.Errorf("policy %q: clipout target %q, code %d, %v", mode, got, code, err)
 		}
 	}
+	// pvm desktop --modern's display
+	if err := s.saveAppState("dev1", &appState{Clipboard: "both"}); err != nil {
+		t.Fatal(err)
+	}
+	for in, want := range map[string]string{"clip:text:desktop": "clip:1000:text:desktop", "clipout:files:desktop": "clipout:1000:files:desktop"} {
+		if got, _, err := s.clipTarget(spec, in); err != nil || got != want {
+			t.Errorf("%s: target %q, %v; want %q", in, got, err, want)
+		}
+	}
 	if _, code, _ := s.clipTarget(spec, "clip:../../x"); code != 400 {
 		t.Errorf("bad clipboard kind accepted (code %d)", code)
 	}
@@ -365,13 +375,13 @@ func TestAppConfigRoutes(t *testing.T) {
 	if got, want := call("GET", ""), `{"audio":"out","audio_silence":"skip","clipboard":"off","drop":false,"keyring":"off","render_cpus":2,"scale":1}`; got != want {
 		t.Errorf("a vm without app state: %s, want %s", got, want)
 	}
-	// PUT also says whether a client is attached, to attach it again; with
-	// none, a new scale moves no window
+	// PUT also says whether a client, or pvm desktop's, is attached, to
+	// attach it again; with none, a new scale moves no window
 	set := call("PUT", `{"clipboard":"both","drop":true,"audio":"off","audio_silence":"send","render_cpus":0,"scale":1.25,"keyring":"host"}`)
-	if got := call("GET", ""); set != `{"attached":false,"audio":"off","audio_silence":"send","clipboard":"both","drop":true,"keyring":"host","render_cpus":0,"scale":1.25}` || got != `{"audio":"off","audio_silence":"send","clipboard":"both","drop":true,"keyring":"host","render_cpus":0,"scale":1.25}` {
+	if got := call("GET", ""); set != `{"attached":false,"audio":"off","audio_silence":"send","clipboard":"both","desktop_attached":false,"drop":true,"keyring":"host","render_cpus":0,"scale":1.25}` || got != `{"audio":"off","audio_silence":"send","clipboard":"both","drop":true,"keyring":"host","render_cpus":0,"scale":1.25}` {
 		t.Errorf("after the change: GET %s, PUT answered %s", got, set)
 	}
-	if got := call("PUT", `{"render_cpus":4}`); got != `{"attached":false,"audio":"off","audio_silence":"send","clipboard":"both","drop":true,"keyring":"host","render_cpus":4,"scale":1.25}` {
+	if got := call("PUT", `{"render_cpus":4}`); got != `{"attached":false,"audio":"off","audio_silence":"send","clipboard":"both","desktop_attached":false,"drop":true,"keyring":"host","render_cpus":4,"scale":1.25}` {
 		t.Errorf("render cpus 4: %s", got)
 	}
 	// the defaults are not stored
@@ -473,6 +483,17 @@ func TestStreamTargetAcceptsMacOSGuestUID(t *testing.T) {
 	}
 	if validStreamTarget("xpra:0") {
 		t.Fatal("root uid accepted")
+	}
+	if !validStreamTarget("xpradesk:501") || validStreamTarget("xpradesk:0") || validStreamTarget("xpradesk:x") {
+		t.Fatal("desktop xpra targets not checked like the app's")
+	}
+	for _, target := range []string{"clip:text:desktop", "clipout:files:desktop"} {
+		if !validStreamTarget(target) {
+			t.Errorf("%s rejected", target)
+		}
+	}
+	if validStreamTarget("clip:text:desktop:desktop") {
+		t.Error("a doubled desktop suffix accepted")
 	}
 }
 

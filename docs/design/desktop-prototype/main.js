@@ -1,0 +1,1259 @@
+/* ===== glue: helpers, actions, events, startup ===== */
+function store(k, v) { try { window.localStorage.setItem(`pvm-proto-${k}`, v); } catch (e) { /* private mode */ } }
+function load(k) { try { return window.localStorage.getItem(`pvm-proto-${k}`); } catch (e) { return null; } }
+function announce(text) {
+  const live = $('#live');
+  live.textContent = '';
+  window.setTimeout(() => { live.textContent = text; }, 40);
+}
+function toast(text, o = {}) {
+  if (S.ui.winHidden) { deskNote(text); return; }
+  const box = $('#toasts');
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.innerHTML = `${ic(o.icon || 'check')}<span>${esc(text)}</span>`;
+  box.appendChild(el);
+  while (box.children.length > 3) box.firstChild.remove();
+  announce(text);
+  window.setTimeout(() => el.remove(), o.ms || 3600);
+}
+function copyText(text, okMsg) {
+  const fail = () => toast(L('这个预览里不能写剪贴板。', 'This preview can’t write to the clipboard.'), { icon: 'info' });
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => toast(okMsg || L('已复制', 'Copied'), { icon: 'copy' }), fail);
+      return;
+    }
+  } catch (e) { /* fall through */ }
+  fail();
+}
+const paintIn = (sel, html) => { const box = $(sel); if (box) paint(box, html); };
+function focusMain() {
+  if (S.ui.winHidden) return;
+  const m = $('#main');
+  m.scrollTop = 0;
+  m.focus({ preventScroll: true });
+}
+function staticLabels() {
+  $('#side').setAttribute('aria-label', L('主导航', 'Main navigation'));
+  $('#taskbar').setAttribute('aria-label', L('任务栏（模拟）', 'Taskbar (simulated)'));
+  $('#lcards').setAttribute('aria-label', L('启动卡片', 'Launch cards'));
+}
+
+/* ===== window, launcher, drawer ===== */
+function showWin() {
+  if (!S.ui.winHidden) return;
+  S.ui.winHidden = false;
+  $('#win').hidden = false;
+  raise($('#win'));
+  renderTaskbar();
+}
+function hideWin() {
+  S.ui.winHidden = true;
+  S.ui.launcher = false;
+  closeMenus();
+  $('#win').hidden = true;
+  renderLauncher();
+  renderTitlebar();
+  renderTaskbar();
+  const b = $('#taskbar [data-a="tbar-pvm"]');
+  if (b) b.focus();
+}
+function toggleLauncher(open = !S.ui.launcher, refocus = true) {
+  S.ui.launcher = open;
+  if (open) { S.ui.launchQ = ''; closeMenus(); showWin(); }
+  renderLauncher();
+  renderTitlebar();
+  if (open) { const q = $('#launchQ'); if (q) q.focus(); } else if (refocus) { const b = $('#titlebar [data-a="launcher"]'); if (b) b.focus(); }
+}
+function toggleDrawer(open = !S.ui.drawer) {
+  S.ui.drawer = open;
+  renderChrome();
+  if (open) { const c = $('#drawer [data-k="drawer-close"]'); if (c) c.focus(); } else { const b = $('#titlebar [data-a="drawer"]'); if (b) b.focus(); }
+}
+function toggleStart(open = !S.ui.start, refocus = false) {
+  S.ui.start = open;
+  renderStart();
+  renderTaskbar();
+  if (open) { const f = $('#startMenu .desk-icon'); if (f) f.focus(); } else if (refocus) { const b = $('#taskbar [data-a="start-menu"]'); if (b) b.focus(); }
+}
+let mainZ = 10;
+function raise(el) {
+  if (!el) return;
+  if (S.z > 600) {
+    /* keep every window below the taskbar and the launch cards */
+    const all = [{ z: mainZ, set: (z) => { mainZ = z; $('#win').style.zIndex = z; } }].concat(S.appWins.map((w) => ({ z: w.z, set: (z) => { w.z = z; const n = $(`#aw-${w.id}`); if (n) n.style.zIndex = z; } })));
+    all.sort((a, b) => a.z - b.z).forEach((x, i) => x.set(30 + i));
+    S.z = 30 + all.length;
+  }
+  if (el.id === 'win') { mainZ = ++S.z; el.style.zIndex = mainZ; return; }
+  const w = S.appWins.find((x) => `aw-${x.id}` === el.id);
+  if (w) { w.z = ++S.z; el.style.zIndex = w.z; }
+}
+function showTask(id) {
+  showWin();
+  S.ui.drawer = true;
+  S.ui.openTask = id;
+  renderChrome();
+  const el = $(`#task-${id}`);
+  if (el) { el.scrollIntoView({ block: 'nearest' }); const h = el.querySelector('.task-head'); if (h) h.focus(); }
+}
+function goView(id) {
+  S.ui.launcher = false;
+  showWin();
+  if (id === 'create' && S.ui.create) {
+    const t = D().tasks.find((x) => x.id === S.ui.create.task);
+    if (!t || t.state === 'done') { S.ui.create = null; S.ui.createForm = null; }
+  }
+  S.ui.view = id;
+  if (id !== 'vm') S.ui.vm = null;
+  S.ui.setDraft = null;
+  S.ui.portForm = null;
+  renderAll();
+  $('#main').scrollTop = 0;
+}
+function openVm(vmn, tab = 'overview') {
+  if (!getVm(vmn)) return;
+  S.ui.launcher = false;
+  showWin();
+  S.ui.view = 'vm';
+  S.ui.vm = vmn;
+  S.ui.vmTab = tab;
+  S.ui.setDraft = null;
+  S.ui.portForm = null;
+  renderAll();
+  focusMain();
+}
+
+/* ===== VMs ===== */
+function whenRunning(v, then, what) {
+  if (v.state === 'running') { then(); return; }
+  const go = () => {
+    const t = startVm(v);
+    t.listeners.push((ev) => {
+      if (ev === 'done') then();
+      if (ev === 'fail') toast(P(t.err), { icon: 'alert' });
+    });
+    renderAll();
+  };
+  if (v.state === 'stopping') {
+    const st = taskFor('vm', v.name);
+    if (st) st.listeners.push((ev) => { if (ev === 'done') go(); });
+    else go();
+  } else go();
+  toast(L(`${v.name} 没有运行，先启动它，然后${what}。`, `${v.name} isn’t running; starting it first, then it will ${what}.`), { icon: 'power' });
+}
+function vmTerm(vmn, ws) {
+  const v = getVm(vmn);
+  if (!v) return;
+  const cmd = ws ? `pvm workspace ssh ${ws}` : `pvm ssh ${vmn}`;
+  whenRunning(v, () => toast(L(`已在终端里打开 ${vmn}（${cmd}）`, `Opened ${vmn} in a terminal (${cmd})`), { icon: 'terminal' }), L('打开终端', 'open a terminal'));
+}
+function vmFiles(vmn) {
+  const v = getVm(vmn);
+  if (!v) return;
+  whenRunning(v, () => toast(L(`已在资源管理器里打开 ${vmn} 的文件（演示）`, `Opened ${vmn}’s files in Explorer (demo)`), { icon: 'files' }), L('打开文件', 'open its files'));
+}
+function vmUseQemu(v, tag) {
+  if (!v) return;
+  v.qemu = tag;
+  if (buildOk(vmBuild(v))) v.err = null;
+  quickTask(tag === 'default' ? [`${v.name} 改用默认 QEMU 构建`, `${v.name}: use the default QEMU build`] : [`${v.name} 改用 QEMU ${tag}`, `${v.name}: use QEMU ${tag}`], { type: 'vm', id: v.name },
+    [`pvm qemu use ${tag} --vm ${v.name}${v.avx ? ' --avx' : ''}`], [['更新虚拟机配置', 'Updating the VM', 600, [`${v.name}: qemu ${tag === 'default' ? `default (${D().defaultBuild})` : tag}`]]],
+    () => toast(L(`${v.name} 下次启动用 QEMU ${vmBuild(v)}`, `${v.name} uses QEMU ${vmBuild(v)} from its next start`)));
+  renderAll();
+}
+function vmAvx(v, on) {
+  const tag = v.qemu;
+  const running = v.state === 'running';
+  v.avx = on;
+  const cmds = [];
+  if (running) cmds.push(`pvm stop ${v.name}`);
+  cmds.push(`pvm qemu use ${tag} --vm ${v.name} ${on ? '--avx' : '--no-avx'}`);
+  if (running) cmds.push(`pvm start ${v.name} --no-wait`);
+  const st = [];
+  if (running) st.push(['停止', 'Stopping', 700, [`${v.name} stopped`]]);
+  st.push([on ? '打开 AVX' : '关闭 AVX', on ? 'Turning AVX on' : 'Turning AVX off', 700, [on ? 'guest kernel: clearcpuid=user_shstk,ibt' : 'avx off']]);
+  if (running) st.push(['启动', 'Starting', 1200, [`${v.name} is running`]]);
+  if (running) v.state = 'starting';
+  quickTask([on ? `${v.name} 打开 AVX` : `${v.name} 关闭 AVX`, on ? `${v.name}: AVX on` : `${v.name}: AVX off`], { type: 'vm', id: v.name }, cmds, st, () => {
+    if (running) { v.state = 'running'; v.up = 0; }
+    toast(on ? L(`${v.name} 已打开 AVX`, `AVX is on for ${v.name}`) : L(`${v.name} 已关闭 AVX`, `AVX is off for ${v.name}`));
+  });
+  renderAll();
+}
+function setDefaultVm(name) {
+  D().defaultVm = name;
+  quickTask(name ? ['设置默认虚拟机', 'Set the default VM'] : ['取消默认虚拟机', 'Clear the default VM'], null, [name ? `pvm default-vm ${name}` : 'pvm default-vm --clear'], [['保存', 'Saving', 400, [name ? `default vm: ${name}` : 'default vm cleared']]],
+    () => toast(name ? L(`默认虚拟机是 ${name}`, `${name} is the default VM`) : L('已取消默认虚拟机', 'No default VM')));
+  renderAll();
+}
+function createVm() {
+  const d = D();
+  const f = S.ui.createForm;
+  if (!f || !d.builds.length) return;
+  const ne = nameError(f.name);
+  if (ne) {
+    const e = $('#cf-name-err');
+    if (e) e.textContent = ne;
+    const i = $('#cf-name');
+    if (i) { i.setAttribute('aria-invalid', 'true'); i.focus(); }
+    return;
+  }
+  const name = f.name;
+  const progs = Object.keys(f.progs).filter((k) => f.progs[k]);
+  const st = [['准备镜像', 'Preparing the image', 900, [`image ${f.image}: cached`]], ['创建磁盘', 'Creating the disk', 800, [`disk ${f.disk} GB`]],
+    ['首次启动', 'First boot', 1400, [`starting ${name} (QEMU ${f.qemu === 'default' ? d.defaultBuild : f.qemu}, ${d.accel})`, 'cloud-init: done']], ['等待 agent', 'Waiting for the agent', 700, ['agent ready']]];
+  if (progs.length) st.push(['安装程序', 'Installing programs', 900 + 400 * progs.length, progs.map((p) => `${p}: installed`)]);
+  if (f.exit !== 'default') st.push(['设置出口', 'Setting the exit', 500, [`route -> ${f.exit}`]]);
+  if (setFlags(APPSET(), f.set).length) st.push(['应用设置', 'App settings', 400, ['saved']]);
+  const v = vm(name, { state: 'starting', image: f.image, user: f.user || 'dev', cpus: f.cpus, mem: f.mem, disk: f.disk, used: 3.1, route: f.exit, ip: `100.99.1.${14 + d.vms.length}`, qemu: f.qemu, avx: f.avx, set: { ...f.set } });
+  d.vms.push(v);
+  const t = startTask({ kind: 'create', title: [`新建 ${name}`, `Create ${name}`], obj: { type: 'vm', id: name }, cmds: createCmd(f), steps: steps(st), onDone() {
+    v.state = 'running';
+    v.up = 0;
+    progs.forEach((p) => { if (prog(p).gui) { v.apps.push(p); d.order.push(`${name}/${p}`); } else v.cli.push(p); });
+    if (!d.defaultVm) d.defaultVm = name;
+    toast(L(`${name} 建好了`, `${name} is ready`));
+  } });
+  S.ui.create = { task: t.id, name };
+  S.ui.createForm = null;
+  renderAll();
+  focusMain();
+}
+function patchCreate() {
+  const f = S.ui.createForm;
+  if (!f) return;
+  const box = $('#cf-cmd');
+  if (box) box.innerHTML = createCmd(f).map((c) => `<div class="cmdline" style="margin-bottom:6px"><code>${esc(c)}</code></div>`).join('');
+  const ne = nameError(f.name);
+  const err = $('#cf-name-err');
+  if (err) err.textContent = ne;
+  const nm = $('#cf-name');
+  if (nm) nm.setAttribute('aria-invalid', String(!!ne));
+  const sub = $('#createForm [type="submit"]');
+  if (sub) sub.textContent = L(`创建 ${f.name || '虚拟机'}`, `Create ${f.name || 'the VM'}`);
+}
+
+/* ===== exits ===== */
+function exitTest(name) {
+  const e = getExit(name);
+  if (!e || taskFor('exit', name)) return;
+  const speed = e.kind === 'pvm';
+  const ip = e.base ? e.base.ip : e.kind === 'warp' ? '203.0.113.21' : '203.0.113.30';
+  const place = e.base ? e.base.place : e.kind === 'warp' ? 'Singapore, SG' : 'Tokyo, JP';
+  const ms = e.kind === 'mihomo' ? 61 : e.kind === 'warp' ? 47 : 38;
+  const gone = e.missing && e.chain.includes(e.missing);
+  const st = [['握手', 'Handshake', 700, [`probing ${name} (${e.transport || 'udp'}) ...`, `handshake ok, ${ms} ms`]], ['查询出口 IP 和位置', 'Looking up the exit IP and place', 700, [`public ip ${ip} (${place})`]]];
+  if (speed) st.push(['测速', 'Measuring speed', 1400, ['download 182 Mbit/s, upload 41 Mbit/s']]);
+  e.test = null;
+  startTask({ kind: 'exittest', title: [`测试 ${name}`, `Test ${name}`], obj: { type: 'exit', id: name }, cmds: [`pvm exit test ${name}${speed ? ' --speed' : ''}`], steps: steps(st), onDone() {
+    const items = [[['延迟', 'Latency'], `${ms} ms`], [['出口 IP', 'Exit IP'], `${ip} · ${place}`]];
+    if (speed) items.push([['下载', 'Download'], '182 Mbit/s'], [['上传', 'Upload'], '41 Mbit/s']);
+    if (gone) items.push([['提醒', 'Note'], [`${e.missing} 已不在订阅中，随时可能失效`, `${e.missing} left the subscription and may stop working`]]);
+    e.test = { ok: !gone, items };
+  } });
+  renderAll();
+}
+function setDefaultExit(to) {
+  const d = D();
+  if (d.defaultExit === to) return;
+  d.defaultExit = to;
+  quickTask(['更改默认出口', 'Change the default exit'], { type: 'exit', id: '__default' }, [`pvm route default --via ${to}`], [['切换', 'Switching', 700, [`default route -> ${to}`]], ['检查连接', 'Checking the connection', 500, ['ok']]],
+    () => toast(L(`默认出口现在是 ${exitLabel(to)}`, `The default exit is now ${exitLabel(to)}`)));
+  renderAll();
+}
+function exitSet(e, flags, title, after) {
+  quickTask(title, { type: 'exit', id: e.name }, [`pvm exit set ${e.name} ${flags}`], [['保存', 'Saving', 500, ['saved']]], after);
+  renderAll();
+}
+const ipToInt = (s) => {
+  const m = String(s).match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return null;
+  const p = m.slice(1).map(Number);
+  if (p.some((x) => x > 255)) return null;
+  return ((p[0] << 24) >>> 0) + (p[1] << 16) + (p[2] << 8) + p[3];
+};
+function inCidr(ip, cidr) {
+  const [base, bits] = String(cidr).split('/');
+  const a = ipToInt(ip);
+  const b = ipToInt(base);
+  const n = Number(bits);
+  if (a === null || b === null || !(n >= 0 && n <= 32)) return false;
+  const mask = n === 0 ? 0 : (0xffffffff << (32 - n)) >>> 0;
+  return ((a & mask) >>> 0) === ((b & mask) >>> 0);
+}
+function ruleHit(r, host) {
+  const h = host.toLowerCase();
+  const v = String(r.value).toLowerCase();
+  if (!v) return false;
+  if (r.type === 'cidr') return inCidr(h, v);
+  if (ipToInt(h) !== null) return false;
+  if (r.type === 'domain-suffix') return h === v || h.endsWith(`.${v}`);
+  if (r.type === 'domain-prefix') return h.startsWith(v);
+  return h.includes(v);
+}
+function ruleError(r) {
+  const v = String(r.value || '');
+  if (!v) return L('填一个值。', 'Fill in a value.');
+  if (r.type === 'cidr') {
+    const [base, bits] = v.split('/');
+    if (ipToInt(base) === null || !/^\d{1,2}$/.test(bits || '') || Number(bits) > 32) return L('IP 段要写成 203.0.113.0/24 这样。', 'Write an IP range like 203.0.113.0/24.');
+  } else if (!/^[a-z0-9.-]+$/i.test(v)) return L('域名只能有字母、数字、点和连字符。', 'A domain has only letters, digits, dots and hyphens.');
+  return '';
+}
+function refreshRulesMeta() {
+  const dr = S.ui.rulesDraft;
+  if (!dr) return;
+  const rs = rulesStatus(dr);
+  const save = $('#view [data-a="rules-save"]');
+  if (save && !taskFor('rules', 'all')) save.disabled = !rs.dirty || !!rs.bad;
+  $$('#view [data-i="rule"]').forEach((inp) => {
+    const r = dr.find((x) => x.id === inp.dataset.id);
+    inp.setAttribute('aria-invalid', String(!!(r && r.value !== '' && ruleError(r))));
+  });
+  const st = $('#rulesState');
+  if (st) { st.textContent = rs.text; st.classList.toggle('err-text', !!rs.bad); }
+  const cm = $('#rulesCmds');
+  if (cm) cm.innerHTML = rulesCmdsHtml(dr);
+}
+function installQemu(tag, use, o = {}) {
+  if (taskFor('qemu', 'install')) return;
+  const d = D();
+  const useIt = use || !d.builds.length;
+  const cmd = o.file ? `pvm qemu install --file ${o.file}${useIt ? ' --use' : ''}` : `pvm qemu install ${tag}${useIt ? ' --use' : ''}`;
+  const st = o.file
+    ? [['读取压缩包', 'Reading the archive', 700, [`reading ${o.file}`]], ['校验', 'Verifying', 700, ['sha256 ok']], ['解压', 'Unpacking', 1000, [`installed QEMU ${tag}`]]]
+    : [['下载', 'Downloading', 1600, [`downloading pvm-qemu ${tag} (148 MB)`, 'downloaded']], ['校验', 'Verifying', 700, ['sha256 ok']], ['解压', 'Unpacking', 1000, [`installed QEMU ${tag}`]]];
+  if (useIt) st.push(['设为默认', 'Making it the default', 400, [`default QEMU: ${tag}`]]);
+  startTask({ kind: 'task', title: [`安装 QEMU ${tag}`, `Install QEMU ${tag}`], obj: { type: 'qemu', id: 'install' }, cmds: [cmd], steps: steps(st), onDone() {
+    if (!d.builds.some((b) => b.tag === tag)) d.builds.push({ tag, rec: tag === '11.1', size: tag === '11.1' ? '148 MB' : '141 MB', at: ['刚刚', 'just now'] });
+    d.builds.sort((a, b) => (a.tag < b.tag ? 1 : -1));
+    if (useIt) d.defaultBuild = tag;
+    d.vms.forEach((v) => { if (v.err && buildOk(vmBuild(v))) v.err = null; });
+    toast(L(`QEMU ${tag} 装好了`, `QEMU ${tag} installed`));
+  } });
+  renderAll();
+}
+
+/* ===== apps ===== */
+function toggleFav(appId) {
+  const d = D();
+  if (isFav(appId)) {
+    d.favs = d.favs.filter((x) => x !== appId);
+    toast(L(`已从收藏移除 ${appName(appId)}（${appVm(appId)}）`, `Removed ${appName(appId)} (${appVm(appId)}) from favorites`), { icon: 'star' });
+  } else {
+    d.favs.push(appId);
+    toast(L(`已固定到收藏：${appName(appId)}（${appVm(appId)}）`, `Pinned ${appName(appId)} (${appVm(appId)}) to favorites`), { icon: 'star' });
+  }
+  renderView();
+  renderLauncher();
+}
+function doLaunch(appId, src, opts) {
+  if (src === 'launcher') toggleLauncher(false);
+  launch(appId, src, opts);
+}
+function openDesk(id) {
+  if (id === 'pvm') { showWin(); focusMain(); return; }
+  const sc = D().shortcuts.find((s) => s.id === id);
+  if (sc) launch(sc.app, 'desk');
+}
+function selectDesk(id) {
+  S.ui.deskSel = id;
+  $$('#deskIcons .desk-icon').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.id === id)));
+}
+function moveIn(arr, id, target, before) {
+  const from = arr.indexOf(id);
+  if (from < 0) return -1;
+  arr.splice(from, 1);
+  let to = arr.indexOf(target);
+  if (to < 0) { arr.splice(from, 0, id); return -1; }
+  if (!before) to += 1;
+  arr.splice(to, 0, id);
+  return to;
+}
+
+/* ===== scenario, language, theme ===== */
+function freshUi(view) {
+  return {
+    view, vm: null, vmTab: 'overview', exitSel: 'my-exit', exitsTab: 'exits', vmLayout: 'rows',
+    appQ: '', appVm: 'all', appGroup: 'flat', launcher: false, launchQ: '', drawer: false, openTask: null,
+    winHidden: false, winMax: S.ui.winMax, deskSel: null, nodeQ: '', diag: null, diagVm: 'dev1', create: null,
+    createForm: null, appsFold: false,
+  };
+}
+function setScenario(id) {
+  if (S.dlg) closeDlg();
+  closeMenus();
+  S.scen = id;
+  S.d = freshData(id);
+  S.d.settings.theme = document.documentElement.getAttribute('data-pvm') || 'system';
+  S.launches = [];
+  S.appWins = [];
+  S.notes = [];
+  S.ui = freshUi(id === 'nodegone' ? 'exits' : 'apps');
+  if (id === 'nodegone') S.ui.exitSel = 'my-sub';
+  if (id === 'empty') S.ui.exitSel = 'direct';
+  $('#win').hidden = false;
+  renderProto();
+  renderAll();
+  const sc = SCENES.find((x) => x[0] === id);
+  announce(L(`场景：${sc[1]}。${sc[3]}`, `Scenario: ${sc[2]}. ${sc[4]}`));
+}
+function setLang(l) {
+  LANG = l === 'en' ? 'en' : 'zh';
+  document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : 'en';
+  store('lang', LANG);
+  closeMenus();
+  staticLabels();
+  renderProto();
+  renderAll();
+  if (S.dlg) renderDlg();
+}
+function setTheme(t) {
+  const root = document.documentElement;
+  if (t === 'light' || t === 'dark') root.setAttribute('data-pvm', t); else root.removeAttribute('data-pvm');
+  D().settings.theme = t;
+  store('theme', t);
+  renderProto();
+  if (S.ui.view === 'settings') renderView();
+}
+
+/* ===== dialogs: input that keeps the caret ===== */
+function rerenderDlgKeepCaret() {
+  const a = document.activeElement;
+  const k = a && a.dataset ? a.dataset.k : null;
+  let s = null;
+  let en = null;
+  try { s = a.selectionStart; en = a.selectionEnd; } catch (e) { /* not a text field */ }
+  renderDlg();
+  if (!k) return;
+  const el = $(`#dlg [data-k="${k}"]`);
+  if (!el) return;
+  el.focus();
+  try { if (s !== null && s !== undefined) el.setSelectionRange(s, en); } catch (e) { /* not a text field */ }
+}
+function focusDlgFirst() {
+  const dlg = $('#dlg');
+  const f = dlg.querySelector('[data-autofocus]') || dlg.querySelector('.dlg-body input:not([type=hidden]):not([disabled]), .dlg-body select, .dlg-body textarea, .dlg-body .type-card') || dlg.querySelector('.dlg-foot .btn--primary:not([disabled])');
+  if (f) f.focus();
+}
+const wgConf = (e) => `[Interface]\nPrivateKey = YOUR_PRIVATE_KEY\nAddress = 100.99.1.20/32\nDNS = 100.99.1.1\n\n[Peer]\nPublicKey = SERVER_PUBLIC_KEY\nEndpoint = ${e.endpoint}\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 25`;
+const IMPORTED_NODES = [{ n: 'HK 01', ms: 44 }, { n: 'JP 01', ms: 63 }, { n: 'JP 02', ms: 68 }, { n: 'SG 01', ms: 71 }, { n: 'TW 01', ms: 39 }, { n: 'US 01', ms: 162 }];
+
+/* ===== the action map (data-a) ===== */
+const getL = (id) => S.launches.find((l) => l.id === id);
+const ACT = {
+  noop() {},
+  scen: (el) => setScenario(el.dataset.id),
+  lang: (el) => setLang(el.dataset.id),
+  theme: (el) => setTheme(el.dataset.id),
+  nav: (el) => goView(el.dataset.id),
+  launcher: () => toggleLauncher(),
+  drawer: () => toggleDrawer(),
+  'win-min': () => hideWin(),
+  'win-close': () => {
+    hideWin();
+    deskNote(L('PVM Desktop 关到了托盘里，虚拟机和出口照常运行。点任务栏右下角的 p 图标打开托盘菜单。', 'PVM Desktop went to the tray; VMs and exits keep running. Click the p icon at the bottom right of the taskbar for the tray menu.'));
+  },
+  'win-max': () => {
+    S.ui.winMax = !S.ui.winMax;
+    const w = $('#win');
+    w.classList.toggle('win--max', S.ui.winMax);
+    w.style.width = '';
+    w.style.height = '';
+    renderTitlebar();
+    positionDlg();
+  },
+  launch: (el) => doLaunch(el.dataset.app, el.dataset.src || 'page'),
+  'app-menu': (el) => openMenu(el, appMenuItems(el.dataset.app, el.dataset.src || 'page'), { label: L(`${appName(el.dataset.app)} 的操作`, `Actions for ${appName(el.dataset.app)}`) }),
+  appGroup: (el) => { S.ui.appGroup = el.dataset.id; renderView(); },
+  vmLayout: (el) => { S.ui.vmLayout = el.dataset.id; renderView(); },
+  'vm-open': (el) => openVm(el.dataset.vm),
+  'vm-tab': (el) => { S.ui.vmTab = el.dataset.id; renderView(); const t = $(`#tab-${el.dataset.id}`); if (t) t.focus(); },
+  'vm-start': (el) => { const v = getVm(el.dataset.vm); if (v && v.state === 'stopped') { startVm(v); renderAll(); } },
+  'vm-stop': (el) => { const v = getVm(el.dataset.vm); if (v && v.state === 'running') { stopVm(v); renderAll(); } },
+  'vm-term': (el) => vmTerm(el.dataset.vm),
+  'vm-files': (el) => vmFiles(el.dataset.vm),
+  'vm-menu': (el) => openMenu(el, vmMenuItems(el.dataset.vm), { label: L(`${el.dataset.vm} 的操作`, `Actions for ${el.dataset.vm}`) }),
+  'vm-qemu-default': (el) => vmUseQemu(getVm(el.dataset.vm), 'default'),
+  'vm-default': (el) => setDefaultVm(el.dataset.id === 'set' ? el.dataset.vm : null),
+  'show-task': (el) => { if (el.dataset.id) showTask(el.dataset.id); },
+  dlg: (el) => openDlg(el.dataset.id, { vm: el.dataset.vm, appId: el.dataset.app, snap: el.dataset.snap, exit: el.dataset.exit, ws: el.dataset.ws, tag: el.dataset.tag }),
+  'dlg-close': () => closeDlg(),
+  'dlg-ok': () => { const d = S.dlg; if (d) DLG[d.kind].ok(d); },
+
+  /* add-exit wizard */
+  'wz-type': (el) => {
+    const d = S.dlg;
+    d.form.type = el.dataset.id;
+    d.step = 1;
+    d.form.name = freeExitName({ invite: 'shared-exit', vps: 'my-vps', warp: 'my-warp', mihomo: 'my-sub' }[d.form.type]);
+    renderDlg();
+    focusDlgFirst();
+  },
+  'wz-back': () => {
+    const d = S.dlg;
+    if (d.form.type === 'mihomo' && d.step === 2) d.step = 1;
+    else { d.step = 0; d.form.type = null; d.importTask = null; }
+    renderDlg();
+    focusDlgFirst();
+  },
+  'wz-vps': (el) => { S.dlg.form.vpsMode = el.dataset.id; renderDlg(); },
+  'wz-src': (el) => { S.dlg.form.src = el.dataset.id; renderDlg(); },
+  'wz-sample': () => {
+    S.dlg.form.link = 'https://sub.example.com/api/v1/client/subscribe?token=YOUR_TOKEN';
+    renderDlg();
+    const i = $('#f-link');
+    if (i) i.focus();
+  },
+  'wz-file': () => { S.dlg.form.file = 'D:\\work\\mihomo.yaml'; renderDlg(); },
+  'wz-import': () => {
+    const d = S.dlg;
+    const f = d.form;
+    let host = '';
+    if (f.src === 'sub') { try { host = new URL(f.link.trim()).hostname; } catch (e) { return; } }
+    const name = f.name;
+    const t = startTask({
+      kind: 'task', title: [`读取 ${name} 的节点`, `Read nodes for ${name}`], obj: { type: 'exit', id: name },
+      cmds: [f.src === 'sub' ? `pvm exit import ${name} --subscription - --list` : `pvm exit import ${name} --file ${f.file} --list`],
+      steps: steps(f.src === 'sub'
+        ? [['下载订阅', 'Downloading the subscription', 1100, [`fetching the subscription from ${host}`, 'ok']], ['读取节点', 'Reading nodes', 700, [`${IMPORTED_NODES.length} nodes`]]]
+        : [['读取文件', 'Reading the file', 600, [`reading ${f.file}`]], ['读取节点', 'Reading nodes', 700, [`${IMPORTED_NODES.length} nodes`]]]),
+      onDone() {
+        if (S.dlg !== d) return;
+        d.nodes = IMPORTED_NODES.map((n) => ({ ...n }));
+        d.host = host;
+        d.step = 2;
+        d.importTask = null;
+        f.node = null;
+        f.nodeQ = '';
+        window.setTimeout(() => { if (S.dlg === d) { renderDlg(); focusDlgFirst(); } }, 0);
+      },
+    });
+    d.importTask = t.id;
+    renderDlg();
+  },
+  'wg-copy': () => { const e = getExit(S.dlg.args.exit); copyText(wgConf(e), L('WireGuard 配置已复制（示例，含占位符）', 'WireGuard config copied (sample with placeholders)')); },
+  'wg-save': () => toast(L(`演示：这里会弹出保存对话框，存成 ${S.dlg.form.peer || 'device'}.conf`, `Demo: a save dialog would store ${S.dlg.form.peer || 'device'}.conf`), { icon: 'download' }),
+  'invite-copy': () => copyText('pvmx1:EXAMPLE-INVITE-0000', L('邀请已复制（示例）', 'Invite copied (sample)')),
+  'hop-move': (el) => {
+    const hops = S.dlg.form.hops;
+    const i = Number(el.dataset.id);
+    const dir = Number(el.dataset.dir);
+    const j = i + dir;
+    if (j < 0 || j >= hops.length) return;
+    [hops[i], hops[j]] = [hops[j], hops[i]];
+    renderDlg();
+    const same = $(`#dlg [data-a="hop-move"][data-id="${j}"][data-dir="${dir}"]`);
+    const other = $(`#dlg [data-a="hop-move"][data-id="${j}"][data-dir="${-dir}"]`);
+    (same && !same.disabled ? same : other).focus();
+  },
+  'hop-rm': (el) => {
+    S.dlg.form.hops.splice(Number(el.dataset.id), 1);
+    renderDlg();
+    const s = $('#dlg [data-k="dlg-add"]');
+    if (s) s.focus();
+  },
+  'hop-add': () => {
+    const f = S.dlg.form;
+    if (!f.add) return;
+    f.hops.unshift(f.add);
+    f.add = '';
+    renderDlg();
+    const s = $('#dlg [data-k="dlg-add"]');
+    if (s) s.focus();
+  },
+  'ws-browse': () => { S.dlg.form.host = 'D:\\work\\reports'; rerenderDlgKeepCaret(); },
+
+  /* task drawer */
+  'task-toggle': (el) => {
+    const t = D().tasks.find((x) => x.id === el.dataset.id);
+    if (!t) return;
+    S.ui.openTask = S.ui.openTask === t.id ? null : t.id;
+    patchTask(t);
+  },
+  'task-cancel': (el) => {
+    const t = D().tasks.find((x) => x.id === el.dataset.id);
+    if (!t) return;
+    const l = S.launches.find((x) => x.appTask === t);
+    if (l) cancelLaunch(l); else cancelTask(t, 'cancelled');
+  },
+  'tasks-clear': () => {
+    D().tasks = D().tasks.filter((t) => t.state === 'run');
+    S.ui.openTask = null;
+    renderChrome();
+    const c = $('#drawer [data-k="drawer-close"]');
+    if (c) c.focus();
+  },
+  copy: (el) => copyText(el.dataset.id, L('命令已复制', 'Command copied')),
+
+  /* VM detail */
+  'port-add': (el) => {
+    const v = getVm(el.dataset.vm);
+    const f = S.ui.portForm || {};
+    const h = Number(f.h);
+    const g = Number(f.g);
+    const bad = (n) => !Number.isInteger(n) || n < 1 || n > 65535;
+    let err = '';
+    let at = '#pm-h';
+    if (!f.h || bad(h)) err = L('主机端口要是 1 到 65535 之间的数字。', 'The host port must be a number from 1 to 65535.');
+    else if (!f.g || bad(g)) { err = L('虚拟机端口要是 1 到 65535 之间的数字。', 'The VM port must be a number from 1 to 65535.'); at = '#pm-g'; } else if (D().vms.some((x) => x.ports.some((p) => p.h === h && p.udp === !!f.udp))) err = L(`主机端口 ${h} 已经映射过了。`, `Host port ${h} is already mapped.`);
+    if (err) { $('#port-err').textContent = err; $(at).focus(); return; }
+    const udp = !!f.udp;
+    quickTask([`映射端口 ${h}`, `Map port ${h}`], { type: 'vm', id: v.name }, [`pvm map ${v.name} ${h}:${g}${udp ? ' --udp' : ''}`], [['添加映射', 'Adding the map', 600, [`${udp ? 'udp' : 'tcp'} ${h} -> ${v.name}:${g}`]]], () => {
+      v.ports.push({ h, g, udp });
+      toast(L(`主机端口 ${h} 已转到 ${v.name}:${g}`, `Host port ${h} now goes to ${v.name}:${g}`));
+    });
+    S.ui.portForm = { h: '', g: '', udp: false };
+    renderAll();
+    const hEl = $('#pm-h');
+    if (hEl) hEl.focus();
+  },
+  'port-rm': (el) => {
+    const v = getVm(el.dataset.vm);
+    const [h, proto] = el.dataset.id.split('/');
+    quickTask([`移除端口映射 ${h}`, `Remove port map ${h}`], { type: 'vm', id: v.name }, [`pvm map rm ${h}${proto === 'udp' ? ' --udp' : ''}`], [['移除', 'Removing', 500, ['removed']]], () => {
+      v.ports = v.ports.filter((p) => !(String(p.h) === h && (p.udp ? 'udp' : 'tcp') === proto));
+      toast(L(`已移除端口映射 ${h}`, `Removed port map ${h}`));
+    });
+    renderAll();
+  },
+  'appset-save': (el) => {
+    const v = getVm(el.dataset.vm);
+    const dr = vmSetDraft(v);
+    const flags = setFlags(v.set, dr.set);
+    if (!flags.length) return;
+    const next = { ...dr.set };
+    quickTask([`更新 ${v.name} 的应用设置`, `Update app settings for ${v.name}`], { type: 'vm', id: v.name }, [`pvm app config ${v.name} ${flags.join(' ')}`],
+      [['保存设置', 'Saving settings', 700, ['saved']], ['重新连接已打开的窗口', 'Reconnecting open windows', 500, ['xpra: reconnected']]], () => {
+        v.set = next;
+        S.ui.setDraft = null;
+        toast(L(`${v.name} 的应用设置已保存`, `Saved app settings for ${v.name}`));
+      });
+    renderAll();
+  },
+
+  /* create */
+  create: () => createVm(),
+  'cf-reset': () => { S.ui.createForm = createDefaults(); renderView(); },
+  'cf-showset': () => { S.ui.createForm.showSet = !S.ui.createForm.showSet; renderView(); },
+  'create-again': () => { S.ui.create = null; S.ui.createForm = createDefaults(); renderView(); focusMain(); },
+
+  /* exits */
+  'exit-sel': (el) => { S.ui.exitSel = el.dataset.id; S.ui.nodeQ = ''; renderView(); },
+  'exits-tab': (el) => { S.ui.exitsTab = el.dataset.id; renderView(); },
+  'exit-default': (el) => setDefaultExit(el.dataset.id),
+  'exit-test': (el) => exitTest(el.dataset.id),
+  'exit-rebind': (el) => {
+    const e = getExit(el.dataset.id);
+    quickTask([`重新绑定 ${e.name}`, `Rebind ${e.name}`], { type: 'exit', id: e.name }, [`pvm exit set ${e.name} --rebind`],
+      [['查询出口 IP 和位置', 'Looking up the exit IP and place', 800, [`public ip ${e.base.ip} (${e.base.place})`]], ['保存基线', 'Saving the baseline', 400, ['baseline updated']]],
+      () => toast(L(`${e.name} 的基线已更新：${e.base.ip} · ${e.base.place}`, `Baseline of ${e.name}: ${e.base.ip} · ${e.base.place}`)));
+    renderAll();
+  },
+  'exit-menu': (el) => openMenu(el, exitMenuItems(el.dataset.id), { label: L(`${el.dataset.id} 的操作`, `Actions for ${el.dataset.id}`) }),
+  'focus-nodes': () => { const q = $('#nodeQ'); if (q) { q.scrollIntoView({ block: 'center', behavior: reduced() ? 'auto' : 'smooth' }); q.focus({ preventScroll: true }); } },
+  'node-use': (el) => {
+    const e = getExit(el.dataset.exit);
+    const n = el.dataset.id;
+    e.chain = [n];
+    if (e.missing && !e.chain.includes(e.missing)) e.missing = null;
+    e.test = null;
+    quickTask([`${e.name} 改用 ${n}`, `${e.name}: use ${n}`], { type: 'exit', id: e.name }, [`pvm exit set ${e.name} --chain "${n}"`],
+      [['应用节点', 'Applying the node', 700, [`chain: ${n}`]], ['检查连接', 'Checking the connection', 600, ['ok']]], () => toast(L(`${e.name} 现在走 ${n}`, `${e.name} now goes through ${n}`)));
+    renderAll();
+    const q = $('#nodeQ');
+    if (q) q.focus({ preventScroll: true });
+  },
+  'sub-update': (el) => {
+    const e = getExit(el.dataset.id);
+    startTask({
+      kind: 'subupdate', title: [`更新订阅 ${e.name}`, `Update subscription ${e.name}`], obj: { type: 'exit', id: e.name }, cmds: [`pvm exit update ${e.name}`],
+      steps: steps([['下载订阅', 'Downloading the subscription', 1100, [`fetching the subscription from ${e.src.host}`, `ok, ${e.nodes.length} nodes`]], ['比较节点', 'Comparing nodes', 600, [e.missing ? `current node ${e.missing} is still missing; keeping it` : 'no changes']]]),
+      onDone() { e.last = { ago: ['刚刚', 'just now'], ok: true, add: [], del: [] }; toast(L(`${e.name} 的订阅已更新`, `Updated the subscription of ${e.name}`)); },
+    });
+    renderAll();
+  },
+  'rule-add': () => {
+    const dr = S.ui.rulesDraft;
+    const r = { id: nid('r'), type: 'domain-suffix', value: '', to: D().exits[0] ? D().exits[0].name : 'direct' };
+    dr.push(r);
+    renderView();
+    const inp = $(`#view [data-i="rule"][data-id="${r.id}"]`);
+    if (inp) inp.focus();
+  },
+  'rule-move': (el) => {
+    const dr = S.ui.rulesDraft;
+    const i = dr.findIndex((r) => r.id === el.dataset.id);
+    const j = i + Number(el.dataset.dir);
+    if (i < 0 || j < 0 || j >= dr.length) return;
+    [dr[i], dr[j]] = [dr[j], dr[i]];
+    renderView();
+    const btns = $$(`#view [data-a="rule-move"][data-id="${el.dataset.id}"]`);
+    const same = btns.find((b) => b.dataset.dir === el.dataset.dir && !b.disabled) || btns.find((b) => !b.disabled);
+    if (same) same.focus();
+    announce(L(`已移到第 ${j + 1} 条`, `Moved to position ${j + 1}`));
+  },
+  'rule-rm': (el) => {
+    const dr = S.ui.rulesDraft;
+    const i = dr.findIndex((r) => r.id === el.dataset.id);
+    if (i < 0) return;
+    dr.splice(i, 1);
+    renderView();
+    const next = dr[i] || dr[i - 1];
+    const f = next ? $(`#view [data-a="rule-rm"][data-id="${next.id}"]`) : $('#view [data-a="rule-add"]');
+    if (f) f.focus();
+    announce(L(`已删除第 ${i + 1} 条，保存后生效`, `Rule ${i + 1} removed; save to apply`));
+  },
+  'rules-save': () => {
+    const dr = S.ui.rulesDraft;
+    const bad = dr.find((r) => ruleError(r));
+    if (bad) {
+      const st = $('#rulesState');
+      if (st) st.textContent = L(`第 ${dr.indexOf(bad) + 1} 条：${ruleError(bad)}`, `Rule ${dr.indexOf(bad) + 1}: ${ruleError(bad)}`);
+      const inp = $(`#view [data-i="rule"][data-id="${bad.id}"]`);
+      if (inp) inp.focus();
+      return;
+    }
+    const cmds = ruleDiffCmds(D().rules, dr);
+    if (!cmds.length) return;
+    const next = JSON.parse(JSON.stringify(dr));
+    startTask({ kind: 'task', title: ['保存路由规则', 'Save routing rules'], obj: { type: 'rules', id: 'all' }, cmds, steps: steps(cmds.map((c) => [c.includes(' rm ') ? '删除旧规则' : '添加规则', c.includes(' rm ') ? 'Removing a rule' : 'Adding a rule', 350, ['ok']])), onDone() {
+      D().rules = next;
+      S.ui.rulesDraft = null;
+      toast(L('路由规则已保存', 'Routing rules saved'), { icon: 'route' });
+    } });
+    renderAll();
+  },
+  'rules-reset': () => { S.ui.rulesDraft = null; renderView(); const a = $('#view [data-a="rule-add"]'); if (a) a.focus(); },
+  'route-explain': () => {
+    const vmn = $('#exVm') ? $('#exVm').value : '';
+    const host = ($('#exHost') ? $('#exHost').value : '').trim();
+    const out = $('#exOut');
+    if (!host) { out.textContent = L('输入一个域名或 IP。', 'Enter a domain or an IP.'); $('#exHost').focus(); return; }
+    const v = getVm(vmn);
+    const rules = D().rules;
+    const i = rules.findIndex((r) => ruleHit(r, host));
+    const tname = (r) => L(RULE_TYPES.find((x) => x[0] === r.type)[1], RULE_TYPES.find((x) => x[0] === r.type)[2]);
+    let to;
+    let why;
+    if (i >= 0) {
+      to = rules[i].to;
+      why = L(`命中第 ${i + 1} 条规则：${tname(rules[i])} ${rules[i].value}`, `matches rule ${i + 1}: ${tname(rules[i])} ${rules[i].value}`);
+    } else {
+      to = v ? vmExit(v) : D().defaultExit;
+      why = L(`没有命中规则，走 ${vmn || '虚拟机'} 自己的出口`, `no rule matches, so it uses ${vmn || 'the VM'}’s own exit`);
+    }
+    const dirty = S.ui.rulesDraft && JSON.stringify(S.ui.rulesDraft) !== JSON.stringify(rules);
+    out.innerHTML = `<b>${esc(host)}</b> → <b>${esc(to === 'noexit' ? L('不联网（拦截）', 'noexit (blocked)') : to === 'direct' ? L('直连', 'direct') : L(`出口 ${to}`, `exit ${to}`))}</b> · ${esc(why)}${dirty ? `<br>${L('按已保存的规则计算。', 'Based on the saved rules.')}` : ''}<br><code>${esc(`pvm route explain ${vmn} ${host}`)}</code>`;
+  },
+
+  /* workspaces */
+  'ws-push': (el) => wsSync(el.dataset.id, true),
+  'ws-pull': (el) => wsSync(el.dataset.id, false),
+  'ws-clone': (el) => {
+    const w = D().ws.find((x) => x.id === el.dataset.id);
+    const dest = `${w.host}-result`;
+    quickTask([`取回 ${w.id}`, `Bring back ${w.id}`], { type: 'ws', id: w.id }, [`pvm workspace clone ${w.id} ${dest}`], [['下载', 'Downloading', 1100, ['14 files, 1.2 MB']]], () => toast(L(`已取回到 ${dest}`, `Saved to ${dest}`), { icon: 'folder' }));
+    renderAll();
+  },
+  'ws-term': (el) => { const w = D().ws.find((x) => x.id === el.dataset.id); if (w) vmTerm(w.vm, w.id); },
+  'host-folder': (el) => toast(L(`演示：会在资源管理器里打开 ${el.dataset.id}`, `Demo: opens ${el.dataset.id} in Explorer`), { icon: 'folder' }),
+
+  /* QEMU */
+  'qemu-install': (el) => installQemu(el.dataset.id, !D().builds.length),
+  'qemu-file': () => installQemu('11.1', !D().builds.length, { file: 'D:\\Downloads\\pvm-qemu-11.1-windows-x64.zip' }),
+  'qemu-msys2': () => {
+    if (taskFor('qemu', 'install')) return;
+    startTask({
+      kind: 'task', title: ['检测 MSYS2 的 QEMU', 'Detect the MSYS2 QEMU'], obj: { type: 'qemu', id: 'install' }, cmds: ['pvm qemu check official'],
+      steps: [{ label: ['查找 MSYS2 UCRT64', 'Looking for MSYS2 UCRT64'], ms: 1000, out: [], fail: { msg: ['没有找到 MSYS2 UCRT64', 'MSYS2 UCRT64 was not found'], out: ['error: official QEMU is not set up: MSYS2 UCRT64 was not found', 'hint: install MSYS2, then run: pacman -S mingw-w64-ucrt-x86_64-qemu'] } }],
+      onFail: () => toast(L('没有找到 MSYS2 UCRT64。装好 MSYS2 后再试，或者安装推荐构建。', 'MSYS2 UCRT64 was not found. Install MSYS2 and try again, or install the recommended build.'), { icon: 'alert', ms: 5200 }),
+    });
+    renderAll();
+  },
+  'qemu-default': (el) => {
+    const tag = el.dataset.id;
+    D().defaultBuild = tag;
+    quickTask([`默认 QEMU 改成 ${tag}`, `Default QEMU: ${tag}`], { type: 'qemu', id: 'install' }, [`pvm qemu use ${tag}`], [['切换默认构建', 'Switching the default build', 500, [`default QEMU: ${tag}`]]], () => toast(L(`默认 QEMU 现在是 ${tag}`, `The default QEMU is now ${tag}`)));
+    renderAll();
+  },
+  'qemu-gc': () => {
+    quickTask(['清理 QEMU 残留文件', 'Clean up QEMU leftovers'], { type: 'qemu', id: 'install' }, ['pvm qemu gc -y'], [['清理', 'Cleaning up', 800, ['removed staging and trash folders (312 MB)']]], () => toast(L('清理了 312 MB 残留文件', 'Freed 312 MB of leftovers')));
+    renderAll();
+  },
+
+  /* diagnostics and settings */
+  'diag-host': () => {
+    const d = D();
+    startTask({
+      kind: 'task', title: ['检查这台电脑', 'Check this computer'], obj: { type: 'diag', id: 'host' }, cmds: ['pvm doctor'],
+      steps: steps([['加速器', 'Accelerator', 400, [`accelerator: ${d.accel}`]], ['QEMU', 'QEMU', 400, [d.builds.length ? `qemu ${d.defaultBuild}: ok` : 'qemu: not installed']], ['守护进程', 'Daemon', 400, [`daemon ${d.ver.daemon}`]], ['Xpra', 'Xpra', 300, ['xpra: ok']], ['磁盘空间', 'Disk space', 300, ['212 GB free']]]),
+      onDone() { S.ui.diag = { ...(S.ui.diag || {}), host: doctorItems() }; },
+    });
+    renderAll();
+  },
+  'diag-vm': (el) => {
+    const v = getVm(S.ui.diagVm) || D().vms[0];
+    if (!v) return;
+    const audit = el.dataset.id === 'audit';
+    const cmd = audit ? `pvm audit ${v.name}` : `pvm check ${v.name}`;
+    const st = audit
+      ? [['路由', 'Route', 400, [`route: ${vmExit(v)}`]], ['TCP、UDP、ICMP 探测', 'TCP, UDP and ICMP probes', 700, ['all through the exit']], ['DNS 和 IPv6', 'DNS and IPv6', 400, ['dns via exit; ipv6 off']], ['时区和语言', 'Time zone and locale', 300, ['match the exit']]]
+      : [['隔离', 'Isolation', 500, ['lan: unreachable']], ['两条出网路径', 'Both egress paths', 800, [`egress: ${vmExit(v)}`]], ['agent', 'Agent', 300, ['agent ok']], ['磁盘', 'Disk', 300, ['ok']]];
+    startTask({ kind: 'task', title: [audit ? `审计 ${v.name}` : `检查 ${v.name}`, audit ? `Audit ${v.name}` : `Check ${v.name}`], obj: { type: 'diag', id: 'vm' }, cmds: [cmd], steps: steps(v.state === 'running' || audit ? st : [['读取配置', 'Reading the configuration', 500, [`${v.name} is not running`]]]), onDone() {
+      S.ui.diag = { ...(S.ui.diag || {}), vm: vmCheckItems(v, audit), vmCmd: cmd };
+    } });
+    renderAll();
+  },
+  'daemon-restart': () => {
+    const d = D();
+    quickTask(['重启守护进程', 'Restart the daemon'], null, ['pvm daemon restart'], [['停止', 'Stopping', 500, ['daemon stopped']], ['启动', 'Starting', 800, [`daemon ${d.ver.desktop} running`]]], () => {
+      d.ver.daemon = d.ver.desktop;
+      toast(L(`守护进程已重启，现在是 ${d.ver.daemon}`, `The daemon restarted; it is ${d.ver.daemon} now`));
+    });
+    renderAll();
+  },
+
+  /* the simulated desktop */
+  'start-menu': () => toggleStart(),
+  'start-open': (el) => { toggleStart(false); openDesk(el.dataset.id); },
+  'tbar-pvm': () => { if (S.ui.winHidden) { showWin(); focusMain(); } else hideWin(); },
+  'tbar-win': (el) => {
+    const w = S.appWins.find((x) => x.id === el.dataset.id);
+    if (!w) return;
+    const top = Math.max(mainZ, ...S.appWins.filter((x) => !x.min).map((x) => x.z));
+    if (w.min) { w.min = false; w.z = ++S.z; } else if (w.z === top) w.min = true; else w.z = ++S.z;
+    renderAppWins();
+    renderTaskbar();
+  },
+  tray: (el) => openMenu(el, trayItems(), { above: true, label: L('PVM 托盘菜单', 'PVM tray menu') }),
+  'aw-focus': () => {},
+  'aw-min': (el) => { const w = S.appWins.find((x) => x.id === el.dataset.id); if (w) { w.min = true; renderAppWins(); renderTaskbar(); } },
+  'aw-close': (el) => {
+    S.appWins = S.appWins.filter((x) => x.id !== el.dataset.id);
+    renderAppWins();
+    renderTaskbar();
+    renderView();
+    renderLauncher();
+  },
+
+  /* launch cards */
+  'card-close': (el) => {
+    const l = getL(el.dataset.id);
+    if (!l) return;
+    if (l.state === 'ask' || l.state === 'gone') { S.launches = S.launches.filter((x) => x !== l); renderCards(); } else dropCard(l);
+  },
+  'card-ask-yes': (el) => { const l = getL(el.dataset.id); if (l) proceed(l); },
+  'card-cancel': (el) => { const l = getL(el.dataset.id); if (l && l.state === 'run') cancelLaunch(l); },
+  'card-show': (el) => {
+    const l = getL(el.dataset.id);
+    if (!l) return;
+    const t = l.stage <= 1 ? l.startTask : l.appTask;
+    if (t) showTask(t.id); else { showWin(); goView('apps'); }
+  },
+  'card-details': (el) => {
+    const l = getL(el.dataset.id);
+    if (!l) return;
+    showWin();
+    S.ui.view = 'vm';
+    S.ui.vm = l.vm;
+    S.ui.vmTab = 'overview';
+    S.ui.drawer = true;
+    S.ui.openTask = l.failTask || null;
+    dropCard(l);
+    renderAll();
+    focusMain();
+  },
+  'card-retry': (el) => { const l = getL(el.dataset.id); if (l) proceed(l); },
+  'card-rm-shortcut': (el) => {
+    const l = getL(el.dataset.id);
+    if (!l) return;
+    D().shortcuts = D().shortcuts.filter((s) => s.app !== l.app);
+    renderDesk();
+    S.launches = S.launches.filter((x) => x !== l);
+    renderCards();
+  },
+  'note-close': (el) => { S.notes = (S.notes || []).filter((n) => n.id !== el.dataset.id); renderCards(); },
+};
+function wsSync(id, push) {
+  const w = D().ws.find((x) => x.id === id);
+  if (!w) return;
+  quickTask([`${push ? '推送' : '拉取'} ${id}`, `${push ? 'Push' : 'Pull'} ${id}`], { type: 'ws', id }, [`pvm workspace ${push ? 'push' : 'pull'} ${id}`],
+    [['比较改动', 'Comparing changes', 700, ['3 changed, 1 new']], [push ? '上传' : '下载', push ? 'Uploading' : 'Downloading', 900, ['4 files, 212 KB']]], () => {
+      w.last = ['刚刚', 'just now'];
+      toast(push ? L(`${id} 的改动已推送到 ${w.vm}`, `Pushed ${id} to ${w.vm}`) : L(`已从 ${w.vm} 拉取 ${id} 的改动`, `Pulled ${id} from ${w.vm}`));
+    });
+  renderAll();
+}
+
+/* ===== change handlers (data-c) ===== */
+const CHG = {
+  appVm: (el, v) => { S.ui.appVm = v; paintIn('#appResults', appResults()); },
+  'port-udp': (el, v) => { (S.ui.portForm || (S.ui.portForm = { h: '', g: '', udp: false })).udp = v; },
+  set: (el, v) => {
+    const key = el.dataset.key;
+    if (el.dataset.scope === 'vmset') { vmSetDraft(getVm(el.dataset.vm)).set[key] = v; renderView(); } else if (el.dataset.scope === 'cf') { S.ui.createForm.set[key] = v; patchCreate(); } else if (el.dataset.scope === 'dlg' && S.dlg) { S.dlg.form.set[key] = v; renderDlg(); }
+  },
+  cf: (el, v) => { S.ui.createForm[el.dataset.key] = v; renderView(); },
+  'cf-prog': (el, v) => { S.ui.createForm.progs[el.dataset.key] = v; patchCreate(); },
+  'vm-qemu': (el, v) => vmUseQemu(getVm(el.dataset.vm), v),
+  'vm-avx': (el, v) => vmAvx(getVm(el.dataset.vm), v),
+  defExit: (el, v) => setDefaultExit(v),
+  'exit-tz': (el, v) => { const e = getExit(el.dataset.id); e.tz = v; exitSet(e, `--tz ${v}`, [`${e.name} 的时区`, `Time zone of ${e.name}`], () => toast(L(`${e.name} 的时区：${v === 'auto' ? `自动（${e.tzAuto}）` : v}`, `Time zone of ${e.name}: ${v === 'auto' ? `auto (${e.tzAuto})` : v}`))); },
+  'exit-locale': (el, v) => { const e = getExit(el.dataset.id); e.locale = v; exitSet(e, `--locale ${v}`, [`${e.name} 的语言区域`, `Locale of ${e.name}`], () => toast(L(`${e.name} 的语言区域：${v === 'auto' ? `自动（${e.localeAuto}）` : v}`, `Locale of ${e.name}: ${v === 'auto' ? `auto (${e.localeAuto})` : v}`))); },
+  'exit-transport': (el, v) => { const e = getExit(el.dataset.id); e.transport = v; exitSet(e, `--transport ${v}`, [`${e.name} 的传输方式`, `Transport of ${e.name}`], () => toast(L(`${e.name} 改用 ${v === 'auto' ? '自动' : v.toUpperCase()}`, `${e.name} now uses ${v === 'auto' ? 'auto' : v.toUpperCase()}`))); },
+  'exit-ipmode': (el, v) => { const e = getExit(el.dataset.id); e.ipMode = v; exitSet(e, `--ip-mode ${v}${v === 'dynamic' ? ` --ip-scope ${e.ipScope}` : ''}`, [`${e.name} 的 IP 漂移保护`, `IP drift protection of ${e.name}`], () => toast(L(`${e.name} 的 IP 漂移保护已更新`, `Updated IP drift protection of ${e.name}`))); },
+  'exit-ipscope': (el, v) => { const e = getExit(el.dataset.id); e.ipScope = v; exitSet(e, `--ip-mode dynamic --ip-scope ${v}`, [`${e.name} 的 IP 漂移范围`, `IP drift scope of ${e.name}`], () => toast(L(`${e.name} 的范围已更新`, `Updated the scope of ${e.name}`))); },
+  'sub-auto': (el, v) => { const e = getExit(el.dataset.id); e.auto = v; exitSet(e, `--update-every ${v}`, [`${e.name} 的自动更新`, `Auto update of ${e.name}`], () => toast(v === 'off' ? L(`${e.name} 不再自动更新`, `${e.name} no longer updates on its own`) : L(`${e.name} 会自动更新订阅`, `${e.name} updates its subscription on its own`))); },
+  rule: (el, v) => { const r = S.ui.rulesDraft.find((x) => x.id === el.dataset.id); if (r) { r[el.dataset.key] = v; renderView(); } },
+  diagVm: (el, v) => { S.ui.diagVm = v; if (S.ui.diag) S.ui.diag.vm = null; renderView(); },
+  setting: (el, v) => {
+    const key = el.dataset.key;
+    D().settings[key] = v;
+    if (key === 'daemonLogin') {
+      quickTask(v ? ['登录时启动守护进程', 'Start the daemon at sign-in'] : ['登录时不启动守护进程', 'Don’t start the daemon at sign-in'], null, [v ? 'pvm daemon install' : 'pvm daemon uninstall'], [['更新登录项', 'Updating the sign-in item', 500, ['ok']]]);
+      renderChrome();
+    }
+  },
+  'st-lang': (el, v) => setLang(v),
+  'st-theme': (el, v) => setTheme(v),
+  'st-ask': (el, v) => { D().settings.ask = v === 'ask'; toast(v === 'ask' ? L('虚拟机没开时会先询问', 'You’ll be asked before a VM starts') : L('虚拟机没开时会直接启动', 'A stopped VM starts without asking')); },
+  'st-dvm': (el, v) => setDefaultVm(v || null),
+  dlg: (el, v) => { const d = S.dlg; if (!d) return; if (el.type === 'radio' && !el.checked) return; d.form[el.dataset.key] = v; renderDlg(); },
+  'dlg-sel': (el, v) => { const d = S.dlg; if (!d) return; d.form.sel[el.dataset.key] = v; renderDlg(); },
+};
+
+/* ===== events ===== */
+let pointerIsDown = false;
+let flushWanted = false;
+let skipClick = null;
+let drag = null;
+function flushView() { if (viewPending && !typingIn($('#view'))) renderView(); }
+
+document.addEventListener('click', (e) => {
+  const mi = e.target.closest('.menu [role="menuitem"]');
+  if (mi) { menuActivate(mi); return; }
+  const el = e.target.closest('[data-a]');
+  if (!el) {
+    if (e.target.id === 'launcher') toggleLauncher(false);
+    return;
+  }
+  if (skipClick === el) { skipClick = null; return; }
+  if (el.disabled || el.getAttribute('aria-disabled') === 'true') return;
+  if (el.type === 'submit') return;
+  const a = el.dataset.a;
+  if (a === 'desk-sel') { selectDesk(el.dataset.id); if (e.detail === 2) openDesk(el.dataset.id); return; }
+  const fn = ACT[a];
+  if (!fn) return;
+  const inWin = $('#win').contains(el);
+  fn(el, e);
+  if (inWin && !document.contains(el) && !S.dlg && !S.menu) {
+    const act = document.activeElement;
+    if (!act || act === document.body) focusMain();
+  }
+});
+document.addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (e.target.id === 'createForm') createVm();
+});
+document.addEventListener('input', (e) => {
+  const el = e.target;
+  const k = el.dataset && el.dataset.i;
+  if (!k) return;
+  const val = el.value;
+  if (k === 'appQ') { S.ui.appQ = val; paintIn('#appResults', appResults()); } else if (k === 'launchQ') { S.ui.launchQ = val; paintIn('#launchResults', launchResults()); } else if (k === 'nodeQ') {
+    S.ui.nodeQ = val;
+    const ex = getExit(S.ui.exitSel);
+    if (ex && ex.nodes) paintIn('#nodeList', nodeRows(ex));
+  } else if (k === 'port-h' || k === 'port-g') {
+    const f = S.ui.portForm || (S.ui.portForm = { h: '', g: '', udp: false });
+    f[k === 'port-h' ? 'h' : 'g'] = val.trim();
+    const pe = $('#port-err');
+    if (pe) pe.textContent = '';
+  } else if (k === 'cf') {
+    const f = S.ui.createForm;
+    const key = el.dataset.key;
+    if (el.type === 'range') {
+      f[key] = Number(val);
+      const unit = key === 'cpus' ? '' : ' GB';
+      const o = $(`#cf-${key}-out`);
+      if (o) o.textContent = `${f[key]}${unit}`;
+      el.setAttribute('aria-valuetext', `${f[key]}${unit}`);
+    } else f[key] = val.trim();
+    patchCreate();
+  } else if (k === 'rule') {
+    const r = S.ui.rulesDraft && S.ui.rulesDraft.find((x) => x.id === el.dataset.id);
+    if (r) { r[el.dataset.key] = val.trim(); refreshRulesMeta(); }
+  } else if (k === 'dlg') {
+    const d = S.dlg;
+    if (!d) return;
+    const key = el.dataset.key;
+    d.form[key] = el.dataset.num ? Number(val) : val;
+    if (el.type === 'range') {
+      const o = $(`#rs-${key}-o`);
+      if (o) o.textContent = `${d.form[key]}${key === 'cpus' ? '' : ' GB'}`;
+      return;
+    }
+    const spec = DLG[d.kind];
+    if (spec.onInput) spec.onInput(d, key); else rerenderDlgKeepCaret();
+  } else if (k === 'dlg-nodeq') {
+    if (!S.dlg) return;
+    S.dlg.form.nodeQ = val;
+    rerenderDlgKeepCaret();
+  }
+});
+document.addEventListener('change', (e) => {
+  const el = e.target;
+  if (el.dataset && el.dataset.i === 'dlg' && el.type === 'range') { renderDlg(); return; }
+  const c = el.dataset && el.dataset.c;
+  if (!c || !CHG[c]) return;
+  CHG[c](el, el.type === 'checkbox' ? el.checked : el.value);
+});
+document.addEventListener('toggle', (e) => {
+  const el = e.target;
+  if (el.dataset && el.dataset.fold) S.ui[el.dataset.fold] = el.open;
+}, true);
+document.addEventListener('focusout', (e) => {
+  if (!viewPending || !$('#view').contains(e.target)) return;
+  if (pointerIsDown) flushWanted = true; else window.setTimeout(flushView, 0);
+});
+document.addEventListener('pointerdown', (e) => {
+  pointerIsDown = true;
+  skipClick = null;
+  const t = e.target;
+  if (S.menu && !t.closest('.menu')) {
+    const anc = S.menu.anchor;
+    if (anc && anc.contains(t)) skipClick = anc;
+    closeMenus();
+  }
+  if (S.ui.start && !t.closest('#startMenu') && !t.closest('[data-a="start-menu"]')) toggleStart(false);
+  if (S.ui.launcher && !t.closest('#launcher') && !t.closest('[data-a="launcher"]') && !t.closest('#dlg') && !t.closest('.menu')) toggleLauncher(false, false);
+  const w = t.closest('.appwin, #win');
+  if (w) raise(w);
+  /* rules drag only from the grip */
+  const grip = t.closest('#ruleBody .grip');
+  if (grip) grip.closest('tr').setAttribute('draggable', 'true');
+  /* move an app window by its title bar */
+  const bar = t.closest('.appwin-bar');
+  if (bar && !t.closest('button') && e.button === 0) {
+    const sec = bar.closest('.appwin');
+    const win = S.appWins.find((x) => `aw-${x.id}` === sec.id);
+    if (!win) return;
+    const sx = e.clientX;
+    const sy = e.clientY;
+    const ox = win.x;
+    const oy = win.y;
+    try { bar.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    const move = (ev) => {
+      win.x = Math.max(0, ox + ev.clientX - sx);
+      win.y = Math.max(0, oy + ev.clientY - sy);
+      sec.style.left = `${win.x}px`;
+      sec.style.top = `${win.y}px`;
+    };
+    const up = () => { bar.removeEventListener('pointermove', move); bar.removeEventListener('pointerup', up); bar.removeEventListener('pointercancel', up); };
+    bar.addEventListener('pointermove', move);
+    bar.addEventListener('pointerup', up);
+    bar.addEventListener('pointercancel', up);
+  }
+}, true);
+document.addEventListener('pointerup', () => {
+  pointerIsDown = false;
+  $$('#ruleBody tr[draggable]').forEach((tr) => { if (!drag) tr.removeAttribute('draggable'); });
+  if (flushWanted) { flushWanted = false; window.setTimeout(flushView, 0); }
+}, true);
+
+/* drag and drop: tiles (favorites, all apps) and rules */
+function clearDrop() { $$('.drop-before, .drop-after').forEach((x) => x.classList.remove('drop-before', 'drop-after')); }
+function endDrag() {
+  if (drag && drag.el) drag.el.classList.remove('dragging');
+  $$('#ruleBody tr[draggable]').forEach((tr) => tr.removeAttribute('draggable'));
+  clearDrop();
+  drag = null;
+}
+document.addEventListener('dragstart', (e) => {
+  const t = e.target;
+  if (!t.closest) return;
+  const tile = t.closest('.tile[draggable="true"]');
+  const row = t.closest('#ruleBody tr[draggable="true"]');
+  if (tile) drag = { kind: 'tile', list: tile.dataset.list, id: tile.dataset.app, el: tile };
+  else if (row) drag = { kind: 'rule', id: row.dataset.rule, el: row };
+  else return;
+  drag.el.classList.add('dragging');
+  e.dataTransfer.effectAllowed = 'move';
+  try { e.dataTransfer.setData('text/plain', drag.id); } catch (err) { /* ignore */ }
+});
+document.addEventListener('dragover', (e) => {
+  if (!drag || !e.target.closest) return;
+  const over = drag.kind === 'tile' ? e.target.closest(`.tile[data-list="${drag.list}"]`) : e.target.closest('#ruleBody tr');
+  if (!over) { clearDrop(); drag.over = null; return; }
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+  if (over === drag.el) { clearDrop(); drag.over = null; return; }
+  const r = over.getBoundingClientRect();
+  const before = drag.kind === 'tile' ? e.clientX < r.left + r.width / 2 : e.clientY < r.top + r.height / 2;
+  if (drag.over !== over || drag.before !== before) {
+    clearDrop();
+    over.classList.add(before ? 'drop-before' : 'drop-after');
+    drag.over = over;
+    drag.before = before;
+  }
+});
+document.addEventListener('drop', (e) => {
+  if (!drag) return;
+  e.preventDefault();
+  if (drag.over) {
+    if (drag.kind === 'tile') {
+      const arr = drag.list === 'favs' ? D().favs : D().order;
+      const to = moveIn(arr, drag.id, drag.over.dataset.app, drag.before);
+      if (to >= 0) announce(L(`${appName(drag.id)} 移到第 ${to + 1} 位`, `${appName(drag.id)} moved to position ${to + 1}`));
+    } else {
+      const dr = S.ui.rulesDraft;
+      const ids = dr.map((r) => r.id);
+      const to = moveIn(ids, drag.id, drag.over.dataset.rule, drag.before);
+      if (to >= 0) {
+        S.ui.rulesDraft = ids.map((id) => dr.find((r) => r.id === id));
+        announce(L(`已移到第 ${to + 1} 条`, `Moved to position ${to + 1}`));
+      }
+    }
+  }
+  endDrag();
+  renderView();
+});
+document.addEventListener('dragend', () => endDrag());
+
+/* context menus */
+document.addEventListener('contextmenu', (e) => {
+  const t = e.target;
+  if (!t.closest || t.closest('#dlg') || t.closest('input, textarea')) return;
+  let items = null;
+  const tile = t.closest('.tile');
+  const desk = t.closest('#deskIcons .desk-icon');
+  const tray = t.closest('[data-a="tray"]');
+  const vmBox = t.closest('.vmrow, .vm-cards .card');
+  const exitIt = t.closest('.exit-item[data-id]');
+  if (tile) { const b = tile.querySelector('.tile-btn'); items = appMenuItems(tile.dataset.app, b ? b.dataset.src : 'page'); } else if (desk) { selectDesk(desk.dataset.id); items = deskMenuItems(desk.dataset.id); } else if (tray) items = trayItems();
+  else if (vmBox) { const n = vmBox.querySelector('[data-a="vm-open"]'); if (n) items = vmMenuItems(n.dataset.vm); } else if (exitIt && getExit(exitIt.dataset.id)) items = exitMenuItems(exitIt.dataset.id);
+  if (!items) return;
+  e.preventDefault();
+  let x = e.clientX;
+  let y = e.clientY;
+  if (!x && !y) { const r = t.getBoundingClientRect(); x = r.left + 8; y = r.bottom; }
+  openMenu(t, items, { point: { x, y } });
+});
+
+/* keyboard */
+function menuKey(e) {
+  const m = e.target.closest('.menu');
+  const items = $$('[role="menuitem"]:not([aria-disabled="true"])', m);
+  const i = items.indexOf(e.target);
+  const isSub = !!(S.menu.sub && S.menu.sub.el === m);
+  const k = e.key;
+  if (k === 'ArrowDown' || k === 'ArrowUp' || k === 'Home' || k === 'End') {
+    e.preventDefault();
+    if (!items.length) return;
+    const j = k === 'ArrowDown' ? (i + 1) % items.length : k === 'ArrowUp' ? (i - 1 + items.length) % items.length : k === 'Home' ? 0 : items.length - 1;
+    items[j].focus();
+    if (!isSub) closeSub();
+  } else if (k === 'ArrowRight' && !isSub && e.target.getAttribute('aria-haspopup')) {
+    e.preventDefault();
+    const sm = openSub(e.target);
+    const f = sm && sm.querySelector('[role="menuitem"]:not([aria-disabled="true"])');
+    if (f) f.focus();
+  } else if ((k === 'ArrowLeft' || k === 'Escape') && isSub) {
+    e.preventDefault();
+    const p = S.menu.sub.parent;
+    closeSub();
+    p.focus();
+  } else if (k === 'Escape' || k === 'Tab') {
+    e.preventDefault();
+    closeMenus(true);
+  }
+}
+document.addEventListener('keydown', (e) => {
+  const t = e.target;
+  if (S.menu && t.closest && t.closest('.menu')) { menuKey(e); return; }
+  if (e.key === 'Escape') {
+    if (S.menu) { e.preventDefault(); closeMenus(true); return; }
+    if (S.dlg) return;
+    if (S.ui.start) { e.preventDefault(); toggleStart(false, true); return; }
+    if (S.ui.launcher) { e.preventDefault(); toggleLauncher(false); return; }
+    if (S.ui.drawer && t.closest && t.closest('#drawer')) { e.preventDefault(); toggleDrawer(false); return; }
+    return;
+  }
+  /* Enter in a dialog field confirms, like a form */
+  if (e.key === 'Enter' && S.dlg && t.closest && t.closest('#dlg') && t.tagName === 'INPUT' && !['checkbox', 'radio', 'range', 'button'].includes(t.type)) {
+    const ok = $('#dlg .dlg-foot .btn--primary:not([disabled])');
+    if (ok) { e.preventDefault(); ok.click(); }
+    return;
+  }
+  /* VM detail tabs */
+  if (t.getAttribute && t.getAttribute('role') === 'tab' && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+    const tabs = $$('.tabs [role="tab"]');
+    const i = tabs.indexOf(t);
+    const j = e.key === 'ArrowRight' ? (i + 1) % tabs.length : e.key === 'ArrowLeft' ? (i - 1 + tabs.length) % tabs.length : e.key === 'Home' ? 0 : tabs.length - 1;
+    e.preventDefault();
+    S.ui.vmTab = tabs[j].dataset.id;
+    renderView();
+    const nt = $(`#tab-${S.ui.vmTab}`);
+    if (nt) nt.focus();
+    return;
+  }
+  /* desktop icons: Enter opens, arrows move */
+  if (t.classList && t.classList.contains('desk-icon') && t.closest('#deskIcons')) {
+    if (e.key === 'Enter') { e.preventDefault(); selectDesk(t.dataset.id); openDesk(t.dataset.id); return; }
+    const icons = $$('#deskIcons .desk-icon');
+    const i = icons.indexOf(t);
+    const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (d && icons[i + d]) { e.preventDefault(); icons[i + d].focus(); selectDesk(icons[i + d].dataset.id); }
+    return;
+  }
+  /* reorder tiles with Alt+arrows */
+  if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && t.classList && t.classList.contains('tile-btn') && t.dataset.list) {
+    const arr = t.dataset.list === 'favs' ? D().favs : D().order;
+    const shown = t.dataset.list === 'favs' ? D().favs.filter((x) => appIds().includes(x)) : appIds();
+    const id = t.dataset.app;
+    const i = shown.indexOf(id);
+    const j = i + (e.key === 'ArrowRight' ? 1 : -1);
+    if (i < 0 || j < 0 || j >= shown.length) return;
+    e.preventDefault();
+    moveIn(arr, id, shown[j], e.key === 'ArrowLeft');
+    renderView();
+    announce(L(`${appName(id)} 移到第 ${j + 1} 位`, `${appName(id)} moved to position ${j + 1}`));
+  }
+});
+document.addEventListener('mouseover', (e) => {
+  if (!S.menu) return;
+  const mi = e.target.closest && e.target.closest('.menu [role="menuitem"]');
+  if (!mi || Number(mi.dataset.level) !== 0) return;
+  const it = S.menu.items[Number(mi.dataset.mi)];
+  if (it && it.sub) { if (!S.menu.sub || S.menu.sub.parent !== mi) openSub(mi); } else closeSub();
+});
+
+/* ===== startup ===== */
+function init() {
+  const lang = load('lang');
+  if (lang === 'en' || lang === 'zh') LANG = lang;
+  document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : 'en';
+  const th = load('theme');
+  if (th === 'light' || th === 'dark') document.documentElement.setAttribute('data-pvm', th);
+  S.d = freshData('normal');
+  S.d.settings.theme = th === 'light' || th === 'dark' ? th : 'system';
+  S.notes = [];
+  staticLabels();
+  renderProto();
+  renderAll();
+  $('#dlg').addEventListener('cancel', (e) => { e.preventDefault(); closeDlg(); });
+  window.addEventListener('resize', () => { positionDlg(); closeMenus(); });
+  if (window.ResizeObserver) new ResizeObserver(() => positionDlg()).observe($('#win'));
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  if (mq.addEventListener) mq.addEventListener('change', renderProto);
+  new MutationObserver(renderProto).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  window.setInterval(() => { const c = $('#taskbar .clock'); if (c) c.innerHTML = clockText(); }, 30000);
+  window.setInterval(() => {
+    D().vms.forEach((v) => { if (v.state === 'running') v.up += 1; });
+    if (S.ui.view === 'vms' || S.ui.view === 'vm') renderView();
+  }, 60000);
+}
+init();

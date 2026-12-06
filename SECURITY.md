@@ -41,6 +41,7 @@ PVM Desktop (`pvm-desktop.exe`, Windows) is another client of the same daemon an
 - The daemon's admin token, exit tokens and private keys stay in the app's Go backend and are never sent to the window. A token typed into the "add exit" form is written to a private file under the pvm run directory, passed to `pvm exit add --token-file`, and deleted afterwards, also on failure; a file left behind because the app was killed during the command is removed when the app next starts. It is never on a command line, and output lines containing it are masked.
 - A VM made with the Create form is created stopped and started only after its exit is set, so it never boots on another exit; if setting the exit fails, the VM stays stopped.
 - Text from VMs and the daemon API is shown as text and never interpreted as HTML.
+- App icons come from the VMs. The daemon accepts only PNG and SVG files of at most 256 KiB whose first bytes match their type, and the window shows them only as images, where an SVG runs no script and loads nothing; its content policy allows `data:` URLs for images and nothing else.
 - Opening the app at login is a per-user `Run` registry value that the app writes on request and the uninstaller removes.
 
 ### The guest binary and channels
@@ -120,6 +121,7 @@ Mihomo exits:
 
 - Mihomo exits (`pvm exit import`) run as an independent GPL-3.0 process inside the gateway VM under a locked-down systemd unit (`DynamicUser=yes`, `ProtectSystem=strict`, `NoNewPrivileges=yes`) with a root-only config (`/etc/pvm/mihomo/<name>.yaml`, `0600`) and a loopback-only SOCKS5 listener.
 - Subscription credentials are stored `0600` on the host and pushed only to the gateway, never into dev VMs.
+- A subscription link (`pvm exit import --subscription`) holds the provider's token: pvm reads it from stdin or a file, never from its own command line, stores it alone in `~/.pvm/exits/sources/<name>.url` (`0600`), and shows only its host in output, errors, logs and PVM Desktop. The host downloads it directly over https, at import and on each update, so the provider sees the host's public address; the request names no pvm. An update never switches nodes on its own: a node of the chain that leaves the subscription stays with its old settings until the user picks another, and an update that fails or that the gateway's Mihomo refuses keeps the previous config.
 - If the Mihomo listener is unreachable or the exit violates its `--ip-mode` drift baseline (or resolves to mainland China), `MarkForExit` fails closed and live relay connections are reset.
 
 DNS and IPv6:

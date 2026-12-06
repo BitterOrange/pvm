@@ -81,6 +81,8 @@ func tsType(t reflect.Type) string {
 		return "number"
 	case reflect.Slice:
 		return tsType(t.Elem()) + "[]"
+	case reflect.Pointer:
+		return tsType(t.Elem()) + " | null"
 	}
 	return t.Name()
 }
@@ -100,6 +102,7 @@ func TestFrontendTypes(t *testing.T) {
 		reflect.TypeFor[AppConfig](), reflect.TypeFor[CreateRequest](), reflect.TypeFor[Resources](), reflect.TypeFor[AddExitRequest](),
 		reflect.TypeFor[CreateWorkspaceRequest](), reflect.TypeFor[Step](), reflect.TypeFor[Task](), reflect.TypeFor[TaskOutput](),
 		reflect.TypeFor[QEMUState](), reflect.TypeFor[QEMURecommended](), reflect.TypeFor[QEMUOfficial](), reflect.TypeFor[QEMUBuild](),
+		reflect.TypeFor[Subscription](), reflect.TypeFor[MihomoSource](),
 	} {
 		_, block, ok := strings.Cut(string(data), "export interface "+typ.Name()+" {")
 		if !ok {

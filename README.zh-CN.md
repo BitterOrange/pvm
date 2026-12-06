@@ -93,6 +93,8 @@ pvm route dev1 --via my-warp
 pvm exit add my-exit --server vps.example.com:18443 --token YOUR_TOKEN   # 自己的 VPS
 pvm exit add-warp my-warp                                                # Cloudflare WARP，无需部署
 pvm exit import my-sub --file clash.yaml --select NODE                   # Clash/Mihomo/Surge 节点
+pvm exit import my-sub --subscription - --select NODE < link.txt         # 来自订阅链接，每天更新
+pvm exit set my-sub --chain RELAY,NODE                                   # 切换节点或链路
 pvm route dev1 --via my-exit
 pvm route default --via my-exit                       # 所有没有单独设置路由的虚拟机
 pvm route dev1 --via noexit                           # 断开外部网络，SSH 和端口映射保留
@@ -135,9 +137,11 @@ pvm app stop dev1 --all
 
 用 `pvm app config` 修改的设置对已打开的窗口立即生效。详见 [docs/design/app.md](docs/design/app.md)。
 
-### 浏览器桌面
+### 桌面
 
 `pvm desktop dev1` 通过 noVNC 在浏览器标签页里打开虚拟机的 XFCE 桌面，地址只在本机回环上。`--public` 监听所有网卡，仍需要 VNC 密码。
+
+`pvm desktop dev1 --modern` 把同一个桌面作为宿主机上的一个窗口打开，和 `pvm app` 一样经由 Xpra，沿用该虚拟机 `pvm app config` 的剪贴板、文件拖放和声音设置，并支持宿主机输入法。调整窗口大小时桌面随之改变。目前需要显式选择；`--legacy` 表示 noVNC 页面，在 1.6.x 把 `--modern` 改为默认之前它仍是默认。`pvm desktop dev1 --stop` 停止任一种。
 
 ### 工作区
 
@@ -162,9 +166,11 @@ pvm workspace pull web
 
 常用操作的图形窗口，用于使用原生后端的 Windows。从开始菜单打开。
 
-- **虚拟机**：状态和启动阶段；启动、停止、删除、调整大小；打开终端、应用或文件管理器；安装目录应用。
+- **应用**：所有虚拟机的图形程序放在一起，有收藏、最近使用和搜索；虚拟机没开会先启动。窗口顶部的应用菜单在任何页面上都能打开同一个列表。
+- **虚拟机**：状态和启动阶段；启动、停止、删除、调整大小；打开终端、应用或文件管理器。每台虚拟机有自己的详情页，包括快照、端口映射、挂载、已装程序和 QEMU 构建。
 - **创建**：新建虚拟机，设置大小、出口、应用设置和预装的应用。
-- **出口**、**工作区**、**QEMU** 和**设置**（默认虚拟机、登录时启动、英文或简体中文界面）。
+- **出口**：出口和默认出口；每个出口的连接信息、测试、时区和语言、IP 漂移保护，以及给其他设备用的 WireGuard 配置；导入 Clash 或 Mihomo 配置；编辑路由规则，并查看虚拟机访问某个域名时走哪条路。
+- **工作区**、**QEMU**、**诊断**（`pvm doctor`、`pvm check`、`pvm audit` 和去除敏感信息的诊断包）和**设置**（界面语言、浅色或深色、默认虚拟机、登录时启动和更新提示）。
 
 每个改动都通过运行 `pvm.exe` 完成，所以应用做不了命令行做不了的事。它需要 Microsoft Edge WebView2 Runtime，Windows 10 和 11 通常自带。从安装包安装后的完整流程还没有测试过。详见 [docs/design/gui.md](docs/design/gui.md)。
 
@@ -235,7 +241,7 @@ ufw route allow in on pvmexit1 out on eth0
 
 ## 升级
 
-`pvm upgrade` 校验新版本，检查它能否使用你当前的 QEMU，保存恢复点，替换二进制，重启 daemon，并启动之前在运行的虚拟机。它从不改动 QEMU 或 PVM Desktop。`pvm upgrade --rollback` 可回退。
+`pvm upgrade` 校验新版本，检查它能否使用你当前的 QEMU，保存恢复点，替换二进制，重启 daemon，并启动之前在运行的虚拟机。它从不改动 QEMU 或 PVM Desktop。`pvm upgrade --rollback` 可回退；加 `--no-backup` 则不保留旧二进制，也就无法回退。
 
 自动检查更新默认关闭；在 `~/.pvm/config.yaml` 里设置 `update_check: true` 开启。
 
@@ -243,7 +249,8 @@ ufw route allow in on pvmexit1 out on eth0
 
 近期版本（全部版本见 [docs/release-notes](docs/release-notes)）：
 
-- **v1.5.2**（进行中）：`pvm app` 的小块更新和停顿后的第一帧直接无损发送，拖选文字时高亮紧跟鼠标，不再先模糊后变清晰；基于 core26 的 Firefox snap 又能启动了，网页应用也能共用同一个 Firefox；Firefox 全屏播放视频时画面正好铺满屏幕，不再超出下边缘；gedit 和 Firefox 里的文字改为无损发送，速度也更快：滚动文字页面从约 13 fps 提高到约 23 fps；应用现在能识别出虚拟机的 Xfce 桌面，Chromium 会把密钥存进密钥环，Claude Desktop 因此能保存登录 token；Windows（WHPX）上新建的虚拟机在验证过的构建上默认启用 AVX（`pvm create --no-avx` 可不启用）。
+- **v1.5.3**（进行中）：Windows（WHPX）上新建的虚拟机在验证过的构建上默认启用 AVX（`pvm create --no-avx` 可不启用）。
+- **v1.5.2**（进行中）：`pvm app` 的小块更新和停顿后的第一帧直接无损发送，拖选文字时高亮紧跟鼠标，不再先模糊后变清晰；基于 core26 的 Firefox snap 又能启动了，网页应用也能共用同一个 Firefox；Firefox 全屏播放视频时画面正好铺满屏幕，不再超出下边缘；gedit 和 Firefox 里的文字改为无损发送，速度也更快：滚动文字页面从约 13 fps 提高到约 23 fps；应用现在能识别出虚拟机的 Xfce 桌面，Chromium 会把密钥存进密钥环，Claude Desktop 因此能保存登录 token；镜像改用各发行版自带的 Firefox（Ubuntu 上是 snap 版），旧的 Ubuntu 虚拟机运行 `pvm app install firefox` 也会换过去，此前 unattended-upgrades 会让它在 Mozilla 的 deb 和 snap 之间来回切换；应用能看到宿主的多个显示器，菜单和全屏窗口都会落在所属的显示器上。
 - **v1.5.1**：macOS 上 `pvm app` 的剪贴板桥接只发给前台的虚拟机，不再回传，多个文件不再丢失，CPU 开销也大幅降低。
 - **v1.5.0**：按虚拟机选择 QEMU 构建，WHPX 上可用 AVX；`noexit` 和 `default` 路由，以及可屏蔽目标的分流规则；出口路由不再落到其他出口；删除 `pvm exit-agent` 和 v1.4.x 的 QEMU 收编。
 - **v1.4.1**：合并上游 v1.3.0-1.3.1，带来 Mihomo 出口、`pvm check`、`pvm diag`、`pvm dashboard`、`--json`、`pvm job`、`pvm ssh-config`、`pvm-exit` 及 `pvm exit deploy` 和邀请串、`pvm image default`、daemon 重启后恢复虚拟机、内存 balloon、DoH 主备切换，以及 macOS 和 Linux 上的剪贴板桥。切换路由时按出口公网 IP 的所在地设置时区。安装包和 `install.sh` 不再自带 QEMU，改由 PVM Desktop、`pvm qemu install` 或 `PVM_QEMU` 设置。安装脚本、`pvm upgrade` 和 `pvm exit deploy` 用 `gh` 校验发布签名，但不需要登录 GitHub。已在 Windows（WHPX）、Linux（KVM）和 M1 Mac 上端到端测试，包括项目构建和官方构建的 QEMU。
@@ -253,8 +260,8 @@ ufw route allow in on pvmexit1 out on eth0
 接下来：
 
 - Mihomo 出口支持订阅链接导入，以及手动和自动更新，更新时绝不自动切换已选节点
-- PVM Desktop：从安装包完整测试、自行更新、托盘图标，以及快照、端口映射和挂载的界面
-- `pvm desktop` 像 `pvm app` 一样作为宿主机窗口
+- PVM Desktop：从安装包完整测试、自行更新、托盘图标、应用的桌面快捷方式，以及卸载目录应用
+- `pvm desktop --modern`（桌面作为宿主机窗口）成为默认（1.6.x）
 - WSL2 上的 `pvm app`
 - WHPX 上的 AVX：在 AMD 主机上做长时间测试
 

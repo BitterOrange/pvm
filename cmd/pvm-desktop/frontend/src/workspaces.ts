@@ -4,26 +4,23 @@ import {
   banner,
   button,
   checkbox,
+  command,
   dialog,
-  dot,
   empty,
   field,
   h,
   held,
-  iconButton,
   input,
   keyed,
   loading,
   mono,
-  moreButton,
   redraw,
   select,
   setFieldError,
   stagger,
-  type MenuItem,
 } from "./dom";
 import { language, t } from "./i18n";
-import { icon } from "./icons";
+import { icon, type IconName } from "./icons";
 import { act, actStart, busy, data, following, nav, onlyFollowed, toast } from "./store";
 import { appDialog, openTerminal, readiness, runIn, startDialog, strong } from "./vms";
 
@@ -58,7 +55,7 @@ function createDialog(): void {
   const radios = modes.map((mode, i) => {
     const box = h("input", { type: "radio", name: "workspace-mode", value: mode });
     box.checked = i === 0;
-    return { box, el: h("label", { class: "check" }, box, h("span", null, h("strong", { lang: "en" }, mode), t.workspaces[mode])) };
+    return { box, el: h("label", { class: "radio-card" }, box, h("span", null, h("strong", null, t.workspaces.modes[mode]), h("span", { class: "hint" }, t.workspaces[mode]))) };
   });
   const mode = () => radios.find((r) => r.box.checked)?.box.value ?? "mount";
 
@@ -91,6 +88,17 @@ function createDialog(): void {
     }
   };
   radios.forEach((r) => r.box.addEventListener("change", modeChanged));
+  // the command the dialog runs, as it is filled in
+  const preview = h("div", { class: "slot" });
+  const showCommand = () => {
+    const argv = ["pvm workspace create", id.value || "...", vm.value || "...", "--mode", mode(), "--path", path.value.trim() || "..."];
+    preview.replaceChildren(command(argv.concat(readOnly.box.checked ? ["--read-only"] : [], confirmed.box.checked ? ["-y"] : []).join(" ")));
+  };
+  for (const el of [id, vm, path, readOnly.box, confirmed.box, ...radios.map((r) => r.box)]) {
+    el.addEventListener("input", showCommand);
+    el.addEventListener("change", showCommand);
+  }
+  showCommand();
 
   const form = dialog({
     title: [t.workspaces.newTitle],
@@ -102,9 +110,10 @@ function createDialog(): void {
         field(t.workspaces.vm, vm),
         h("div", { class: "field field--span field--tight" }, idError, h("p", { class: "hint" }, ...t.workspaces.idHint(guest)), vmNote),
       ),
-      h("div", { class: "field", role: "radiogroup", "aria-labelledby": "workspace-mode" }, h("span", { class: "label", id: "workspace-mode" }, t.workspaces.mode), ...radios.map((r) => r.el)),
+      h("div", { class: "field", role: "radiogroup", "aria-labelledby": "workspace-mode" }, h("span", { class: "label", id: "workspace-mode" }, t.workspaces.mode), h("div", { class: "radio-list" }, ...radios.map((r) => r.el))),
       field(t.workspaces.hostFolder, h("div", { class: "input-row" }, path, choose)),
       h("div", { class: "field" }, readOnly.el, confirmed.el),
+      preview,
     ],
     submit: t.workspaces.newSubmit,
     validate: () => {
@@ -176,7 +185,7 @@ function ago(stamp: string): string {
   return hours < 24 ? t.workspaces.hoursAgo(hours) : t.workspaces.daysAgo(Math.round(hours / 24));
 }
 
-function when(stamp: string): HTMLElement {
+export function when(stamp: string): HTMLElement {
   const at = new Date(stamp);
   if (stamp === "" || Number.isNaN(at.getTime())) {
     return h("span", null, t.workspaces.never);
@@ -184,15 +193,12 @@ function when(stamp: string): HTMLElement {
   return h("time", { datetime: stamp, "data-tip": at.toLocaleString(language(), { dateStyle: "medium", timeStyle: "short" }) }, ago(stamp));
 }
 
-// vmState says what the VM of a workspace is doing when it is not ready:
-// what needs it then starts it first or waits for it.
-const vmState = (vm: VM): HTMLElement =>
-  h(
-    "span",
-    { class: "ws-vm", "data-state": vm.state },
-    h("span", { class: "glyph glyph--sm", "data-state": vm.state, "aria-hidden": "true" }),
-    vm.state === "starting" && vm.stage !== "" ? t.vms.startingAt(vm.stage) : t.vms.state[vm.state],
-  );
+// vmChip says what the VM of a workspace is doing: what needs it starts
+// it first or waits for it.
+function vmChip(vm: VM): HTMLElement {
+  const kind = vm.state === "ready" ? "ok" : vm.state === "failed" ? "danger" : vm.state === "starting" ? "info" : "";
+  return badge(vm.state === "starting" && vm.stage !== "" ? t.vms.startingAt(vm.stage) : t.vms.state[vm.state], kind);
+}
 
 // What a row shows of its VM, so that the row follows it.
 function vmShows(name: string): unknown {
@@ -200,8 +206,21 @@ function vmShows(name: string): unknown {
   return [vm?.state, vm?.stage, busy.count("vm:" + name), following.count(name)];
 }
 
-const pathLine = (name: string, path: string): HTMLElement =>
-  h("span", { class: "path" }, h("span", { class: "path-key" }, name), h("span", { class: "mono", lang: "en", "data-tip": path }, path));
+const modeKind = { mount: "info", sync: "accent", copy: "" } as const;
+
+// cloneTo asks for an empty folder and brings the VM's copy back into it.
+function cloneTo(ws: Workspace): void {
+  backend()
+    .PickFolder()
+    .then(
+      (folder) => {
+        if (folder !== "") {
+          void act(["workspace:" + ws.id], () => backend().CloneWorkspace(ws.id, folder));
+        }
+      },
+      (e) => toast(t.workspaces.chooseError, errorText(e)),
+    );
+}
 
 function row(ws: Workspace): HTMLElement {
   const key = ["workspace:" + ws.id];
@@ -213,105 +232,83 @@ function row(ws: Workspace): HTMLElement {
   const vmWorking = busy.has("vm:" + ws.vm);
   const vmWaiting = vmWorking && onlyFollowed(ws.vm) && vm?.state === "starting";
   const k = (action: string) => "workspace:" + ws.id + ":" + action;
-  const transfers = ws.mode !== "mount";
   const sync = (direction: "push" | "pull") => () => void act(key, () => backend().SyncWorkspace(ws.id, direction));
-  const mode = badge(ws.mode);
-  mode.lang = "en";
-  const menu: MenuItem[] = [
-    ...(transfers
-      ? [
-          { label: t.workspaces.push, icon: "upload" as const, action: sync("push") },
-          { label: t.workspaces.pull, icon: "download" as const, action: sync("pull") },
-        ]
-      : []),
-    { label: t.workspaces.remove, icon: "trash", action: () => removeDialog(ws), danger: true, divided: transfers },
-  ];
+  const sm = (label: string, glyph: IconName, action: () => void, opts: { disabled?: boolean; key: string; title?: string }) =>
+    button(label, action, { size: "sm", icon: glyph, disabled: opts.disabled, key: opts.key, title: opts.title });
+  const last =
+    ws.mode === "mount"
+      ? h("span", null, t.workspaces.live)
+      : h("span", null, ws.mode === "copy" ? t.workspaces.lastCopy : t.workspaces.lastSync, when(ws.last_transfer));
   return h(
     "article",
-    { class: "item item--workspace", "data-busy": working ? "true" : undefined },
+    { class: "item ws-card", "data-busy": working ? "true" : undefined },
     working && h("div", { class: "busybar", role: "progressbar", "aria-label": t.common.workingOn(ws.id) }),
     h(
       "div",
-      { class: "item-row" },
-      h(
-        "div",
-        { class: "item-id" },
-        h(
-          "div",
-          { class: "item-title" },
-          h("h2", { class: "item-name", lang: "en" }, ws.id),
-          mode,
-          ws.read_only && badge(t.workspaces.readOnly, "outline", icon("lock")),
-        ),
-        h(
-          "p",
-          { class: "item-sub" },
-          icon("server", "sm"),
-          ws.vm === "" ? h("span", null, t.workspaces.noVm) : h("span", { lang: "en" }, ws.vm),
-          vm && vm.state !== "ready" && vmState(vm),
-        ),
+      { class: "ws-head" },
+      h("h2", { class: "ws-name", lang: "en" }, ws.id),
+      badge(t.workspaces.modes[ws.mode], modeKind[ws.mode]),
+      ws.vm === "" ? badge(t.workspaces.noVm, "outline") : badge(ws.vm, "outline", icon("server", "sm")),
+      vm && vmChip(vm),
+      ws.read_only && badge(t.workspaces.readOnly, "outline", icon("lock", "sm")),
+      h("span", { class: "hint ws-last" }, last),
+    ),
+    h(
+      "div",
+      { class: "ws-path", lang: "en" },
+      h("span", { "data-tip": t.workspaces.host }, ws.host_path),
+      icon(ws.mode === "mount" ? "link" : "refresh", "sm"),
+      h("span", { "data-tip": t.workspaces.vm }, (ws.vm === "" ? "" : ws.vm + ":") + ws.guest_path),
+    ),
+    h(
+      "div",
+      { class: "ws-acts" },
+      ws.mode === "sync" && sm(t.workspaces.push, "upload", sync("push"), { disabled: working || vmWorking, key: k("push"), title: t.workspaces.pushHint }),
+      ws.mode === "sync" && sm(t.workspaces.pull, "download", sync("pull"), { disabled: working || vmWorking, key: k("pull"), title: t.workspaces.pullHint }),
+      ws.mode === "copy" && sm(t.workspaces.clone, "download", () => cloneTo(ws), { disabled: working || vmWorking, key: k("clone"), title: t.workspaces.cloneHint }),
+      // a stopped VM is started first, once the user agrees; a starting
+      // one is waited for
+      sm(
+        t.common.terminal,
+        "terminal",
+        () =>
+          openTerminal(
+            vm,
+            ws.vm,
+            () => t.workspaces.startTerminal(strong(ws.vm), mono(ws.guest_path)),
+            () => backend().OpenWorkspaceTerminal(ws.id),
+          ),
+        { disabled: working || (vmWorking && !vmWaiting), key: k("terminal") },
       ),
-      h(
-        "div",
-        { class: "item-meta" },
-        h("div", { class: "meta meta--paths" }, pathLine(t.workspaces.host, ws.host_path), pathLine(t.workspaces.vm, ws.guest_path)),
-        h(
-          "div",
-          { class: "meta meta--time" },
-          h("span", { class: "meta-label" }, t.workspaces.lastTransfer),
-          h("span", { class: "meta-value" }, transfers ? when(ws.last_transfer) : badge(t.workspaces.live, "ok", dot())),
-        ),
+      sm(
+        t.workspaces.app,
+        "window",
+        () =>
+          appDialog({
+            title: t.workspaces.runTitle(mono(ws.id)),
+            text: t.workspaces.runText(mono(ws.guest_path)),
+            need,
+            vm: ws.vm,
+            run: (target) => runIn(ws.vm, key, need, (start) => backend().RunWorkspaceApp(ws.id, target, start)),
+          }),
+        { disabled: working || vmWorking, key: k("app") },
       ),
-      h(
-        "div",
-        { class: "item-actions" },
-        iconButton("folder", t.workspaces.folderOf(ws.id), () => void act([], () => backend().OpenWorkspaceFolder(ws.id)), {
-          tip: t.workspaces.folder,
-          disabled: working,
-          key: k("folder"),
-        }),
-        // a stopped VM is started first, once the user agrees; a starting
-        // one is waited for
-        iconButton(
-          "terminal",
-          t.workspaces.terminalIn(ws.id),
-          () =>
-            openTerminal(
-              vm,
-              ws.vm,
-              () => t.workspaces.startTerminal(strong(ws.vm), mono(ws.guest_path)),
-              () => backend().OpenWorkspaceTerminal(ws.id),
-            ),
-          { tip: t.common.terminal, disabled: working || (vmWorking && !vmWaiting), key: k("terminal") },
-        ),
-        iconButton(
-          "window",
-          t.workspaces.appIn(ws.id),
-          () =>
-            appDialog({
-              title: t.workspaces.runTitle(mono(ws.id)),
-              text: t.workspaces.runText(mono(ws.guest_path)),
-              need,
-              vm: ws.vm,
-              run: (target) => runIn(ws.vm, key, need, (start) => backend().RunWorkspaceApp(ws.id, target, start)),
-            }),
-          { tip: t.common.app, disabled: working || vmWorking, key: k("app") },
-        ),
-        iconButton(
-          "files",
-          t.workspaces.filesOf(ws.id),
-          () => {
-            const run = () => runIn(ws.vm, key, need, (start) => backend().OpenWorkspaceFiles(ws.id, start));
-            if (need === "start") {
-              startDialog(ws.vm, t.workspaces.startFiles(strong(ws.vm), mono(ws.guest_path)), run);
-            } else {
-              run();
-            }
-          },
-          { tip: t.common.files, disabled: working || vmWorking, key: k("files") },
-        ),
-        moreButton(t.common.moreFor(ws.id), menu, { disabled: working, key: k("more") }),
+      sm(
+        t.common.files,
+        "files",
+        () => {
+          const run = () => runIn(ws.vm, key, need, (start) => backend().OpenWorkspaceFiles(ws.id, start));
+          if (need === "start") {
+            startDialog(ws.vm, t.workspaces.startFiles(strong(ws.vm), mono(ws.guest_path)), run);
+          } else {
+            run();
+          }
+        },
+        { disabled: working || vmWorking, key: k("files") },
       ),
+      sm(t.workspaces.openHostFolder, "folder", () => void act([], () => backend().OpenWorkspaceFolder(ws.id)), { disabled: working, key: k("folder") }),
+      h("span", { class: "spacer" }),
+      button(t.workspaces.removeMore, () => removeDialog(ws), { size: "sm", kind: "ghost-danger", disabled: working, key: k("remove") }),
     ),
   );
 }
@@ -319,8 +316,8 @@ function row(ws: Workspace): HTMLElement {
 const head = h("header", { class: "page-head" });
 const notice = h("div", { class: "slot" });
 const rest = h("div", { class: "slot" });
-const list = h("div", { class: "list" });
-const page = h("div", { class: "page" }, head, h("div", { class: "page-body" }, notice, rest, list));
+const list = h("div", { class: "ws-list" });
+const page = h("div", { class: "page page--measure" }, head, h("div", { class: "page-body" }, notice, rest, list));
 
 export function enter(): void {
   stagger(list);
@@ -330,12 +327,12 @@ export function render(): HTMLElement {
   const all = data.workspaces;
   const error = data.errors.workspaces ?? "";
   const noVMs = data.vms?.length === 0;
-  redraw(head, all?.length, () => [
-    h("h1", { class: "page-title" }, t.workspaces.title),
-    all && all.length > 0 && h("span", { class: "page-sub" }, t.workspaces.summary(all.length)),
+  redraw(head, [all?.length, noVMs], () => [
+    h("div", null, h("h1", { class: "page-title" }, t.workspaces.title), h("p", { class: "page-sub" }, t.workspaces.lede)),
     all &&
       all.length > 0 &&
-      h("div", { class: "page-actions" }, button(t.workspaces.create, createDialog, { kind: "primary", icon: "plus", key: "workspaces:new" })),
+      !noVMs &&
+      h("div", { class: "page-actions" }, button(t.workspaces.createMore, createDialog, { kind: "primary", icon: "plus", key: "workspaces:new" })),
   ]);
   redraw(notice, error, () => [error !== "" && banner(t.workspaces.readError, error)]);
   redraw(rest, [all === null, all?.length === 0, error !== "", noVMs], () => {

@@ -93,6 +93,8 @@ Register an exit and route the whole VM through it. TCP, UDP and ICMP go through
 pvm exit add my-exit --server vps.example.com:18443 --token YOUR_TOKEN   # your own VPS
 pvm exit add-warp my-warp                                                # Cloudflare WARP, nothing to deploy
 pvm exit import my-sub --file clash.yaml --select NODE                   # a Clash/Mihomo/Surge node
+pvm exit import my-sub --subscription - --select NODE < link.txt         # from a subscription link, updated daily
+pvm exit set my-sub --chain RELAY,NODE                                   # switch node or chain
 pvm route dev1 --via my-exit
 pvm route default --via my-exit                       # every VM without its own route
 pvm route dev1 --via noexit                           # no external network; SSH and maps stay up
@@ -135,9 +137,11 @@ pvm app stop dev1 --all
 
 Changes made with `pvm app config` apply to open windows at once. See [docs/design/app.md](docs/design/app.md).
 
-### Browser desktop
+### Desktop
 
 `pvm desktop dev1` opens the VM's XFCE desktop in a browser tab through noVNC, on a loopback URL. `--public` listens on all interfaces and still requires the VNC password.
+
+`pvm desktop dev1 --modern` opens the same desktop in one window on the host, through Xpra like `pvm app`, with the VM's `pvm app config` settings for the clipboard, file drops and sound, and the host input method. Resizing the window resizes the desktop. It is opt-in for now; `--legacy` names the noVNC page, which is the default until 1.6.x makes `--modern` the default. `pvm desktop dev1 --stop` stops either.
 
 ### Workspaces
 
@@ -162,9 +166,11 @@ Uploads skip `.gitignore` matches and `node_modules`; `.pvmignore` adds rules. p
 
 A window for the common tasks, on Windows with the native backend. Open it from the Start menu.
 
-- **VMs**: state and startup stage; start, stop, delete, resize; open a terminal, an app or the file manager; install catalog apps.
+- **Apps**: the graphical programs of every VM in one grid, with favorites, recently used and a search; a stopped VM starts first. The app menu at the top of the window opens the same list over any screen.
+- **VMs**: state and startup stage; start, stop, delete, resize; open a terminal, an app or the file manager. Each VM has its own page with a snapshot, port maps, mounts, installed apps and the QEMU build.
 - **Create**: a new VM with its size, exit, app settings and apps to preinstall.
-- **Exits**, **Workspaces**, **QEMU** and **Settings** (default VM, start at login, English or Simplified Chinese).
+- **Exits**: the exits and the default exit; per exit its connection, a test, time zone and locale, IP drift protection and a WireGuard config for another device; import a Clash or Mihomo config; edit the routing rules and see where a VM's traffic to a domain goes.
+- **Workspaces**, **QEMU**, **Diagnostics** (`pvm doctor`, `pvm check`, `pvm audit` and a redacted diagnostic zip) and **Settings** (language, light or dark, default VM, start at login, and the update notice).
 
 Every change runs `pvm.exe`, so the app can do nothing the CLI cannot. It needs the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 normally have. It has not yet been tested end to end from the installers. See [docs/design/gui.md](docs/design/gui.md).
 
@@ -235,7 +241,7 @@ For a phone or laptop with a standard WireGuard client, `pvm exit client-config 
 
 ## Upgrade
 
-`pvm upgrade` verifies the release, checks that the new version accepts your QEMU, saves a recovery point, replaces the binary, restarts the daemon and starts the VMs that were running. It never changes QEMU or PVM Desktop. `pvm upgrade --rollback` goes back.
+`pvm upgrade` verifies the release, checks that the new version accepts your QEMU, saves a recovery point, replaces the binary, restarts the daemon and starts the VMs that were running. It never changes QEMU or PVM Desktop. `pvm upgrade --rollback` goes back; `--no-backup` keeps no copy of the old binary to go back to.
 
 Update checks are off by default; set `update_check: true` in `~/.pvm/config.yaml` to turn them on.
 
@@ -243,7 +249,8 @@ Update checks are off by default; set `update_check: true` in `~/.pvm/config.yam
 
 Recent releases (all versions are in [docs/release-notes](docs/release-notes)):
 
-- **v1.5.2** (in progress): `pvm app` sends small updates and the first one after a pause lossless, so a dragged selection follows the pointer without sharpening late; the Firefox snap on core26 starts again, and web apps share one Firefox; a fullscreen video in Firefox fills the screen instead of running off its bottom edge, and text in gedit and Firefox goes out lossless and faster: about 23 instead of 13 fps when scrolling a page of text; Claude Desktop keeps its sign-in tokens, as apps now see the VM's Xfce desktop and Chromium keeps its keys in the keyring; on Windows (WHPX) new VMs get AVX by default on a build validated for it (`pvm create --no-avx` to leave it out).
+- **v1.5.3** (in progress): on Windows (WHPX) new VMs get AVX by default on a build validated for it (`pvm create --no-avx` to leave it out).
+- **v1.5.2** (in progress): `pvm app` sends small updates and the first one after a pause lossless, so a dragged selection follows the pointer without sharpening late; the Firefox snap on core26 starts again, and web apps share one Firefox; a fullscreen video in Firefox fills the screen instead of running off its bottom edge, and text in gedit and Firefox goes out lossless and faster: about 23 instead of 13 fps when scrolling a page of text; Claude Desktop keeps its sign-in tokens, as apps now see the VM's Xfce desktop and Chromium keeps its keys in the keyring; images get each distribution's own Firefox, the snap on Ubuntu, and `pvm app install firefox` moves older Ubuntu VMs to it, which unattended-upgrades swapped in and out of Mozilla's deb; apps see the host's monitors, so menus and fullscreen windows stay on the monitor they belong to.
 - **v1.5.1**: the macOS clipboard bridge for `pvm app` sends only to the VM in front, never back, and every file, at a fraction of its CPU cost.
 - **v1.5.0**: a QEMU build per VM and AVX on WHPX; `noexit` and `default` routes, and split rules that block; exit routing that never falls through to another exit; `pvm exit-agent` and the QEMU takeover of v1.4.x removed.
 - **v1.4.1**: upstream v1.3.0-1.3.1 merged, bringing Mihomo exits, `pvm check`, `pvm diag`, `pvm dashboard`, `--json`, `pvm job`, `pvm ssh-config`, `pvm-exit` with `pvm exit deploy` and invites, `pvm image default`, VMs restarted after a daemon restart, the memory balloon, DoH failover, and the clipboard bridge on macOS and Linux. A route switch sets the timezone of the exit's public IP. The installers and `install.sh` no longer carry QEMU: PVM Desktop, `pvm qemu install` or `PVM_QEMU` sets it up. The installers, `pvm upgrade` and `pvm exit deploy` verify release attestations with `gh` but need no GitHub login. Tested end to end on Windows (WHPX), Linux (KVM) and an M1 Mac, with the project QEMU build and the official ones.
@@ -253,8 +260,8 @@ Recent releases (all versions are in [docs/release-notes](docs/release-notes)):
 Next:
 
 - Mihomo exits from a subscription link, with manual and automatic updates that never switch the selected node
-- PVM Desktop: tested from the installers, updating itself, a tray icon, and screens for snapshots, port maps and mounts
-- `pvm desktop` as a host window, like `pvm app`
+- PVM Desktop: tested from the installers, updating itself, a tray icon, desktop shortcuts for apps, and uninstalling catalog apps
+- `pvm desktop --modern`, the desktop as a host window, by default (1.6.x)
 - `pvm app` on WSL2
 - AVX on WHPX: a long soak on an AMD host
 

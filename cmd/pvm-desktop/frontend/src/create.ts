@@ -1,11 +1,11 @@
 import { backend, errorText, type CatalogApp, type CreateRequest, type Image, type Task } from "./api";
-import { banner, button, callout, command, field, focusKey, h, input, mono, redraw, select, type Child } from "./dom";
+import { banner, button, callout, command, field, focusKey, fold, h, input, mono, redraw, select, type Child } from "./dom";
 import { onLanguage, t } from "./i18n";
 import { icon } from "./icons";
-import { cpuControl, limits, number, outside } from "./resources";
+import { cpuControl, sizeControl } from "./resources";
 import { actStart, data, nav, refresh, toast } from "./store";
 import * as tasks from "./tasks";
-import { appSettingsForm, exitChoices, newAppConfig, programCard, qemuControls, stageBars } from "./vms";
+import { appSettingsForm, configFlags, exitChoices, newAppConfig, qemuControls, settingRows, stageBars } from "./vms";
 
 // The CLI's rules: vm.ValidateName and the user rule of vm.ValidateSpec.
 const nameRule = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/;
@@ -13,12 +13,14 @@ const userRule = /^[a-z_][a-z0-9_-]{0,31}$/;
 
 // The controls live as long as the page: the words around them are laid
 // out again when the language changes, and what was typed stays.
-const name = input({ class: "input input--mono", placeholder: "dev1" });
+const name = input({ class: "input input--mono", spellcheck: "false", autocomplete: "off", "data-key": "create:name" });
 const image = select([], "");
-const user = input({ class: "input input--mono" });
-const cpus = cpuControl("create:cpus");
-const mem = number({ min: limits.mem[0], max: limits.mem[1] });
-const disk = number({ min: limits.disk[0], max: limits.disk[1] });
+const user = input({ class: "input input--mono", spellcheck: "false", autocomplete: "off" });
+const cpus = cpuControl("create:cpus", true);
+const mem = sizeControl("create:mem", () => t.create.memory, 1, 1);
+const disk = sizeControl("create:disk", () => t.create.disk, 10, 1);
+// the disk slider ends here; the CLI takes more
+const diskMost = 500;
 const exit = select([], "");
 const qemu = qemuControls(true);
 // the App settings in the same groups and controls as the dialog
@@ -37,10 +39,12 @@ cpus.range.addEventListener("input", fitRender);
 fitRender();
 const imageNote = h("div", { class: "slot" });
 const exitWarning = h("div", { class: "slot" });
-// memory and disk sit in one row and share the line under it
-const sizeError = h("p", { class: "field-error", role: "alert" });
-const programs = h("div", { class: "pick-grid pick-grid--stack", role: "group" });
+const programs = h("div", { class: "form-grid form-grid--3", role: "group" });
 const problem = h("div", { class: "slot" });
+// the commands the form will run, as it is filled in
+const preview = h("div", { class: "cmd-list" });
+// App settings show on request, as their defaults suit most VMs
+let showSettings = false;
 
 let images: Image[] = [];
 let catalog: CatalogApp[] | null = null;
@@ -51,7 +55,7 @@ let goneExit = "";
 let failure: { what: "imagesError" | "defaultsError" | "catalogError" | ""; detail: string } | null = null;
 // a value the user typed is not replaced by a default read later
 const typed = new Set<HTMLElement>();
-for (const el of [user, cpus.range, mem, disk, exit, image, qemu.build]) {
+for (const el of [name, user, cpus.range, mem.range, disk.range, exit, image, qemu.build, qemu.avx]) {
   el.addEventListener("input", () => typed.add(el));
 }
 
@@ -71,12 +75,6 @@ const checks: [HTMLElement, () => string][] = [
   [renderCpus.num, () => (renderCpus.bad() ? t.appConfig.renderCpusRange(cpus.value()) : "")],
 ];
 
-// The slider cannot leave its range; the two typed numbers can.
-const sizes: [HTMLInputElement, () => string][] = [
-  [mem, () => (outside(mem, ...limits.mem) ? t.resources.memoryRange(...limits.mem) : "")],
-  [disk, () => (outside(disk, ...limits.disk) ? t.resources.diskRange(...limits.disk) : "")],
-];
-
 function complain(el: HTMLElement, message: string, slot: Element | null | undefined): void {
   slot?.replaceChildren(...(message === "" ? [] : [icon("alert", "sm"), h("span", null, message)]));
   if (message === "") {
@@ -84,17 +82,6 @@ function complain(el: HTMLElement, message: string, slot: Element | null | undef
   } else {
     el.setAttribute("aria-invalid", "true");
   }
-}
-
-function validateSizes(): boolean {
-  let first = "";
-  for (const [el, check] of sizes) {
-    const message = check();
-    complain(el, message, null);
-    first ||= message;
-  }
-  sizeError.replaceChildren(...(first === "" ? [] : [icon("alert", "sm"), h("span", null, first)]));
-  return first === "";
 }
 
 function validate(only?: HTMLElement): boolean {
@@ -107,13 +94,10 @@ function validate(only?: HTMLElement): boolean {
     complain(el, message, el.closest(".field")?.querySelector(".field-error"));
     ok = ok && message === "";
   }
-  if (!only || sizes.some(([el]) => el === only)) {
-    ok = validateSizes() && ok;
-  }
   return ok;
 }
 
-for (const el of [...checks, ...sizes].map(([control]) => control)) {
+for (const el of checks.map(([control]) => control)) {
   el.addEventListener("change", () => validate(el));
   // an error goes away as it is fixed, not at the click that leaves the
   // field: the form would move under that click
@@ -148,14 +132,28 @@ function fillImages(): void {
   showImageNote();
 }
 
+// freeName is the first devN no VM has.
+function freeName(): string {
+  let n = 1;
+  while (data.vms?.some((vm) => vm.name === "dev" + n)) {
+    n++;
+  }
+  return "dev" + n;
+}
+
 function fillPrograms(): void {
   if (!catalog) {
     return;
   }
   const checked = programBoxes.filter((b) => b.checked).map((b) => b.value);
-  const cards = catalog.map((app) => programCard(app, checked.includes(app.id)));
-  programBoxes = cards.map((c) => c.box);
-  programs.replaceChildren(...cards.map((c) => c.el));
+  // graphical programs first, as the VM's Apps tab lists them
+  const boxes = [...catalog].sort((a, b) => Number(b.window) - Number(a.window)).map((app) => {
+    const box = h("input", { type: "checkbox", value: app.id });
+    box.checked = checked.includes(app.id);
+    return { box, el: h("label", { class: "check check--two" }, box, h("span", null, h("span", { lang: "en" }, app.name), h("small", null, app.window ? t.vm.graphical : t.create.commandLine))) };
+  });
+  programBoxes = boxes.map((c) => c.box);
+  programs.replaceChildren(...boxes.map((c) => c.el));
   if (catalog.length === 0) {
     programs.replaceChildren(h("p", { class: "hint" }, t.create.catalogEmpty));
   }
@@ -188,23 +186,32 @@ export function enter(): void {
   // the range ends at the host's processors, known by now
   cpus.set(cpus.value());
   fitRender();
+  if (!typed.has(name)) {
+    name.value = freeName();
+  }
   const b = backend();
   b.Images().then((list) => {
     images = list;
     fillImages();
   }, failed("imagesError"));
   Promise.all([b.CreateDefaults(), refresh()]).then(([d]) => {
-    for (const [el, value] of [[user, d.user], [mem, d.mem_mb], [disk, d.disk_gb]] as const) {
-      if (!typed.has(el)) {
-        el.value = String(value);
-      }
+    if (!typed.has(user)) {
+      user.value = d.user;
     }
+    if (!typed.has(name)) {
+      name.value = freeName();
+    }
+    const hostGB = Math.max(1, Math.floor((data.state?.host_mem_mb ?? 0) / 1024));
+    mem.set(typed.has(mem.range) ? mem.value() : Math.max(1, Math.round(d.mem_mb / 1024)), hostGB);
+    disk.set(typed.has(disk.range) ? disk.value() : d.disk_gb, diskMost);
     cpus.set(typed.has(cpus.range) ? cpus.value() : d.cpus);
     fitRender();
     const choices = exitChoices(true);
-    setOptions(exit, choices, d.exit);
-    goneExit = choices.some((c) => c.value === d.exit) ? "" : d.exit;
+    // a new VM follows the default exit unless another is picked
+    setOptions(exit, choices, "default");
+    goneExit = d.exit === "" || choices.some((c) => c.value === d.exit) ? "" : d.exit;
     showExitWarning();
+    showPreview();
   }, failed("defaultsError"));
   b.Catalog().then((list) => {
     catalog = list;
@@ -212,9 +219,62 @@ export function enter(): void {
   }, failed("catalogError"));
   // without the list the VM follows the default build, as pvm create does
   b.QEMUBuilds().then(
-    (list) => qemu.load(list, typed.has(qemu.build) ? qemu.build.value : "default", qemu.avx.checked),
+    (list) => {
+      // AVX is on where the build allows it, as the daemon gives new VMs
+      qemu.load(list, typed.has(qemu.build) ? qemu.build.value : "default", typed.has(qemu.avx) ? qemu.avx.checked : true);
+      showPreview();
+    },
     () => qemu.load([], "default", false),
   );
+}
+
+const changed = (key: "clipboard" | "drop" | "audio" | "audio_silence" | "keyring" | "scale"): string =>
+  settings.value(key) === newAppConfig[key] ? "" : settings.value(key);
+
+// commands are the steps CreateVM runs for r, as the task shows them.
+function commands(r: CreateRequest): string[] {
+  const list = [
+    ["pvm create --name", r.name || "...", "--image", r.image, "--user", r.user, "--cpus", r.cpus, "--mem", r.mem_mb, "--disk", r.disk_gb, "--no-start"]
+      .concat(r.qemu !== "" ? ["--qemu", r.qemu] : [], r.avx ? ["--avx"] : [])
+      .join(" "),
+  ];
+  if (r.exit !== "" && r.exit !== "default") {
+    list.push("pvm route " + r.name + " --via " + r.exit);
+  }
+  const flags = configFlags(r.app_config);
+  if (flags.length > 0) {
+    list.push("pvm app config " + r.name + " " + flags.join(" "));
+  }
+  list.push("pvm start " + r.name);
+  if (r.apps.length > 0) {
+    list.push("pvm app install " + r.name + " " + r.apps.join(" "));
+  }
+  return list;
+}
+
+function showPreview(): void {
+  const r = request();
+  const lines = commands(r);
+  redraw(preview, lines, () => lines.map((line) => command(line)));
+  submit.replaceChildren(icon("plus"), t.create.submitNamed(r.name || t.create.vm));
+  // as the VM list names the build
+  advancedHint.textContent = "QEMU " + (r.qemu || data.state?.qemu.default || "-") + (r.avx ? " · AVX" : "");
+  resourcesHint.textContent = data.state ? t.create.hostHas(data.state.host_cpus, Math.round(data.state.host_mem_mb / 1024)) : "";
+}
+
+// reset puts every field back to what a new VM gets.
+function reset(): void {
+  typed.clear();
+  programBoxes.forEach((b) => (b.checked = false));
+  settings.load(newAppConfig);
+  renderCpus.load(newAppConfig.render_cpus);
+  qemu.build.value = "default";
+  qemu.avx.checked = false;
+  for (const el of checks.map(([control]) => control)) {
+    complain(el, "", el.closest(".field")?.querySelector(".field-error"));
+  }
+  image.value = images.find((i) => i.golden)?.spec ?? images[0]?.spec ?? "";
+  enter();
 }
 
 function request(): CreateRequest {
@@ -223,18 +283,18 @@ function request(): CreateRequest {
     image: image.value,
     user: user.value,
     cpus: cpus.value(),
-    mem_mb: Number(mem.value),
-    disk_gb: Number(disk.value),
+    mem_mb: mem.value() * 1024,
+    disk_gb: disk.value(),
     exit: exit.value,
-    // the default needs no step of its own
+    // a new VM has pvm's defaults: only a change needs a step of its own
     app_config: {
-      clipboard: settings.value("clipboard"),
-      drop: settings.value("drop"),
-      audio: settings.value("audio"),
-      audio_silence: settings.value("audio_silence"),
-      keyring: settings.value("keyring"),
+      clipboard: changed("clipboard"),
+      drop: changed("drop"),
+      audio: changed("audio"),
+      audio_silence: changed("audio_silence"),
+      keyring: changed("keyring"),
       render_cpus: !renderCpus.touched() || renderCpus.value() === newAppConfig.render_cpus ? "" : renderCpus.value(),
-      scale: settings.value("scale") === newAppConfig.scale ? "" : settings.value("scale"),
+      scale: changed("scale"),
     },
     apps: programBoxes.filter((b) => b.checked).map((b) => b.value),
     qemu: qemu.build.value === "default" ? "" : qemu.build.value,
@@ -243,8 +303,17 @@ function request(): CreateRequest {
 }
 
 const head = h("header", { class: "page-head" });
+const submit = h("button", { type: "submit", class: "btn btn--primary", "data-key": "create:submit" });
+const advancedHint = h("span", { class: "hint" });
+const resourcesHint = h("span", { class: "hint" });
+const settingsBody = h("div", { class: "slot" });
+const settingsToggle = button("", () => {
+  showSettings = !showSettings;
+  label();
+  focusKey("create:settings");
+}, { size: "sm", kind: "ghost", key: "create:settings" });
 const form = h("form", {
-  class: "form form--split",
+  class: "form form--create",
   id: "create-form",
   novalidate: true,
   onsubmit: (e) => {
@@ -258,48 +327,49 @@ const form = h("form", {
     void create(request());
   },
 });
+form.addEventListener("input", showPreview);
+form.addEventListener("change", showPreview);
 const formBody = h("div", { class: "page-body" }, problem, form);
-const runBody = h("div", { class: "page-body page-body--run", hidden: true });
-const page = h("div", { class: "page" }, head, formBody, runBody);
+const runBody = h("div", { class: "page-body", hidden: true });
+const page = h("div", { class: "page page--create" }, head, formBody, runBody);
 
-const group = (title: string, ...content: Child[]): HTMLElement =>
-  h("section", { class: "fieldset" }, h("h2", { class: "fieldset-title" }, title), ...content);
+const block = (title: string, hint: string, ...content: Child[]): HTMLElement =>
+  h(
+    "section",
+    { class: "panel panel--pad" },
+    title !== "" && h("div", { class: "block-head" }, h("h2", { class: "block-title" }, title), hint !== "" && h("span", { class: "hint" }, hint)),
+    ...content,
+  );
 
 // label lays the form out in the current language around the controls.
 function label(): void {
   const c = t.create;
-  head.replaceChildren(
-    h("h1", { class: "page-title" }, c.title),
-    // outside the form, so it names the form it submits
-    h("div", { class: "page-actions" }, h("button", { type: "submit", form: "create-form", class: "btn btn--primary" }, icon("plus"), c.submit)),
-  );
+  head.replaceChildren(h("div", null, h("h1", { class: "page-title" }, c.title), h("p", { class: "page-sub" }, c.lede)));
+  settingsToggle.textContent = showSettings ? c.hide : c.show;
+  settingsToggle.setAttribute("aria-expanded", String(showSettings));
+  settingsBody.replaceChildren(...(showSettings ? [settingRows(settings, "create")] : []));
+  const advanced = fold("create:qemu", c.advanced, "", [h("div", { class: "form-grid form-grid--2" }, qemu.el)]);
+  advanced.querySelector("summary")?.append(advancedHint);
   form.replaceChildren(
+    block("", "", h("div", { class: "form-grid form-grid--3" }, field(c.name, name), field(c.image, image), field(c.userName, user)), imageNote),
+    h("section", { class: "panel panel--pad" }, h("div", { class: "block-head" }, h("h2", { class: "block-title" }, c.resources), resourcesHint), cpus.field, mem.field, disk.field),
+    block("", "", exitWarning, field(c.exit, exit, c.exitHint)),
+    block(c.programs, c.programsHint, programs),
     h(
-      "div",
-      { class: "form-col" },
-      group(
-        c.machine,
-        field(c.name, name, c.nameHint),
-        field(c.image, image),
-        imageNote,
-        field(c.user, user, c.userHint),
-        cpus.field,
-        h("div", { class: "form-grid form-grid--2" }, field(t.resources.memory, mem), field(t.resources.disk, disk)),
-        sizeError,
-        qemu.el,
-        h("p", { class: "hint" }, c.qemuHint),
-      ),
-      group(c.network, exitWarning, field(c.exit, exit, c.exitHint)),
+      "section",
+      { class: "panel panel--pad" },
+      h("div", { class: "block-head" }, h("h2", { class: "block-title" }, c.windows), settingsToggle),
+      h("p", { class: "hint" }, c.settingsHint),
+      settingsBody,
     ),
-    h(
-      "div",
-      { class: "form-col" },
-      group(c.windows, settings.groups.interaction, settings.groups.performance, settings.groups.security),
-      group(c.programs, programs),
-    ),
+    advanced,
+    h("section", { class: "panel panel--pad panel--sunken" }, h("div", { class: "block-head" }, h("h2", { class: "block-title" }, c.willRun)), preview),
+    h("div", { class: "row-gap" }, submit, button(c.reset, reset, { kind: "ghost", key: "create:reset" })),
   );
   settings.label();
   cpus.label();
+  mem.label();
+  disk.label();
   qemu.label();
   fillImages();
   const chosen = exit.value;
@@ -308,8 +378,9 @@ function label(): void {
   fillPrograms();
   showProblem();
   showExitWarning();
+  showPreview();
   // the complaints were written in the other language
-  for (const el of [...checks, ...sizes].map(([control]) => control)) {
+  for (const el of checks.map(([control]) => control)) {
     if (el.hasAttribute("aria-invalid")) {
       validate(el);
     }
@@ -317,6 +388,17 @@ function label(): void {
 }
 
 const two = (n: number): string => String(n).padStart(2, "0");
+
+// stepName says what a step of CreateVM does; its command shows with its
+// output.
+function stepName(command: string): string {
+  const c = t.create;
+  const [, verb, sub] = command.split(" ");
+  if (verb === "app") {
+    return sub === "config" ? c.stepConfig : sub === "install" ? c.stepInstall : command;
+  }
+  return verb === "create" ? c.stepCreate : verb === "route" ? c.stepRoute : verb === "start" ? c.stepStart : command;
+}
 
 interface Run {
   observer: tasks.Observer;
@@ -345,16 +427,18 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
   let placeholder: HTMLElement | null = null;
   let shownStep = -1;
 
+  // the output of the steps shows on request, and when a step fails
+  let outputOpen = false;
   const clock = h("span");
   const headSlot = h("div", { class: "slot" });
   const bar = h("div", { class: "run-bar", role: "progressbar", "aria-valuemin": 0 });
-  const card = h("section", { class: "run-card" });
-  const termHead = h("div", { class: "term-head" });
+  const card = h("div", { class: "run-steps" });
   const stageSlot = h("div", { class: "slot" });
+  const actions = h("div", { class: "slot" });
+  const termHead = h("div", { class: "term-head" });
   const termBody = h("div", { class: "slot" });
-  const term = h("section", { class: "term", lang: "en" }, termHead, stageSlot, termBody);
-  const footSlot = h("div", { class: "slot" });
-  runBody.replaceChildren(h("div", { class: "run" }, headSlot, bar, h("div", { class: "run-grid" }, card, term), footSlot));
+  const term = h("section", { class: "term", lang: "en", hidden: true }, termHead, termBody);
+  runBody.replaceChildren(h("section", { class: "panel panel--pad run" }, headSlot, bar, card, stageSlot, actions, term));
 
   const seconds = () => Math.floor(((ended || Date.now()) - started) / 1000);
   const tick = () => (clock.textContent = two(Math.floor(seconds() / 60)) + ":" + two(seconds() % 60));
@@ -372,60 +456,54 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
   const viewed = () => Math.min(selected ?? current(), steps().length - 1);
   const phase = () => (ended === 0 ? (task ? "running" : "starting") : task?.ok ? "success" : "failed");
 
-  const toVms = (opts: { kind?: "primary"; size?: "sm" } = {}) => button(t.create.toVms, () => nav.go("vms"), opts);
+  const showOutput = (on: boolean) => {
+    outputOpen = on;
+    term.hidden = !on;
+  };
 
   function drawHead(): void {
     const c = t.create;
     const all = steps();
-    redraw(headSlot, [phase(), current(), all.length, task?.error], () => {
-      if (phase() === "success") {
-        const via =
-          r.exit === "direct" ? c.viaHost : r.exit === "noexit" ? c.viaNone : r.exit === "default" ? c.viaDefault(data.defaultExit ?? "") : c.viaExit(r.exit);
-        return [
-          h(
-            "div",
-            { class: "result", role: "status" },
-            h("span", { class: "seal", "aria-hidden": "true" }, icon("check")),
-            h(
-              "div",
-              { class: "result-body" },
-              h("h1", { class: "run-title" }, ...c.ready(mono(r.name))),
-              h("p", { class: "muted" }, c.took(Math.floor(seconds() / 60), seconds() % 60, via)),
-              h("div", { class: "result-actions" }, toVms({ kind: "primary" }), button(c.another, () => back(true))),
-            ),
-          ),
-        ];
-      }
-      if (phase() === "failed") {
-        return [
-          h(
-            "div",
-            { class: "result", role: "alert" },
-            h("span", { class: "seal seal--danger", "aria-hidden": "true" }, icon("cross")),
-            h(
-              "div",
-              { class: "result-body" },
-              h("h1", { class: "run-title" }, ...c.failed(mono(r.name))),
-              callout("danger", "note", h("span", { class: "mono", lang: "en" }, task?.error ?? "")),
-              h("div", { class: "result-actions" }, toVms({ kind: "primary" }), button(c.back, () => back(false))),
-            ),
-          ),
-        ];
-      }
+    const p = phase();
+    redraw(headSlot, [p, current(), all.length], () => {
+      const via =
+        r.exit === "direct" ? c.viaHost : r.exit === "noexit" ? c.viaNone : r.exit === "default" ? c.viaDefault(data.defaultExit ?? "") : c.viaExit(r.exit);
+      const working = p === "running" || p === "starting";
       return [
         h(
           "div",
-          { class: "run-head" },
+          { class: "block-head", role: p === "failed" ? "alert" : p === "success" ? "status" : undefined },
+          h("h2", { class: "block-title" }, ...(p === "success" ? c.ready(mono(r.name)) : p === "failed" ? c.failed(mono(r.name)) : c.creating(mono(r.name)))),
           h(
-            "div",
-            { class: "grow" },
-            h("h1", { class: "run-title" }, ...c.creating(mono(r.name))),
-            h("p", { class: "run-sub" }, all.length === 0 ? c.starting : c.step(current() + 1, all.length) + (firstUse ? c.firstUse(r.image) : "")),
+            "span",
+            { class: "hint run-hint" },
+            working ? c.leave : p === "success" ? c.took(Math.floor(seconds() / 60), seconds() % 60, via) : "",
+            working && h("span", { class: "run-clock", role: "timer" }, icon("clock", "sm"), h("span", { class: "sr-only" }, c.elapsed), clock),
           ),
-          h("span", { class: "run-clock", role: "timer" }, icon("clock", "sm"), h("span", { class: "sr-only" }, c.elapsed), clock),
         ),
+        working && firstUse && all.length > 0 && h("p", { class: "hint" }, c.firstUse(r.image)),
       ];
     });
+    redraw(actions, [p, outputOpen, task?.error], () => [
+      p === "failed" && callout("danger", "note", h("span", { class: "mono", lang: "en" }, task?.error ?? "")),
+      h(
+        "div",
+        { class: "row-gap" },
+        p === "success" && button(c.openVM(r.name), () => nav.go("vm", r.name), { kind: "primary" }),
+        p === "success" && button(c.toApps, () => nav.go("apps")),
+        p === "success" && button(c.another, () => back(true), { kind: "ghost" }),
+        p === "failed" && button(c.back, () => back(false), { kind: "primary" }),
+        button(
+          outputOpen ? c.hideOutput : c.showOutputs,
+          () => {
+            showOutput(!outputOpen);
+            draw();
+            focusKey("create:output");
+          },
+          { kind: "ghost", key: "create:output" },
+        ),
+      ),
+    ]);
   }
 
   function drawSteps(): void {
@@ -459,10 +537,11 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
                 onclick: () => {
                   // the step at work is followed again when it is picked
                   selected = i === current() && phase() === "running" ? null : i;
+                  showOutput(true);
                   draw();
                 },
               },
-              h("span", { class: "step-line" }, h("code", { class: "step-cmd", lang: "en" }, s.command), h("span", { class: "step-state" }, t.common.stepState[s.state])),
+              h("span", { class: "step-line" }, h("span", { class: "step-name" }, stepName(s.command)), h("span", { class: "step-state" }, t.common.stepState[s.state])),
             ),
           ),
         ),
@@ -519,12 +598,6 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
     });
   }
 
-  function drawFoot(): void {
-    redraw(footSlot, ended === 0, () => [
-      ended === 0 && h("div", { class: "run-foot" }, icon("info"), h("span", null, t.create.leave), toVms({ size: "sm" })),
-    ]);
-  }
-
   // The stages come from the VM list, which says where the VM is; the
   // output only tells it in words.
   function sync(): void {
@@ -532,7 +605,7 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
     const following = ended === 0 && task !== null && viewed() === current();
     redraw(stageSlot, [following, vm?.state, vm?.stage], () => {
       const bars = following && vm?.state === "starting" ? stageBars(vm.stage, true) : null;
-      return [bars && h("div", { class: "term-head" }, bars)];
+      return [bars && h("div", { class: "run-stages" }, bars)];
     });
   }
 
@@ -550,7 +623,6 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
     drawSteps();
     const before = scroller;
     drawTerminal();
-    drawFoot();
     sync();
     if (scroller && scroller !== before) {
       scroller.scrollTop = scroller.scrollHeight;
@@ -587,6 +659,9 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
       if (result) {
         task = result;
       }
+      if (!task?.ok) {
+        showOutput(true);
+      }
       draw();
     },
     draw,
@@ -603,7 +678,7 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
 let current: Run | null = null;
 
 function showRun(on: boolean): void {
-  head.hidden = formBody.hidden = on;
+  formBody.hidden = on;
   runBody.hidden = !on;
 }
 
@@ -613,7 +688,7 @@ function back(reset: boolean): void {
   current = null;
   runBody.replaceChildren();
   if (reset) {
-    name.value = "";
+    typed.delete(name);
     programBoxes.forEach((b) => (b.checked = false));
   }
   showRun(false);

@@ -6,8 +6,12 @@ package desktop
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,9 +20,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/huangzheng2016/pvm/internal/agent"
 	"github.com/huangzheng2016/pvm/internal/buildinfo"
 	"github.com/huangzheng2016/pvm/internal/cli"
 	"github.com/huangzheng2016/pvm/internal/daemon"
+	"github.com/huangzheng2016/pvm/internal/native"
 	"github.com/huangzheng2016/pvm/internal/paths"
 	"github.com/huangzheng2016/pvm/internal/qemu"
 )
@@ -36,6 +42,9 @@ const (
 type daemonReader interface {
 	Healthy() bool
 	Get(path string, out any) error
+	// Exec runs argv in a running VM over its agent channel and returns
+	// what it wrote to stdout; a non-zero exit is an error.
+	Exec(vm string, argv []string) (string, error)
 }
 
 // clientReader bounds every read: daemon.Client alone waits 20 minutes.
@@ -49,6 +58,41 @@ func (r clientReader) Get(path string, out any) error {
 	return r.c.GetContext(ctx, path, out)
 }
 
+func (r clientReader) Exec(vm string, argv []string) (string, error) {
+	resp, err := r.c.PostStream("/v1/vms/"+url.PathEscape(vm)+"/exec", map[string]any{"cmd": argv, "timeout_s": int(readTimeout / time.Second)})
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	var out []byte
+	code := -1
+	dec := json.NewDecoder(resp.Body)
+	for {
+		var f agent.Frame
+		if err := dec.Decode(&f); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			return "", err
+		}
+		switch {
+		case f.Error != "":
+			return "", errors.New(f.Error)
+		case f.Done:
+			code = f.ExitCode
+		case f.Stream == agent.StreamStdout:
+			data, err := base64.StdEncoding.DecodeString(f.DataB64)
+			if err != nil {
+				return "", err
+			}
+			out = append(out, data...)
+		}
+	}
+	if code != 0 {
+		return "", fmt.Errorf("%s exited with %d", argv[0], code)
+	}
+	return string(out), nil
+}
+
 // Options are the parts of the window toolkit the backend needs.
 type Options struct {
 	// Emit sends an event to the frontend.
@@ -58,6 +102,14 @@ type Options struct {
 	// PickFile shows a file dialog for files matching pattern and returns
 	// "" when cancelled.
 	PickFile func(title, pattern string) (string, error)
+	// SaveFile shows a save dialog that suggests name and returns "" when
+	// cancelled.
+	SaveFile func(name string) (string, error)
+	// Links makes the shortcuts of AddShortcut; nil where there are none.
+	Links LinkSystem
+	// Card turns the window into a shortcut's launch card; nil where
+	// there is no such window.
+	Card CardWindow
 }
 
 // App is bound to the frontend as window.go.desktop.App. Every exported
@@ -72,6 +124,7 @@ type App struct {
 	backend func() (string, error)
 
 	pickFile       func(title, pattern string) (string, error)
+	saveFile       func(name string) (string, error)
 	detectOfficial func() (*qemu.Official, error)
 	officialMu     sync.Mutex
 	officialCache  *QEMUOfficial
@@ -86,6 +139,14 @@ type App struct {
 
 	runningMu sync.Mutex
 	running   map[int64]string // the titles of the tasks that have not ended
+	// stopping are the running tasks asked to stop after their step
+	stopping map[int64]bool
+
+	links      LinkSystem
+	card       CardWindow
+	shortcutMu sync.Mutex // guards shortcuts.json
+	launchMu   sync.Mutex
+	launches   []Launch // what shortcuts asked for, not yet taken by the page
 }
 
 func New(p *paths.Paths, o Options) *App {
@@ -97,12 +158,16 @@ func New(p *paths.Paths, o Options) *App {
 		emit:           o.Emit,
 		pick:           o.PickFolder,
 		pickFile:       o.PickFile,
+		saveFile:       o.SaveFile,
+		links:          o.Links,
+		card:           o.Card,
 		detectOfficial: qemu.DetectOfficial,
 		backend:        func() (string, error) { return cli.ResolveWindowsBackend(p) },
 		followTimeout:  followTimeout,
 		pollInterval:   pollInterval,
 		lostTimeout:    lostTimeout,
 		running:        map[int64]string{},
+		stopping:       map[int64]bool{},
 	}
 }
 
@@ -182,8 +247,10 @@ type State struct {
 	DataDir     string `json:"data_dir"`
 	// HostCPUs is the host's logical processors: the most vcpus the
 	// forms offer for one VM.
-	HostCPUs int       `json:"host_cpus"`
-	QEMU     QEMUState `json:"qemu"`
+	HostCPUs int `json:"host_cpus"`
+	// HostMemMB is the host's memory.
+	HostMemMB int       `json:"host_mem_mb"`
+	QEMU      QEMUState `json:"qemu"`
 	// Marker tells pvm.exe that this PVM Desktop can set up QEMU builds.
 	Marker string `json:"marker"`
 }
@@ -207,7 +274,7 @@ func (a *App) State() (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	st := State{Backend: backend, AppVersion: buildinfo.Version, DataDir: a.p.Home, HostCPUs: runtime.NumCPU(), Marker: buildinfo.DesktopQEMUMarker}
+	st := State{Backend: backend, AppVersion: buildinfo.Version, DataDir: a.p.Home, HostCPUs: runtime.NumCPU(), HostMemMB: native.HostMemMB(), Marker: buildinfo.DesktopQEMUMarker}
 	if backend != "native" {
 		st.QEMU = a.readQEMU(nil)
 		return st, nil

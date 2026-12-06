@@ -200,10 +200,30 @@ func TestExitImportArgs(t *testing.T) {
 		{"my-sub"},
 		{"--file", missing},
 		{"my-sub", "--file", missing, "extra"},
+		{"my-sub", "--file", missing, "--subscription", "-"},
 	} {
 		out := captureStderr(t, func() { exitImport(args) })
 		if !strings.Contains(out, "usage: pvm exit import") {
 			t.Errorf("%v: want usage, got %q", args, out)
+		}
+	}
+	// refused before the daemon: the link never leaves in an error
+	linkFile := filepath.Join(t.TempDir(), "link")
+	if err := os.WriteFile(linkFile, []byte("http://sub.example.com/sub?token=YOUR_TOKEN\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"my-sub", "--subscription", "http://sub.example.com/sub?token=YOUR_TOKEN"}, "https://"},
+		{[]string{"my-sub", "--subscription-file", linkFile}, "https://"},
+		{[]string{"my-sub", "--subscription-file", missing}, "read subscription file"},
+		{[]string{"my-sub", "--file", missing, "--update-every", "24h"}, "needs a subscription"},
+	} {
+		out := captureStderr(t, func() { exitImport(c.args) })
+		if !strings.Contains(out, c.want) || strings.Contains(out, "YOUR_TOKEN") {
+			t.Errorf("%v: want %q, got %q", c.args, c.want, out)
 		}
 	}
 }
@@ -269,5 +289,29 @@ func TestExitAddWithInvite(t *testing.T) {
 		return exitAdd([]string{"from-file", "--invite-file", f, "--transport", "udp"})
 	}); code != 0 || !strings.Contains(out, "(desktop, role enroll)") {
 		t.Fatalf("exit add --invite-file code = %d, output:\n%s", code, out)
+	}
+}
+
+// auto drops a time zone and locale that were set.
+func TestExitSetAuto(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PVM_HOME", home)
+	dir := filepath.Join(home, "exits")
+	if err := exit.SaveEntry(dir, &exit.Entry{Name: "my-exit", Server: "vps.example.com:18443", TZ: "Asia/Tokyo", Locale: "ja_JP.UTF-8"}); err != nil {
+		t.Fatal(err)
+	}
+	code, out := captureStdout(t, func() int { return exitSet([]string{"my-exit", "--tz", "auto", "--locale", "auto"}) })
+	if code != 0 || !strings.Contains(out, "tz=auto locale=auto") {
+		t.Fatalf("exit set code = %d, output:\n%s", code, out)
+	}
+	e, err := exit.LoadEntry(dir, "my-exit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.TZ != "" || e.Locale != "" || e.Server != "vps.example.com:18443" {
+		t.Fatalf("entry after auto: %+v", e)
+	}
+	if code := exitSet([]string{"my-exit", "--tz", "not a zone"}); code == 0 {
+		t.Fatal("a bad time zone must be refused")
 	}
 }

@@ -96,7 +96,8 @@ export function stagger(list: HTMLElement): void {
 }
 
 export interface ButtonOptions {
-  kind?: "primary" | "danger" | "ghost";
+  // ghost-danger is red text without a border, for a delete in a row
+  kind?: "primary" | "danger" | "ghost" | "danger-text" | "ghost-danger";
   size?: "sm" | "lg";
   icon?: IconName;
   disabled?: boolean;
@@ -105,6 +106,8 @@ export interface ButtonOptions {
   label?: string;
   // key names the button across redraws, so the focus can return to it.
   key?: string;
+  // title says on hover why a disabled button is off.
+  title?: string;
 }
 
 export function button(label: string, onclick: () => void, opts: ButtonOptions = {}): HTMLButtonElement {
@@ -112,10 +115,11 @@ export function button(label: string, onclick: () => void, opts: ButtonOptions =
     "button",
     {
       type: "button",
-      class: classes("btn", opts.kind && "btn--" + opts.kind, opts.size && "btn--" + opts.size),
+      class: classes("btn", opts.kind && (opts.kind === "ghost-danger" ? "btn--ghost btn--danger-text" : "btn--" + opts.kind), opts.size && "btn--" + opts.size),
       disabled: opts.disabled ?? false,
       "aria-label": opts.label,
       "data-key": opts.key,
+      title: opts.title || undefined,
       onclick,
     },
     opts.icon && icon(opts.icon, opts.size === "sm" ? "sm" : "md"),
@@ -168,7 +172,9 @@ export function focusKey(key: string | undefined): void {
   }
   const el = [...document.querySelectorAll<HTMLElement>("[data-key]")].find((c) => c.dataset.key === key);
   if (el && !el.matches(":disabled")) {
-    el.focus();
+    // a redraw must not scroll: a button that comes back after a task
+    // would pull its box to it while the user reads elsewhere
+    el.focus({ preventScroll: true });
   } else {
     wanted = key;
   }
@@ -179,6 +185,44 @@ export function focusKey(key: string | undefined): void {
 export function refocus(): void {
   if (document.activeElement === document.body) {
     focusKey(wanted);
+  }
+}
+
+// fold is a part that opens on request. key keeps it open or shut across
+// redraws, for as long as the window is open.
+const opened = new Set<string>();
+export function fold(key: string, title: string, hint: string, body: Child[], opts: { flat?: boolean } = {}): HTMLDetailsElement {
+  const el = h(
+    "details",
+    { class: classes("fold", opts.flat && "fold--flat"), "data-key": key },
+    h("summary", null, icon("chevronRight", "sm"), h("span", null, title), hint !== "" && h("span", { class: "hint" }, hint)),
+    h("div", { class: "fold-body" }, ...body),
+  );
+  el.open = opened.has(key);
+  el.addEventListener("toggle", () => (el.open ? opened.add(key) : opened.delete(key)));
+  return el;
+}
+
+// since shows how long ago start (ms since the epoch) was, in the words of
+// say, and keeps them current while it is on the page. A screen left and
+// shown again keeps its elements, so the clock goes by what is on the
+// page, not by what was made.
+const clocks = new WeakMap<HTMLElement, { start: number; say: (s: number) => string }>();
+let ticking = 0;
+export function since(start: number, say: (s: number) => string): HTMLElement {
+  const el = h("span", { class: "since" }, say(Math.max(0, (Date.now() - start) / 1000)));
+  clocks.set(el, { start, say });
+  ticking ||= window.setInterval(tickClocks, 20_000);
+  return el;
+}
+
+// tickClocks brings every since on the page up to now.
+export function tickClocks(): void {
+  for (const el of document.querySelectorAll<HTMLElement>(".since")) {
+    const c = clocks.get(el);
+    if (c) {
+      el.textContent = c.say(Math.max(0, (Date.now() - c.start) / 1000));
+    }
   }
 }
 
@@ -320,113 +364,173 @@ export interface MenuItem {
   danger?: boolean;
   // divided draws a line above the item.
   divided?: boolean;
+  // strong is the item a click on the thing itself does.
+  strong?: boolean;
 }
 
-function attachMenu(trigger: HTMLButtonElement, name: string, items: MenuItem[], key: string | undefined): void {
+// showMenu opens a menu of items placed by place, which gets the menu
+// once it is on the page. within is the element whose moving closes the
+// menu, and a press on it does not when it is the trigger; back returns
+// the focus once it closes by Escape or a choice.
+function showMenu(
+  name: string,
+  items: MenuItem[],
+  place: (list: HTMLElement) => void,
+  within: Element,
+  trigger: boolean,
+  back: () => void,
+  closed: () => void,
+): () => void {
   let list: HTMLElement | null = null;
-
   const outside = (e: Event) => {
-    if (list && e.target instanceof Node && !list.contains(e.target) && !trigger.contains(e.target)) {
+    if (list && e.target instanceof Node && !list.contains(e.target) && !(trigger && within.contains(e.target))) {
       close();
     }
   };
   // The menu does not follow its row, so it closes when the row moves:
   // not when something else scrolls, as a task's output does by itself.
   const scrolled = (e: Event) => {
-    if (e.target instanceof Node && e.target.contains(trigger)) {
+    if (e.target instanceof Node && e.target.contains(within)) {
       close();
     }
   };
-  // Closing lets a held redraw run, which may replace the trigger: the
-  // focus goes to the control that has its key now.
-  const backToTrigger = () => (key === undefined ? trigger.focus() : focusKey(key));
   function close(): void {
     if (!list) {
       return;
     }
     list.remove();
     list = null;
-    trigger.setAttribute("aria-expanded", "false");
     document.removeEventListener("pointerdown", outside, true);
     window.removeEventListener("resize", close);
     window.removeEventListener("blur", close);
     document.removeEventListener("scroll", scrolled, true);
+    closed();
     if (--held.count === 0) {
       held.onRelease();
     }
   }
-  function open(): void {
-    const entries = items.map((item) =>
-      h(
-        "button",
-        {
-          type: "button",
-          role: "menuitem",
-          class: classes("menu-item", item.danger && "menu-item--danger"),
-          disabled: item.disabled ?? false,
-          onclick: () => {
-            close();
-            // a dialog the action opens returns the focus here
-            backToTrigger();
-            item.action();
-          },
-        },
-        item.icon && icon(item.icon),
-        item.label,
-      ),
-    );
-    list = h(
-      "div",
+  const entries = items.map((item) =>
+    h(
+      "button",
       {
-        class: "menu",
-        role: "menu",
-        "aria-label": name,
-        onkeydown: (e) => {
-          const pressed = (e as KeyboardEvent).key;
-          const enabled = entries.filter((b) => !b.disabled);
-          const at = enabled.indexOf(document.activeElement as HTMLButtonElement);
-          if (pressed === "Escape") {
-            close();
-            backToTrigger();
-          } else if (pressed === "ArrowDown" || pressed === "ArrowUp") {
-            e.preventDefault();
-            const step = pressed === "ArrowDown" ? 1 : -1;
-            enabled[(at + step + enabled.length) % enabled.length]?.focus();
-          } else if (pressed === "Home" || pressed === "End") {
-            e.preventDefault();
-            enabled[pressed === "Home" ? 0 : enabled.length - 1]?.focus();
-          } else if (pressed === "Tab") {
-            close();
-          }
+        type: "button",
+        role: "menuitem",
+        class: classes("menu-item", item.danger && "menu-item--danger", item.strong && "menu-item--strong"),
+        disabled: item.disabled ?? false,
+        onclick: () => {
+          close();
+          // a dialog the action opens returns the focus here
+          back();
+          item.action();
         },
       },
-      ...items.flatMap((item, i) => [item.divided && h("div", { class: "menu-sep", role: "separator" }), entries[i]]),
+      item.icon && icon(item.icon),
+      item.label,
+    ),
+  );
+  list = h(
+    "div",
+    {
+      class: "menu",
+      role: "menu",
+      "aria-label": name,
+      onkeydown: (e) => {
+        const pressed = (e as KeyboardEvent).key;
+        const enabled = entries.filter((b) => !b.disabled);
+        const at = enabled.indexOf(document.activeElement as HTMLButtonElement);
+        if (pressed === "Escape") {
+          close();
+          back();
+        } else if (pressed === "ArrowDown" || pressed === "ArrowUp") {
+          e.preventDefault();
+          const step = pressed === "ArrowDown" ? 1 : -1;
+          enabled[(at + step + enabled.length) % enabled.length]?.focus();
+        } else if (pressed === "Home" || pressed === "End") {
+          e.preventDefault();
+          enabled[pressed === "Home" ? 0 : enabled.length - 1]?.focus();
+        } else if (pressed === "Tab") {
+          close();
+        }
+      },
+      oncontextmenu: (e) => e.preventDefault(),
+    },
+    ...items.flatMap((item, i) => [item.divided && h("div", { class: "menu-sep", role: "separator" }), entries[i]]),
+  );
+  document.body.append(list);
+  place(list);
+  held.count++;
+  document.addEventListener("pointerdown", outside, true);
+  window.addEventListener("resize", close);
+  window.addEventListener("blur", close);
+  // scroll events do not bubble
+  document.addEventListener("scroll", scrolled, true);
+  entries.find((b) => !b.disabled)?.focus();
+  return close;
+}
+
+function attachMenu(trigger: HTMLButtonElement, name: string, items: MenuItem[], key: string | undefined): void {
+  let close: (() => void) | null = null;
+  // Closing lets a held redraw run, which may replace the trigger: the
+  // focus goes to the control that has its key now.
+  const backToTrigger = () => (key === undefined ? trigger.focus() : focusKey(key));
+  function open(): void {
+    close = showMenu(
+      name,
+      items,
+      (list) => {
+        const box = trigger.getBoundingClientRect();
+        const below = box.bottom + list.offsetHeight + 8 <= window.innerHeight;
+        list.classList.toggle("menu--up", !below);
+        list.style.top = (below ? box.bottom + 4 : Math.max(8, box.top - list.offsetHeight - 4)) + "px";
+        list.style.left = Math.max(8, box.right - list.offsetWidth) + "px";
+      },
+      trigger,
+      true,
+      backToTrigger,
+      () => {
+        close = null;
+        trigger.setAttribute("aria-expanded", "false");
+      },
     );
-    document.body.append(list);
-    const box = trigger.getBoundingClientRect();
-    const below = box.bottom + list.offsetHeight + 8 <= window.innerHeight;
-    list.classList.toggle("menu--up", !below);
-    list.style.top = (below ? box.bottom + 4 : Math.max(8, box.top - list.offsetHeight - 4)) + "px";
-    list.style.left = Math.max(8, box.right - list.offsetWidth) + "px";
     trigger.setAttribute("aria-expanded", "true");
-    held.count++;
-    document.addEventListener("pointerdown", outside, true);
-    window.addEventListener("resize", close);
-    window.addEventListener("blur", close);
-    // scroll events do not bubble
-    document.addEventListener("scroll", scrolled, true);
-    entries.find((b) => !b.disabled)?.focus();
   }
 
   trigger.setAttribute("aria-haspopup", "menu");
   trigger.setAttribute("aria-expanded", "false");
   trigger.addEventListener("click", () => {
-    if (list) {
+    if (close) {
       close();
     } else if (trigger.getAttribute("aria-disabled") !== "true") {
       open();
     }
   });
+}
+
+// contextMenu opens items where the pointer was, for a right click on a
+// row or a tile; the focus goes back to what was focused before.
+export function contextMenu(e: MouseEvent, name: string, items: MenuItem[]): void {
+  e.preventDefault();
+  const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const key = before?.dataset.key;
+  const within = e.currentTarget instanceof Element ? e.currentTarget : document.body;
+  // the keyboard's menu key opens it at the element
+  const box = within.getBoundingClientRect();
+  const x = e.clientX === 0 && e.clientY === 0 ? box.left + 16 : e.clientX;
+  const y = e.clientX === 0 && e.clientY === 0 ? box.top + 16 : e.clientY;
+  showMenu(
+    name,
+    items,
+    (list) => {
+      const right = x + list.offsetWidth + 8 <= window.innerWidth;
+      const below = y + list.offsetHeight + 8 <= window.innerHeight;
+      list.style.left = Math.max(8, right ? x : x - list.offsetWidth) + "px";
+      list.style.top = Math.max(8, below ? y : y - list.offsetHeight) + "px";
+    },
+    within,
+    false,
+    () => (key !== undefined ? focusKey(key) : before?.focus()),
+    () => {},
+  );
 }
 
 // menuButton is a button with a caret that opens a menu.
@@ -451,8 +555,13 @@ export interface DialogOptions {
   // text is a line under the title.
   text?: Child[];
   content: Child[];
+  // submit names the button that submits; "" leaves it out, as for a
+  // first step that goes on by its own buttons.
   submit: string;
   submitIcon?: IconName;
+  // back adds a Back button that closes the dialog and calls it: a step
+  // of a wizard opens the one before.
+  back?: () => void;
   // danger makes the dialog a confirmation: red, and starting on Cancel.
   danger?: boolean;
   narrow?: boolean;
@@ -484,6 +593,12 @@ export function dialog(opts: DialogOptions): { close: () => void; fail: (text: s
     error.scrollIntoView({ block: "nearest" });
   };
   const cancel = button(t.common.cancel, () => el.close());
+  const back =
+    opts.back &&
+    button(t.common.back, () => {
+      el.close();
+      opts.back?.();
+    }, { kind: "ghost" });
   const body = h("div", { class: "dialog-body" }, ...opts.content, error);
   edges(body);
   const submitLabel = h("span", null, opts.submit);
@@ -549,7 +664,7 @@ export function dialog(opts: DialogOptions): { close: () => void; fail: (text: s
       opts.text && h("p", { class: "dialog-desc" }, ...opts.text),
     ),
     body,
-    h("div", { class: "dialog-foot" }, cancel, submit),
+    h("div", { class: "dialog-foot" }, back && h("span", { class: "dialog-back" }, back), cancel, opts.submit !== "" && submit),
   );
   const el = h(
     "dialog",
@@ -591,6 +706,83 @@ export function edges(box: HTMLElement): void {
   const watch = (nodes: Iterable<Node>) => [...nodes].forEach((n) => n instanceof Element && sizes.observe(n));
   watch(box.children);
   new MutationObserver((changes) => changes.forEach((c) => watch(c.addedNodes))).observe(box, { childList: true });
+}
+
+// The boxes that scroll. Each fades out at an edge it can scroll past, so
+// the page shows there is more; dialogs do it on their own, with edges.
+const scrollers = [
+  ".page-body",
+  ".exit-list",
+  ".exit-detail",
+  ".drawer-body",
+  ".launcher",
+  ".log",
+  ".state",
+  ".nodes",
+  ".cmd-text",
+  ".recent-row",
+  ".tabs",
+].join(", ");
+
+// markEdges says which edges of a scrolling box have more past them:
+// data-above and data-below, data-left and data-right, for style.css.
+function markEdges(box: HTMLElement): void {
+  const down = box.scrollHeight > box.clientHeight + 1;
+  const across = box.scrollWidth > box.clientWidth + 1;
+  box.toggleAttribute("data-above", down && box.scrollTop > 1);
+  box.toggleAttribute("data-below", down && box.scrollTop + box.clientHeight < box.scrollHeight - 1);
+  box.toggleAttribute("data-left", across && box.scrollLeft > 1);
+  box.toggleAttribute("data-right", across && box.scrollLeft + box.clientWidth < box.scrollWidth - 1);
+}
+
+// fadeEdges keeps every scrolling box of the page marked: as it scrolls,
+// as it or the window changes size, and as what is in it changes.
+export function fadeEdges(): void {
+  const sizes = new ResizeObserver((seen) => seen.forEach((s) => markEdges(s.target as HTMLElement)));
+  const due = new Set<HTMLElement>();
+  let pending = false;
+  const later = (box: HTMLElement) => {
+    due.add(box);
+    if (!pending) {
+      pending = true;
+      requestAnimationFrame(() => {
+        pending = false;
+        due.forEach((b) => b.isConnected && markEdges(b));
+        due.clear();
+      });
+    }
+  };
+  const adopt = (el: Element) => {
+    const found = [...(el.matches(scrollers) ? [el] : []), ...el.querySelectorAll(scrollers)];
+    for (const box of found as HTMLElement[]) {
+      if (!box.hasAttribute("data-fade")) {
+        box.setAttribute("data-fade", "");
+        sizes.observe(box);
+      }
+      later(box);
+    }
+  };
+  adopt(document.body);
+  new MutationObserver((changes) => {
+    for (const c of changes) {
+      c.addedNodes.forEach((n) => n instanceof Element && adopt(n));
+      const at = c.target instanceof Element ? c.target : c.target.parentElement;
+      const box = at?.closest<HTMLElement>("[data-fade]");
+      if (box) {
+        later(box);
+      }
+    }
+  }).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden", "open", "class"] });
+  document.addEventListener(
+    "scroll",
+    (e) => {
+      if (e.target instanceof HTMLElement && e.target.hasAttribute("data-fade")) {
+        markEdges(e.target);
+      }
+    },
+    { capture: true, passive: true },
+  );
+  window.addEventListener("resize", () => document.querySelectorAll<HTMLElement>("[data-fade]").forEach(later));
 }
 
 let fields = 0;

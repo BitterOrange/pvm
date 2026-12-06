@@ -129,6 +129,16 @@ Firefox's maximize button could not be clicked on Windows hosts. GTK gives Firef
 
 Xpra gives each window `_NET_FRAME_EXTENTS`, the size of the frame the client draws around it: 9, 9, 38, 9 from Windows at 125% display scaling, 7, 7, 30, 7 with a window scale of 1.25 on top. It kept them when a window went fullscreen, where the client draws no frame. Firefox lays a fullscreen page out over the window plus that frame, so in a 2048x1152 window it was 2062x1189, placed at -7,-30: a fullscreen video was cut off by 37 pixels at the bottom and 14 at the right, and its controls with it. `xpra_start.py` sets the extents to 0 while a window is fullscreen and back when it leaves. The window models need the X display, which the server opens after the script has run, so the change is made as Xpra imports them. Measured in Firefox with a fullscreen page: the page filled the window exactly, with its corners on the screen's corners, and the frame came back on leaving fullscreen.
 
+## Monitors
+
+Xpra's server sizes the X screen to cover all of the client's monitors, but Xvfb has a single RandR output, so apps saw one monitor of that size: 2560x2640 for a 2560x1440 monitor above a 1920x1200 one. Parts of it are on no host monitor, here everything right of x 2249 below y 1440. GTK placed a menu that opened near the right edge of the lower monitor into that area, and apps centred new windows across both monitors. Xpra matches the client's monitors only with its patched Xdummy driver (RandR 1.6 CRTCs), and the images block Xorg.
+
+`xpra_start.py` sets the client's monitors as RandR monitors (`XRRSetMonitor`) on a connection of its own, which it keeps open because Xvfb drops the monitors of a connection that closes. Each monitor names the screen's one output: GTK leaves out a monitor without an output, and RandR keeps listing the whole output as a monitor unless one names it. A running app reads the monitors again when the screen changes size, not when only the monitors change, so they are set before the server resizes the screen for a client; a new server starts at 8192x4096, so the first client always resizes it. Measured with a host of 2560x1440 above 1920x1200: `xrandr --listmonitors` and GTK list both monitors, also in a GTK app that was running before the client attached; a GTK menu opened 50 pixels from the lower monitor's right edge flipped to the left; Firefox made fullscreen on the lower monitor was 1920x1200 at 329,1440.
+
+## Dialog placement
+
+Dialogs opened in the top left corner of the host screen. The X screen has no window manager to place a new window, and the server reads a window's position from its size hints, whose x and y fields are obsolete and 0: a GTK dialog with a parent came with "set-initial-position" and 0, 0, and the client put it there. `xpra_start.py` places a window when the server reads its properties, before it makes the window's frame: a window with `WM_TRANSIENT_FOR`, or of type DIALOG, with no position or 0, 0 is moved to the centre of its parent's frame, or of the monitor under the pointer if it has no shown parent, and kept inside that monitor with its top left first. Other windows keep what the app asked for. Measured at scale 1.25 on a host of 2048x1152 above 1280x800: a GTK dialog with a parent opened centred on it to within the title bar; one without a parent, with the pointer on the lower monitor, opened at that monitor's centre; Thunar's main window was not moved. A dialog that opens before a client attaches is centred on the 8192x4096 screen the server starts with.
+
 ## Window scale
 
 `pvm app config <vm> --scale 1|1.25|1.5|2`, 1 by default, becomes the client's `--desktop-scaling`. The server's screen and windows shrink by the scale and the client enlarges them, so the VM draws fewer pixels: 64% of them at 1.25, 44% at 1.5 and 25% at 2. Xpra also lowers the DPI it gives the VM by the same factor, from 120 to 96 at 1.25 on a host at 125%. Claude Desktop then drew at 1x without a restart, so its text kept its size on the host and only looked softer. Xpra's own default, `on`, scales nothing, so pvm passes the option only above 1.
@@ -200,6 +210,25 @@ Measured: dev1 moved to `host` with its keyring items and Claude's sign-in intac
 
 The synchronous OSCrypt is also what Electron's `safeStorage` uses, and with `BASIC_TEXT` it reports itself unavailable. Claude Desktop then logged `safeStorage not available, tokens will not persist`, could not keep its allowlist cache or its link signing key, and fetched new tokens at every start. The server script therefore puts `XDG_CURRENT_DESKTOP=XFCE`, the VM's desktop, in the user manager's environment, where the app units take it from; for Xfce Chromium selects the Secret Service. Measured in dev1 with `host`: the `login` keyring got a `Claude Safe Storage` item, the errors were gone, and the next start loaded the token cache without a new authorization.
 
+### Launch time
+
+`pvm app` took 6 seconds to show Thunar and 9 to show Firefox with the client running, and 16 to 19 seconds when it had to start the Xpra server and client (e2e img2 on WHPX, Windows host). Where it went, and what changed:
+
+- Five ssh sessions in a row through the gateway, at 0.6 to 1.8 s each: the check for Xpra, the running apps, the install check, the server script and the launch. The daemon now runs these scripts through the guest agent, as the VM's user with its systemd manager (`guestrun.go`), at 40 to 150 ms each. The windows reach the host through the agent anyway. Installing Xpra still goes over ssh for its streamed output.
+- The launch script waited a fixed 2 s for an app to fail at once. It now ends as soon as the app shows a new window, and still fails when the unit ends within the 2 s.
+- The CLI ran `Xpra_cmd --version` before anything else, 0.6 s; it runs alongside the daemon calls now, and still before the app starts.
+- The Windows client spent 4 of its 8 s testing its video decoders (Media Foundation made a D3D11 device for each codec and size). The server sends pictures only (`--video-encoders=none`), so the client starts with `--video-decoders=none`.
+- A client that has to start is started before the app (`/apps/attach?serve=1` starts the server) and connects while the app starts. The server and the client still take about 4 s each to start: Python and Xvfb in the VM, Python, GTK and the audio query on the host.
+
+| Window shown after | before | after |
+|---|---|---|
+| Thunar, client running | 6 s | 0.9 to 1 s |
+| Firefox, client running | 9 s | 2.8 to 3.1 s |
+| Thunar, no server or client | 17 to 19 s | 9 to 10 s |
+| Firefox, no server or client | 19 s | 11 to 17 s |
+
+The rest of Firefox's time is its own start in the VM (snap, about 2 s warm). Starting the server when the VM boots would take the first app down to the client's start; not done, as it costs every VM memory whether it runs apps or not.
+
 The first app in a VM installs what came after the VM's Xpra: `gtk3-nocsd`, `xpra-audio-server` and the Noto fonts for all major scripts and color emoji (about 25 MB). Packages the release lacks do not block, and an install that fails leaves a warning. `pvm app` shows the install's output.
 
 ## Clipboard
@@ -249,9 +278,21 @@ pvm app config dev1 --clipboard both --drop on --audio both
 
 Closing a host window closes that app in the guest. Quitting the client detaches without stopping apps. `pvm stop` and `pvm rm` stop the VM's Xpra server first, so the client hears it shut down and closes its windows; before, it kept reconnecting with the windows left on the host. The server's unit has `KillMode=mixed`: a stop signals only the Xpra server, which says goodbye to its clients and then ends its X server. With the default, the X server got the signal too and went first, the Xpra server died on the X error, and clients saw a lost connection and retried for 20 seconds. That was measured with the Linux client on WSL; on a native Windows host the client closed within 5 seconds of `pvm stop` or `pvm app stop` with either kill mode, for a reason not looked into. A VM restart ends its apps; `pvm app ls` reports them as exited once.
 
+## Desktop window
+
+`pvm desktop --modern` shows the VM's XFCE desktop in one Xpra window on the host. A second Xpra server runs in desktop mode (`start-desktop`) on `:101`, as the user unit `pvm-xpra-desktop`, with the app server's options and `xpra-start.py`, `--start-child=startxfce4 --exit-with-children=yes` and `--resize-display`, so that the window's size is the desktop's. Its socket is `$XDG_RUNTIME_DIR/pvm/xpra-desktop.sock`, and the daemon's listener reaches it through the stream target `xpradesk:<uid>`. Xpra starts a D-Bus session of its own for the display, as the VNC desktop's `startxfce4` did, apart from the app server's. The client takes the VM's app settings, and `pvm app config` reopens a connected desktop window as it does the app windows.
+
+- Clipboard: the bridge serves the desktop's display through the targets `clip:<kind>:desktop` and `clipout:files:desktop`, which the agent maps to `:101`. On Windows it took the foreground window for the VM's by the suffix ` [<vm>]` of its title, which the desktop window lacks; it now takes the client's own windows by process id, as on macOS. Content any Xpra client of the VM put on the host clipboard still counts as the VM's: the clients pass it to their servers and take the clipboard back, the other client possibly last.
+- Input method: the image's XFCE autostart ran `ibus-daemon -drx`, whose `-r` replaced the ibus Xpra starts with pvm's engine, and whose panel then set `xkb:us::eng`. The autostart now leaves out sessions with `XPRA_SESSION_DIR`; `--modern` rewrites a user's autostart file that is still the image's.
+- Logging out ends `startxfce4`, so the server, and the client with it; the next `pvm desktop --modern` starts a new session. `pvm desktop --stop`, `pvm stop` and stopping the daemon stop the server, which closes the client. The daemon stops every VM's Xpra servers before any VM, as they are reached through the gateways, which stop with the VMs; a server left running had its clients reconnecting.
+- The noVNC desktop and this one can run at once, as two XFCE sessions of the same user. TigerVNC 1.15 reads its files from `~/.config/tigervnc` and moves `~/.vnc` there only while that does not exist, so the noVNC desktop's password went unread and `vncserver` asked for one; pvm now names its password and startup files on the command line.
+
+Measured in e2e img2 (golden ubuntu 26.04 v2, Windows host): the window shows the desktop about 15 s after the command; resizing it to 1400x900 made the display 1382x853; text and files copied in the desktop reached the host and host text reached it; typing reached a GTK entry through ibus with pvm's engine active; sound reached the client; the client closed on logout, `--stop`, `pvm stop`, and when the daemon stopped, and reconnected after the daemon was killed and restarted. Host input method text (Chinese) into the desktop was not tried.
+
 ## Not done
 
 - Linux hosts: the clipboard bridge carries text only, reads the host clipboard with `xclip` or `wl-paste` every 300 ms while a VM window is in front, sends guest text that Xpra put on the host clipboard back to the guest, ignores password managers' markers, and carries no files. Not run end to end.
 - WSL2 backend: not supported.
 - Drops into a specific application, and dragging out of the VM.
 - Firefox memory caps per web app.
+- A video encoder for video. In a 4-vCPU VM without AVX, a 2560x1440 fullscreen animation went out at 10 to 15 frames a second as rgb24 or jpeg, 4 with x264 (165 ms a frame) and 3 with openh264, and `--video-scaling` did not shrink it.

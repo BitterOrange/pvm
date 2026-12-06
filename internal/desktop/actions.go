@@ -647,6 +647,18 @@ type AddExitRequest struct {
 	Invite string `json:"invite"` // pvmx1:...; replaces server and token
 	Server string `json:"server"` // host:port
 	Token  string `json:"token"`
+	// Transport is auto, udp or tcp; "" is auto.
+	Transport string `json:"transport"`
+}
+
+func transportArgs(transport string) ([]string, error) {
+	switch transport {
+	case "", "auto":
+		return nil, nil
+	case "udp", "tcp":
+		return []string{"--transport", transport}, nil
+	}
+	return nil, fmt.Errorf("unknown transport %q", transport)
 }
 
 func checkNewExit(name string) error {
@@ -669,8 +681,9 @@ func (a *App) AddExit(r AddExitRequest) (Task, error) {
 	if err := checkNewExit(r.Name); err != nil {
 		return Task{}, err
 	}
-	oneWord := func(s string) bool {
-		return s != "" && !strings.ContainsFunc(s, func(c rune) bool { return unicode.IsSpace(c) || unicode.IsControl(c) })
+	tr, err := transportArgs(r.Transport)
+	if err != nil {
+		return Task{}, err
 	}
 	if r.Invite != "" {
 		if r.Server != "" || r.Token != "" {
@@ -685,8 +698,8 @@ func (a *App) AddExit(r AddExitRequest) (Task, error) {
 		}
 		defer os.Remove(f)
 		return a.runTask("Add exit "+r.Name, []step{{
-			argv:    []string{"exit", "add", r.Name, "--invite-file", f},
-			display: commandLine("exit", "add", r.Name, "--invite", "<invite>"),
+			argv:    append([]string{"exit", "add", r.Name, "--invite-file", f}, tr...),
+			display: commandLine(append([]string{"exit", "add", r.Name, "--invite", "<invite>"}, tr...)...),
 			secrets: []string{r.Invite},
 		}}), nil
 	}
@@ -703,10 +716,36 @@ func (a *App) AddExit(r AddExitRequest) (Task, error) {
 	}
 	defer os.Remove(f)
 	return a.runTask("Add exit "+r.Name, []step{{
-		argv:    []string{"exit", "add", r.Name, "--server", r.Server, "--token-file", f},
-		display: commandLine("exit", "add", r.Name, "--server", r.Server, "--token-file", "<token file>"),
+		argv:    append([]string{"exit", "add", r.Name, "--server", r.Server, "--token-file", f}, tr...),
+		display: commandLine(append([]string{"exit", "add", r.Name, "--server", r.Server, "--token-file", "<token file>"}, tr...)...),
 		secrets: []string{r.Token},
 	}}), nil
+}
+
+func oneWord(s string) bool {
+	return s != "" && !strings.ContainsFunc(s, func(c rune) bool { return unicode.IsSpace(c) || unicode.IsControl(c) })
+}
+
+// DeployExit installs pvm-exit on a VPS over SSH and adds it as exit
+// name, with the user's own SSH keys. BatchMode keeps ssh from asking
+// anything: a host it has not met, or a key with a passphrase and no
+// agent, fails with ssh's own message.
+func (a *App) DeployExit(name, target, transport string) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if err := checkNewExit(name); err != nil {
+		return Task{}, err
+	}
+	if !oneWord(target) || strings.HasPrefix(target, "-") {
+		return Task{}, errors.New("the SSH address must be one word such as root@vps.example.com")
+	}
+	tr, err := transportArgs(transport)
+	if err != nil {
+		return Task{}, err
+	}
+	argv := append([]string{"exit", "deploy", name, "--ssh", target, "--ssh-opt=-o", "--ssh-opt=BatchMode=yes"}, tr...)
+	return a.runTask("Deploy exit "+name, one(argv...)), nil
 }
 
 // secretFile writes secret to a new private file in the run directory,
@@ -751,45 +790,78 @@ func (a *App) TestExit(name string, speed bool) (Task, error) {
 	return a.runTask("Test exit "+name, one(argv...)), nil
 }
 
-// RemoveExit needs confirmed. `pvm exit rm` does not look at who uses
-// the exit, so the refusal names the users for the page to show.
-func (a *App) RemoveExit(name string, confirmed bool) (Task, error) {
+// RemoveExit removes exit name. `pvm exit rm` does not look at who uses
+// the exit, so the default route, the VMs routed through it on their own
+// and the rules naming it move to moveTo first: another exit, direct or
+// noexit. A running VM restarts to change its route, so confirmed must
+// be set; without it the refusal names the users for the page to show.
+func (a *App) RemoveExit(name, moveTo string, confirmed bool) (Task, error) {
 	if err := a.native(); err != nil {
 		return Task{}, err
 	}
 	if err := checkExit(name); err != nil {
 		return Task{}, err
 	}
+	if _, err := exit.LoadEntry(a.exitsDir(), name); err != nil {
+		return Task{}, fmt.Errorf("exit %q is not registered", name)
+	}
+	rt, err := a.readRoutes()
+	if err != nil {
+		return Task{}, err
+	}
+	rules, err := a.RouteRules()
+	if err != nil {
+		return Task{}, err
+	}
+	var users []string
+	var steps []step
+	if rt.DefaultExit == name {
+		users = append(users, "the default exit")
+		steps = append(steps, one("route", "default", "--via", moveTo)...)
+	}
+	var vms []string
+	for vm, via := range rt.VMExits {
+		if via == name {
+			vms = append(vms, vm)
+		}
+	}
+	slices.Sort(vms)
+	for _, vm := range vms {
+		users = append(users, "vm "+vm)
+		steps = append(steps, one("route", vm, "--via", moveTo)...)
+	}
+	moved := slices.Clone(rules)
+	for i, r := range moved {
+		if r.Action == "proxy" && r.Exit == name {
+			users = append(users, "rule "+r.Type+" "+r.Pattern)
+			// a proxy rule cannot go direct; a direct rule does
+			if moveTo == exit.RouteDirect {
+				moved[i].Action, moved[i].Exit = "direct", ""
+			} else {
+				moved[i].Exit = moveTo
+			}
+		}
+	}
+	steps = append(steps, ruleSteps(rules, moved)...)
+	if len(users) > 0 {
+		if moveTo == "" {
+			return Task{}, fmt.Errorf("exit %s is still used by: %s; choose where they go", name, strings.Join(users, ", "))
+		}
+		if moveTo == name {
+			return Task{}, fmt.Errorf("the users of %s cannot move to %s itself", name, name)
+		}
+		if err := a.checkVia(moveTo, false); err != nil {
+			return Task{}, err
+		}
+	}
 	if !confirmed {
-		e, err := exit.LoadEntry(a.exitsDir(), name)
-		if err != nil {
-			return Task{}, fmt.Errorf("exit %q is not registered", name)
-		}
-		infos, err := a.readVMs()
-		if err != nil {
-			return Task{}, err
-		}
-		rt, err := a.readRoutes()
-		if err != nil {
-			return Task{}, err
-		}
-		v := exitView(e, infos, rt)
-		var users []string
-		if v.Default {
-			users = append(users, "the default exit")
-		}
-		for _, name := range v.VMs {
-			users = append(users, "vm "+name)
-		}
-		for _, rule := range v.Rules {
-			users = append(users, "rule "+rule)
-		}
 		if len(users) > 0 {
 			return Task{}, fmt.Errorf("removing exit %s was not confirmed; it is still used by: %s", name, strings.Join(users, ", "))
 		}
 		return Task{}, fmt.Errorf("removing exit %s was not confirmed", name)
 	}
-	return a.runTask("Remove exit "+name, one("exit", "rm", name)), nil
+	steps = append(steps, one("exit", "rm", name)...)
+	return a.runTask("Remove exit "+name, steps), nil
 }
 
 func (a *App) loadWorkspace(id string) (*workspace.Workspace, error) {
@@ -820,6 +892,14 @@ func (a *App) OpenWorkspaceFolder(id string) error {
 		return err
 	}
 	return a.sys.openFolder(ws.HostPath)
+}
+
+// OpenDataFolder shows pvm's data folder in Explorer.
+func (a *App) OpenDataFolder() error {
+	if err := a.native(); err != nil {
+		return err
+	}
+	return a.sys.openFolder(a.p.Home)
 }
 
 // OpenWorkspaceTerminal runs `pvm ssh` in the host folder, which starts
@@ -892,6 +972,21 @@ func (a *App) SyncWorkspace(id, direction string) (Task, error) {
 		return Task{}, fmt.Errorf("direction must be push or pull, not %q", direction)
 	}
 	return a.runTask("Workspace "+id+": "+direction, one("workspace", direction, id)), nil
+}
+
+// CloneWorkspace brings the VM's copy of a workspace back into dest on
+// the host, which the CLI wants missing or empty: clone never overwrites.
+func (a *App) CloneWorkspace(id, dest string) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if err := workspace.ValidID(id); err != nil {
+		return Task{}, err
+	}
+	if !filepath.IsAbs(dest) {
+		return Task{}, fmt.Errorf("%q is not an absolute folder", dest)
+	}
+	return a.runTask("Workspace "+id+": clone", one("workspace", "clone", id, dest)), nil
 }
 
 // CreateWorkspaceRequest is the workspace form.

@@ -70,6 +70,46 @@ func TestUpgradeRecoveryPreservesOriginal(t *testing.T) {
 	}
 }
 
+// TestUpgradeNoBackup covers --no-backup: its flags and prompt, and that
+// it forgets an earlier rollback point, whose files stay, so --rollback
+// does not restore an older binary than the one replaced.
+func TestUpgradeNoBackup(t *testing.T) {
+	for _, args := range [][]string{{"--rollback", "--no-backup"}, {"--check", "--no-backup"}} {
+		if code := CmdUpgrade(args); code == 0 {
+			t.Errorf("pvm upgrade %v was not refused", args)
+		}
+	}
+	if got := upgradeConfirmPrompt("v1.5.1", "v1.5.2", false); got != "upgrade pvm v1.5.1 -> v1.5.2?" {
+		t.Errorf("prompt = %q", got)
+	}
+	if got := upgradeConfirmPrompt("v1.5.1", "v1.5.2", true); !strings.Contains(got, "without keeping a rollback backup") {
+		t.Errorf("--no-backup prompt does not say so: %q", got)
+	}
+
+	exe := filepath.Join(t.TempDir(), "pvm")
+	if err := os.WriteFile(exe, []byte("old-binary"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := dropUpgradeRecovery(exe); err != nil {
+		t.Errorf("with no rollback point: %v", err)
+	}
+	if err := saveUpgradeRecovery(exe, upgradeRecovery{Version: "v1.5.0"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := dropUpgradeRecovery(exe); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(exe + ".upgrade.json"); !os.IsNotExist(err) {
+		t.Errorf("the rollback point is still there: %v", err)
+	}
+	if old, _ := filepath.Glob(exe + ".previous-*"); len(old) != 1 {
+		t.Errorf("the earlier backup was removed: %v", old)
+	}
+	if code := rollbackUpgrade(exe, true, true); code == 0 {
+		t.Error("a rollback without a rollback point succeeded")
+	}
+}
+
 func TestUpgradeRejectsNonExecutable(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "pvm")
 	if err := os.WriteFile(path, []byte("#!/bin/sh\necho v1.0.0\n"), 0700); err != nil {

@@ -59,6 +59,8 @@ func run() error {
 
 	// the window's context exists only once it has started
 	var window atomic.Pointer[context.Context]
+	// the window's smallest size, which a launch card goes below
+	const minWidth, minHeight = 500, 540
 	app := desktop.New(p, desktop.Options{
 		Emit: func(event string, data any) {
 			if ctx := window.Load(); ctx != nil {
@@ -79,18 +81,46 @@ func run() error {
 			}
 			return runtime.OpenFileDialog(*ctx, runtime.OpenDialogOptions{Title: title, Filters: []runtime.FileFilter{{DisplayName: pattern, Pattern: pattern}}})
 		},
+		SaveFile: func(name string) (string, error) {
+			ctx := window.Load()
+			if ctx == nil {
+				return "", nil
+			}
+			return runtime.SaveFileDialog(*ctx, runtime.SaveDialogOptions{DefaultFilename: name})
+		},
+		Links: links{},
+		Card: &card{
+			width:  minWidth,
+			height: minHeight,
+			minSize: func(w, h int) {
+				if ctx := window.Load(); ctx != nil {
+					runtime.WindowSetMinSize(*ctx, w, h)
+				}
+			},
+		},
 	})
+	// a shortcut that started the app opens its program; the window
+	// stays out of the way unless there is something to ask
+	start := options.Normal
+	if key, ok := desktop.LaunchArg(os.Args[1:]); ok {
+		desktop.QueueLaunch(app, key)
+		start = options.Minimised
+	}
 
 	messages := windows.DefaultMessages()
 	messages.DownloadPage = "PVM Desktop needs the Microsoft Edge WebView2 Runtime, which is not installed. Press OK to open Microsoft's download page. Minimum version: "
 	// what wails.Run returns after that dialog; main shows it
 	messages.FailedToInstall = "Install the WebView2 Runtime, then open PVM Desktop again."
 	return wails.Run(&options.App{
-		Title:       "PVM Desktop",
-		Width:       1100,
-		Height:      720,
-		MinWidth:    800,
-		MinHeight:   540,
+		Title:            "PVM Desktop",
+		Width:            1100,
+		Height:           720,
+		MinWidth:         minWidth,
+		MinHeight:        minHeight,
+		WindowStartState: start,
+		// the page draws the title bar: the app menu, the tasks and the
+		// window buttons in one row, as the design has it
+		Frameless:   true,
 		AssetServer: &assetserver.Options{Assets: assets},
 		Logger:      quiet{},
 		// the single-instance lock is held by now, so no other app is
@@ -119,7 +149,11 @@ func run() error {
 		Bind:       []any{app},
 		SingleInstanceLock: &options.SingleInstanceLock{
 			UniqueId: "pvm-desktop",
-			OnSecondInstanceLaunch: func(options.SecondInstanceData) {
+			OnSecondInstanceLaunch: func(second options.SecondInstanceData) {
+				if key, ok := desktop.LaunchArg(second.Args); ok {
+					desktop.QueueLaunch(app, key)
+					return
+				}
 				if ctx := window.Load(); ctx != nil {
 					runtime.WindowUnminimise(*ctx)
 					runtime.WindowShow(*ctx)

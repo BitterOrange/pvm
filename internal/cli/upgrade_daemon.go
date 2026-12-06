@@ -7,7 +7,7 @@ func prepareDaemonForRuntimeChange(goos string, daemonRunning, noRestart bool, s
 		return nil
 	}
 	if stop() != 0 {
-		return fmt.Errorf("could not stop the daemon before replacing pvm; retry the command or restore with `pvm upgrade --rollback -y`")
+		return fmt.Errorf("could not stop the daemon before replacing pvm; nothing was replaced; retry the command, or start it again with `pvm daemon start`")
 	}
 	return nil
 }

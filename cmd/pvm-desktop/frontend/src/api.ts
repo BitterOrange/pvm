@@ -12,6 +12,7 @@ export interface State {
   tcg_fallback: number;
   data_dir: string;
   host_cpus: number; // the host's logical processors
+  host_mem_mb: number;
   qemu: QEMUState;
   marker: string;
 }
@@ -53,6 +54,23 @@ export interface QEMUBuild {
   virtio_9p: boolean;
   withdrawn: string;
   whpx_avx_ok: boolean;
+  size_mb: number; // project builds only
+  installed_at: string; // RFC 3339, project builds only
+}
+
+// QEMUPinned is a build this pvm pins for the host.
+export interface QEMUPinned {
+  id: string;
+  size_mb: number;
+  recommended: boolean;
+  installed: boolean;
+  withdrawn: string;
+}
+
+export interface QEMULeftover {
+  path: string;
+  reason: string;
+  size_mb: number;
 }
 
 export interface VM {
@@ -68,7 +86,13 @@ export interface VM {
   exit_own: boolean;
   default: boolean;
   qemu: string; // the build the VM is pinned to; "" follows the default
+  qemu_missing: boolean; // the pinned build is not installed
   avx: boolean;
+  user: string;
+  ip: string; // "" before it has one
+  uptime_s: number; // how long a running VM has run
+  tz: string; // the region its exit gave it
+  locale: string;
 }
 
 export interface CatalogApp {
@@ -81,15 +105,58 @@ export interface CatalogApp {
   start: string;
 }
 
+// Shortcut is a Windows shortcut PVM Desktop made for a program.
+export interface Shortcut {
+  key: string; // the program, as AppEntry.key
+  place: "desktop" | "start";
+  missing: boolean; // the file is gone
+}
+
+// Launch is what a shortcut asked for: a program key, or why it was refused.
+export interface Launch {
+  key: string;
+  error: string;
+}
+
 export interface Exit {
   name: string;
-  kind: "agent" | "warp";
+  kind: "agent" | "warp" | "mihomo";
   endpoint: string;
-  tz: string;
-  locale: string;
+  server: string; // the control plane, agent exits only
+  transport: string; // udp or tcp, agent exits only
+  tz: string; // "" for automatic
+  tz_auto: string; // the zone found from the exit's address, "" before
+  locale: string; // "" for automatic: en_US.UTF-8
   default: boolean;
+  ip_mode: string; // static, dynamic or off
+  ip_scope: string;
+  anchor: string; // where the address was first seen
+  anchor_ip: string;
+  node: string; // mihomo only
+  chain: string[]; // the nodes traffic passes, the exit node last
+  file: string; // the config file a mihomo exit came from
+  subscription: Subscription | null;
   vms: string[];
   rules: string[];
+}
+
+// The link of a subscription holds the provider's token and never
+// reaches the page; host names where it is.
+export interface Subscription {
+  host: string;
+  every: string; // off, 6h, 12h, 24h or 7d
+  updated_at: string; // RFC 3339, "" before the first update
+  error: string; // why the last update failed
+  added: string[];
+  removed: string[];
+  kept: string[]; // nodes of the chain gone from the subscription
+}
+
+// Where a mihomo exit's nodes come from: a file or a subscription link.
+export interface MihomoSource {
+  name: string;
+  file: string;
+  link: string;
 }
 
 export interface Workspace {
@@ -158,6 +225,7 @@ export interface AddExitRequest {
   invite: string;
   server: string;
   token: string;
+  transport: string; // auto, udp or tcp
 }
 
 export interface CreateWorkspaceRequest {
@@ -168,6 +236,50 @@ export interface CreateWorkspaceRequest {
   read_only: boolean;
   confirmed: boolean;
   start: boolean;
+}
+
+// Disk is how much of its disk a running VM's guest uses, in MiB.
+export interface Disk {
+  used_mb: number;
+  total_mb: number;
+}
+
+export interface Snapshot {
+  exists: boolean;
+  cpus: number;
+  mem_mb: number;
+  created_at: string; // RFC 3339
+  consumed: boolean;
+  build: string;
+}
+
+export interface PortMap {
+  host_port: number;
+  guest_port: number;
+  proto: "tcp" | "udp";
+}
+
+export interface Mount {
+  host: string;
+  guest: string;
+  read_only: boolean;
+}
+
+export interface RouteRule {
+  type: "domain-suffix" | "domain-prefix" | "domain-keyword" | "cidr";
+  pattern: string;
+  action: "direct" | "proxy" | "internal";
+  exit: string; // proxy: an exit or noexit
+  dns: string; // internal: a resolver, "" for the host's
+}
+
+// Sent, an empty field leaves that setting as it is.
+export interface ExitOptions {
+  tz: string;
+  locale: string;
+  ip_mode: string;
+  ip_scope: string;
+  rebind: boolean;
 }
 
 export interface Step {
@@ -199,6 +311,18 @@ export interface Backend {
   State(): Promise<State>;
   VMs(): Promise<VM[]>;
   InstalledApps(vm: string): Promise<CatalogApp[]>;
+  // AppIcons maps programs to data URLs of their icons in the VM.
+  AppIcons(vm: string, programs: string[]): Promise<Record<string, string>>;
+  Shortcuts(): Promise<Shortcut[]>;
+  // icon is a PNG of at most 256 pixels, in base64
+  AddShortcut(key: string, name: string, place: string, icon: string): Promise<void>;
+  RemoveShortcut(key: string, place: string): Promise<void>;
+  TakeLaunches(): Promise<Launch[]>;
+  // LaunchCard shows the window as a shortcut's launch card of width by
+  // height pixels at the bottom right of the screen; EndLaunchCard puts it
+  // back, or shows it
+  LaunchCard(width: number, height: number): Promise<void>;
+  EndLaunchCard(show: boolean): Promise<void>;
   AppSettings(vm: string): Promise<AppConfig>;
   Catalog(): Promise<CatalogApp[]>;
   Exits(): Promise<Exit[]>;
@@ -209,8 +333,22 @@ export interface Backend {
   CreateDefaults(): Promise<CreateDefaults>;
   PickFolder(): Promise<string>;
   QEMUBuilds(): Promise<QEMUBuild[]>;
+  QEMUPinned(): Promise<QEMUPinned[]>;
+  QEMULeftovers(): Promise<QEMULeftover[]>;
+  InstallQEMUBuild(tag: string): Promise<Task>;
+  CleanQEMU(confirmed: boolean): Promise<Task>;
   PickQEMUArchive(): Promise<string>;
   CheckQEMUAgain(): Promise<void>;
+  Snapshot(vm: string): Promise<Snapshot>;
+  Disk(vm: string): Promise<Disk>;
+  Ports(vm: string): Promise<PortMap[]>;
+  Mounts(vm: string): Promise<Mount[]>;
+  RouteRules(): Promise<RouteRule[]>;
+  PickMihomoFile(): Promise<string>;
+  // name is the file name the dialog suggests; "" when cancelled
+  PickSaveFile(name: string): Promise<string>;
+  // the release the CLI's last update check found, when newer, or ""
+  Upgrade(): Promise<string>;
 
   StartDaemon(): Promise<Task>;
   StopDaemon(confirmed: boolean): Promise<Task>;
@@ -233,10 +371,13 @@ export interface Backend {
   AddExit(request: AddExitRequest): Promise<Task>;
   AddWarpExit(name: string): Promise<Task>;
   TestExit(name: string, speed: boolean): Promise<Task>;
-  RemoveExit(name: string, confirmed: boolean): Promise<Task>;
+  // moveTo is where the default route, VMs and rules using it go first
+  RemoveExit(name: string, moveTo: string, confirmed: boolean): Promise<Task>;
+  DeployExit(name: string, ssh: string, transport: string): Promise<Task>;
   RunWorkspaceApp(id: string, target: string, start: boolean): Promise<Task>;
   OpenWorkspaceFiles(id: string, start: boolean): Promise<Task>;
   SyncWorkspace(id: string, direction: "push" | "pull"): Promise<Task>;
+  CloneWorkspace(id: string, dest: string): Promise<Task>;
   CreateWorkspace(request: CreateWorkspaceRequest): Promise<Task>;
   RemoveWorkspace(id: string, confirmed: boolean): Promise<Task>;
   SetDaemonAtLogin(on: boolean): Promise<Task>;
@@ -245,16 +386,51 @@ export interface Backend {
   UseOfficialQEMU(): Promise<Task>;
   UseQEMU(id: string): Promise<Task>;
   RemoveQEMU(id: string, confirmed: boolean): Promise<Task>;
+  SaveSnapshot(vm: string, confirmed: boolean): Promise<Task>;
+  RemoveSnapshot(vm: string, confirmed: boolean): Promise<Task>;
+  MapPort(vm: string, hostPort: number, guestPort: number, udp: boolean): Promise<Task>;
+  UnmapPort(hostPort: number, udp: boolean): Promise<Task>;
+  AddMount(vm: string, host: string, guest: string, readOnly: boolean): Promise<Task>;
+  RemoveMount(vm: string, guest: string): Promise<Task>;
+  // was is the list the page read; a list changed since is refused
+  SaveRouteRules(was: RouteRule[], want: RouteRule[]): Promise<Task>;
+  ExplainRoute(vm: string, target: string): Promise<Task>;
+  SetExitOptions(name: string, options: ExitOptions): Promise<Task>;
+  ExportClientConfig(name: string, path: string): Promise<Task>;
+  ImportMihomoExit(name: string, path: string, node: string): Promise<Task>;
+  ImportMihomoSubscription(name: string, link: string, node: string): Promise<Task>;
+  // the nodes a source holds, before an exit is added from it
+  ReadMihomoNodes(source: MihomoSource): Promise<string[]>;
+  // the nodes of a mihomo exit
+  MihomoNodes(name: string): Promise<string[]>;
+  UpdateMihomoExit(name: string): Promise<Task>;
+  // chain runs from the first relay to the exit node
+  SetMihomoChain(name: string, chain: string[]): Promise<Task>;
+  SetMihomoUpdateEvery(name: string, every: string): Promise<Task>;
+  Doctor(): Promise<Task>;
+  CheckVM(vm: string): Promise<Task>;
+  AuditVM(vm: string): Promise<Task>;
+  ExportDiag(path: string, offline: boolean): Promise<Task>;
+  CheckForUpgrade(): Promise<Task>;
 
+  // StopTask lets the running step end and skips the steps after it
+  StopTask(id: number): Promise<void>;
   OpenTerminal(name: string): Promise<void>;
   OpenWorkspaceTerminal(id: string): Promise<void>;
   OpenWorkspaceFolder(id: string): Promise<void>;
+  OpenDataFolder(): Promise<void>;
   SetAppAtLogin(on: boolean): Promise<void>;
 }
 
 interface Runtime {
   EventsOn(name: string, callback: (data: never) => void): () => void;
   WindowIsMinimised(): Promise<boolean>;
+  WindowUnminimise(): void;
+  WindowShow(): void;
+  WindowMinimise(): void;
+  WindowToggleMaximise(): void;
+  WindowIsMaximised(): Promise<boolean>;
+  Quit(): void;
   ClipboardSetText(text: string): Promise<boolean>;
   BrowserOpenURL(url: string): void;
 }
@@ -273,8 +449,31 @@ export interface Bridge {
   onTask(callback: (task: Task) => void): void;
   onTaskOutput(callback: (output: TaskOutput) => void): void;
   windowIsMinimised(): Promise<boolean>;
+  // onLaunch hears that a shortcut asked for a program
+  onLaunch(callback: () => void): void;
+  // showWindow brings a minimised window back, as when a shortcut needs
+  // to ask or failed
+  showWindow(): void;
+  // the window has no frame: the page draws its buttons
+  minimiseWindow(): void;
+  toggleMaximised(): void;
+  windowIsMaximised(): Promise<boolean>;
+  // closeWindow ends the app, after asking if tasks are running
+  closeWindow(): void;
   copyText(text: string): Promise<boolean>;
   openURL(url: string): void;
+  // planned is set where the commands pvm does not have yet can be tried
+  planned?: Planned;
+}
+
+// Planned is what the design shows that pvm has no command for yet. The
+// browser mock carries it, so the design can be tried; the real app
+// shows it greyed out.
+export interface Planned {
+  SetExitTransport(name: string, transport: string): Promise<Task>;
+  // the invite, pvmx1:...
+  CreateExitInvite(name: string): Promise<string>;
+  UninstallApp(vm: string, id: string): Promise<Task>;
 }
 
 let bridge: Bridge = {
@@ -282,6 +481,16 @@ let bridge: Bridge = {
   onTask: (callback) => void window.runtime.EventsOn("task", callback),
   onTaskOutput: (callback) => void window.runtime.EventsOn("task-output", callback),
   windowIsMinimised: () => window.runtime.WindowIsMinimised(),
+  onLaunch: (callback) => void window.runtime.EventsOn("launch", callback),
+  showWindow: () => {
+    window.runtime.WindowUnminimise();
+    window.runtime.WindowShow();
+  },
+  minimiseWindow: () => window.runtime.WindowMinimise(),
+  toggleMaximised: () => window.runtime.WindowToggleMaximise(),
+  windowIsMaximised: () => window.runtime.WindowIsMaximised(),
+  // Quit runs OnBeforeClose, which asks while tasks run
+  closeWindow: () => window.runtime.Quit(),
   copyText: (text) => window.runtime.ClipboardSetText(text),
   openURL: (url) => window.runtime.BrowserOpenURL(url),
 };
@@ -296,6 +505,13 @@ export function connect(other: Bridge): void {
 }
 
 export const backend = (): Backend => bridge.backend();
+export const planned = (): Planned | undefined => bridge.planned;
+export const onLaunch = (callback: () => void): void => bridge.onLaunch(callback);
+export const showWindow = (): void => bridge.showWindow();
+export const minimiseWindow = (): void => bridge.minimiseWindow();
+export const toggleMaximised = (): void => bridge.toggleMaximised();
+export const windowIsMaximised = (): Promise<boolean> => bridge.windowIsMaximised();
+export const closeWindow = (): void => bridge.closeWindow();
 
 export const onTask = (callback: (task: Task) => void): void => bridge.onTask(callback);
 
