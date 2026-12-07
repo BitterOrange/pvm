@@ -252,7 +252,7 @@ ufw route allow in on pvmexit1 out on eth0
 
 近期版本（全部版本见 [docs/release-notes](docs/release-notes)，每个版本的中文版为 `vX.Y.Z.zh-CN.md`）：
 
-- **v1.5.3**（进行中）：Windows（WHPX）上新建的虚拟机在验证过的构建上默认启用 AVX（`pvm create --no-avx` 可不启用）；Windows 上可按虚拟机启用 virgl GPU（`--virgl`，需 pvm-qemu `11.1.3-pvm2`），客户机的 OpenGL 在宿主机 GPU 上运行；`pvm upgrade --no-backup` 不保留旧二进制，也就无法回退；缩放后的 `pvm app` 窗口改用双线性平滑，不再呈块状。
+- **v1.5.3**：Windows（WHPX）上新建的虚拟机在验证过的构建上默认启用 AVX（`pvm create --no-avx` 可不启用）；Windows 上可按虚拟机启用 virgl GPU（`--virgl`，需 pvm-qemu `11.1.3-pvm2`），客户机的 OpenGL 在宿主机 GPU 上运行；`pvm upgrade --no-backup` 不保留旧二进制，也就无法回退；缩放后的 `pvm app` 窗口改用双线性平滑，不再呈块状。
 - **v1.5.2**：PVM Desktop 按设计稿重做，可为虚拟机里的程序建桌面快捷方式；Mihomo 出口可以来自订阅链接，pvm 会保持更新；`pvm app` 的小块更新和停顿后的第一帧直接无损发送，拖选文字时高亮紧跟鼠标，不再先模糊后变清晰；基于 core26 的 Firefox snap 又能启动了，网页应用也能共用同一个 Firefox；Firefox 全屏播放视频时画面正好铺满屏幕，不再超出下边缘；gedit 和 Firefox 里的文字改为无损发送，速度也更快：滚动文字页面从约 13 fps 提高到约 23 fps；应用现在能识别出虚拟机的 Xfce 桌面，Chromium 会把密钥存进密钥环，Claude Desktop 因此能保存登录 token；镜像改用各发行版自带的 Firefox（Ubuntu 上是 snap 版），旧的 Ubuntu 虚拟机运行 `pvm app install firefox` 也会换过去，此前 unattended-upgrades 会让它在 Mozilla 的 deb 和 snap 之间来回切换；应用能看到宿主的多个显示器，菜单和全屏窗口都会落在所属的显示器上。
 - **v1.5.1**：macOS 上 `pvm app` 的剪贴板桥接只发给前台的虚拟机，不再回传，多个文件不再丢失，CPU 开销也大幅降低。
 - **v1.5.0**：按虚拟机选择 QEMU 构建，WHPX 上可用 AVX；`noexit` 和 `default` 路由，以及可屏蔽目标的分流规则；出口路由不再落到其他出口；删除 `pvm exit-agent` 和 v1.4.x 的 QEMU 收编。
@@ -267,6 +267,7 @@ ufw route allow in on pvmexit1 out on eth0
 - `pvm desktop --modern`（桌面作为宿主机窗口）成为默认（1.6.x）
 - WSL2 上的 `pvm app`
 - WHPX 上的 AVX：在 AMD 主机上做长时间测试
+- 让 snap 应用（如 Ubuntu 的 Firefox）也用上 virgl GPU：在带 GPU 的 Xorg 上运行应用显示；pvm Desktop 里的 virgl 开关
 
 细节和候选项见 [docs/roadmap.md](docs/roadmap.md)。
 
