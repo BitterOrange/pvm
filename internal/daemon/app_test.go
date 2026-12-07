@@ -516,7 +516,7 @@ func TestLineWriterSplitsLinesAndProgress(t *testing.T) {
 // With a virgl GPU, apps start through VirtualGL with synchronous
 // readback; Chromium apps keep --disable-gpu and skip it.
 func TestAppLaunchVirgl(t *testing.T) {
-	bin, opts, argv := fakeAppBin(t)
+	bin, _, argv := fakeAppBin(t)
 	app := t.TempDir()
 	writeScript(t, filepath.Join(app, "electron"), "exit 0")
 	if err := os.WriteFile(filepath.Join(app, "v8_context_snapshot.bin"), nil, 0o644); err != nil {
@@ -530,7 +530,7 @@ func TestAppLaunchVirgl(t *testing.T) {
 		virgl bool
 		want  []string
 	}{
-		{"plain", true, []string{"vglrun", "-d", "egl", "plain", "a"}},
+		{"plain", true, []string{"env", "VGL_READBACK=sync", "vglrun", "-d", "egl", "plain", "a"}},
 		{"plain", false, []string{"plain", "a"}},
 		{"electron", true, []string{"electron", "--disable-gpu", "a"}},
 	} {
@@ -550,13 +550,6 @@ func TestAppLaunchVirgl(t *testing.T) {
 		}
 		if strings.Join(got, "|") != strings.Join(tc.want, "|") {
 			t.Errorf("%s virgl %v: argv = %q, want %q", tc.prog, tc.virgl, got, tc.want)
-		}
-		o, err := os.ReadFile(opts)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if has := strings.Contains(string(o), "VGL_READBACK=sync"); has != (tc.virgl && tc.prog == "plain") {
-			t.Errorf("%s virgl %v: VGL_READBACK in %q", tc.prog, tc.virgl, o)
 		}
 	}
 }

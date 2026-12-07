@@ -534,11 +534,11 @@ const webappWindows = `webapp_windows() { wmctrl -lx 2>/dev/null | awk '$3 == "N
 // Firefox, starting it if needed, and prints the window as WINDOW=<id>.
 func webappLaunchScript(a *appRecord, virgl bool) string {
 	url := shellQuote(a.URL)
-	vgl, vglEnv := "", ""
+	vgl := ""
 	if virgl {
-		vgl, vglEnv = `nogpu=
+		vgl = `nogpu=
 bin=$(readlink -f "$(command -v firefox)")
-`+appVGL, " -E VGL_READBACK=sync"
+` + appVGL
 	}
 	kiosk := ""
 	if a.Kiosk {
@@ -557,7 +557,7 @@ if systemctl --user is-active --quiet ` + webappUnit + `; then
   firefox --profile "$profile" --new-window ` + url + ` >/dev/null 2>&1
 else
   systemctl --user reset-failed ` + webappUnit + ` >/dev/null 2>&1 || true
-  systemd-run --user --quiet --collect --unit=` + webappUnit + ` ` + appXEnv + vglEnv + ` -- $vgl firefox --profile "$profile" --class ` + webappClass + ` --name ` + webappClass + ` ` + url + `
+  systemd-run --user --quiet --collect --unit=` + webappUnit + ` ` + appXEnv + ` -- $vgl firefox --profile "$profile" --class ` + webappClass + ` --name ` + webappClass + ` ` + url + `
 fi
 win=
 for i in $(seq 1 300); do
@@ -626,7 +626,7 @@ bin=$(readlink -f "$(command -v "$1")")
 const appVGL = `vgl=
 case "$bin" in
   /snap/*) ;;
-  *) [ -n "$nogpu" ] || vgl="vglrun -d egl" ;;
+  *) [ -n "$nogpu" ] || vgl="env VGL_READBACK=sync vglrun -d egl" ;;
 esac
 `
 
@@ -686,9 +686,9 @@ func appLaunchScript(a *appRecord, cwd, root string, renderCPUs int, virgl bool)
 	if a.Kind == "url" {
 		return webappLaunchScript(a, virgl)
 	}
-	vgl, vglEnv := "", ""
+	vgl := ""
 	if virgl {
-		vgl, vglEnv = appVGL, " -E VGL_READBACK=sync"
+		vgl = appVGL
 	}
 	unit := appUnitPrefix + a.ID
 	workDir, workDirOpt := "", ""
@@ -723,7 +723,7 @@ fi
 shift
 systemctl --user reset-failed ` + unit + ` >/dev/null 2>&1 || true
 before=$(DISPLAY=` + appDisplay + ` wmctrl -l 2>/dev/null | awk '{print $1}')
-systemd-run --user --quiet --collect --unit=` + unit + workDirOpt + ` ` + appXEnv + vglEnv + ` $nocsd -- $vgl "$prog" $nogpu "$@"
+systemd-run --user --quiet --collect --unit=` + unit + workDirOpt + ` ` + appXEnv + ` $nocsd -- $vgl "$prog" $nogpu "$@"
 ` + pinWait + `# up to 2 s for the app to fail at once, which a new window ends early
 for i in $(seq 1 25); do
   systemctl --user is-active --quiet ` + unit + ` || break
