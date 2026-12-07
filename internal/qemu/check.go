@@ -230,6 +230,13 @@ func Probe(system string) (Caps, error) {
 		}
 	}
 	caps.Virtio9p = devices["virtio-9p-pci-non-transitional"]
+	if devices[VirglDevice] {
+		displays, _, err := helpWords(system, "-display")
+		if err != nil {
+			return caps, err
+		}
+		caps.Virgl = displays["egl-headless"]
+	}
 	if !caps.Virtio9p && runtime.GOOS != "windows" {
 		return caps, fmt.Errorf("it has no virtio-9p (built without VirtFS)")
 	}

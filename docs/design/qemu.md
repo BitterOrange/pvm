@@ -68,7 +68,7 @@ Each project archive carries `<arch>/pvm-qemu.json` (schema 1):
 
 It renders as `11.1.3-pvm1@<sha[:12]>`.
 
-A project build is accepted only when its `build` equals the directory name, its `host` matches the running host, the parsed `--version` equals `qemu_version`, every file matches `SHA256SUMS` with no unlisted file, the tag is not revoked, and `declares` agrees with the probes. Capabilities that change guest-visible CPU behaviour (`whpx_avx_ok`, `whpx_cpuid_cet`, `whpx_kernel_irqchip`) are never read from the archive; they come only from pvm's pin table.
+A project build is accepted only when its `build` equals the directory name, its `host` matches the running host, the parsed `--version` equals `qemu_version`, every file matches `SHA256SUMS` with no unlisted file, the tag is not revoked, and `declares` agrees with the probes. Capabilities that change guest-visible CPU behaviour (`whpx_avx_ok`, `whpx_cpuid_cet`, `whpx_kernel_irqchip`) and `virgl` are never read from the archive; they come only from pvm's pin table.
 
 ## State and layout
 
@@ -124,7 +124,7 @@ The v1.4.0 notes say that QEMU on PATH, in `/usr/local`, in Program Files (where
 
 - `repo` and `workflow`;
 - `min_version{host}` and `recommended{host}`;
-- `builds{<tag>: {hosts{<host>: {asset, sha256, size, tree_sha256, system_sha256, source_assets[]}}, declares{whpx_avx_ok, whpx_cpuid_cet, whpx_kernel_irqchip}}}`, where `tree_sha256` is the SHA-256 of the archive's `SHA256SUMS`;
+- `builds{<tag>: {hosts{<host>: {asset, sha256, size, tree_sha256, system_sha256, source_assets[]}}, declares{whpx_avx_ok, whpx_cpuid_cet, whpx_kernel_irqchip, virgl}}}`, where `tree_sha256` is the SHA-256 of the archive's `SHA256SUMS`;
 - `revoked{<tag>: reason}`;
 - `official_validated[]`, the official channel versions pvm has validated for CPU capabilities (phase 2).
 
@@ -348,7 +348,7 @@ The repository exists: github.com/BitterOrange/pvm-qemu, created by hand by the 
 
 `verify-upstream.sh` fetches `qemu-<v>.tar.xz` and its `.sig` from download.qemu.org over HTTPS only. All of these are required: `gpg --show-keys` of the committed key yields exactly the pinned fingerprint, `gpgv --status-fd 1` emits `VALIDSIG` for it, and the SHA-256 equals the env file. Patches apply with `patch -p1 --forward --fuzz=0 --batch`, each patch's SHA-256 goes into the manifest, and only commits already merged upstream are allowed. `ci.yml` proves the checks fail on a flipped tarball byte, a substituted `.sig` and a corrupted patch context.
 
-Patch sets: none for `11.1.3-pvm1` and `11.2.0-pvm1`; the three WHPX XSAVE commits, which touch only `target/i386/whpx`, were built as `11.1.3-pvm2` for the AVX soak and are not released (see [CPU profiles and AVX](#cpu-profiles-and-avx)). A larger `FD_SETSIZE` for Windows (roadmap: port maps) would get its own tag.
+Patch sets: none for `11.1.3-pvm1`, `11.1.3-pvm2` and `11.2.0-pvm1`; the three WHPX XSAVE commits, which touch only `target/i386/whpx`, were built as a test build for the AVX soak and are not released (see [CPU profiles and AVX](#cpu-profiles-and-avx)). `11.1.3-pvm2` builds Windows natively in MSYS2 and bundles virglrenderer with its own patches (see [virgl GPU](#virgl-gpu)). A larger `FD_SETSIZE` for Windows (roadmap: port maps) would get its own tag.
 
 ### Builds per OS
 
@@ -447,7 +447,7 @@ Exit: a fresh Windows 11 VM without `gh` reaches a running WHPX VM through Deskt
 
 ### Phase 2a: the next pvm-qemu build
 
-`11.2.0-pvm1`, or `11.1.4-pvm1` once its tarball is published, released for their own fixes. WHPX AVX does not wait for it: `11.1.3-pvm1` passed the AVX soak with CET cleared in the guest, and the `11.1.3-pvm2` test build (the three upstream WHPX XSAVE backports) only removed the `failed to get xsave state` log lines, so it is not released. A build gets `whpx_avx_ok` after the soak below, and `whpx_cpuid_cet` only once it carries an upstream fix that makes WHPX honour `-cet-ss` and `-cet-ibt`. Exit: published with attestations and sources.
+`11.2.0-pvm1`, or `11.1.4-pvm1` once its tarball is published, released for their own fixes. WHPX AVX does not wait for it: `11.1.3-pvm1` passed the AVX soak with CET cleared in the guest, and a test build with the three upstream WHPX XSAVE backports only removed the `failed to get xsave state` log lines, so it is not released. A build gets `whpx_avx_ok` after the soak below, and `whpx_cpuid_cet` only once it carries an upstream fix that makes WHPX honour `-cet-ss` and `-cet-ibt`. Exit: published with attestations and sources.
 
 ### Phase 2b: pvm v1.5.0
 
@@ -575,7 +575,7 @@ Taken on 2026-11-27. Decisions 2, 4 and 14 took the simpler alternative; the oth
 19. **Authenticode** for pvm-qemu binaries: none for now; revisited on Smart App Control or Defender reports.
 20. **What v1.4.0 pins.** The newest stock tag that passed the phase 0 run on all three hosts, today `11.1.3-pvm1`, with the phase 1 WHPX arguments unchanged.
 21. **Update cadence and revocation.** Re-pin within 14 days of an upstream stable or security release that affects the shipped configuration; revoke builds with a known security or data-loss bug.
-22. **Phase 2 build.** AVX uses whichever pinned build passed the soak, `11.1.3-pvm1` today; `11.1.3-pvm2` is not released.
+22. **Phase 2 build.** AVX uses whichever pinned build passed the soak, `11.1.3-pvm1` and `11.1.3-pvm2` today; the XSAVE test build is not released.
 23. **AVX policy.** Opt-in in v1.5.0 with CET cleared in the guest, the default for new VMs from v1.5.2 after real use on an Intel host. Who provides the second-vendor WHPX host is still open.
 24. **No self-hosted runner** for this work.
 25. **Uninstall keeps builds** and documents `pvm qemu rm --all -y`.
@@ -586,3 +586,14 @@ Taken on 2026-11-27. Decisions 2, 4 and 14 took the simpler alternative; the oth
 ## Past releases and the GPL
 
 v1.1.x to v1.3.6 shipped repackaged QEMU runtimes without the corresponding source, and the commit of the weilnetz build cannot be found in the public repository. A licensing review takes place before v1.4.0 (decision 26), with upstream source pointers in those releases' notes and a decision on whether to remove their standalone runtime assets; removing them breaks `--to` downgrades to those versions, which v1.4+ refuses anyway. This document is not a legal opinion.
+
+## virgl GPU
+
+pvm-qemu `11.1.3-pvm2` builds Windows natively in MSYS2 UCRT64 and bundles virglrenderer 1.3.0, built from its pinned release archive with six patches published in the release: two MSYS2 build fixes, async fence callbacks without eventfd (the 10 ms fence poll had capped every scene near 92 FPS), sRGB readback through an RGBA8 copy (ANGLE reads sRGB surfaces about four times slower), system values as plain uniforms when the host has 12 UBOs per stage (ANGLE on Direct3D 11; the guest needs 12 for `ARB_uniform_buffer_object`), and emulated conditional rendering. The guest still sees OpenGL 2.1, as `EXT_framebuffer_sRGB` (sRGB write control) is missing on GLES; `MESA_GL_VERSION_OVERRIDE=3.3COMPAT` makes Chrome's WebGL work but breaks Firefox, so pvm sets no override.
+
+- `pvmqemu.json` declares `virgl` for `11.1.3-pvm2`; the probe records `caps.virgl` when the build has `virtio-vga-gl` and `egl-headless`. A VM may have a virgl GPU only when both hold (`Toolchain.HasVirgl`), so the declare applies on Windows only, where the build carries it.
+- `vm.json` gains `virgl` (`omitempty`). `pvm create --virgl` and `pvm qemu use --vm <vm> --virgl|--no-virgl` set it; the daemon checks the build on create and on the change, and `BuildArgs` refuses it at every start, so the VM does not start when its build lost it.
+- The argv swaps `-display none` and `virtio-gpu-pci` for `-display egl-headless` and `virtio-vga-gl`.
+- QEMU blocks migration of a virgl GPU, so snapshot create is refused with `ErrVirglSnapshot`, a restore into a VM that has virgl now is refused, and turning virgl on is refused while a snapshot is unconsumed. Native Windows has no RAM snapshots anyway; these keep the rule where it would matter.
+- Apps reach the GPU through VirtualGL (`vglrun -d egl`, `VGL_READBACK=sync`, which was the fastest readback under Xpra). `pvm app` installs the VirtualGL release deb (SHA-256 and the project's signing key pinned in `internal/image/virtualgl.go`) and `acl` the first time, and at every app server start gives the VM user the render node with `setfacl`: a `render` group added now would reach apps only after the user manager restarts, which linger keeps from boot. Chromium apps keep `--disable-gpu`, as their GPU process wants OpenGL 3.3, and snaps cannot preload VirtualGL.
+- Measured on an RTX 3080 laptop under WHPX: glmark2-drm 79 FPS stock virglrenderer, 933 with the fence patch; glmark2 through VirtualGL under Xpra 18, then 49; WebGL 1 and 2 in Firefox about 56 FPS.

@@ -57,6 +57,9 @@ type Spec struct {
 	// WHPXAVX asks for the WHPX AVX profile, used when the build declares
 	// it and config.yaml's whpx_avx is not off.
 	WHPXAVX bool `json:"whpx_avx,omitempty"`
+	// Virgl gives the VM a virgl GPU, which needs a build that declares
+	// virgl; see qemu.VMConfig.Virgl.
+	Virgl bool `json:"virgl,omitempty"`
 
 	// cluster membership (user VMs)
 	ClusterID int    `json:"cluster_id,omitempty"`
@@ -239,6 +242,7 @@ func (s *Spec) QEMUConfig(p *paths.Paths, accel qemu.Accel, linkSock string) qem
 		UUID:              s.UUID,
 		SMBIOSSerials:     s.smbiosSerialsArray(),
 		GPU:               s.GPU,
+		Virgl:             s.Virgl,
 		Balloon:           s.Balloon,
 	}
 }

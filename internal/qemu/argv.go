@@ -101,7 +101,10 @@ type VMConfig struct {
 	UUID          string
 	SMBIOSSerials [3]string
 	GPU           bool // virtio-gpu display device
-	Balloon       bool // virtio-balloon with free-page-reporting and deflate-on-oom
+	// Virgl turns the GPU into virtio-vga-gl, which renders the guest's
+	// OpenGL on the host's GPU through virglrenderer and egl-headless.
+	Virgl   bool
+	Balloon bool // virtio-balloon with free-page-reporting and deflate-on-oom
 }
 
 func validateUnixSocketPath(name, path string) error {
@@ -118,6 +121,9 @@ func validateUnixSocketPath(name, path string) error {
 // StreamPortDevice is the -device value of the pvm.stream port; run state
 // args containing it show the running VM has the port.
 const StreamPortDevice = "virtserialport,chardev=pvmstream,name=pvm.stream"
+
+// VirglDevice is the -device value of a virgl GPU.
+const VirglDevice = "virtio-vga-gl"
 
 func keyval(s string) string { return strings.ReplaceAll(s, ",", ",,") }
 
@@ -168,6 +174,15 @@ func BuildArgs(t *Toolchain, c *VMConfig) ([]string, error) {
 	}
 	if max := MaxCPUs(runtime.GOOS); c.CPUs > max {
 		return nil, fmt.Errorf("cpus %d exceeds the %s limit of %d", c.CPUs, runtime.GOOS, max)
+	}
+	// every start comes here; the build may have changed since virgl was
+	// turned on, and the VM never starts without the GPU it asked for
+	if c.Virgl && (t == nil || !t.HasVirgl()) {
+		label := "this QEMU"
+		if t != nil && t.Build != nil {
+			label = t.Build.Label()
+		}
+		return nil, fmt.Errorf("%s has a virgl GPU, but %s has none validated by this pvm; pin it to a build that has one (pvm qemu ls), or turn virgl off: pvm qemu use --vm %s --no-virgl", c.Name, label, c.Name)
 	}
 	args := []string{}
 
@@ -221,10 +236,14 @@ func BuildArgs(t *Toolchain, c *VMConfig) ([]string, error) {
 			"-smbios", chassis,
 		)
 	}
+	display := "none"
+	if c.Virgl {
+		display = "egl-headless"
+	}
 	args = append(args,
 		"-m", strconv.Itoa(c.MemMB),
 		"-smp", strconv.Itoa(c.CPUs),
-		"-display", "none",
+		"-display", display,
 		"-chardev", chardevSocketArg("ser0", c.SerialSock, c.ConsoleLog),
 		"-serial", "chardev:ser0",
 	)
@@ -242,7 +261,10 @@ func BuildArgs(t *Toolchain, c *VMConfig) ([]string, error) {
 		"-device", "virtio-rng-pci,rng=rng0",
 		"-qmp", qmpEndpointArg(c.QMPSock),
 	)
-	if c.GPU {
+	switch {
+	case c.Virgl:
+		args = append(args, "-device", VirglDevice)
+	case c.GPU:
 		args = append(args, "-device", "virtio-gpu-pci")
 	}
 	if c.Balloon {

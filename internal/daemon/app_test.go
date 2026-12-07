@@ -81,10 +81,13 @@ func TestAppScriptsParse(t *testing.T) {
 		"install":    appInstallScript(true),
 		"server":     appServerScript("skip", "host"),
 		"no keyring": appServerScript("skip", "off"),
-		"cmd":        appLaunchScript(&appRecord{ID: "gedit", Kind: "cmd", Argv: []string{"gedit", "it's a file; rm -rf ~", "$(id)"}}, "", "", 0),
-		"cwd":        appLaunchScript(&appRecord{ID: "gedit", Kind: "cmd", Argv: []string{"gedit"}}, "/workspace/web/it's a dir; $(id)", "/workspace/web", 0),
-		"pin":        appLaunchScript(&appRecord{ID: "claude", Kind: "cmd", Argv: []string{"claude-desktop"}}, "", "", 2),
-		"url":        appLaunchScript(&appRecord{ID: "mail", Kind: "url", URL: "https://example.com/?a=1&b='2'", Kiosk: true}, "", "", 0),
+		"cmd":        appLaunchScript(&appRecord{ID: "gedit", Kind: "cmd", Argv: []string{"gedit", "it's a file; rm -rf ~", "$(id)"}}, "", "", 0, false),
+		"cwd":        appLaunchScript(&appRecord{ID: "gedit", Kind: "cmd", Argv: []string{"gedit"}}, "/workspace/web/it's a dir; $(id)", "/workspace/web", 0, false),
+		"pin":        appLaunchScript(&appRecord{ID: "claude", Kind: "cmd", Argv: []string{"claude-desktop"}}, "", "", 2, false),
+		"url":        appLaunchScript(&appRecord{ID: "mail", Kind: "url", URL: "https://example.com/?a=1&b='2'", Kiosk: true}, "", "", 0, false),
+		"cmd virgl":  appLaunchScript(&appRecord{ID: "gedit", Kind: "cmd", Argv: []string{"gedit"}}, "", "", 2, true),
+		"url virgl":  appLaunchScript(&appRecord{ID: "mail", Kind: "url", URL: "https://example.com/"}, "", "", 0, true),
+		"virgl":      appVirglScript(),
 		"stop":       appStopScript([]appRecord{{ID: "gedit"}, {ID: "mail", Kind: "url", Window: "0x00c00003"}}, false),
 		"rescale":    appRescaleScript(1.25 / 1.5),
 		"desktop":    desktopXpraScript("1920x1080", "skip"),
@@ -147,7 +150,7 @@ func TestAppScriptsParse(t *testing.T) {
 		t.Errorf("cwd not quoted or not passed:\n%s", scripts["cwd"])
 	}
 	// GTK apps leave their title bar to the host when gtk3-nocsd is there
-	if !strings.Contains(scripts["cmd"], `$nocsd -- "$prog" $nogpu "$@"`) || !strings.Contains(scripts["cmd"], "v8_context_snapshot.bin") || !strings.Contains(scripts["install"], "install -y --no-install-recommends gtk3-nocsd") {
+	if !strings.Contains(scripts["cmd"], `$nocsd -- $vgl "$prog" $nogpu "$@"`) || !strings.Contains(scripts["cmd"], "v8_context_snapshot.bin") || !strings.Contains(scripts["install"], "install -y --no-install-recommends gtk3-nocsd") {
 		t.Errorf("gtk3-nocsd not installed or preloaded: %s | %s", scripts["install"], scripts["cmd"])
 	}
 	// a Chromium app's zygotes and renderers go on vCPUs 0-1, every
@@ -228,7 +231,7 @@ func TestAppLaunchDisablesGPUForChromium(t *testing.T) {
 		{"plain", []string{"plain", "a b", "$(id)"}},
 		{"electron", []string{"electron", "--disable-gpu", "a b", "$(id)"}},
 	} {
-		script := appLaunchScript(&appRecord{ID: "x", Kind: "cmd", Argv: []string{tc.prog, "a b", "$(id)"}}, "", "", 0)
+		script := appLaunchScript(&appRecord{ID: "x", Kind: "cmd", Argv: []string{tc.prog, "a b", "$(id)"}}, "", "", 0, false)
 		c := exec.Command("sh", "-c", script)
 		c.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin")
 		if out, err := c.CombinedOutput(); err != nil {
@@ -269,7 +272,7 @@ func TestAppLaunchWorkingDirectory(t *testing.T) {
 		{"missing root", gone, gone, "", appCwdMissing, 4},
 	} {
 		os.Remove(opts)
-		c := exec.Command("sh", "-c", appLaunchScript(&appRecord{ID: "x", Kind: "cmd", Argv: []string{"plain"}}, tc.cwd, tc.root, 0))
+		c := exec.Command("sh", "-c", appLaunchScript(&appRecord{ID: "x", Kind: "cmd", Argv: []string{"plain"}}, tc.cwd, tc.root, 0, false))
 		c.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin")
 		out, err := c.Output()
 		if c.ProcessState.ExitCode() != tc.wantExit {
@@ -507,5 +510,53 @@ func TestLineWriterSplitsLinesAndProgress(t *testing.T) {
 	want := []string{"Get:1 a", "Get:2 b", "Progress 10%", "Progress 20%", "Setting up xpra", "tail"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("lines = %q, want %q", got, want)
+	}
+}
+
+// With a virgl GPU, apps start through VirtualGL with synchronous
+// readback; Chromium apps keep --disable-gpu and skip it.
+func TestAppLaunchVirgl(t *testing.T) {
+	bin, opts, argv := fakeAppBin(t)
+	app := t.TempDir()
+	writeScript(t, filepath.Join(app, "electron"), "exit 0")
+	if err := os.WriteFile(filepath.Join(app, "v8_context_snapshot.bin"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(app, "electron"), filepath.Join(bin, "electron")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		prog  string
+		virgl bool
+		want  []string
+	}{
+		{"plain", true, []string{"vglrun", "-d", "egl", "plain", "a"}},
+		{"plain", false, []string{"plain", "a"}},
+		{"electron", true, []string{"electron", "--disable-gpu", "a"}},
+	} {
+		script := appLaunchScript(&appRecord{ID: "x", Kind: "cmd", Argv: []string{tc.prog, "a"}}, "", "", 0, tc.virgl)
+		c := exec.Command("sh", "-c", script)
+		c.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin")
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v: %s", tc.prog, err, out)
+		}
+		raw, err := os.ReadFile(argv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+		for i := range got {
+			got[i] = filepath.Base(got[i])
+		}
+		if strings.Join(got, "|") != strings.Join(tc.want, "|") {
+			t.Errorf("%s virgl %v: argv = %q, want %q", tc.prog, tc.virgl, got, tc.want)
+		}
+		o, err := os.ReadFile(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if has := strings.Contains(string(o), "VGL_READBACK=sync"); has != (tc.virgl && tc.prog == "plain") {
+			t.Errorf("%s virgl %v: VGL_READBACK in %q", tc.prog, tc.virgl, o)
+		}
 	}
 }

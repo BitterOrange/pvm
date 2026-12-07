@@ -152,6 +152,20 @@ func checkAVXRequest(want bool, accel qemu.Accel, tc *qemu.Toolchain) error {
 	return nil
 }
 
+// checkVirglRequest refuses a virgl GPU on a build that does not declare
+// virgl or was not probed to have it on this host; pvm never starts
+// the VM without the GPU it asked for.
+func checkVirglRequest(want bool, tc *qemu.Toolchain) error {
+	if !want || tc.HasVirgl() {
+		return nil
+	}
+	label := "this QEMU"
+	if tc.Build != nil {
+		label = tc.Build.Label()
+	}
+	return fmt.Errorf("%s has no virgl GPU validated by this pvm; use a build that has one (pvm qemu ls), or turn virgl off: pvm qemu use --vm <vm> --no-virgl", label)
+}
+
 // qemuProblem is why VMs cannot start now, or "".
 func (s *Server) qemuProblem() string {
 	if _, _, err := s.qemu(); err != nil {

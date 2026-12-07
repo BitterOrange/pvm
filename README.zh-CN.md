@@ -198,6 +198,7 @@ pvm qemu check --default    # 退出码 0 正常，3 未配置，1 不合格
 pvm qemu gc -y              # 清理旧版本留下的目录
 pvm qemu use official --vm dev1   # 固定一台已停止的虚拟机；用 default 恢复跟随默认构建
 pvm qemu use --vm dev1 --no-avx   # Windows：关闭一台虚拟机的 AVX；--avx 重新启用
+pvm qemu use --vm dev1 --virgl    # Windows：给一台已停止的虚拟机加 virgl GPU；--no-virgl 去掉
 ```
 
 每个构建在首次使用前和二进制变化后，都必须通过版本、加速器、设备、试启动和固件检查；文件被改动的项目构建会被拒绝。RAM 快照只能恢复到写入它的同一构建。没有 QEMU 时 daemon 照常运行，装好新构建后无需重启即可使用。
@@ -205,6 +206,8 @@ pvm qemu use --vm dev1 --no-avx   # Windows：关闭一台虚拟机的 AVX；--a
 每台虚拟机默认使用默认构建，也可以用 `pvm create --qemu <tag>|official` 或 `pvm qemu use ... --vm` 固定到某个构建。固定的构建缺失或检查不通过时，这台虚拟机会报错无法启动；pvm 绝不换用其他构建运行它，`pvm qemu rm` 也会拒绝删除被固定的构建。
 
 在 Windows（WHPX）上，新建的虚拟机在本 pvm 验证过的构建上（见 `pvm qemu ls` 的 WHPX-AVX 列）默认使用宿主机的 AVX；pvm 会设置客户机内核参数，重启一次检查参数，再以 AVX 重启虚拟机。`pvm create --no-avx` 新建不带 AVX 的虚拟机，`pvm qemu use --vm dev1 --avx` 或 `--no-avx` 修改已有的虚拟机；v1.5.2 之前创建的虚拟机保持原来的设置。在 `~/.pvm/config.yaml` 里设置 `whpx_avx: off`，所有虚拟机下次启动时都会关闭 AVX，新建的虚拟机也不带 AVX。
+
+在 Windows 上，虚拟机可以带 virgl GPU（默认不带）：`pvm create --virgl`，或对已停止的虚拟机执行 `pvm qemu use --vm dev1 --virgl`。客户机的 OpenGL 随后通过 QEMU 里的 virglrenderer 和 ANGLE（Direct3D 11）在宿主机 GPU 上运行，前提是构建带有它（见 `pvm qemu ls` 的 VIRGL 列；Windows 上为 `11.1.3-pvm2` 及之后的构建）。用 `pvm app` 启动的应用通过 VirtualGL 渲染，pvm 第一次会在虚拟机里安装它：项目自己签名的发布 deb，按 SHA-256 和签名密钥固定。带 virgl GPU 的虚拟机没有 RAM 快照，因为 QEMU 无法保存它的 GPU 状态。限制：客户机看到的是 OpenGL 2.1（Firefox 里 WebGL 1 和 2 可用）；Chromium 应用仍用软件绘制，因为它们的 GPU 进程需要 OpenGL 3.3；Ubuntu 镜像里的 Firefox snap 无法加载 VirtualGL，Debian 的 Firefox 可以；桌面（`pvm desktop`）不使用它。
 
 ## 支持的镜像和宿主机
 
@@ -249,7 +252,7 @@ ufw route allow in on pvmexit1 out on eth0
 
 近期版本（全部版本见 [docs/release-notes](docs/release-notes)，每个版本的中文版为 `vX.Y.Z.zh-CN.md`）：
 
-- **v1.5.3**（进行中）：Windows（WHPX）上新建的虚拟机在验证过的构建上默认启用 AVX（`pvm create --no-avx` 可不启用）；`pvm upgrade --no-backup` 不保留旧二进制，也就无法回退。
+- **v1.5.3**（进行中）：Windows（WHPX）上新建的虚拟机在验证过的构建上默认启用 AVX（`pvm create --no-avx` 可不启用）；Windows 上可按虚拟机启用 virgl GPU（`--virgl`，需 pvm-qemu `11.1.3-pvm2`），客户机的 OpenGL 在宿主机 GPU 上运行；`pvm upgrade --no-backup` 不保留旧二进制，也就无法回退；缩放后的 `pvm app` 窗口改用双线性平滑，不再呈块状。
 - **v1.5.2**：PVM Desktop 按设计稿重做，可为虚拟机里的程序建桌面快捷方式；Mihomo 出口可以来自订阅链接，pvm 会保持更新；`pvm app` 的小块更新和停顿后的第一帧直接无损发送，拖选文字时高亮紧跟鼠标，不再先模糊后变清晰；基于 core26 的 Firefox snap 又能启动了，网页应用也能共用同一个 Firefox；Firefox 全屏播放视频时画面正好铺满屏幕，不再超出下边缘；gedit 和 Firefox 里的文字改为无损发送，速度也更快：滚动文字页面从约 13 fps 提高到约 23 fps；应用现在能识别出虚拟机的 Xfce 桌面，Chromium 会把密钥存进密钥环，Claude Desktop 因此能保存登录 token；镜像改用各发行版自带的 Firefox（Ubuntu 上是 snap 版），旧的 Ubuntu 虚拟机运行 `pvm app install firefox` 也会换过去，此前 unattended-upgrades 会让它在 Mozilla 的 deb 和 snap 之间来回切换；应用能看到宿主的多个显示器，菜单和全屏窗口都会落在所属的显示器上。
 - **v1.5.1**：macOS 上 `pvm app` 的剪贴板桥接只发给前台的虚拟机，不再回传，多个文件不再丢失，CPU 开销也大幅降低。
 - **v1.5.0**：按虚拟机选择 QEMU 构建，WHPX 上可用 AVX；`noexit` 和 `default` 路由，以及可屏蔽目标的分流规则；出口路由不再落到其他出口；删除 `pvm exit-agent` 和 v1.4.x 的 QEMU 收编。

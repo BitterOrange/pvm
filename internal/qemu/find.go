@@ -43,6 +43,12 @@ func (t *Toolchain) SupportsVirtio9p() bool {
 	return t.Caps.Virtio9p
 }
 
+// HasVirgl reports whether a VM may get a virgl GPU on this build: this
+// pvm declares virgl for it, and it was probed to have the device.
+func (t *Toolchain) HasVirgl() bool {
+	return t.Declares[DeclareVirgl] && t.Caps.Virgl
+}
+
 func QemuArch() string { return native.QemuArch() }
 
 // UnusableError means no usable QEMU is selected. The daemon keeps running

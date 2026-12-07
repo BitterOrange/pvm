@@ -213,7 +213,7 @@ func resolveImageSpec(image, distro, version string) (string, error) {
 }
 
 func CmdCreate(args []string) int {
-	fs := newFlagSet("create", "--image ubuntu:26.04 | --distro ubuntu --version 26.04 --name dev1 [--user U] [--cpus 2] [--mem 4096] [--disk 20] [--qemu <tag>|official] [--avx|--no-avx] [--no-start]")
+	fs := newFlagSet("create", "--image ubuntu:26.04 | --distro ubuntu --version 26.04 --name dev1 [--user U] [--cpus 2] [--mem 4096] [--disk 20] [--qemu <tag>|official] [--avx|--no-avx] [--virgl] [--no-start]")
 	imageSpec := fs.String("image", "", "image spec, e.g. ubuntu:26.04 or debian:13")
 	distro := fs.String("distro", "", "distro alias for --image (e.g. debian)")
 	version := fs.String("version", "", "version alias for --image (e.g. 13)")
@@ -234,6 +234,7 @@ func CmdCreate(args []string) int {
 	qemuBuild := fs.String("qemu", "", "pin the VM to a QEMU build: a pvm-qemu tag or official (default: follow the default build)")
 	avx := fs.Bool("avx", false, "WHPX only: give the VM AVX, on a QEMU build validated for it (the default there)")
 	noAVX := fs.Bool("no-avx", false, "WHPX only: no AVX, the safe CPU profile")
+	virgl := fs.Bool("virgl", false, "give the VM a virgl GPU, which renders OpenGL on the host's GPU (a QEMU build with virgl; no RAM snapshots)")
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
 		return 2
@@ -279,7 +280,7 @@ func CmdCreate(args []string) int {
 		}
 	}
 	supports9p := true
-	if runtime.GOOS == "windows" || *qemuBuild != "" || *avx {
+	if runtime.GOOS == "windows" || *qemuBuild != "" || *avx || *virgl {
 		tc, err := resolveQEMUBuild(p, *qemuBuild)
 		if err != nil {
 			return fatalf("%v", err)
@@ -292,6 +293,9 @@ func CmdCreate(args []string) int {
 			if !tc.Declares[qemu.DeclareWHPXAVX] {
 				return fatalf("--avx: %s is not validated for the WHPX AVX profile by this pvm; see pvm qemu ls", tc.Build.Label())
 			}
+		}
+		if *virgl && !tc.HasVirgl() {
+			return fatalf("--virgl: %s has no virgl GPU validated by this pvm; see pvm qemu ls", tc.Build.Label())
 		}
 	}
 	shareMode, warning, err := nativeShareMode(*share, shareFlagExplicit(args), supports9p, runtime.GOOS)
@@ -362,6 +366,9 @@ func CmdCreate(args []string) int {
 		body["whpx_avx"] = true
 	} else if *noAVX {
 		body["whpx_avx"] = false
+	}
+	if *virgl {
+		body["virgl"] = true
 	}
 	var out vmInfoView
 	if err := describeImage(spec, p, *bare); err != nil {
