@@ -465,3 +465,46 @@ func no9p(t *testing.T) {
 		t.Skip("Windows QEMU has no virtio-9p")
 	}
 }
+
+func TestBuildArgsVirgl(t *testing.T) {
+	cfg := testCfg(AccelHVF)
+	cfg.GPU = true
+	args, err := BuildArgs(&Toolchain{FirmwareDir: "/fw"}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := joined(args); !strings.Contains(s, "-display none") || strings.Contains(s, "egl-headless") || strings.Contains(s, VirglDevice) {
+		t.Errorf("without virgl: %s", s)
+	}
+	cfg.Virgl = true
+	args, err = BuildArgs(&Toolchain{FirmwareDir: "/fw", Caps: Caps{Virgl: true}, Declares: map[string]bool{DeclareVirgl: true}}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := joined(args)
+	if !strings.Contains(s, "-display egl-headless") || !strings.Contains(s, "-device "+VirglDevice) {
+		t.Errorf("virgl must use egl-headless and %s: %s", VirglDevice, s)
+	}
+	if strings.Contains(s, "-display none") || strings.Contains(s, "virtio-gpu-pci") {
+		t.Errorf("virgl replaces the plain display and GPU: %s", s)
+	}
+}
+
+func TestHasVirgl(t *testing.T) {
+	for _, tc := range []struct {
+		declared, probed, want bool
+	}{{true, true, true}, {true, false, false}, {false, true, false}, {false, false, false}} {
+		tcn := &Toolchain{Caps: Caps{Virgl: tc.probed}, Declares: map[string]bool{DeclareVirgl: tc.declared}}
+		if got := tcn.HasVirgl(); got != tc.want {
+			t.Errorf("declared %v probed %v: HasVirgl %v, want %v", tc.declared, tc.probed, got, tc.want)
+		}
+	}
+}
+
+func TestBuildArgsRefusesVirglWithoutIt(t *testing.T) {
+	cfg := testCfg(AccelHVF)
+	cfg.Virgl = true
+	if _, err := BuildArgs(&Toolchain{FirmwareDir: "/fw"}, cfg); err == nil || !strings.Contains(err.Error(), "--no-virgl") {
+		t.Fatalf("virgl on a build without it must be refused: %v", err)
+	}
+}

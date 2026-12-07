@@ -355,6 +355,26 @@ func appInstallScript(late bool) string {
 	return script + " && { [ \"$(systemctl is-enabled xpra-server.socket 2>/dev/null)\" = masked ] || ! systemctl cat xpra-server.socket >/dev/null 2>&1 || sudo -n sh -c " + shellQuote(image.XpraMaskScript) + "; }"
 }
 
+// appVirglScript installs VirtualGL unless it is there and gives the VM
+// user the render node of the virgl GPU, through an ACL: a render group
+// added now would reach the apps only once the user manager, which
+// linger keeps from boot, restarts. It runs as the VM user, at every app
+// server start, as the device node comes back without the ACL at boot.
+func appVirglScript() string {
+	return `{ command -v vglrun && command -v setfacl; } >/dev/null 2>&1 || sudo -n bash -euo pipefail -c ` + shellQuote(image.VirtualGLInstallScript) + `
+found=
+for n in /dev/dri/renderD*; do
+  [ -e "$n" ] || continue
+  found=1
+  { [ -r "$n" ] && [ -w "$n" ]; } || sudo -n setfacl -m "u:$USER:rw" "$n"
+done
+if [ -z "$found" ]; then
+  echo "the vm has no render node: its virgl GPU did not come up (see dmesg | grep -i virtio_gpu in the vm)" >&2
+  exit 1
+fi
+`
+}
+
 // xpraStartPy starts the Xpra server and types text a host input method
 // commits; see the file.
 //
@@ -512,8 +532,14 @@ const webappWindows = `webapp_windows() { wmctrl -lx 2>/dev/null | awk '$3 == "N
 
 // webappLaunchScript opens a URL as a new window of the VM's shared
 // Firefox, starting it if needed, and prints the window as WINDOW=<id>.
-func webappLaunchScript(a *appRecord) string {
+func webappLaunchScript(a *appRecord, virgl bool) string {
 	url := shellQuote(a.URL)
+	vgl := ""
+	if virgl {
+		vgl = `nogpu=
+bin=$(readlink -f "$(command -v firefox)")
+` + appVGL
+	}
 	kiosk := ""
 	if a.Kiosk {
 		kiosk = `wmctrl -i -r "$win" -b add,fullscreen
@@ -525,13 +551,13 @@ if ! command -v firefox >/dev/null 2>&1; then
   exit 3
 fi
 export DISPLAY=` + appDisplay + ` XAUTHORITY=` + appXauthority + `
-` + webappProfile + webappWindows + `before=$(mktemp)
+` + vgl + webappProfile + webappWindows + `before=$(mktemp)
 webapp_windows > "$before"
 if systemctl --user is-active --quiet ` + webappUnit + `; then
   firefox --profile "$profile" --new-window ` + url + ` >/dev/null 2>&1
 else
   systemctl --user reset-failed ` + webappUnit + ` >/dev/null 2>&1 || true
-  systemd-run --user --quiet --collect --unit=` + webappUnit + ` ` + appXEnv + ` -- firefox --profile "$profile" --class ` + webappClass + ` --name ` + webappClass + ` ` + url + `
+  systemd-run --user --quiet --collect --unit=` + webappUnit + ` ` + appXEnv + ` -- $vgl firefox --profile "$profile" --class ` + webappClass + ` --name ` + webappClass + ` ` + url + `
 fi
 win=
 for i in $(seq 1 300); do
@@ -592,6 +618,18 @@ bin=$(readlink -f "$(command -v "$1")")
 [ -f "${bin%/*}/v8_context_snapshot.bin" ] && nogpu=--disable-gpu
 `
 
+// appVGL sets vgl to the vglrun command that renders the app's OpenGL on
+// the virgl GPU (VirtualGL's EGL back end, with synchronous readback,
+// which was the fastest under Xpra). Chromium keeps --disable-gpu: its GPU
+// process needs OpenGL 3.3, which the virgl GPU offers only with a Mesa
+// version override. Snaps cannot preload VirtualGL.
+const appVGL = `vgl=
+case "$bin" in
+  /snap/*) ;;
+  *) [ -n "$nogpu" ] || vgl="env VGL_READBACK=sync vglrun -d egl" ;;
+esac
+`
+
 // appRenderUnpinned is the line the launch script prints when it was to
 // limit a Chromium app's renderers and found none.
 const appRenderUnpinned = "RENDER_UNPINNED"
@@ -643,9 +681,14 @@ fi
 // A command starts in cwd when one is given.
 // A Chromium app's renderers are limited to renderCPUs vCPUs when the VM
 // has more; 0 is no limit.
-func appLaunchScript(a *appRecord, cwd, root string, renderCPUs int) string {
+// With virgl, apps start through VirtualGL (appVGL).
+func appLaunchScript(a *appRecord, cwd, root string, renderCPUs int, virgl bool) string {
 	if a.Kind == "url" {
-		return webappLaunchScript(a)
+		return webappLaunchScript(a, virgl)
+	}
+	vgl := ""
+	if virgl {
+		vgl = appVGL
 	}
 	unit := appUnitPrefix + a.ID
 	workDir, workDirOpt := "", ""
@@ -676,11 +719,11 @@ if ! command -v "$1" >/dev/null 2>&1; then
   echo "NOT_INSTALLED"
   exit 3
 fi
-` + workDir + appNoCSD + appChromium + pin + `prog=$1
+` + workDir + appNoCSD + appChromium + vgl + pin + `prog=$1
 shift
 systemctl --user reset-failed ` + unit + ` >/dev/null 2>&1 || true
 before=$(DISPLAY=` + appDisplay + ` wmctrl -l 2>/dev/null | awk '{print $1}')
-systemd-run --user --quiet --collect --unit=` + unit + workDirOpt + ` ` + appXEnv + ` $nocsd -- "$prog" $nogpu "$@"
+systemd-run --user --quiet --collect --unit=` + unit + workDirOpt + ` ` + appXEnv + ` $nocsd -- $vgl "$prog" $nogpu "$@"
 ` + pinWait + `# up to 2 s for the app to fail at once, which a new window ends early
 for i in $(seq 1 25); do
   systemctl --user is-active --quiet ` + unit + ` || break
@@ -797,6 +840,11 @@ func (s *Server) appVM(w http.ResponseWriter, name string) (*vm.Spec, bool) {
 func (s *Server) ensureAppServer(ctx context.Context, spec *vm.Spec, st *appState) error {
 	if out, err := s.guestRunCtx(ctx, spec, appInstallScript(false)); err != nil {
 		return fmt.Errorf("install xpra in %s: %v%s", spec.Name, err, indentOutput(out))
+	}
+	if spec.Virgl {
+		if out, err := s.guestRunCtx(ctx, spec, appVirglScript()); err != nil {
+			return fmt.Errorf("set up VirtualGL in %s for its virgl GPU: %v%s", spec.Name, err, indentOutput(out))
+		}
 	}
 	_, secret, err := s.appSecret(spec.Name)
 	if err != nil {
@@ -978,7 +1026,7 @@ func (s *Server) handleAppStart(w http.ResponseWriter, r *http.Request) {
 			log.Printf("app %s/%s: roll back record: %v", spec.Name, id, err)
 		}
 	}
-	out, err := s.guestRunCtx(ctx, spec, appLaunchScript(&rec, req.Cwd, req.CwdRoot, st.renderCPUs()))
+	out, err := s.guestRunCtx(ctx, spec, appLaunchScript(&rec, req.Cwd, req.CwdRoot, st.renderCPUs(), spec.Virgl))
 	if err != nil {
 		rollback()
 		if hasLine(out, appCwdMissing) {

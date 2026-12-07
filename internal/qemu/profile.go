@@ -5,8 +5,9 @@ import (
 	"strings"
 )
 
-// Capabilities that change guest-visible CPU behaviour. They come only
-// from pvmqemu.json, never from an archive or a probe.
+// Capabilities this pvm vouches for in a build: those that change
+// guest-visible CPU behaviour, and virgl. They come only from
+// pvmqemu.json, never from an archive or a probe.
 const (
 	// DeclareWHPXAVX: the build passed the WHPX AVX soak with CET cleared
 	// in the guest.
@@ -16,10 +17,14 @@ const (
 	DeclareWHPXCPUIDCET = "whpx_cpuid_cet"
 	// DeclareWHPXKernelIrqchip: the build runs WHPX with kernel-irqchip=on.
 	DeclareWHPXKernelIrqchip = "whpx_kernel_irqchip"
+	// DeclareVirgl: the build carries virglrenderer with the patches
+	// pvm validated, so a VM may get a virgl GPU (virtio-vga-gl
+	// rendering through egl-headless on the host's GPU).
+	DeclareVirgl = "virgl"
 )
 
 // KnownDeclares are the capabilities pvmqemu.json may declare.
-var KnownDeclares = []string{DeclareWHPXAVX, DeclareWHPXCPUIDCET, DeclareWHPXKernelIrqchip}
+var KnownDeclares = []string{DeclareWHPXAVX, DeclareWHPXCPUIDCET, DeclareWHPXKernelIrqchip, DeclareVirgl}
 
 // Guest kernel args of the WHPX profiles. noxsave keeps the guest from
 // enabling XSAVE, and so CET. With XSAVE on, QEMU's WHPX backend passes

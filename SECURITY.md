@@ -163,6 +163,14 @@ CPU profiles:
 - On native Windows (WHPX), VMs run without XSAVE (`-cpu host,-xsave`, guest kernel arg `noxsave`) unless they opt into AVX on a build that `pvmqemu.json` declares validated for it. QEMU's WHPX backend passes the host's CET bits through CPUID whatever `-cpu` says (qemu-project/qemu#5031), so the AVX profile also clears user shadow stacks and IBT in the guest kernel (`clearcpuid=user_shstk,ibt`), which the kernel reports as a taint. Capabilities that change guest CPU behaviour come only from `pvmqemu.json`, never from an archive or a probe.
 - pvm checks the guest's `grub.cfg` and `/proc/cmdline` after changing kernel args; if they are missing it stops the VM, which next boots on `qemu64`. `whpx_avx: off` in `config.yaml` turns AVX off for every VM at its next start.
 
+virgl GPU:
+
+- A VM has a virgl GPU only when you turn it on (`--virgl`) and its build both is declared to have one in `pvmqemu.json` and was probed to have the device; otherwise it does not start, and pvm never starts it without the GPU it asked for.
+- With it, the guest sends OpenGL command streams to virglrenderer inside the QEMU process, which runs them on the host's GPU through ANGLE (Direct3D 11) and the host's graphics driver. This is a large attack surface reachable from the guest: a bug in virglrenderer, ANGLE or the driver can let a guest crash QEMU, read memory of the QEMU process, or, through the driver, affect the host. A VM without it has none of this; turn it on only for VMs whose software you would trust with that.
+- pvm-qemu builds virglrenderer from its pinned release archive with patches that are published in the release and not yet upstream.
+- VirtualGL in the VM comes from the project's release deb, checked against a pinned SHA-256 and a signature from a pinned key before it is installed. pvm gives the VM user the render node through an ACL.
+- QEMU cannot save a virgl GPU's state, so such a VM has no RAM snapshot.
+
 ## Images and bake
 
 Base images:

@@ -48,6 +48,10 @@ type SnapshotManifest struct {
 
 var ErrNoSnapshot = errors.New("no snapshot")
 
+// ErrVirglSnapshot: QEMU cannot migrate a virgl GPU ("virgl is not yet
+// migratable"), so a VM with one has no RAM snapshot.
+var ErrVirglSnapshot = errors.New("a VM with a virgl GPU has no RAM snapshot (QEMU cannot save its GPU state); turn virgl off first: pvm qemu use --vm <vm> --no-virgl")
+
 type SnapshotPaths struct {
 	Dir      string
 	RAM      string
@@ -111,6 +115,10 @@ func (m *SnapshotManifest) checkMatch(c *VMConfig, tc *Toolchain) error {
 	}
 	if m.Balloon != c.Balloon {
 		return fmt.Errorf("snapshot balloon layout (%v) differs from the vm (%v); heterogeneous restore refused, delete the snapshot", m.Balloon, c.Balloon)
+	}
+	// no snapshot has a virgl GPU (ErrVirglSnapshot)
+	if c.Virgl {
+		return fmt.Errorf("%s has a virgl GPU now, and its RAM snapshot was taken without one; turn virgl off to restore it (pvm qemu use --vm %s --no-virgl), or drop it: pvm snapshot rm %s", m.Name, m.Name, m.Name)
 	}
 	// a VM snapshotted without the port restores without it; it gets the
 	// port at its next cold boot
@@ -177,6 +185,9 @@ func (in *Instance) CreateSnapshot(vmDir, pvmVersion string) (retErr error) {
 	}
 	if st == nil {
 		return fmt.Errorf("vm %s is not running", in.Cfg.Name)
+	}
+	if slices.Contains(st.Args, VirglDevice) {
+		return ErrVirglSnapshot
 	}
 	if err := CheckSnapshotCreate(vmDir); err != nil {
 		return err

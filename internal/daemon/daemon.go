@@ -605,6 +605,8 @@ type createRequest struct {
 	// WHPXAVX nil gives the VM AVX where it can have it: under WHPX, on a
 	// build validated for it, unless config.yaml sets whpx_avx: off.
 	WHPXAVX *bool `json:"whpx_avx,omitempty"`
+	// Virgl gives the VM a virgl GPU; the build must declare virgl.
+	Virgl bool `json:"virgl,omitempty"`
 }
 
 func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
@@ -712,6 +714,10 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, err)
 		return
 	}
+	if err := checkVirglRequest(req.Virgl, tc); err != nil {
+		writeErr(w, 409, err)
+		return
+	}
 	kernelArgs := prof.KernelArgs()
 	// a base image has never booted with the args; a golden image boots
 	// with those it was sealed with, which may not be these
@@ -755,7 +761,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		TZ: req.TZ, Locale: req.Locale,
 		GitEmail: req.GitEmail, GitName: req.GitName,
 		SmbiosSpoof: req.SmbiosSpoof, ShareMode: req.ShareMode,
-		QEMUBuild: req.QEMUBuild, WHPXAVX: pin.WHPXAVX,
+		QEMUBuild: req.QEMUBuild, WHPXAVX: pin.WHPXAVX, Virgl: req.Virgl,
 	}
 	createStart := time.Now()
 	if err := vm.Create(s.P, tc, spec); err != nil {
@@ -994,6 +1000,10 @@ func (s *Server) handleSnapshotCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if spec.Virgl {
+		writeErr(w, 409, fmt.Errorf("%s: %w", name, qemu.ErrVirglSnapshot))
+		return
+	}
 	if err := qemu.CheckSnapshotCreate(s.P.VMDir(name)); err != nil {
 		writeErr(w, 409, err)
 		return

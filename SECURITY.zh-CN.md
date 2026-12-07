@@ -160,6 +160,14 @@ CPU 配置：
 - 在原生 Windows（WHPX）上，虚拟机默认不使用 XSAVE（`-cpu host,-xsave`，客户机内核参数 `noxsave`），除非它在 `pvmqemu.json` 声明已验证的构建上选择启用 AVX。QEMU 的 WHPX 后端不论 `-cpu` 怎么写，都会把宿主机的 CET 位通过 CPUID 透传给客户机（qemu-project/qemu#5031），所以 AVX 配置还会在客户机内核中关闭用户态影子栈和 IBT（`clearcpuid=user_shstk,ibt`），内核会因此标记为 taint。影响客户机 CPU 行为的能力声明只来自 `pvmqemu.json`，从不来自归档或探测。
 - pvm 改动内核参数后会检查客户机的 `grub.cfg` 和 `/proc/cmdline`；参数缺失时会停止虚拟机，它下次以 `qemu64` 启动。在 `config.yaml` 中设置 `whpx_avx: off`，所有虚拟机下次启动时都会关闭 AVX。
 
+virgl GPU：
+
+- 只有在你启用它（`--virgl`），并且所用构建既在 `pvmqemu.json` 中声明带有 virgl、又经探测确有该设备时，虚拟机才有 virgl GPU；否则虚拟机不会启动，pvm 绝不会在缺少所要求 GPU 的情况下启动它。
+- 启用后，客户机把 OpenGL 命令流发给 QEMU 进程内的 virglrenderer，后者通过 ANGLE（Direct3D 11）和宿主机显卡驱动在宿主机 GPU 上执行。这是客户机可以触及的一大片攻击面：virglrenderer、ANGLE 或驱动中的漏洞可能让客户机使 QEMU 崩溃、读取 QEMU 进程的内存，或经由驱动影响宿主机。不带它的虚拟机没有这些风险；只对你愿意如此信任其中软件的虚拟机启用。
+- pvm-qemu 从固定的发布归档构建 virglrenderer，所加补丁随发布公开，尚未进入上游。
+- 虚拟机里的 VirtualGL 来自项目的发布 deb，安装前核对固定的 SHA-256 和固定密钥的签名。pvm 通过 ACL 让虚拟机用户访问 render 节点。
+- QEMU 无法保存 virgl GPU 的状态，所以这类虚拟机没有 RAM 快照。
+
 ## 镜像与烘焙
 
 基础镜像：

@@ -17,6 +17,8 @@ import (
 type Caps struct {
 	Accels   []string `json:"accels"`
 	Virtio9p bool     `json:"virtio_9p"`
+	// Virgl: it has the virgl GPU (virtio-vga-gl) and egl-headless.
+	Virgl bool `json:"virgl,omitempty"`
 }
 
 // Build is one registered QEMU in qemu.json. Paths are absolute, so the

@@ -402,3 +402,11 @@ func TestManifestStreamPortMatch(t *testing.T) {
 		t.Error("snapshot with the port restored into a config without it")
 	}
 }
+
+func TestCheckMatchRefusesVirgl(t *testing.T) {
+	m := &SnapshotManifest{Arch: native.Arch, CPUs: 2, MemMB: 2048, Accel: AccelHVF, GPU: true, QEMUBuild: testBuild}
+	c := &VMConfig{CPUs: 2, MemMB: 2048, Accel: AccelHVF, GPU: true, Virgl: true}
+	if err := m.checkMatch(c, testTC); err == nil || !strings.Contains(err.Error(), "virgl") {
+		t.Fatalf("a snapshot must not restore into a VM with a virgl GPU: %v", err)
+	}
+}
