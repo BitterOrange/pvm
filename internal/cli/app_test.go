@@ -249,3 +249,20 @@ func TestAppInstallAndList(t *testing.T) {
 		}
 	}
 }
+
+func TestXpraClientEnv(t *testing.T) {
+	for _, tt := range []struct {
+		goos  string
+		scale float64
+		want  []string
+	}{
+		{"linux", 1, nil},
+		{"linux", 1.25, []string{"XPRA_SCALING_FILTER=bilinear"}},
+		{"windows", 1, []string{"XPRA_METADATA_SUPPORTED=" + xpraWindowMetadata}},
+		{"windows", 1.5, []string{"XPRA_METADATA_SUPPORTED=" + xpraWindowMetadata, "XPRA_SCALING_FILTER=bilinear"}},
+	} {
+		if got := xpraClientEnv(tt.goos, tt.scale); !slices.Equal(got, tt.want) {
+			t.Errorf("xpraClientEnv(%s, %v) = %q, want %q", tt.goos, tt.scale, got, tt.want)
+		}
+	}
+}
