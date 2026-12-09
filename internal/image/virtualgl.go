@@ -18,7 +18,7 @@ const (
 // gives the VM user the render node. It runs as root under bash and fails
 // unless the deb has the pinned SHA256 and a valid signature from the
 // pinned key.
-const VirtualGLInstallScript = `export DEBIAN_FRONTEND=noninteractive
+const VirtualGLInstallScript = gpgCurlScript + `export DEBIAN_FRONTEND=noninteractive
 vgl=$(mktemp -d)
 trap 'rm -rf "$vgl"' EXIT
 fetch() { curl -fsSL --retry 3 --connect-timeout 20 --max-time 300 -o "$vgl/$2" "$1"; }
