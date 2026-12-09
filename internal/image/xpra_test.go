@@ -26,19 +26,15 @@ func TestGPGCurlScriptInstallsMissingTools(t *testing.T) {
 		{"no curl", []string{"gpg"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			bin := t.TempDir()
-			log := filepath.Join(t.TempDir(), "apt.log")
-			stub := func(name, body string) {
-				if err := os.WriteFile(filepath.Join(bin, name), []byte("#!"+bash+"\n"+body+"\n"), 0755); err != nil {
-					t.Fatal(err)
-				}
-			}
-			stub("apt-get", `echo "$*" >> "`+log+`"`)
+			// stubs are shell functions, which command -v finds too; an
+			// empty PATH hides the real tools
+			log := filepath.ToSlash(filepath.Join(t.TempDir(), "apt.log"))
+			stubs := `apt-get() { echo "$*" >> "` + log + `"; }` + "\n"
 			for _, p := range tc.present {
-				stub(p, "exit 0")
+				stubs += p + "() { :; }\n"
 			}
-			cmd := exec.Command(bash, "-euo", "pipefail", "-c", gpgCurlScript)
-			cmd.Env = []string{"PATH=" + bin}
+			cmd := exec.Command(bash, "-euo", "pipefail", "-c", stubs+gpgCurlScript)
+			cmd.Env = []string{"PATH=" + t.TempDir()}
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("script failed: %v %s", err, out)
 			}
