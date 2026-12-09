@@ -41,10 +41,18 @@ X-GNOME-Autostart-enabled=true
 const XpraMaskScript = `systemctl mask --now xpra-server.socket xpra-server.service
 `
 
+// gpgCurlScript installs gpg and curl unless they are there: Debian's
+// cloud images come without gpg. It runs as root under bash.
+const gpgCurlScript = `if ! command -v gpg >/dev/null || ! command -v curl >/dev/null; then
+  apt-get -q -o DPkg::Lock::Timeout=300 update
+  DEBIAN_FRONTEND=noninteractive apt-get -q -o DPkg::Lock::Timeout=300 install -y --no-install-recommends gpg curl ca-certificates
+fi
+`
+
 // XpraRepoScript adds xpra.org's APT repository for the running release,
 // pinned to XpraVersion. It runs as root under bash and fails unless the
 // downloaded key has exactly one primary key with the pinned fingerprint.
-const XpraRepoScript = `. /etc/os-release
+const XpraRepoScript = gpgCurlScript + `. /etc/os-release
 xprakey=$(mktemp)
 curl -fsSL --retry 3 --connect-timeout 20 --max-time 120 https://xpra.org/xpra.asc -o "$xprakey"
 xprafpr=$(GNUPGHOME=$(mktemp -d) gpg --show-keys --with-colons "$xprakey" | awk -F: '$1=="pub"{n++} $1=="fpr"&&f==""{f=$10} END{if(n==1)print f}')
