@@ -438,7 +438,7 @@ func qemuUseVM(p *paths.Paths, name, build string, avx, noAVX, virgl, noVirgl bo
 	}
 	if virgl || noVirgl {
 		if resp.Virgl {
-			fmt.Printf("%s: virgl GPU on from its next start; apps started with pvm app render OpenGL on the host's GPU through VirtualGL\n", name)
+			fmt.Printf("%s: virgl GPU on from its next start; apps started with pvm app or shown by pvm desktop render OpenGL on the host's GPU (needs TigerVNC 1.14 or newer in the vm, as in Ubuntu 26.04 and Debian 13)\n", name)
 		} else {
 			fmt.Printf("%s: virgl GPU off from its next start\n", name)
 		}

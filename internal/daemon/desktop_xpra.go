@@ -49,10 +49,12 @@ func (s *Server) loadDesktopXpraState(name string) desktopXpraState {
 // replaced, not rewritten, as the app server's audio processes start
 // through it. size is the screen's first size; the client's window
 // resizes it. When the Xfce session ends, by logging out, the server
-// ends with it.
-func desktopXpraScript(size, silence string) string {
+// ends with it. With gpu, the display runs on Xtigervnc with the virgl
+// GPU (xpraXServer), after appGPUScript.
+func desktopXpraScript(size, silence string, gpu bool) string {
 	opts := append(xpraServerOpts(),
 		"--exit-with-children=yes", "--start-child=startxfce4", "--resize-display="+size)
+	xvnc, xvncEnv, xvncOpt := xpraXServer(desktopXpraDisplay, size, gpu)
 	return `set -e
 loginctl show-user "$USER" -p Linger 2>/dev/null | grep -qx Linger=yes || sudo -n loginctl enable-linger "$USER"
 d="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/pvm"
@@ -73,10 +75,10 @@ fi
 if ! systemctl --user is-active --quiet ` + desktopXpraUnit + `; then
   systemctl --user reset-failed ` + desktopXpraUnit + ` >/dev/null 2>&1 || true
   rm -f "$d/xpra-desktop.sock"
-  # the app server's D-Bus session and its display stay out of the
+` + xvnc + `  # the app server's D-Bus session and its display stay out of the
   # desktop's: Xpra starts a session bus for the display, as the VNC
   # desktop's startxfce4 did
-  systemd-run --user --quiet --collect --unit=` + desktopXpraUnit + ` -p KillMode=mixed -E DISPLAY=` + desktopXpraDisplay + ` -E "XPRA_AUDIO_COMMAND=python3 $d/xpra-start.py" -- env -u PULSE_SERVER -u DBUS_SESSION_BUS_ADDRESS -u SESSION_MANAGER python3 "$d/xpra-start.py" start-desktop ` + desktopXpraDisplay + ` --bind="$d/xpra-desktop.sock,auth=file:filename=$d/xpra.secret" ` + strings.Join(opts, " ") + `
+  systemd-run --user --quiet --collect --unit=` + desktopXpraUnit + ` -p KillMode=mixed -E DISPLAY=` + desktopXpraDisplay + ` -E "XPRA_AUDIO_COMMAND=python3 $d/xpra-start.py"` + xvncEnv + ` -- env -u PULSE_SERVER -u DBUS_SESSION_BUS_ADDRESS -u SESSION_MANAGER python3 "$d/xpra-start.py" start-desktop ` + desktopXpraDisplay + ` --bind="$d/xpra-desktop.sock,auth=file:filename=$d/xpra.secret"` + xvncOpt + ` ` + strings.Join(opts, " ") + `
 fi
 for i in $(seq 1 300); do
   if [ -S "$d/xpra-desktop.sock" ] && DISPLAY=` + desktopXpraDisplay + ` xset q >/dev/null 2>&1; then exit 0; fi
@@ -128,6 +130,12 @@ func (s *Server) handleDesktopXpra(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, fmt.Errorf("install xpra in %s: %v%s", spec.Name, err, indentOutput(out)))
 		return
 	}
+	if spec.Virgl {
+		if out, err := s.guestRunCtx(ctx, spec, appGPUScript(spec.Name)); err != nil {
+			writeErr(w, 500, fmt.Errorf("set up the virgl GPU in %s: %v%s", spec.Name, err, indentOutput(out)))
+			return
+		}
+	}
 	if out, err := s.guestRunCtx(ctx, spec, desktopDisableLockScript); err != nil {
 		writeErr(w, 500, fmt.Errorf("disable screen lock: %v%s", err, indentOutput(out)))
 		return
@@ -137,7 +145,7 @@ func (s *Server) handleDesktopXpra(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
-	if out, err := s.guestRunInputCtx(ctx, spec, desktopXpraScript(size, st.audioSilence()), secret+"\n"+xpraStartPy); err != nil {
+	if out, err := s.guestRunInputCtx(ctx, spec, desktopXpraScript(size, st.audioSilence(), spec.Virgl), secret+"\n"+xpraStartPy); err != nil {
 		writeErr(w, 500, fmt.Errorf("start xpra desktop server in %s: %v%s", spec.Name, err, indentOutput(out)))
 		return
 	}

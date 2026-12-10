@@ -355,13 +355,28 @@ func appInstallScript(late bool) string {
 	return script + " && { [ \"$(systemctl is-enabled xpra-server.socket 2>/dev/null)\" = masked ] || ! systemctl cat xpra-server.socket >/dev/null 2>&1 || sudo -n sh -c " + shellQuote(image.XpraMaskScript) + "; }"
 }
 
-// appVirglScript installs VirtualGL unless it is there and gives the VM
-// user the render node of the virgl GPU, through an ACL: a render group
-// added now would reach the apps only once the user manager, which
-// linger keeps from boot, restarts. It runs as the VM user, at every app
-// server start, as the device node comes back without the ACL at boot.
-func appVirglScript() string {
-	return `{ command -v vglrun && command -v setfacl; } >/dev/null 2>&1 || sudo -n bash -euo pipefail -c ` + shellQuote(image.VirtualGLInstallScript) + `
+// appGPUScript readies a VM with a virgl GPU for an Xpra server on
+// Xtigervnc, whose DRI3 lets every X client, snaps included, render
+// OpenGL on the GPU: it installs TigerVNC unless it is there, refuses a
+// TigerVNC without -rendernode (before 1.14), and gives the VM user the
+// render node. It runs as the VM user at every server start.
+func appGPUScript(name string) string {
+	return aptInstallMissing("Xtigervnc", "tigervnc-standalone-server") + `
+v=$(Xtigervnc -version 2>&1 | sed -n 's/.*TigerVNC \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -n 1)
+case "$v" in
+  1.1[4-9]|1.[2-9][0-9]|[2-9].*) ;;
+  *)
+    echo "the virgl GPU needs TigerVNC 1.14 or newer in the vm, for DRI3; it has ${v:-none} (Ubuntu 26.04 and Debian 13 have it); create the vm from a newer image, or turn the GPU off: pvm qemu use --vm ` + name + ` --no-virgl" >&2
+    exit 1 ;;
+esac
+` + appRenderNodeScript
+}
+
+// appRenderNodeScript gives the VM user the render node of the virgl GPU
+// through an ACL: a render group added now would reach the X servers only
+// once the user manager, which linger keeps from boot, restarts. The node
+// comes back without the ACL at boot.
+var appRenderNodeScript = aptInstallMissing("setfacl", "acl") + `
 found=
 for n in /dev/dri/renderD*; do
   [ -e "$n" ] || continue
@@ -373,6 +388,33 @@ if [ -z "$found" ]; then
   exit 1
 fi
 `
+
+// aptInstallMissing installs pkg unless cmd is there, updating the
+// package lists only when the first try fails. It runs as the VM user.
+func aptInstallMissing(cmd, pkg string) string {
+	const apt = "sudo -n env DEBIAN_FRONTEND=noninteractive apt-get -q -o DPkg::Lock::Timeout=300"
+	return `command -v ` + cmd + ` >/dev/null 2>&1 || ` + apt + ` install -y --no-install-recommends ` + pkg + ` || { ` + apt + ` update && ` + apt + ` install -y --no-install-recommends ` + pkg + `; }`
+}
+
+// xpraXServer returns, with gpu, the server script's lines that set xvnc
+// to the Xpra option that runs the display on Xtigervnc with the virgl
+// GPU's render node, for DRI3, in place of Xvfb, and the environment and
+// option that use them; the lines need d, the runtime directory. Xvnc
+// needs an RFB listener: a private socket, closed to input and the
+// clipboard, on which xpra-start.py keeps a client that does nothing
+// (without one TigerVNC ticks its frame clock at 1 Hz, and vsynced OpenGL
+// apps drew a frame a second). The screen starts at size, as Xpra picks
+// only sizes Xvnc already lists: from 8192x4096, as with Xvfb, the first
+// resize to the client failed and the framebuffer stayed that large.
+func xpraXServer(display, size string, gpu bool) (script, env, opt string) {
+	if !gpu {
+		return "", "", ""
+	}
+	rfb := "$d/vnc-" + strings.TrimPrefix(display, ":") + ".sock"
+	return `  node=$(ls /dev/dri/renderD* | head -n 1)
+  rm -f "` + rfb + `"
+  xvnc="--xvfb=Xtigervnc -rendernode $node -rfbport -1 -rfbunixpath ` + rfb + ` -rfbunixmode 0600 -SecurityTypes None -AcceptKeyEvents=0 -AcceptPointerEvents=0 -AcceptCutText=0 -SendCutText=0 -AcceptSetDesktopSize=0 -nolisten tcp -noreset -auth \$XAUTHORITY -geometry ` + size + ` -depth 24 +extension GLX +extension Composite +extension RANDR +extension RENDER -extension DOUBLE-BUFFER"
+`, ` -E "PVM_RFB_HOLD=` + rfb + `"`, ` "$xvnc"`
 }
 
 // xpraStartPy starts the Xpra server and types text a host input method
@@ -426,9 +468,11 @@ func xpraServerOpts() []string {
 // audio_silence, which the server's audio processes read when a client
 // attaches. keyring is off, host or auto (see keyring.py); with host the
 // keyring is unlocked on every run, before any app starts, and a keyring
-// that cannot be unlocked fails the script.
-func appServerScript(silence, keyring string) string {
+// that cannot be unlocked fails the script. With gpu, the display runs on
+// Xtigervnc with the virgl GPU (xvncServer), after appGPUScript.
+func appServerScript(silence, keyring string, gpu bool) string {
 	opts := append(xpraServerOpts(), "--dbus-launch=no", "--exit-with-children=no")
+	xvnc, xvncEnv, xvncOpt := xpraXServer(appDisplay, "1920x1080", gpu)
 	return `set -e
 loginctl show-user "$USER" -p Linger 2>/dev/null | grep -qx Linger=yes || sudo -n loginctl enable-linger "$USER"
 d="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/pvm"
@@ -467,13 +511,13 @@ fi
 if ! systemctl --user is-active --quiet ` + appServerUnit + `; then
   systemctl --user reset-failed ` + appServerUnit + ` >/dev/null 2>&1 || true
   rm -f "$d/xpra.sock"
-  # the server starts that PulseAudio, which refuses to while PULSE_SERVER
+` + xvnc + `  # the server starts that PulseAudio, which refuses to while PULSE_SERVER
   # names a server; its audio processes start through xpra-start.py too.
   # A stop signals only the server: it tells its clients it shuts down and
   # ends its X server itself. Signalled with it, the X server went first,
   # the server died on the X error, and clients saw a lost connection and
   # kept reconnecting.
-  systemd-run --user --quiet --collect --unit=` + appServerUnit + ` -p KillMode=mixed -E DISPLAY=` + appDisplay + ` -E "XPRA_AUDIO_COMMAND=python3 $d/xpra-start.py" -- env -u PULSE_SERVER python3 "$d/xpra-start.py" start ` + appDisplay + ` --bind="$d/xpra.sock,auth=file:filename=$d/xpra.secret" ` + strings.Join(opts, " ") + `
+  systemd-run --user --quiet --collect --unit=` + appServerUnit + ` -p KillMode=mixed -E DISPLAY=` + appDisplay + ` -E "XPRA_AUDIO_COMMAND=python3 $d/xpra-start.py"` + xvncEnv + ` -- env -u PULSE_SERVER python3 "$d/xpra-start.py" start ` + appDisplay + ` --bind="$d/xpra.sock,auth=file:filename=$d/xpra.secret"` + xvncOpt + ` ` + strings.Join(opts, " ") + `
 fi
 for i in $(seq 1 300); do
   if [ -S "$d/xpra.sock" ] && DISPLAY=` + appDisplay + ` xset q >/dev/null 2>&1; then exit 0; fi
@@ -532,14 +576,8 @@ const webappWindows = `webapp_windows() { wmctrl -lx 2>/dev/null | awk '$3 == "N
 
 // webappLaunchScript opens a URL as a new window of the VM's shared
 // Firefox, starting it if needed, and prints the window as WINDOW=<id>.
-func webappLaunchScript(a *appRecord, virgl bool) string {
+func webappLaunchScript(a *appRecord) string {
 	url := shellQuote(a.URL)
-	vgl := ""
-	if virgl {
-		vgl = `nogpu=
-bin=$(readlink -f "$(command -v firefox)")
-` + appVGL
-	}
 	kiosk := ""
 	if a.Kiosk {
 		kiosk = `wmctrl -i -r "$win" -b add,fullscreen
@@ -551,13 +589,13 @@ if ! command -v firefox >/dev/null 2>&1; then
   exit 3
 fi
 export DISPLAY=` + appDisplay + ` XAUTHORITY=` + appXauthority + `
-` + vgl + webappProfile + webappWindows + `before=$(mktemp)
+` + webappProfile + webappWindows + `before=$(mktemp)
 webapp_windows > "$before"
 if systemctl --user is-active --quiet ` + webappUnit + `; then
   firefox --profile "$profile" --new-window ` + url + ` >/dev/null 2>&1
 else
   systemctl --user reset-failed ` + webappUnit + ` >/dev/null 2>&1 || true
-  systemd-run --user --quiet --collect --unit=` + webappUnit + ` ` + appXEnv + ` -- $vgl firefox --profile "$profile" --class ` + webappClass + ` --name ` + webappClass + ` ` + url + `
+  systemd-run --user --quiet --collect --unit=` + webappUnit + ` ` + appXEnv + ` -- firefox --profile "$profile" --class ` + webappClass + ` --name ` + webappClass + ` ` + url + `
 fi
 win=
 for i in $(seq 1 300); do
@@ -609,25 +647,14 @@ done
 
 // appChromium sets nogpu to --disable-gpu when the program is a
 // Chromium build, such as Electron apps and Chrome, which ship V8's
-// startup snapshot next to the binary. The VM has no usable GPU, so
-// Chromium would emulate OpenGL in software and then composite, which is
-// slower than its plain software drawing: resizing, scrolling and hover
-// lagged. A launcher script that execs Chromium is not recognized.
+// startup snapshot next to the binary. Without a GPU Chromium would
+// emulate OpenGL in software and then composite, which is slower than its
+// plain software drawing: resizing, scrolling and hover lagged. A virgl
+// GPU offers OpenGL 2.1, and Chromium's GPU process needs 3.3. A launcher
+// script that execs Chromium is not recognized.
 const appChromium = `nogpu=
 bin=$(readlink -f "$(command -v "$1")")
 [ -f "${bin%/*}/v8_context_snapshot.bin" ] && nogpu=--disable-gpu
-`
-
-// appVGL sets vgl to the vglrun command that renders the app's OpenGL on
-// the virgl GPU (VirtualGL's EGL back end, with synchronous readback,
-// which was the fastest under Xpra). Chromium keeps --disable-gpu: its GPU
-// process needs OpenGL 3.3, which the virgl GPU offers only with a Mesa
-// version override. Snaps cannot preload VirtualGL.
-const appVGL = `vgl=
-case "$bin" in
-  /snap/*) ;;
-  *) [ -n "$nogpu" ] || vgl="env VGL_READBACK=sync vglrun -d egl" ;;
-esac
 `
 
 // appRenderUnpinned is the line the launch script prints when it was to
@@ -681,14 +708,9 @@ fi
 // A command starts in cwd when one is given.
 // A Chromium app's renderers are limited to renderCPUs vCPUs when the VM
 // has more; 0 is no limit.
-// With virgl, apps start through VirtualGL (appVGL).
-func appLaunchScript(a *appRecord, cwd, root string, renderCPUs int, virgl bool) string {
+func appLaunchScript(a *appRecord, cwd, root string, renderCPUs int) string {
 	if a.Kind == "url" {
-		return webappLaunchScript(a, virgl)
-	}
-	vgl := ""
-	if virgl {
-		vgl = appVGL
+		return webappLaunchScript(a)
 	}
 	unit := appUnitPrefix + a.ID
 	workDir, workDirOpt := "", ""
@@ -719,11 +741,11 @@ if ! command -v "$1" >/dev/null 2>&1; then
   echo "NOT_INSTALLED"
   exit 3
 fi
-` + workDir + appNoCSD + appChromium + vgl + pin + `prog=$1
+` + workDir + appNoCSD + appChromium + pin + `prog=$1
 shift
 systemctl --user reset-failed ` + unit + ` >/dev/null 2>&1 || true
 before=$(DISPLAY=` + appDisplay + ` wmctrl -l 2>/dev/null | awk '{print $1}')
-systemd-run --user --quiet --collect --unit=` + unit + workDirOpt + ` ` + appXEnv + ` $nocsd -- $vgl "$prog" $nogpu "$@"
+systemd-run --user --quiet --collect --unit=` + unit + workDirOpt + ` ` + appXEnv + ` $nocsd -- "$prog" $nogpu "$@"
 ` + pinWait + `# up to 2 s for the app to fail at once, which a new window ends early
 for i in $(seq 1 25); do
   systemctl --user is-active --quiet ` + unit + ` || break
@@ -842,8 +864,8 @@ func (s *Server) ensureAppServer(ctx context.Context, spec *vm.Spec, st *appStat
 		return fmt.Errorf("install xpra in %s: %v%s", spec.Name, err, indentOutput(out))
 	}
 	if spec.Virgl {
-		if out, err := s.guestRunCtx(ctx, spec, appVirglScript()); err != nil {
-			return fmt.Errorf("set up VirtualGL in %s for its virgl GPU: %v%s", spec.Name, err, indentOutput(out))
+		if out, err := s.guestRunCtx(ctx, spec, appGPUScript(spec.Name)); err != nil {
+			return fmt.Errorf("set up the virgl GPU in %s: %v%s", spec.Name, err, indentOutput(out))
 		}
 	}
 	_, secret, err := s.appSecret(spec.Name)
@@ -859,7 +881,7 @@ func (s *Server) ensureAppServer(ctx context.Context, spec *vm.Spec, st *appStat
 			return err
 		}
 	}
-	out, err := s.guestRunInputCtx(ctx, spec, appServerScript(st.audioSilence(), keyring), appServerInput(secret, keyringPassword))
+	out, err := s.guestRunInputCtx(ctx, spec, appServerScript(st.audioSilence(), keyring, spec.Virgl), appServerInput(secret, keyringPassword))
 	if err != nil {
 		return fmt.Errorf("start xpra server in %s: %v%s", spec.Name, err, indentOutput(out))
 	}
@@ -1026,7 +1048,7 @@ func (s *Server) handleAppStart(w http.ResponseWriter, r *http.Request) {
 			log.Printf("app %s/%s: roll back record: %v", spec.Name, id, err)
 		}
 	}
-	out, err := s.guestRunCtx(ctx, spec, appLaunchScript(&rec, req.Cwd, req.CwdRoot, st.renderCPUs(), spec.Virgl))
+	out, err := s.guestRunCtx(ctx, spec, appLaunchScript(&rec, req.Cwd, req.CwdRoot, st.renderCPUs()))
 	if err != nil {
 		rollback()
 		if hasLine(out, appCwdMissing) {

@@ -1,4 +1,4 @@
-# pvm starts the Xpra server through this file, which changes seven
+# pvm starts the Xpra server through this file, which changes eight
 # things in it before it runs, and one in its audio processes.
 #
 # Text a host input method commits, such as Chinese from Microsoft Pinyin,
@@ -36,14 +36,14 @@
 # at the right and bottom, its controls with it. The window models need
 # the X display, so they are patched as the server imports them.
 #
-# The X screen has the client's monitors. Xvfb has one output, so the
-# screen was one monitor as large as all of the host's together: a menu
-# near the edge of the lower one ran into the area that no host monitor
-# shows, and apps centred new windows across both. The monitors are set
-# as RandR monitors before the screen is resized for the client, because
-# apps read them again when the screen's size changes, not when only the
-# monitors do; each names the one output, as GTK leaves out a monitor
-# without one.
+# The X screen has the client's monitors. Xvfb and Xvnc have one output,
+# so the screen was one monitor as large as all of the host's together: a
+# menu near the edge of the lower one ran into the area that no host
+# monitor shows, and apps centred new windows across both. The monitors
+# are set as RandR monitors before the screen is resized for the client,
+# because apps read them again when the screen's size changes, not when
+# only the monitors do; each names the one output, as GTK leaves out a
+# monitor without one.
 #
 # A dialog that does not place itself, or asks for 0, 0, opens centred on
 # the window it belongs to (WM_TRANSIENT_FOR), or on the monitor under the
@@ -51,6 +51,15 @@
 # no window manager to place it, and the server reads the position from
 # the size hints, where it is obsolete and 0, 0: dialogs opened in the top
 # left corner of the screen.
+#
+# On Xtigervnc, which pvm runs in place of Xvfb for a virgl GPU's DRI3,
+# the screen takes the client's size, as on Xvfb: the server resized only
+# outputs it knew as virtual and named "VNC-0" not among them, so it
+# picked the nearest size Xvnc listed. While the server runs, a client
+# that does nothing stays on Xvnc's private RFB socket (PVM_RFB_HOLD):
+# without one TigerVNC ticks its frame clock at 1 Hz, so vsynced OpenGL
+# apps drew a frame a second. It asks for desktop size changes, which
+# TigerVNC requires of a client to keep it when the screen is resized.
 #
 # Small updates, and the first update after a pause, go out lossless as
 # rgb. At pvm's fixed quality Xpra sent every update lossy and the same
@@ -73,6 +82,8 @@ import importlib.machinery
 import os
 import queue
 import re
+import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -699,6 +710,8 @@ class _AfterImport(importlib.abc.MetaPathFinder):
     hooks = {
         "xpra.x11.models.window": lambda m: (_patch_frames(m), _patch_placement(m)),
         "xpra.x11.server.seamless": _patch_monitors,
+        "xpra.x11.bindings.randr": lambda m: setattr(
+            m, "VFB_OUTPUT_NAME", re.compile(m.VFB_OUTPUT_NAME.pattern + r"|VNC-\d+")),
     }
 
     def find_spec(self, name, path, target=None):
@@ -717,6 +730,47 @@ class _AfterImport(importlib.abc.MetaPathFinder):
 
 
 sys.meta_path.insert(0, _AfterImport())
+
+
+def _hold_rfb(path):
+    """Keeps a client that does nothing on Xvnc's RFB socket at path,
+    connecting again whenever it is not there."""
+
+    def read(s, n):
+        b = b""
+        while len(b) < n:
+            c = s.recv(n - len(b))
+            if not c:
+                raise OSError("closed")
+            b += c
+        return b
+
+    while True:
+        try:
+            with socket.socket(socket.AF_UNIX) as s:
+                s.connect(path)
+                read(s, 12)
+                s.sendall(b"RFB 003.008\n")
+                if 1 not in read(s, read(s, 1)[0]):
+                    raise OSError("no security type None")
+                s.sendall(b"\x01")
+                if struct.unpack(">I", read(s, 4))[0] != 0:
+                    raise OSError("refused")
+                s.sendall(b"\x01")  # shared
+                read(s, 20)
+                read(s, struct.unpack(">I", read(s, 4))[0])
+                # SetEncodings: raw, DesktopSize, ExtendedDesktopSize
+                s.sendall(struct.pack(">BxHiii", 2, 3, 0, -223, -308))
+                while s.recv(65536):
+                    pass
+        except OSError:
+            pass
+        time.sleep(0.2)
+
+
+_rfb = os.environ.pop("PVM_RFB_HOLD", "")
+if _rfb:
+    threading.Thread(target=_hold_rfb, args=(_rfb,), name="rfb-hold", daemon=True).start()
 
 from xpra.scripts.main import main  # noqa: E402
 

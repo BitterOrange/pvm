@@ -168,7 +168,7 @@ virgl GPU:
 - A VM has a virgl GPU only when you turn it on (`--virgl`) and its build both is declared to have one in `pvmqemu.json` and was probed to have the device; otherwise it does not start, and pvm never starts it without the GPU it asked for.
 - With it, the guest sends OpenGL command streams to virglrenderer inside the QEMU process, which runs them on the host's GPU through ANGLE (Direct3D 11) and the host's graphics driver. This is a large attack surface reachable from the guest: a bug in virglrenderer, ANGLE or the driver can let a guest crash QEMU, read memory of the QEMU process, or, through the driver, affect the host. A VM without it has none of this; turn it on only for VMs whose software you would trust with that.
 - pvm-qemu builds virglrenderer from its pinned release archive with patches that are published in the release and not yet upstream.
-- VirtualGL in the VM comes from the project's release deb, checked against a pinned SHA-256 and a signature from a pinned key before it is installed. pvm gives the VM user the render node through an ACL.
+- The VM's Xpra servers then run on Xtigervnc from the distribution's TigerVNC package, which opens the render node for DRI3. Xvnc needs an RFB listener: pvm gives it a Unix socket of mode 0600 in the user's private runtime directory, with no TCP port, no authentication beyond the socket's permissions, and keyboard, pointer, clipboard and resize requests from RFB clients turned off; the only client is one the Xpra server keeps on it, which reads nothing. pvm gives the VM user the render node through an ACL.
 - QEMU cannot save a virgl GPU's state, so such a VM has no RAM snapshot.
 
 ## Images and bake

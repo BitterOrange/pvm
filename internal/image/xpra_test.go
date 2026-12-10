@@ -9,8 +9,8 @@ import (
 )
 
 // TestGPGCurlScriptInstallsMissingTools runs the script with stub tools:
-// Debian's cloud images lack gpg, which the Xpra and VirtualGL scripts
-// need right after it.
+// Debian's cloud images lack gpg, which the Xpra repository script
+// needs right after it.
 func TestGPGCurlScriptInstallsMissingTools(t *testing.T) {
 	bash, err := exec.LookPath("bash")
 	if err != nil {
@@ -50,9 +50,7 @@ func TestGPGCurlScriptInstallsMissingTools(t *testing.T) {
 			}
 		})
 	}
-	for name, s := range map[string]string{"XpraRepoScript": XpraRepoScript, "VirtualGLInstallScript": VirtualGLInstallScript} {
-		if !strings.HasPrefix(s, gpgCurlScript) {
-			t.Errorf("%s does not install gpg and curl first", name)
-		}
+	if !strings.HasPrefix(XpraRepoScript, gpgCurlScript) {
+		t.Error("XpraRepoScript does not install gpg and curl first")
 	}
 }

@@ -10,7 +10,7 @@ import (
 // The desktop server runs Xfce on its own display, and the image's ibus
 // autostart is rewritten only while it is the one the image put there.
 func TestDesktopXpraScript(t *testing.T) {
-	s := desktopXpraScript("1600x900", "send")
+	s := desktopXpraScript("1600x900", "send", false)
 	for _, want := range []string{
 		"start-desktop " + desktopXpraDisplay + " ",
 		"--start-child=startxfce4",
