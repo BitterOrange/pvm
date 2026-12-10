@@ -140,7 +140,7 @@ func TestAppScriptsParse(t *testing.T) {
 	if !strings.Contains(scripts["url"], `export DISPLAY=`+appDisplay+` XAUTHORITY="$HOME/.Xauthority"`) {
 		t.Errorf("url script runs firefox without the X cookie:\n%s", scripts["url"])
 	}
-	if !strings.Contains(scripts["cmd"], `'it'"'"'s a file; rm -rf ~'`)|| !strings.Contains(scripts["cmd"], `'$(id)'`) {
+	if !strings.Contains(scripts["cmd"], `'it'"'"'s a file; rm -rf ~'`) || !strings.Contains(scripts["cmd"], `'$(id)'`) {
 		t.Errorf("cmd arguments not quoted:\n%s", scripts["cmd"])
 	}
 	if strings.Contains(scripts["cmd"], "--working-directory") {
@@ -601,28 +601,31 @@ func TestAppGPUScriptTigerVNCVersion(t *testing.T) {
 		t.Skip("the host has /dev/dri")
 	}
 	for _, tc := range []struct {
-		version, want string
+		name, help, version, want string
 	}{
-		{"1.13.1", "needs TigerVNC 1.14 or newer in the vm, for DRI3; it has 1.13 "},
-		{"1.12.0", "it has 1.12 "},
-		{"1.14.0", "has no render node"},
-		{"1.15.0", "has no render node"},
-		{"1.16.2", "has no render node"},
+		{"1.13", "-rfbport port   TCP port for RFB protocol", "1.13.1+dfsg-2build2", "needs TigerVNC 1.14 or newer in the vm, for DRI3; it has 1.13.1 "},
+		{"no dpkg", "-rfbport port   TCP port for RFB protocol", "", "it has another "},
+		{"1.15", "-rendernode PATH       DRM render node to use for DRI3", "1.15.0+dfsg-2build1", "has no render node"},
 	} {
 		bin := t.TempDir()
-		writeScript(t, filepath.Join(bin, "Xtigervnc"), `echo "Xvnc TigerVNC `+tc.version+` - built Apr  1 2024 08:26:00" >&2`)
+		writeScript(t, filepath.Join(bin, "Xtigervnc"), `echo "use: X [:<display>] [option]" >&2; echo "`+tc.help+`" >&2`)
 		writeScript(t, filepath.Join(bin, "setfacl"), "exit 0")
+		dpkg := "exit 1"
+		if tc.version != "" {
+			dpkg = `printf %s "` + tc.version + `"`
+		}
+		writeScript(t, filepath.Join(bin, "dpkg-query"), dpkg)
 		c := exec.Command(sh, "-c", appGPUScript("dev1"))
 		c.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin")
 		out, err := c.CombinedOutput()
 		if err == nil {
-			t.Fatalf("%s: script passed without a render node", tc.version)
+			t.Fatalf("%s: script passed without a render node", tc.name)
 		}
 		if !strings.Contains(string(out), tc.want) {
-			t.Errorf("%s: output %q lacks %q", tc.version, out, tc.want)
+			t.Errorf("%s: output %q lacks %q", tc.name, out, tc.want)
 		}
-		if strings.Contains(tc.want, "needs") && !strings.Contains(string(out), "pvm qemu use --vm dev1 --no-virgl") {
-			t.Errorf("%s: output %q names no next step", tc.version, out)
+		if strings.Contains(tc.want, "it has") && !strings.Contains(string(out), "pvm qemu use --vm dev1 --no-virgl") {
+			t.Errorf("%s: output %q names no next step", tc.name, out)
 		}
 	}
 }

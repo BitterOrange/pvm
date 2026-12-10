@@ -33,7 +33,7 @@ import (
 // The server and each app run as user systemd units, which stop the whole
 // process tree. The host reaches the server's unix socket over pvm.stream.
 const (
-	appDisplay    = ":100"
+	appDisplay = ":100"
 	// where Xpra writes the display's cookie; a snap app, such as Firefox
 	// on core26, has its own home and finds no cookie unless told
 	appXauthority = `"$HOME/.Xauthority"`
@@ -362,13 +362,12 @@ func appInstallScript(late bool) string {
 // render node. It runs as the VM user at every server start.
 func appGPUScript(name string) string {
 	return aptInstallMissing("Xtigervnc", "tigervnc-standalone-server") + `
-v=$(Xtigervnc -version 2>&1 | sed -n 's/.*TigerVNC \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -n 1)
-case "$v" in
-  1.1[4-9]|1.[2-9][0-9]|[2-9].*) ;;
-  *)
-    echo "the virgl GPU needs TigerVNC 1.14 or newer in the vm, for DRI3; it has ${v:-none} (Ubuntu 26.04 and Debian 13 have it); create the vm from a newer image, or turn the GPU off: pvm qemu use --vm ` + name + ` --no-virgl" >&2
-    exit 1 ;;
-esac
+# TigerVNC 1.15 prints no version, so the option itself is looked for
+if ! Xtigervnc -help 2>&1 | grep -q -- '-rendernode '; then
+  v=$(dpkg-query -W -f='${Version}' tigervnc-standalone-server 2>/dev/null | sed 's/[+~-].*//')
+  echo "the virgl GPU needs TigerVNC 1.14 or newer in the vm, for DRI3; it has ${v:-another} (Ubuntu 26.04 and Debian 13 have it); create the vm from a newer image, or turn the GPU off: pvm qemu use --vm ` + name + ` --no-virgl" >&2
+  exit 1
+fi
 ` + appRenderNodeScript
 }
 
