@@ -79,18 +79,18 @@ func TestAppScriptsParse(t *testing.T) {
 	}
 	scripts := map[string]string{
 		"install":    appInstallScript(true),
-		"server":     appServerScript("skip", "host"),
-		"no keyring": appServerScript("skip", "off"),
-		"cmd":        appLaunchScript(&appRecord{ID: "gedit", Kind: "cmd", Argv: []string{"gedit", "it's a file; rm -rf ~", "$(id)"}}, "", "", 0, false),
-		"cwd":        appLaunchScript(&appRecord{ID: "gedit", Kind: "cmd", Argv: []string{"gedit"}}, "/workspace/web/it's a dir; $(id)", "/workspace/web", 0, false),
-		"pin":        appLaunchScript(&appRecord{ID: "claude", Kind: "cmd", Argv: []string{"claude-desktop"}}, "", "", 2, false),
-		"url":        appLaunchScript(&appRecord{ID: "mail", Kind: "url", URL: "https://example.com/?a=1&b='2'", Kiosk: true}, "", "", 0, false),
-		"cmd virgl":  appLaunchScript(&appRecord{ID: "gedit", Kind: "cmd", Argv: []string{"gedit"}}, "", "", 2, true),
-		"url virgl":  appLaunchScript(&appRecord{ID: "mail", Kind: "url", URL: "https://example.com/"}, "", "", 0, true),
-		"virgl":      appVirglScript(),
+		"server":     appServerScript("skip", "host", false),
+		"server gpu": appServerScript("skip", "host", true),
+		"no keyring": appServerScript("skip", "off", false),
+		"cmd":        appLaunchScript(&appRecord{ID: "gedit", Kind: "cmd", Argv: []string{"gedit", "it's a file; rm -rf ~", "$(id)"}}, "", "", 0),
+		"cwd":        appLaunchScript(&appRecord{ID: "gedit", Kind: "cmd", Argv: []string{"gedit"}}, "/workspace/web/it's a dir; $(id)", "/workspace/web", 0),
+		"pin":        appLaunchScript(&appRecord{ID: "claude", Kind: "cmd", Argv: []string{"claude-desktop"}}, "", "", 2),
+		"url":        appLaunchScript(&appRecord{ID: "mail", Kind: "url", URL: "https://example.com/?a=1&b='2'", Kiosk: true}, "", "", 0),
+		"gpu":        appGPUScript("dev1"),
 		"stop":       appStopScript([]appRecord{{ID: "gedit"}, {ID: "mail", Kind: "url", Window: "0x00c00003"}}, false),
 		"rescale":    appRescaleScript(1.25 / 1.5),
-		"desktop":    desktopXpraScript("1920x1080", "skip"),
+		"desktop":    desktopXpraScript("1920x1080", "skip", false),
+		"desk gpu":   desktopXpraScript("1920x1080", "skip", true),
 	}
 	for name, s := range scripts {
 		if out, err := exec.Command(sh, "-n", "-c", s).CombinedOutput(); err != nil {
@@ -104,10 +104,10 @@ func TestAppScriptsParse(t *testing.T) {
 	}
 	// the audio processes read the setting when a client attaches, and
 	// start through xpra-start.py
-	if !strings.Contains(appServerScript("skip", "off"), `env="DISPLAY=:100 XDG_CURRENT_DESKTOP=XFCE"`) {
+	if !strings.Contains(appServerScript("skip", "off", false), `env="DISPLAY=:100 XDG_CURRENT_DESKTOP=XFCE"`) {
 		t.Error("server script does not name the desktop for apps")
 	}
-	if send := appServerScript("send", "off"); !strings.Contains(send, `printf %s 'send' > "$d/audio-silence"`) || !strings.Contains(send, `-E "XPRA_AUDIO_COMMAND=python3 $d/xpra-start.py"`) {
+	if send := appServerScript("send", "off", false); !strings.Contains(send, `printf %s 'send' > "$d/audio-silence"`) || !strings.Contains(send, `-E "XPRA_AUDIO_COMMAND=python3 $d/xpra-start.py"`) {
 		t.Errorf("server script does not pass the audio silence setting:\n%s", send)
 	}
 	if !strings.Contains(scripts["server"], `python3 "$d/xpra-start.py" start `+appDisplay+` --bind=`) {
@@ -140,7 +140,7 @@ func TestAppScriptsParse(t *testing.T) {
 	if !strings.Contains(scripts["url"], `export DISPLAY=`+appDisplay+` XAUTHORITY="$HOME/.Xauthority"`) {
 		t.Errorf("url script runs firefox without the X cookie:\n%s", scripts["url"])
 	}
-	if !strings.Contains(scripts["cmd"], `'it'"'"'s a file; rm -rf ~'`)|| !strings.Contains(scripts["cmd"], `'$(id)'`) {
+	if !strings.Contains(scripts["cmd"], `'it'"'"'s a file; rm -rf ~'`) || !strings.Contains(scripts["cmd"], `'$(id)'`) {
 		t.Errorf("cmd arguments not quoted:\n%s", scripts["cmd"])
 	}
 	if strings.Contains(scripts["cmd"], "--working-directory") {
@@ -150,7 +150,7 @@ func TestAppScriptsParse(t *testing.T) {
 		t.Errorf("cwd not quoted or not passed:\n%s", scripts["cwd"])
 	}
 	// GTK apps leave their title bar to the host when gtk3-nocsd is there
-	if !strings.Contains(scripts["cmd"], `$nocsd -- $vgl "$prog" $nogpu "$@"`) || !strings.Contains(scripts["cmd"], "v8_context_snapshot.bin") || !strings.Contains(scripts["install"], "install -y --no-install-recommends gtk3-nocsd") {
+	if !strings.Contains(scripts["cmd"], `$nocsd -- "$prog" $nogpu "$@"`) || !strings.Contains(scripts["cmd"], "v8_context_snapshot.bin") || !strings.Contains(scripts["install"], "install -y --no-install-recommends gtk3-nocsd") {
 		t.Errorf("gtk3-nocsd not installed or preloaded: %s | %s", scripts["install"], scripts["cmd"])
 	}
 	// a Chromium app's zygotes and renderers go on vCPUs 0-1, every
@@ -231,7 +231,7 @@ func TestAppLaunchDisablesGPUForChromium(t *testing.T) {
 		{"plain", []string{"plain", "a b", "$(id)"}},
 		{"electron", []string{"electron", "--disable-gpu", "a b", "$(id)"}},
 	} {
-		script := appLaunchScript(&appRecord{ID: "x", Kind: "cmd", Argv: []string{tc.prog, "a b", "$(id)"}}, "", "", 0, false)
+		script := appLaunchScript(&appRecord{ID: "x", Kind: "cmd", Argv: []string{tc.prog, "a b", "$(id)"}}, "", "", 0)
 		c := exec.Command("sh", "-c", script)
 		c.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin")
 		if out, err := c.CombinedOutput(); err != nil {
@@ -272,7 +272,7 @@ func TestAppLaunchWorkingDirectory(t *testing.T) {
 		{"missing root", gone, gone, "", appCwdMissing, 4},
 	} {
 		os.Remove(opts)
-		c := exec.Command("sh", "-c", appLaunchScript(&appRecord{ID: "x", Kind: "cmd", Argv: []string{"plain"}}, tc.cwd, tc.root, 0, false))
+		c := exec.Command("sh", "-c", appLaunchScript(&appRecord{ID: "x", Kind: "cmd", Argv: []string{"plain"}}, tc.cwd, tc.root, 0))
 		c.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin")
 		out, err := c.Output()
 		if c.ProcessState.ExitCode() != tc.wantExit {
@@ -459,7 +459,7 @@ func TestAppServerInputSplits(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs a POSIX shell")
 	}
-	script := appServerScript("skip", "host")
+	script := appServerScript("skip", "host", false)
 	i, j := strings.Index(script, "IFS= read -r secret"), strings.Index(script, `cat > "$d/xpra-start.py"`)
 	if i < 0 || j < i {
 		t.Fatalf("server script reads its stdin differently:\n%s", script)
@@ -513,9 +513,9 @@ func TestLineWriterSplitsLinesAndProgress(t *testing.T) {
 	}
 }
 
-// With a virgl GPU, apps start through VirtualGL with synchronous
-// readback; Chromium apps keep --disable-gpu and skip it.
-func TestAppLaunchVirgl(t *testing.T) {
+// Apps start as they are, as the X server gives them the virgl GPU;
+// Chromium apps keep --disable-gpu.
+func TestAppLaunchChromiumNoGPU(t *testing.T) {
 	bin, _, argv := fakeAppBin(t)
 	app := t.TempDir()
 	writeScript(t, filepath.Join(app, "electron"), "exit 0")
@@ -526,15 +526,13 @@ func TestAppLaunchVirgl(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		prog  string
-		virgl bool
-		want  []string
+		prog string
+		want []string
 	}{
-		{"plain", true, []string{"env", "VGL_READBACK=sync", "vglrun", "-d", "egl", "plain", "a"}},
-		{"plain", false, []string{"plain", "a"}},
-		{"electron", true, []string{"electron", "--disable-gpu", "a"}},
+		{"plain", []string{"plain", "a"}},
+		{"electron", []string{"electron", "--disable-gpu", "a"}},
 	} {
-		script := appLaunchScript(&appRecord{ID: "x", Kind: "cmd", Argv: []string{tc.prog, "a"}}, "", "", 0, tc.virgl)
+		script := appLaunchScript(&appRecord{ID: "x", Kind: "cmd", Argv: []string{tc.prog, "a"}}, "", "", 0)
 		c := exec.Command("sh", "-c", script)
 		c.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin")
 		if out, err := c.CombinedOutput(); err != nil {
@@ -549,7 +547,85 @@ func TestAppLaunchVirgl(t *testing.T) {
 			got[i] = filepath.Base(got[i])
 		}
 		if strings.Join(got, "|") != strings.Join(tc.want, "|") {
-			t.Errorf("%s virgl %v: argv = %q, want %q", tc.prog, tc.virgl, got, tc.want)
+			t.Errorf("%s: argv = %q, want %q", tc.prog, got, tc.want)
+		}
+	}
+}
+
+// With a virgl GPU the servers run on Xtigervnc with the render node, on
+// a private RFB socket closed to input and the clipboard, which the
+// server's do-nothing client finds through PVM_RFB_HOLD; without, on Xvfb.
+func TestXpraXServer(t *testing.T) {
+	for _, tc := range []struct {
+		name, script, sock, size string
+	}{
+		{"app", appServerScript("skip", "off", true), "$d/vnc-100.sock", "1920x1080"},
+		{"desktop", desktopXpraScript("1600x900", "skip", true), "$d/vnc-101.sock", "1600x900"},
+	} {
+		for _, want := range []string{
+			`xvnc="--xvfb=Xtigervnc -rendernode $node -rfbport -1 -rfbunixpath ` + tc.sock + ` -rfbunixmode 0600 -SecurityTypes None -AcceptKeyEvents=0 -AcceptPointerEvents=0 -AcceptCutText=0 -SendCutText=0 -AcceptSetDesktopSize=0 -nolisten tcp `,
+			`-auth \$XAUTHORITY -geometry ` + tc.size + ` `,
+			`rm -f "` + tc.sock + `"`,
+			`-E "PVM_RFB_HOLD=` + tc.sock + `" -- env`,
+			`.sock,auth=file:filename=$d/xpra.secret" "$xvnc" `,
+		} {
+			if !strings.Contains(tc.script, want) {
+				t.Errorf("%s script lacks %q", tc.name, want)
+			}
+		}
+	}
+	for name, s := range map[string]string{"app": appServerScript("skip", "off", false), "desktop": desktopXpraScript("1600x900", "skip", false)} {
+		if strings.Contains(s, "Xtigervnc") || strings.Contains(s, "PVM_RFB_HOLD") {
+			t.Errorf("%s script without a GPU runs Xtigervnc", name)
+		}
+	}
+	// the option is one word, and Xpra expands XAUTHORITY
+	script, _, _ := xpraXServer(appDisplay, "1920x1080", true)
+	out, err := exec.Command("sh", "-c", "d=/run/user/1000/pvm\n"+script+`printf '%s\n' "$xvnc"`).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(out)); !strings.Contains(got, " -auth $XAUTHORITY ") || !strings.Contains(got, " -rfbunixpath /run/user/1000/pvm/vnc-100.sock ") || strings.Count(got, "\n") != 0 {
+		t.Errorf("xvnc = %q", got)
+	}
+}
+
+// The GPU script refuses a TigerVNC without -rendernode and names the
+// next step; a newer one goes on to the render node.
+func TestAppGPUScriptTigerVNCVersion(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	if _, err := os.Stat("/dev/dri"); err == nil {
+		t.Skip("the host has /dev/dri")
+	}
+	for _, tc := range []struct {
+		name, help, version, want string
+	}{
+		{"1.13", "-rfbport port   TCP port for RFB protocol", "1.13.1+dfsg-2build2", "needs TigerVNC 1.14 or newer in the vm, for DRI3; it has 1.13.1 "},
+		{"no dpkg", "-rfbport port   TCP port for RFB protocol", "", "it has another "},
+		{"1.15", "-rendernode PATH       DRM render node to use for DRI3", "1.15.0+dfsg-2build1", "has no render node"},
+	} {
+		bin := t.TempDir()
+		writeScript(t, filepath.Join(bin, "Xtigervnc"), `echo "use: X [:<display>] [option]" >&2; echo "`+tc.help+`" >&2`)
+		writeScript(t, filepath.Join(bin, "setfacl"), "exit 0")
+		dpkg := "exit 1"
+		if tc.version != "" {
+			dpkg = `printf %s "` + tc.version + `"`
+		}
+		writeScript(t, filepath.Join(bin, "dpkg-query"), dpkg)
+		c := exec.Command(sh, "-c", appGPUScript("dev1"))
+		c.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin")
+		out, err := c.CombinedOutput()
+		if err == nil {
+			t.Fatalf("%s: script passed without a render node", tc.name)
+		}
+		if !strings.Contains(string(out), tc.want) {
+			t.Errorf("%s: output %q lacks %q", tc.name, out, tc.want)
+		}
+		if strings.Contains(tc.want, "it has") && !strings.Contains(string(out), "pvm qemu use --vm dev1 --no-virgl") {
+			t.Errorf("%s: output %q names no next step", tc.name, out)
 		}
 	}
 }

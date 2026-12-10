@@ -207,7 +207,7 @@ pvm qemu use --vm dev1 --virgl    # Windows：给一台已停止的虚拟机加 
 
 在 Windows（WHPX）上，新建的虚拟机在本 pvm 验证过的构建上（见 `pvm qemu ls` 的 WHPX-AVX 列）默认使用宿主机的 AVX；pvm 会设置客户机内核参数，重启一次检查参数，再以 AVX 重启虚拟机。`pvm create --no-avx` 新建不带 AVX 的虚拟机，`pvm qemu use --vm dev1 --avx` 或 `--no-avx` 修改已有的虚拟机；v1.5.2 之前创建的虚拟机保持原来的设置。在 `~/.pvm/config.yaml` 里设置 `whpx_avx: off`，所有虚拟机下次启动时都会关闭 AVX，新建的虚拟机也不带 AVX。
 
-在 Windows 上，虚拟机可以带 virgl GPU（默认不带）：`pvm create --virgl`，或对已停止的虚拟机执行 `pvm qemu use --vm dev1 --virgl`。客户机的 OpenGL 随后通过 QEMU 里的 virglrenderer 和 ANGLE（Direct3D 11）在宿主机 GPU 上运行，前提是构建带有它（见 `pvm qemu ls` 的 VIRGL 列；Windows 上为 `11.1.3-pvm2` 及之后的构建）。用 `pvm app` 启动的应用通过 VirtualGL 渲染，pvm 第一次会在虚拟机里安装它：项目自己签名的发布 deb，按 SHA-256 和签名密钥固定。带 virgl GPU 的虚拟机没有 RAM 快照，因为 QEMU 无法保存它的 GPU 状态。限制：客户机看到的是 OpenGL 2.1（Firefox 里 WebGL 1 和 2 可用）；Chromium 应用仍用软件绘制，因为它们的 GPU 进程需要 OpenGL 3.3；Ubuntu 镜像里的 Firefox snap 无法加载 VirtualGL，Debian 的 Firefox 可以；桌面（`pvm desktop`）不使用它。
+在 Windows 上，虚拟机可以带 virgl GPU（默认不带）：`pvm create --virgl`，或对已停止的虚拟机执行 `pvm qemu use --vm dev1 --virgl`。客户机的 OpenGL 随后通过 QEMU 里的 virglrenderer 和 ANGLE（Direct3D 11）在宿主机 GPU 上运行，前提是构建带有它（见 `pvm qemu ls` 的 VIRGL 列；Windows 上为 `11.1.3-pvm2` 及之后的构建）。随后用 `pvm app` 启动的应用和 `pvm desktop` 的桌面运行在一个通过 DRI3 在这个 GPU 上渲染 OpenGL 的 X 服务器上（TigerVNC 的 Xtigervnc，需要虚拟机里有 TigerVNC 1.14 或更新版本：Ubuntu 26.04 和 Debian 13 都有；版本更旧时应用会拒绝启动，并说明如何关闭 GPU），因此所有 X 客户端都会用到它，snap 也不例外。带 virgl GPU 的虚拟机没有 RAM 快照，因为 QEMU 无法保存它的 GPU 状态。限制：客户机看到的是 OpenGL 2.1（Firefox 里 WebGL 1 和 2 可用）；Chromium 应用仍用软件绘制，因为它们的 GPU 进程需要 OpenGL 3.3。
 
 ## 支持的镜像和宿主机
 

@@ -389,6 +389,11 @@ vncserver %s -geometry %s -depth 24 -FrameRate 60 -SecurityTypes VncAuth -localh
 for i in $(seq 1 15); do fuser %d/tcp >/dev/null 2>&1 || break; sleep 1; done
 nohup websockify -D --web /usr/share/novnc %d 127.0.0.1:%d >/dev/null 2>&1
 `, xstartup, shellQuote(st.Password), desktopVNCDisplay, desktopWebPort, desktopVNCDisplay, st.Size, desktopWebPort, desktopWebPort, desktopVNCPort)
+	// the session's Xvnc renders OpenGL on a virgl GPU's render node by
+	// itself once the user may open it
+	if spec.Virgl {
+		script = "set -e\n" + appRenderNodeScript + script
+	}
 	if out, err := s.sshRun(spec, script); err != nil {
 		return fmt.Errorf("start desktop session: %v\n%s", err, out)
 	}
