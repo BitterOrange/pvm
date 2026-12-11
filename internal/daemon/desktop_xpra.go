@@ -78,17 +78,20 @@ if ! systemctl --user is-active --quiet ` + desktopXpraUnit + `; then
 ` + xvnc + `  # the app server's D-Bus session and its display stay out of the
   # desktop's: Xpra starts a session bus for the display, as the VNC
   # desktop's startxfce4 did
-  systemd-run --user --quiet --collect --unit=` + desktopXpraUnit + ` -p KillMode=mixed -E DISPLAY=` + desktopXpraDisplay + ` -E "XPRA_AUDIO_COMMAND=python3 $d/xpra-start.py"` + xvncEnv + ` -- env -u PULSE_SERVER -u DBUS_SESSION_BUS_ADDRESS -u SESSION_MANAGER python3 "$d/xpra-start.py" start-desktop ` + desktopXpraDisplay + ` --bind="$d/xpra-desktop.sock,auth=file:filename=$d/xpra.secret"` + xvncOpt + ` ` + strings.Join(opts, " ") + `
+  systemd-run --user --quiet --collect --unit=` + desktopXpraUnit + ` -p KillMode=mixed -E DISPLAY=` + desktopXpraDisplay + ` -E "XPRA_AUDIO_COMMAND=python3 $d/xpra-start.py" -E "PULSE_RUNTIME_PATH=$(dirname "$d")/xpra/` + strings.TrimPrefix(desktopXpraDisplay, ":") + `/pulse"` + xvncEnv + ` -- env -u PULSE_SERVER -u DBUS_SESSION_BUS_ADDRESS -u SESSION_MANAGER python3 "$d/xpra-start.py" start-desktop ` + desktopXpraDisplay + ` --bind="$d/xpra-desktop.sock,auth=file:filename=$d/xpra.secret"` + xvncOpt + ` ` + strings.Join(opts, " ") + `
 fi
+up=
 for i in $(seq 1 300); do
-  if [ -S "$d/xpra-desktop.sock" ] && DISPLAY=` + desktopXpraDisplay + ` xset q >/dev/null 2>&1; then exit 0; fi
+  if [ -S "$d/xpra-desktop.sock" ] && DISPLAY=` + desktopXpraDisplay + ` xset q >/dev/null 2>&1; then up=1; break; fi
   systemctl --user is-active --quiet ` + desktopXpraUnit + ` || break
   sleep 0.1
 done
-echo "xpra desktop server did not come up:" >&2
-journalctl --user -u ` + desktopXpraUnit + ` -n 30 --no-pager >&2 || true
-exit 1
-`
+if [ -z "$up" ]; then
+  echo "xpra desktop server did not come up:" >&2
+  journalctl --user -u ` + desktopXpraUnit + ` -n 30 --no-pager >&2 || true
+  exit 1
+fi
+` + appSnapAudio(desktopXpraDisplay)
 }
 
 // handleDesktopXpra starts the desktop's Xpra server and its host

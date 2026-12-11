@@ -524,20 +524,58 @@ if ! systemctl --user is-active --quiet ` + appServerUnit + `; then
   rm -f "$d/xpra.sock"
 ` + xvnc + `  # the server starts that PulseAudio, which refuses to while PULSE_SERVER
   # names a server; its audio processes start through xpra-start.py too.
+  # Without XDG_RUNTIME_DIR it took the autospawn lock in /tmp, which the
+  # desktop server's PulseAudio shares: the second one waited on it for
+  # good, without a socket, and its server forwarded no sound.
   # A stop signals only the server: it tells its clients it shuts down and
   # ends its X server itself. Signalled with it, the X server went first,
   # the server died on the X error, and clients saw a lost connection and
   # kept reconnecting.
-  systemd-run --user --quiet --collect --unit=` + appServerUnit + ` -p KillMode=mixed -E DISPLAY=` + appDisplay + ` -E "XPRA_AUDIO_COMMAND=python3 $d/xpra-start.py"` + xvncEnv + ` -- env -u PULSE_SERVER python3 "$d/xpra-start.py" start ` + appDisplay + ` --bind="$d/xpra.sock,auth=file:filename=$d/xpra.secret"` + xvncOpt + ` ` + strings.Join(opts, " ") + `
+  systemd-run --user --quiet --collect --unit=` + appServerUnit + ` -p KillMode=mixed -E DISPLAY=` + appDisplay + ` -E "XPRA_AUDIO_COMMAND=python3 $d/xpra-start.py" -E "PULSE_RUNTIME_PATH=$(dirname "$d")/xpra/` + strings.TrimPrefix(appDisplay, ":") + `/pulse"` + xvncEnv + ` -- env -u PULSE_SERVER python3 "$d/xpra-start.py" start ` + appDisplay + ` --bind="$d/xpra.sock,auth=file:filename=$d/xpra.secret"` + xvncOpt + ` ` + strings.Join(opts, " ") + `
 fi
+up=
 for i in $(seq 1 300); do
-  if [ -S "$d/xpra.sock" ] && DISPLAY=` + appDisplay + ` xset q >/dev/null 2>&1; then exit 0; fi
+  if [ -S "$d/xpra.sock" ] && DISPLAY=` + appDisplay + ` xset q >/dev/null 2>&1; then up=1; break; fi
   systemctl --user is-active --quiet ` + appServerUnit + ` || break
   sleep 0.1
 done
-echo "xpra server did not come up:" >&2
-journalctl --user -u ` + appServerUnit + ` -n 30 --no-pager >&2 || true
-exit 1
+if [ -z "$up" ]; then
+  echo "xpra server did not come up:" >&2
+  journalctl --user -u ` + appServerUnit + ` -n 30 --no-pager >&2 || true
+  exit 1
+fi
+` + appSnapAudio(appDisplay)
+}
+
+// appSnapAudio routes the sound of snap apps through the Xpra server on
+// display. Their launcher, as Ubuntu's Firefox's does, points them at the
+// session's PulseAudio, whatever PULSE_SERVER says, and that one has only a
+// null sink: their sound went nowhere. Tunnels from it to the server's
+// PulseAudio, made its default sink and source, carry their sound to the
+// host and the host's microphone to them; other apps keep going to the
+// server's PulseAudio directly. Streams already playing move to the
+// tunnel. A tunnel unloads itself when the server goes away, so this runs
+// whenever the server is checked; with the app and the desktop server
+// both running, the one checked last gets the sound. Sound is not worth
+// failing an app for.
+func appSnapAudio(display string) string {
+	n := strings.TrimPrefix(display, ":")
+	return `r="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+xp="$r/xpra/` + n + `/pulse/native"
+sp="--server=unix:$r/pulse/native"
+if command -v pactl >/dev/null && [ -S "$r/pulse/native" ]; then
+  for i in $(seq 1 50); do [ -S "$xp" ] && break; sleep 0.1; done
+  mods=$(pactl $sp list short modules 2>/dev/null || true)
+  printf '%s\n' "$mods" | grep -q "module-tunnel-sink	server=unix:$xp " ||
+    pactl $sp load-module module-tunnel-sink "server=unix:$xp" sink_name=pvm-xpra-` + n + ` >/dev/null 2>&1 || true
+  printf '%s\n' "$mods" | grep -q "module-tunnel-source	server=unix:$xp " ||
+    pactl $sp load-module module-tunnel-source "server=unix:$xp" source=Xpra-Mic-Source source_name=pvm-xpra-mic-` + n + ` >/dev/null 2>&1 || true
+  pactl $sp set-default-sink pvm-xpra-` + n + ` >/dev/null 2>&1 || true
+  pactl $sp set-default-source pvm-xpra-mic-` + n + ` >/dev/null 2>&1 || true
+  for i in $(pactl $sp list short sink-inputs 2>/dev/null | cut -f1); do
+    pactl $sp move-sink-input "$i" pvm-xpra-` + n + ` >/dev/null 2>&1 || true
+  done
+fi
 `
 }
 

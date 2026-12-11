@@ -268,7 +268,7 @@ Next:
 - `pvm desktop --modern`, the desktop as a host window, by default (1.6.x)
 - `pvm app` on WSL2
 - PerfVM on WHPX: a long soak on an AMD host
-- a virgl switch in pvm Desktop; sound for snap apps such as Ubuntu's Firefox under `pvm app`
+- a virgl switch in pvm Desktop
 
 Details and candidates are in [docs/roadmap.md](docs/roadmap.md).
 

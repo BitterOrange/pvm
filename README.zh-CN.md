@@ -268,7 +268,7 @@ ufw route allow in on pvmexit1 out on eth0
 - `pvm desktop --modern`（桌面作为宿主机窗口）成为默认（1.6.x）
 - WSL2 上的 `pvm app`
 - WHPX 上的 PerfVM：在 AMD 主机上做长时间测试
-- pvm Desktop 里的 virgl 开关；让 `pvm app` 里的 snap 应用（如 Ubuntu 的 Firefox）有声音
+- pvm Desktop 里的 virgl 开关
 
 细节和候选项见 [docs/roadmap.md](docs/roadmap.md)。
 

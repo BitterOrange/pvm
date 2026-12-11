@@ -114,6 +114,16 @@ func TestAppScriptsParse(t *testing.T) {
 		t.Errorf("server script does not start the server on %s:\n%s", appDisplay, scripts["server"])
 	}
 	// a stop signals only the server, which says goodbye to its clients
+	// snap apps play into the session's PulseAudio, tunnelled to the server's
+	for name, n := range map[string]string{"server": "100", "desktop": "101"} {
+		if s := scripts[name]; !strings.Contains(s, `xp="$r/xpra/`+n+`/pulse/native"`) || !strings.Contains(s, "set-default-sink pvm-xpra-"+n+" ") {
+			t.Errorf("%s script does not tunnel the session's sound to display :%s:\n%s", name, n, s)
+		}
+		// each server's PulseAudio has its own autospawn lock
+		if s := scripts[name]; !strings.Contains(s, `-E "PULSE_RUNTIME_PATH=$(dirname "$d")/xpra/`+n+`/pulse"`) {
+			t.Errorf("%s script shares PulseAudio's runtime directory:\n%s", name, s)
+		}
+	}
 	if !strings.Contains(scripts["server"], "--unit="+appServerUnit+" -p KillMode=mixed ") {
 		t.Errorf("a stop signals the X server with the Xpra server:\n%s", scripts["server"])
 	}
