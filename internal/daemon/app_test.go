@@ -82,10 +82,10 @@ func TestAppScriptsParse(t *testing.T) {
 		"server":     appServerScript("skip", "host", false),
 		"server gpu": appServerScript("skip", "host", true),
 		"no keyring": appServerScript("skip", "off", false),
-		"cmd":        appLaunchScript(&appRecord{ID: "gedit", Kind: "cmd", Argv: []string{"gedit", "it's a file; rm -rf ~", "$(id)"}}, "", "", 0),
-		"cwd":        appLaunchScript(&appRecord{ID: "gedit", Kind: "cmd", Argv: []string{"gedit"}}, "/workspace/web/it's a dir; $(id)", "/workspace/web", 0),
-		"pin":        appLaunchScript(&appRecord{ID: "claude", Kind: "cmd", Argv: []string{"claude-desktop"}}, "", "", 2),
-		"url":        appLaunchScript(&appRecord{ID: "mail", Kind: "url", URL: "https://example.com/?a=1&b='2'", Kiosk: true}, "", "", 0),
+		"cmd":        appLaunchScript(&appRecord{ID: "gedit", Kind: "cmd", Argv: []string{"gedit", "it's a file; rm -rf ~", "$(id)"}}, "", "", 0, "off", false),
+		"cwd":        appLaunchScript(&appRecord{ID: "gedit", Kind: "cmd", Argv: []string{"gedit"}}, "/workspace/web/it's a dir; $(id)", "/workspace/web", 0, "off", false),
+		"pin":        appLaunchScript(&appRecord{ID: "claude", Kind: "cmd", Argv: []string{"claude-desktop"}}, "", "", 2, "off", false),
+		"url":        appLaunchScript(&appRecord{ID: "mail", Kind: "url", URL: "https://example.com/?a=1&b='2'", Kiosk: true}, "", "", 0, "off", false),
 		"gpu":        appGPUScript("dev1"),
 		"stop":       appStopScript([]appRecord{{ID: "gedit"}, {ID: "mail", Kind: "url", Window: "0x00c00003"}}, false),
 		"rescale":    appRescaleScript(1.25 / 1.5),
@@ -150,13 +150,13 @@ func TestAppScriptsParse(t *testing.T) {
 		t.Errorf("cwd not quoted or not passed:\n%s", scripts["cwd"])
 	}
 	// GTK apps leave their title bar to the host when gtk3-nocsd is there
-	if !strings.Contains(scripts["cmd"], `$nocsd -- "$prog" $nogpu "$@"`) || !strings.Contains(scripts["cmd"], "v8_context_snapshot.bin") || !strings.Contains(scripts["install"], "install -y --no-install-recommends gtk3-nocsd") {
+	if !strings.Contains(scripts["cmd"], `$nocsd $gpuenv -- "$prog" $gpu "$@"`) || !strings.Contains(scripts["cmd"], "v8_context_snapshot.bin") || !strings.Contains(scripts["install"], "install -y --no-install-recommends gtk3-nocsd") {
 		t.Errorf("gtk3-nocsd not installed or preloaded: %s | %s", scripts["install"], scripts["cmd"])
 	}
 	// a Chromium app's zygotes and renderers go on vCPUs 0-1, every
 	// thread, and only when the VM has more; without a limit nothing is
 	// pinned
-	for _, want := range []string{`taskset -a -p -c 0-1 "$p"`, `*" --type=zygote "*|*" --type=renderer "*)`, `[ "$(nproc)" -gt 2 ]`, `[ -n "$nogpu" ]`, appRenderUnpinned} {
+	for _, want := range []string{`taskset -a -p -c 0-1 "$p"`, `*" --type=zygote "*|*" --type=renderer "*)`, `[ "$(nproc)" -gt 2 ]`, `[ -n "$chromium" ]`, appRenderUnpinned} {
 		if !strings.Contains(scripts["pin"], want) {
 			t.Errorf("pin launch lacks %q:\n%s", want, scripts["pin"])
 		}
@@ -231,7 +231,7 @@ func TestAppLaunchDisablesGPUForChromium(t *testing.T) {
 		{"plain", []string{"plain", "a b", "$(id)"}},
 		{"electron", []string{"electron", "--disable-gpu", "a b", "$(id)"}},
 	} {
-		script := appLaunchScript(&appRecord{ID: "x", Kind: "cmd", Argv: []string{tc.prog, "a b", "$(id)"}}, "", "", 0)
+		script := appLaunchScript(&appRecord{ID: "x", Kind: "cmd", Argv: []string{tc.prog, "a b", "$(id)"}}, "", "", 0, "off", false)
 		c := exec.Command("sh", "-c", script)
 		c.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin")
 		if out, err := c.CombinedOutput(); err != nil {
@@ -272,7 +272,7 @@ func TestAppLaunchWorkingDirectory(t *testing.T) {
 		{"missing root", gone, gone, "", appCwdMissing, 4},
 	} {
 		os.Remove(opts)
-		c := exec.Command("sh", "-c", appLaunchScript(&appRecord{ID: "x", Kind: "cmd", Argv: []string{"plain"}}, tc.cwd, tc.root, 0))
+		c := exec.Command("sh", "-c", appLaunchScript(&appRecord{ID: "x", Kind: "cmd", Argv: []string{"plain"}}, tc.cwd, tc.root, 0, "off", false))
 		c.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin")
 		out, err := c.Output()
 		if c.ProcessState.ExitCode() != tc.wantExit {
@@ -375,24 +375,24 @@ func TestAppConfigRoutes(t *testing.T) {
 		}
 		return strings.TrimSpace(rr.Body.String())
 	}
-	if got, want := call("GET", ""), `{"audio":"out","audio_silence":"skip","clipboard":"off","drop":false,"keyring":"off","render_cpus":2,"scale":1}`; got != want {
+	if got, want := call("GET", ""), `{"audio":"out","audio_silence":"skip","clipboard":"off","drop":false,"gpu":"off","keyring":"off","render_cpus":2,"scale":1}`; got != want {
 		t.Errorf("a vm without app state: %s, want %s", got, want)
 	}
 	// PUT also says whether a client, or pvm desktop's, is attached, to
 	// attach it again; with none, a new scale moves no window
-	set := call("PUT", `{"clipboard":"both","drop":true,"audio":"off","audio_silence":"send","render_cpus":0,"scale":1.25,"keyring":"host"}`)
-	if got := call("GET", ""); set != `{"attached":false,"audio":"off","audio_silence":"send","clipboard":"both","desktop_attached":false,"drop":true,"keyring":"host","render_cpus":0,"scale":1.25}` || got != `{"audio":"off","audio_silence":"send","clipboard":"both","drop":true,"keyring":"host","render_cpus":0,"scale":1.25}` {
+	set := call("PUT", `{"clipboard":"both","drop":true,"audio":"off","audio_silence":"send","render_cpus":0,"scale":1.25,"keyring":"host","gpu":"gl"}`)
+	if got := call("GET", ""); set != `{"attached":false,"audio":"off","audio_silence":"send","clipboard":"both","desktop_attached":false,"drop":true,"gpu":"gl","keyring":"host","render_cpus":0,"scale":1.25}` || got != `{"audio":"off","audio_silence":"send","clipboard":"both","drop":true,"gpu":"gl","keyring":"host","render_cpus":0,"scale":1.25}` {
 		t.Errorf("after the change: GET %s, PUT answered %s", got, set)
 	}
-	if got := call("PUT", `{"render_cpus":4}`); got != `{"attached":false,"audio":"off","audio_silence":"send","clipboard":"both","desktop_attached":false,"drop":true,"keyring":"host","render_cpus":4,"scale":1.25}` {
+	if got := call("PUT", `{"render_cpus":4}`); got != `{"attached":false,"audio":"off","audio_silence":"send","clipboard":"both","desktop_attached":false,"drop":true,"gpu":"gl","keyring":"host","render_cpus":4,"scale":1.25}` {
 		t.Errorf("render cpus 4: %s", got)
 	}
 	// the defaults are not stored
-	if got := call("PUT", `{"audio_silence":"skip","scale":1}`); !strings.Contains(got, `"audio_silence":"skip"`) || !strings.Contains(got, `"scale":1}`) {
-		t.Errorf("audio silence skip, scale 1: %s", got)
+	if got := call("PUT", `{"audio_silence":"skip","scale":1,"gpu":"off"}`); !strings.Contains(got, `"audio_silence":"skip"`) || !strings.Contains(got, `"scale":1}`) || !strings.Contains(got, `"gpu":"off"`) {
+		t.Errorf("audio silence skip, scale 1, gpu off: %s", got)
 	}
-	if st, err := s.loadAppState("dev1"); err != nil || st.AudioSilence != "" || st.Scale != 0 {
-		t.Errorf("stored audio silence %q, scale %v, %v; want the defaults left out", st.AudioSilence, st.Scale, err)
+	if st, err := s.loadAppState("dev1"); err != nil || st.AudioSilence != "" || st.Scale != 0 || st.GPU != "" {
+		t.Errorf("stored audio silence %q, scale %v, gpu %q, %v; want the defaults left out", st.AudioSilence, st.Scale, st.GPU, err)
 	}
 	if got := call("PUT", `{"scale":2}`); !strings.Contains(got, `"scale":2}`) {
 		t.Errorf("scale 2: %s", got)
@@ -403,7 +403,7 @@ func TestAppConfigRoutes(t *testing.T) {
 	if st, err := s.loadAppState("dev1"); err != nil || st.Keyring != "off" {
 		t.Errorf("stored keyring %q, %v; want off kept", st.Keyring, err)
 	}
-	for body, flag := range map[string]string{`{"render_cpus":-1}`: "--render-cpus", `{"render_cpus":257}`: "--render-cpus", `{"audio_silence":"loud"}`: "--audio-silence", `{"scale":1.75}`: "--scale must be 1, 1.25, 1.5 or 2", `{"scale":0}`: "--scale", `{"scale":"2"}`: "bad request", `{"keyring":"plain"}`: "--keyring must be one of off, host"} {
+	for body, flag := range map[string]string{`{"render_cpus":-1}`: "--render-cpus", `{"render_cpus":257}`: "--render-cpus", `{"audio_silence":"loud"}`: "--audio-silence", `{"scale":1.75}`: "--scale must be 1, 1.25, 1.5 or 2", `{"scale":0}`: "--scale", `{"scale":"2"}`: "bad request", `{"keyring":"plain"}`: "--keyring must be one of off, host", `{"gpu":"vulkan"}`: "--gpu must be one of off, gl"} {
 		rr := httptest.NewRecorder()
 		s.handler().ServeHTTP(rr, httptest.NewRequest("PUT", "/v1/vms/dev1/apps/config", strings.NewReader(body)))
 		if rr.Code != 400 || !strings.Contains(rr.Body.String(), flag) {
@@ -513,10 +513,12 @@ func TestLineWriterSplitsLinesAndProgress(t *testing.T) {
 	}
 }
 
-// Apps start as they are, as the X server gives them the virgl GPU;
-// Chromium apps keep --disable-gpu.
-func TestAppLaunchChromiumNoGPU(t *testing.T) {
-	bin, _, argv := fakeAppBin(t)
+// A Chromium app draws as the gpu setting says, with its options and
+// environment on its unit alone; other apps start as they are. Drawing on
+// the virgl GPU in a VM without one fails with appNeedsVirgl, for
+// Chromium apps only.
+func TestAppLaunchChromiumGPU(t *testing.T) {
+	bin, opts, argv := fakeAppBin(t)
 	app := t.TempDir()
 	writeScript(t, filepath.Join(app, "electron"), "exit 0")
 	if err := os.WriteFile(filepath.Join(app, "v8_context_snapshot.bin"), nil, 0o644); err != nil {
@@ -526,28 +528,59 @@ func TestAppLaunchChromiumNoGPU(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		prog string
-		want []string
+		prog, gpu string
+		virgl     bool
+		argv, env []string
+		fail      bool
 	}{
-		{"plain", []string{"plain", "a"}},
-		{"electron", []string{"electron", "--disable-gpu", "a"}},
+		{"plain", "gl", true, []string{"plain", "a"}, nil, false},
+		{"plain", "gl", false, []string{"plain", "a"}, nil, false},
+		{"electron", "off", false, []string{"electron", "--disable-gpu", "a"}, nil, false},
+		{"electron", "off", true, []string{"electron", "--disable-gpu", "a"}, nil, false},
+		{"electron", "gl", true, []string{"electron", "--use-gl=angle", "--use-angle=gl", "a"}, []string{"MESA_GL_VERSION_OVERRIDE=3.3COMPAT", "MESA_GLSL_VERSION_OVERRIDE=330"}, false},
+		{"electron", "gl", false, nil, nil, true},
 	} {
-		script := appLaunchScript(&appRecord{ID: "x", Kind: "cmd", Argv: []string{tc.prog, "a"}}, "", "", 0)
+		name := tc.prog + "/" + tc.gpu
+		os.Remove(argv)
+		os.Remove(opts)
+		script := appLaunchScript(&appRecord{ID: "x", Kind: "cmd", Argv: []string{tc.prog, "a"}}, "", "", 0, tc.gpu, tc.virgl)
 		c := exec.Command("sh", "-c", script)
 		c.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin")
-		if out, err := c.CombinedOutput(); err != nil {
-			t.Fatalf("%s: %v: %s", tc.prog, err, out)
+		out, err := c.CombinedOutput()
+		if tc.fail {
+			if err == nil || !hasLine(string(out), appNeedsVirgl) {
+				t.Errorf("%s without virgl: err %v, out %q, want %s", name, err, out, appNeedsVirgl)
+			}
+			if _, err := os.Stat(argv); err == nil {
+				t.Errorf("%s without virgl started the app", name)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%s: %v: %s", name, err, out)
 		}
 		raw, err := os.ReadFile(argv)
 		if err != nil {
 			t.Fatal(err)
 		}
 		got := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
-		for i := range got {
-			got[i] = filepath.Base(got[i])
+		got[0] = filepath.Base(got[0])
+		if strings.Join(got, "|") != strings.Join(tc.argv, "|") {
+			t.Errorf("%s: argv = %q, want %q", name, got, tc.argv)
 		}
-		if strings.Join(got, "|") != strings.Join(tc.want, "|") {
-			t.Errorf("%s: argv = %q, want %q", tc.prog, got, tc.want)
+		rawOpts, err := os.ReadFile(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var env []string
+		lines := strings.Split(string(rawOpts), "\n")
+		for i, l := range lines {
+			if l == "-E" && i+1 < len(lines) && !strings.HasPrefix(lines[i+1], "DISPLAY=") && !strings.HasPrefix(lines[i+1], "XAUTHORITY=") && !strings.HasPrefix(lines[i+1], "LD_PRELOAD=") {
+				env = append(env, lines[i+1])
+			}
+		}
+		if strings.Join(env, "|") != strings.Join(tc.env, "|") {
+			t.Errorf("%s: env = %q, want %q", name, env, tc.env)
 		}
 	}
 }

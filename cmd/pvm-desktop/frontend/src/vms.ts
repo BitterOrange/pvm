@@ -215,12 +215,13 @@ export function appConfigChoices(): Record<ChoiceSetting, { value: string; label
     audio: [{ value: "out", label: c.audioOut }, { value: "both", label: c.audioBoth }, { value: "off", label: c.off }],
     audio_silence: [{ value: "skip", label: c.silenceSkip }, { value: "send", label: c.silenceSend }],
     keyring: [{ value: "off", label: c.keyringOff }, { value: "host", label: c.keyringHost }],
+    gpu: [{ value: "off", label: c.gpuOff }, { value: "gl", label: c.gpuGl }],
   };
 }
 
 // What the Create form starts from: the app settings of a VM that
 // `pvm app config` has not been run for.
-export const newAppConfig: AppConfig = { clipboard: "off", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off" };
+export const newAppConfig: AppConfig = { clipboard: "off", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off", gpu: "off" };
 
 type Setting = keyof AppConfig;
 
@@ -235,7 +236,7 @@ type When = "now" | "later" | "next";
 export type SettingGroup = "interaction" | "performance" | "security";
 const settingGroups: [SettingGroup, Setting[]][] = [
   ["interaction", ["clipboard", "drop", "audio"]],
-  ["performance", ["scale", "render_cpus", "audio_silence"]],
+  ["performance", ["scale", "gpu", "render_cpus", "audio_silence"]],
   ["security", ["keyring"]],
 ];
 
@@ -256,6 +257,7 @@ const settingSpecs: Record<Setting, SettingSpec> = {
   render_cpus: { name: () => t.appConfig.renderCpus, hint: () => t.appConfig.renderCpusHint, when: "later", effect: () => t.appConfig.effectLater },
   audio_silence: { name: () => t.appConfig.audioSilence, hint: () => t.appConfig.audioSilenceHint, when: "now", effect: () => t.appConfig.effectReconnect },
   keyring: { name: () => t.appConfig.keyring, hint: () => t.appConfig.keyringHint, when: "next", effect: () => t.appConfig.effectNext },
+  gpu: { name: () => t.appConfig.gpu, hint: () => t.appConfig.gpuHint, when: "later", effect: () => t.appConfig.effectLater },
 };
 
 const whenText = (when: When): string => (when === "now" ? t.appConfig.whenNow : when === "later" ? t.appConfig.whenLater : t.appConfig.whenNext);
@@ -328,6 +330,7 @@ export function appSettingsForm(prefix: string, opts: { live: boolean; vm?: stri
     audio: choiceControl(prefix, "audio"),
     audio_silence: choiceControl(prefix, "audio_silence"),
     keyring: choiceControl(prefix, "keyring"),
+    gpu: choiceControl(prefix, "gpu"),
     render_cpus: {
       id: render.id,
       body: render.body,
@@ -484,6 +487,7 @@ export function configFlags(c: AppConfig): string[] {
     ["audio_silence", "--audio-silence"],
     ["scale", "--scale"],
     ["keyring", "--keyring"],
+    ["gpu", "--gpu"],
     ["render_cpus", "--render-cpus"],
   ];
   return order.filter(([key]) => c[key] !== "").map(([key, flag]) => flag + " " + c[key]);
@@ -492,7 +496,7 @@ export function configFlags(c: AppConfig): string[] {
 // settingRows lays the App settings out as the prototype does: the common
 // ones in rows, the rest folded under Advanced.
 const common: Setting[] = ["clipboard", "drop", "audio", "scale"];
-const folded: Setting[] = ["render_cpus", "audio_silence", "keyring"];
+const folded: Setting[] = ["gpu", "render_cpus", "audio_silence", "keyring"];
 export function settingRows(form: AppSettingsForm, key: string): HTMLElement {
   return h(
     "div",

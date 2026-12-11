@@ -387,6 +387,7 @@ func TestActionArgv(t *testing.T) {
 		{"app settings, audio silence", task(func() (Task, error) { return app.ConfigureApps("dev1", AppConfig{AudioSilence: "send"}) }), []string{"app config dev1 --audio-silence send"}, ""},
 		{"app settings, scale", task(func() (Task, error) { return app.ConfigureApps("dev1", AppConfig{Scale: "1.25"}) }), []string{"app config dev1 --scale 1.25"}, ""},
 		{"app settings, keyring", task(func() (Task, error) { return app.ConfigureApps("dev1", AppConfig{Keyring: "host"}) }), []string{"app config dev1 --keyring host"}, ""},
+		{"app settings, gpu", task(func() (Task, error) { return app.ConfigureApps("dev1", AppConfig{GPU: "gl"}) }), []string{"app config dev1 --gpu gl"}, ""},
 		{"install", task(func() (Task, error) { return app.InstallApps("dev1", []string{"codex", "claude-desktop"}) }), []string{"app install dev1 codex claude-desktop"}, ""},
 		{"default vm", task(func() (Task, error) { return app.SetDefaultVM("dev1") }), []string{"default-vm dev1"}, ""},
 		{"clear default vm", task(app.ClearDefaultVM), []string{"default-vm --clear"}, ""},
@@ -603,6 +604,7 @@ func TestRefusals(t *testing.T) {
 		"config render cpus text": task(func() (Task, error) { return app.ConfigureApps("dev1", AppConfig{RenderCPUs: "02"}) }),
 		"config scale":            task(func() (Task, error) { return app.ConfigureApps("dev1", AppConfig{Scale: "1.75"}) }),
 		"config keyring":          task(func() (Task, error) { return app.ConfigureApps("dev1", AppConfig{Keyring: "plain"}) }),
+		"config gpu":              task(func() (Task, error) { return app.ConfigureApps("dev1", AppConfig{GPU: "vulkan"}) }),
 		"install none":            task(func() (Task, error) { return app.InstallApps("dev1", nil) }),
 		"install flag":            task(func() (Task, error) { return app.InstallApps("dev1", []string{"--yes"}) }),
 		"install unknown":         task(func() (Task, error) { return app.InstallApps("dev1", []string{"nope"}) }),
@@ -758,8 +760,8 @@ func TestCreateWorkspaceStartsAStoppedVM(t *testing.T) {
 func TestAppSettings(t *testing.T) {
 	f := newFixture(t)
 	for body, want := range map[string]AppConfig{
-		`{"clipboard":"off","drop":false,"audio":"out","audio_silence":"skip","render_cpus":2,"scale":1,"keyring":"off"}`:     {Clipboard: "off", Drop: "off", Audio: "out", AudioSilence: "skip", RenderCPUs: "2", Scale: "1", Keyring: "off"},
-		`{"clipboard":"both","drop":true,"audio":"off","audio_silence":"send","render_cpus":0,"scale":1.25,"keyring":"host"}`: {Clipboard: "both", Drop: "on", Audio: "off", AudioSilence: "send", RenderCPUs: "0", Scale: "1.25", Keyring: "host"},
+		`{"clipboard":"off","drop":false,"audio":"out","audio_silence":"skip","render_cpus":2,"scale":1,"keyring":"off","gpu":"off"}`:    {Clipboard: "off", Drop: "off", Audio: "out", AudioSilence: "skip", RenderCPUs: "2", Scale: "1", Keyring: "off", GPU: "off"},
+		`{"clipboard":"both","drop":true,"audio":"off","audio_silence":"send","render_cpus":0,"scale":1.25,"keyring":"host","gpu":"gl"}`: {Clipboard: "both", Drop: "on", Audio: "off", AudioSilence: "send", RenderCPUs: "0", Scale: "1.25", Keyring: "host", GPU: "gl"},
 	} {
 		f.daemon.set("/v1/vms/dev1/apps/config", body)
 		got, err := f.app.AppSettings("dev1")

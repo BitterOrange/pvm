@@ -29,7 +29,7 @@ const appUsage = `[<vm>] <url> [--name ID] [--kiosk] [--no-attach] [--yes]
        pvm app install [<vm>] <id>... [--yes]
        pvm app stop [<vm>] [<id> | --all]
        pvm app attach [<vm>] [--yes]
-       pvm app config [<vm>] [--clipboard off|to-guest|to-host|both] [--drop on|off] [--audio off|out|both] [--audio-silence skip|send] [--render-cpus N] [--scale 1|1.25|1.5|2] [--keyring off|host]`
+       pvm app config [<vm>] [--clipboard off|to-guest|to-host|both] [--drop on|off] [--audio off|out|both] [--audio-silence skip|send] [--render-cpus N] [--gpu off|gl] [--scale 1|1.25|1.5|2] [--keyring off|host]`
 
 type appView struct {
 	VM    string   `json:"vm"`
@@ -204,13 +204,14 @@ func CmdApp(args []string) int {
 		fmt.Printf("xpra client started for %s\n", vmName)
 		return 0
 	case "config":
-		const usage = "[<vm>] [--clipboard off|to-guest|to-host|both] [--drop on|off] [--audio off|out|both] [--audio-silence skip|send] [--render-cpus N] [--scale 1|1.25|1.5|2] [--keyring off|host]"
+		const usage = "[<vm>] [--clipboard off|to-guest|to-host|both] [--drop on|off] [--audio off|out|both] [--audio-silence skip|send] [--render-cpus N] [--gpu off|gl] [--scale 1|1.25|1.5|2] [--keyring off|host]"
 		fs := newFlagSet("app config", usage)
 		clip := fs.String("clipboard", "", "off, to-guest (host to vm), to-host (vm to host) or both")
 		drop := fs.String("drop", "", "on: files dropped on the vm's windows upload into ~/Downloads in the vm")
 		audio := fs.String("audio", "", "out (vm sound on the host speakers), both (also the host microphone into the vm) or off")
 		silence := fs.String("audio-silence", "", "skip (default: no sound is sent while the vm plays none, which saves cpu) or send")
 		renderCPUs := fs.Int("render-cpus", -1, "vCPUs the renderers of Chromium and Electron apps may use (default 2; 0: no limit)")
+		gpu := fs.String("gpu", "", "how Chromium and Electron apps draw: off (default: in software, which reaches the host at more frames a second) or gl (on the vm's virgl GPU, which takes less cpu)")
 		keyring := fs.String("keyring", "", "off (default: pvm leaves the vm's keyring alone) or host (the login keyring is encrypted with a password kept on this host and unlocked before apps start)")
 		scale := fs.String("scale", "", "how much the host enlarges the vm's windows: 1 (default), 1.25, 1.5 or 2; the vm draws them at fewer pixels, which is faster and softer")
 		if err := fs.Parse(flagsFirst(fs, args[1:])); err != nil {
@@ -247,6 +248,9 @@ func CmdApp(args []string) int {
 		if *keyring != "" {
 			body["keyring"] = *keyring
 		}
+		if *gpu != "" {
+			body["gpu"] = *gpu
+		}
 		c, err := ensureDaemon(p)
 		if err != nil {
 			return fatalf("%v", err)
@@ -263,6 +267,7 @@ func CmdApp(args []string) int {
 			RenderCPUs   int     `json:"render_cpus"`
 			Scale        float64 `json:"scale"`
 			Keyring      string  `json:"keyring"`
+			GPU          string  `json:"gpu"`
 			// Attached is a client connected to the vm; RescaleError says
 			// why its windows were not sized for a new scale.
 			Attached     bool   `json:"attached"`
@@ -281,7 +286,7 @@ func CmdApp(args []string) int {
 		if out.RenderCPUs > 0 {
 			renderS = strconv.Itoa(out.RenderCPUs)
 		}
-		fmt.Printf("%s: clipboard %s, drop %s, audio %s, audio silence %s, render cpus %s, scale %s, keyring %s\n", vmName, out.Clipboard, dropS, out.Audio, out.AudioSilence, renderS, strconv.FormatFloat(out.Scale, 'f', -1, 64), out.Keyring)
+		fmt.Printf("%s: clipboard %s, drop %s, audio %s, audio silence %s, render cpus %s, gpu %s, scale %s, keyring %s\n", vmName, out.Clipboard, dropS, out.Audio, out.AudioSilence, renderS, out.GPU, strconv.FormatFloat(out.Scale, 'f', -1, 64), out.Keyring)
 		if out.Clipboard == "to-guest" || out.Clipboard == "both" {
 			fmt.Println("host clipboard content enters the vm when one of its windows comes to the front, and when you copy while it is there")
 		}
@@ -294,6 +299,13 @@ func CmdApp(args []string) int {
 		if _, ok := body["render_cpus"]; ok {
 			fmt.Println("render cpus apply to apps started from now on")
 			delete(body, "render_cpus")
+		}
+		if _, ok := body["gpu"]; ok {
+			fmt.Println("the gpu setting applies to Chromium and Electron apps started from now on")
+			if out.GPU == "gl" {
+				fmt.Printf("it needs the virgl GPU: without it those apps do not start (turn it on with `pvm qemu use --vm %s --virgl`)\n", vmName)
+			}
+			delete(body, "gpu")
 		}
 		if _, ok := body["keyring"]; ok {
 			if out.Keyring == "host" {
