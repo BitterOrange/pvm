@@ -72,7 +72,6 @@ if [ -f "$f" ] && [ "$(cat "$f")" = ` + shellQuote(strings.TrimSuffix(image.Ibus
   printf %s ` + shellQuote(image.IbusAutostart) + ` > "$f.new"
   mv -f "$f.new" "$f"
 fi
-sudo -n bash -c ` + shellQuote(image.SnapGuardScript) + `
 if ! systemctl --user is-active --quiet ` + desktopXpraUnit + `; then
   systemctl --user reset-failed ` + desktopXpraUnit + ` >/dev/null 2>&1 || true
   rm -f "$d/xpra-desktop.sock"
@@ -146,6 +145,10 @@ func (s *Server) handleDesktopXpra(w http.ResponseWriter, r *http.Request) {
 	}
 	pw, secret, err := s.appSecret(spec.Name)
 	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	if err := s.installSnapGuard(ctx, spec); err != nil {
 		writeErr(w, 500, err)
 		return
 	}
