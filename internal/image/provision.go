@@ -13,7 +13,7 @@ var GoldenPackages = []string{
 	"build-essential", "git", "curl", "jq", "python3-pip",
 	"htop", "vim", "unzip", "ca-certificates",
 	"fonts-noto-cjk", "fonts-noto-core", "fonts-noto-color-emoji",
-	"sshfs",
+	"sshfs", "gedit",
 }
 
 // Firefox is each distribution's own: the snap on Ubuntu, firefox-esr on
@@ -125,6 +125,18 @@ snap wait system seed.loaded
 	return b.String()
 }
 
+// snapGuardProvision installs SnapGuardScript where snapd comes with the
+// image: Ubuntu, for its Firefox.
+func snapGuardProvision(distro string) string {
+	if distro != "ubuntu" {
+		return ""
+	}
+	return `# a snap app started in the desktop says why it cannot start there
+bash <<'PVM_SNAP_GUARD'
+` + SnapGuardScript + `PVM_SNAP_GUARD
+`
+}
+
 func renderProvision(distro, buildUser string, proxy ProxyConfig) (string, error) {
 	switch distro {
 	case "ubuntu", "debian":
@@ -198,6 +210,18 @@ Exec=xfce4-screensaver
 Hidden=true
 EOF
 
+# gedit opens text files: the image has no other editor
+cat > /etc/xdg/mimeapps.list <<'EOF'
+[Default Applications]
+text/plain=org.gnome.gedit.desktop
+EOF
+# the image has no mail client, so xfce4-settings' Mail Reader entry
+# could only ask for one
+if [ -f /usr/share/applications/xfce4-mail-reader.desktop ]; then
+  install -d -m 0755 /usr/local/share/applications
+  sed '/^\[Desktop Entry\]$/a NoDisplay=true' /usr/share/applications/xfce4-mail-reader.desktop > /usr/local/share/applications/xfce4-mail-reader.desktop
+fi
+` + snapGuardProvision(distro) + `
 mkdir -p /etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml
 cat > /etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-screensaver.xml <<'EOF'
 <?xml version="1.1" encoding="UTF-8"?>

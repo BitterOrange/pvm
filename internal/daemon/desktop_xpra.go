@@ -72,13 +72,14 @@ if [ -f "$f" ] && [ "$(cat "$f")" = ` + shellQuote(strings.TrimSuffix(image.Ibus
   printf %s ` + shellQuote(image.IbusAutostart) + ` > "$f.new"
   mv -f "$f.new" "$f"
 fi
+sudo -n bash -c ` + shellQuote(image.SnapGuardScript) + `
 if ! systemctl --user is-active --quiet ` + desktopXpraUnit + `; then
   systemctl --user reset-failed ` + desktopXpraUnit + ` >/dev/null 2>&1 || true
   rm -f "$d/xpra-desktop.sock"
 ` + xvnc + `  # the app server's D-Bus session and its display stay out of the
   # desktop's: Xpra starts a session bus for the display, as the VNC
   # desktop's startxfce4 did
-  systemd-run --user --quiet --collect --unit=` + desktopXpraUnit + ` -p KillMode=mixed -E DISPLAY=` + desktopXpraDisplay + ` -E "XPRA_AUDIO_COMMAND=python3 $d/xpra-start.py" -E "PULSE_RUNTIME_PATH=$(dirname "$d")/xpra/` + strings.TrimPrefix(desktopXpraDisplay, ":") + `/pulse"` + xvncEnv + ` -- env -u PULSE_SERVER -u DBUS_SESSION_BUS_ADDRESS -u SESSION_MANAGER python3 "$d/xpra-start.py" start-desktop ` + desktopXpraDisplay + ` --bind="$d/xpra-desktop.sock,auth=file:filename=$d/xpra.secret"` + xvncOpt + ` ` + strings.Join(opts, " ") + `
+  systemd-run --user --quiet --collect --unit=` + desktopXpraUnit + ` -p KillMode=mixed -E DISPLAY=` + desktopXpraDisplay + ` -E PVM_DESKTOP=1 -E "XPRA_AUDIO_COMMAND=python3 $d/xpra-start.py" -E "PULSE_RUNTIME_PATH=$(dirname "$d")/xpra/` + strings.TrimPrefix(desktopXpraDisplay, ":") + `/pulse"` + xvncEnv + ` -- env -u PULSE_SERVER -u DBUS_SESSION_BUS_ADDRESS -u SESSION_MANAGER python3 "$d/xpra-start.py" start-desktop ` + desktopXpraDisplay + ` --bind="$d/xpra-desktop.sock,auth=file:filename=$d/xpra.secret"` + xvncOpt + ` ` + strings.Join(opts, " ") + `
 fi
 up=
 for i in $(seq 1 300); do

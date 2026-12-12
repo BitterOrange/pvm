@@ -144,6 +144,8 @@ Changes made with `pvm app config` apply to open windows at once. See [docs/desi
 
 `pvm desktop dev1 --modern` opens the same desktop in one window on the host, through Xpra like `pvm app`, with the VM's `pvm app config` settings for the clipboard, file drops and sound, and the host input method. Resizing the window resizes the desktop. It is opt-in for now; `--legacy` names the noVNC page, which is the default until 1.6.x makes `--modern` the default. `pvm desktop dev1 --stop` stops either.
 
+Snap apps, such as Ubuntu's Firefox, cannot start in either desktop; trying shows a dialog that names the `pvm app` command to use instead.
+
 ### Workspaces
 
 A workspace binds a host folder to one VM at `/workspace/<id>`:

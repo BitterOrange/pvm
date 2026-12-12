@@ -17,6 +17,7 @@ import (
 	"log"
 
 	"github.com/huangzheng2016/pvm/internal/fsutil"
+	"github.com/huangzheng2016/pvm/internal/image"
 	"github.com/huangzheng2016/pvm/internal/qemu"
 	"github.com/huangzheng2016/pvm/internal/vm"
 )
@@ -370,6 +371,8 @@ func (s *Server) startDesktopSession(spec *vm.Spec, st *desktopState) error {
 	xstartup := `#!/bin/sh
 unset SESSION_MANAGER
 unset DBUS_SESSION_BUS_ADDRESS
+# for the snap guard: snap apps cannot start on this session bus
+export PVM_DESKTOP=1
 exec startxfce4
 `
 	// The files are named on the command line: TigerVNC 1.15 reads its
@@ -377,6 +380,7 @@ exec startxfce4
 	// does not exist, so a password in ~/.vnc went unread and vncserver
 	// asked for one.
 	script := fmt.Sprintf(`set -e
+sudo -n bash -c %s
 d="$HOME/.config/pvm/vnc"
 mkdir -p "$d"
 cat > "$d/xstartup" <<'EOF'
@@ -388,7 +392,7 @@ fuser -k %d/tcp >/dev/null 2>&1 || true
 vncserver %s -geometry %s -depth 24 -FrameRate 60 -SecurityTypes VncAuth -localhost yes -PasswordFile "$d/passwd" -xstartup "$d/xstartup"
 for i in $(seq 1 15); do fuser %d/tcp >/dev/null 2>&1 || break; sleep 1; done
 nohup websockify -D --web /usr/share/novnc %d 127.0.0.1:%d >/dev/null 2>&1
-`, xstartup, shellQuote(st.Password), desktopVNCDisplay, desktopWebPort, desktopVNCDisplay, st.Size, desktopWebPort, desktopWebPort, desktopVNCPort)
+`, shellQuote(image.SnapGuardScript), xstartup, shellQuote(st.Password), desktopVNCDisplay, desktopWebPort, desktopVNCDisplay, st.Size, desktopWebPort, desktopWebPort, desktopVNCPort)
 	// the session's Xvnc renders OpenGL on a virgl GPU's render node by
 	// itself once the user may open it
 	if spec.Virgl {

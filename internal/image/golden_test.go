@@ -103,8 +103,11 @@ func TestRenderProvision(t *testing.T) {
 		"truncate -s 0 /etc/machine-id",
 		"sed -i '/^pvmshare /d' /etc/fstab",
 		"userdel -rf baker",
-		"sshfs firefox ",
+		"sshfs gedit firefox ",
 		"snap install firefox",
+		"text/plain=org.gnome.gedit.desktop",
+		"dpkg-divert --local --quiet --rename --divert /usr/bin/snap.real --add /usr/bin/snap",
+		"/usr/local/share/applications/xfce4-mail-reader.desktop",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("provision script missing %q", want)
@@ -123,8 +126,12 @@ func TestRenderProvision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(d, "sshfs firefox-esr ") || strings.Contains(d, "snap") || strings.Contains(d, "mozilla") {
+	if !strings.Contains(d, "sshfs gedit firefox-esr ") || strings.Contains(d, "snap") || strings.Contains(d, "mozilla") {
 		t.Error("Debian's Firefox is its own firefox-esr")
+	}
+	// Debian's cloud images have no gpg, which checks xpra.org's key
+	if g, k := strings.Index(s, "apt-get -y install --no-install-recommends gnupg"), strings.Index(s, "gpg --show-keys"); g < 0 || g > k {
+		t.Error("gnupg must be installed before the xpra key is checked")
 	}
 	if x := strings.Index(s, "/etc/apt/sources.list.d/xpra.sources"); x < 0 || x > strings.Index(s, "updating package lists") {
 		t.Error("the xpra repository must be added before the main apt-get update")

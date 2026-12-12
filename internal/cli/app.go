@@ -449,6 +449,9 @@ func cmdAppStart(p *paths.Paths, args []string) int {
 		Note   string    `json:"note"`
 	}
 	if err := c.Post("/v1/vms/"+vmName+"/apps", body, &out); err != nil {
+		if clientStarted {
+			closeIdleAppServer(c, vmName, clientErr)
+		}
 		return fatalf("%v", err)
 	}
 	if err := <-clientErr; err != nil {
@@ -472,6 +475,22 @@ func cmdAppStart(p *paths.Paths, args []string) int {
 		fmt.Println("xpra client started; its window opens shortly")
 	}
 	return 0
+}
+
+// closeIdleAppServer stops the Xpra server, and so the client started for
+// an app that then failed, unless other apps run there; such a client has
+// no window to close.
+func closeIdleAppServer(c *daemon.Client, vm string, clientErr <-chan error) {
+	<-clientErr
+	var list struct {
+		Apps []appView `json:"apps"`
+	}
+	if err := c.Get("/v1/vms/"+vm+"/apps", &list); err != nil || len(list.Apps) > 0 {
+		return
+	}
+	if err := c.Delete("/v1/vms/"+vm+"/apps", nil); err != nil {
+		fmt.Fprintf(os.Stderr, "pvm: close the xpra client: %v; run `pvm app stop %s --all`\n", err, vm)
+	}
 }
 
 // flagsFirst moves flags before positionals so flag.Parse sees them; a
