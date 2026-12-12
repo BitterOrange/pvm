@@ -10,10 +10,10 @@ import (
 // pvmqemu.json, never from an archive or a probe.
 const (
 	// DeclareWHPXAVX: the build passed the WHPX AVX soak with CET cleared
-	// in the guest.
+	// in the guest, so VMs on it get the PerfVM profile.
 	DeclareWHPXAVX = "whpx_avx_ok"
 	// DeclareWHPXCPUIDCET: the build honours -cet-ss/-cet-ibt under WHPX,
-	// so the AVX profile needs no guest kernel args.
+	// so the PerfVM profile needs no guest kernel args.
 	DeclareWHPXCPUIDCET = "whpx_cpuid_cet"
 	// DeclareWHPXKernelIrqchip: the build runs WHPX with kernel-irqchip=on.
 	DeclareWHPXKernelIrqchip = "whpx_kernel_irqchip"
@@ -30,7 +30,7 @@ var KnownDeclares = []string{DeclareWHPXAVX, DeclareWHPXCPUIDCET, DeclareWHPXKer
 // enabling XSAVE, and so CET. With XSAVE on, QEMU's WHPX backend passes
 // Hyper-V's CET bits through CPUID whatever -cpu says (qemu-project/qemu
 // #5031), and a guest that enables user shadow stacks crashes under load,
-// so the AVX profile clears CET in the guest kernel instead.
+// so the PerfVM profile clears CET in the guest kernel instead.
 const (
 	KernelArgsSafe = "noxsave"
 	KernelArgsAVX  = "clearcpuid=user_shstk,ibt"
@@ -44,9 +44,9 @@ var ManagedKernelArgs = []string{KernelArgsSafe, KernelArgsAVX}
 // other fields.
 type CPUProfile struct {
 	Accel Accel
-	// AVX: the VM is eligible for the WHPX AVX profile (the build declares
-	// whpx_avx_ok, the VM asks for AVX and whpx_avx is not off).
-	AVX bool
+	// PerfVM: the VM gets the host's CPU features, AVX among them, with
+	// CET cleared (the build declares whpx_avx_ok and perfvm is not off).
+	PerfVM bool
 	// CPUIDCET: the build declares whpx_cpuid_cet.
 	CPUIDCET bool
 	// KernelIrqchip: the build declares whpx_kernel_irqchip.
@@ -54,15 +54,16 @@ type CPUProfile struct {
 }
 
 // Profile returns the CPU profile of a VM on this build and accelerator.
-// wantAVX is the VM's own setting and avxAllowed the global kill switch.
-func Profile(accel Accel, tc *Toolchain, wantAVX, avxAllowed bool) CPUProfile {
+// allowed is false for VMs that must not have PerfVM: all of them when
+// config.yaml sets perfvm: off, and gateways.
+func Profile(accel Accel, tc *Toolchain, allowed bool) CPUProfile {
 	p := CPUProfile{Accel: accel}
 	if accel != AccelWHPX || tc == nil {
 		return p
 	}
 	p.KernelIrqchip = tc.Declares[DeclareWHPXKernelIrqchip]
 	p.CPUIDCET = tc.Declares[DeclareWHPXCPUIDCET]
-	p.AVX = wantAVX && avxAllowed && tc.Declares[DeclareWHPXAVX]
+	p.PerfVM = allowed && tc.Declares[DeclareWHPXAVX]
 	return p
 }
 
@@ -72,7 +73,7 @@ func (p CPUProfile) KernelArgs() string {
 	if p.Accel != AccelWHPX {
 		return ""
 	}
-	if !p.AVX {
+	if !p.PerfVM {
 		return KernelArgsSafe
 	}
 	if p.CPUIDCET {
@@ -113,7 +114,7 @@ func (p CPUProfile) whpxCPU(bootArgs string, pending bool) string {
 	switch {
 	case slices.Contains(have, KernelArgsSafe):
 		return "host,-xsave"
-	case p.AVX && (p.CPUIDCET || slices.Contains(have, KernelArgsAVX)):
+	case p.PerfVM && (p.CPUIDCET || slices.Contains(have, KernelArgsAVX)):
 		return "host,-cet-ss,-cet-ibt"
 	default:
 		return whpxQEMU64CPU()

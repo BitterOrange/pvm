@@ -86,9 +86,10 @@ image:
 
 qemu:
   qemu ls       the QEMU builds pvm can run, the default, and leftovers: pvm qemu [ls] [--json]
+                on windows (whpx), vms on a build with PERFVM yes get the host's cpu features, avx among them
   qemu install  install a pvm-qemu project build: pvm qemu install [<tag>] [--file <archive>] [--use] [--unpinned] [-y]
   qemu use      pick the default: pvm qemu use <tag>|official (official: Homebrew, your distribution, or MSYS2 UCRT64)
-                or pin a stopped vm: pvm qemu use [<tag>|official|default] --vm <vm> [--avx|--no-avx]
+                or pin a stopped vm: pvm qemu use [<tag>|official|default] --vm <vm> [--virgl|--no-virgl]
   qemu check    check a build: pvm qemu check [<tag>|official|--default] [--read-only] (exit 0 ok, 3 not set up, 1 failing)
   qemu rm|gc    remove a build or leftover folders: pvm qemu rm <tag>|official [-y] | pvm qemu gc [-y]
 
@@ -126,7 +127,6 @@ create options:
   --smbios-spoof  spoof dmi as a dell optiplex desktop
   --share MODE  private (default), global, or none
   --qemu BUILD  pin the vm to a QEMU build: a pvm-qemu tag or official (default: follow the default build)
-  --avx|--no-avx  windows (whpx) only: avx, the default on a build validated for it (pvm qemu ls), or none
   --no-start    create disk and metadata without starting the vm
   --no-wait     return before cloud-init finishes
 

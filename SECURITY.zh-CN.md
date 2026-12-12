@@ -157,8 +157,8 @@ pvm 只运行用 `pvm qemu` 选定的 QEMU 构建，从不在 PATH 中查找。�
 
 CPU 配置：
 
-- 在原生 Windows（WHPX）上，虚拟机默认不使用 XSAVE（`-cpu host,-xsave`，客户机内核参数 `noxsave`），除非它在 `pvmqemu.json` 声明已验证的构建上选择启用 AVX。QEMU 的 WHPX 后端不论 `-cpu` 怎么写，都会把宿主机的 CET 位通过 CPUID 透传给客户机（qemu-project/qemu#5031），所以 AVX 配置还会在客户机内核中关闭用户态影子栈和 IBT（`clearcpuid=user_shstk,ibt`），内核会因此标记为 taint。影响客户机 CPU 行为的能力声明只来自 `pvmqemu.json`，从不来自归档或探测。
-- pvm 改动内核参数后会检查客户机的 `grub.cfg` 和 `/proc/cmdline`；参数缺失时会停止虚拟机，它下次以 `qemu64` 启动。在 `config.yaml` 中设置 `whpx_avx: off`，所有虚拟机下次启动时都会关闭 AVX。
+- 在原生 Windows（WHPX）上，虚拟机默认不使用 XSAVE（`-cpu host,-xsave`，客户机内核参数 `noxsave`），除非它的构建是 `pvmqemu.json` 声明已通过 PerfVM 验证的构建，此时它使用宿主机的 CPU 特性，包括 AVX。QEMU 的 WHPX 后端不论 `-cpu` 怎么写，都会把宿主机的 CET 位通过 CPUID 透传给客户机（qemu-project/qemu#5031），所以 PerfVM 配置还会在客户机内核中关闭用户态影子栈和 IBT（`clearcpuid=user_shstk,ibt`），内核会因此标记为 taint。影响客户机 CPU 行为的能力声明只来自 `pvmqemu.json`，从不来自归档或探测。
+- pvm 改动内核参数后会检查客户机的 `grub.cfg` 和 `/proc/cmdline`；参数缺失时会停止虚拟机，它下次以 `qemu64` 启动。在 `config.yaml` 中设置 `perfvm: off`，所有虚拟机下次启动时都不再是 PerfVM。
 
 virgl GPU：
 

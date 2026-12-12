@@ -213,7 +213,7 @@ func resolveImageSpec(image, distro, version string) (string, error) {
 }
 
 func CmdCreate(args []string) int {
-	fs := newFlagSet("create", "--image ubuntu:26.04 | --distro ubuntu --version 26.04 --name dev1 [--user U] [--cpus 2] [--mem 4096] [--disk 20] [--qemu <tag>|official] [--avx|--no-avx] [--virgl] [--no-start]")
+	fs := newFlagSet("create", "--image ubuntu:26.04 | --distro ubuntu --version 26.04 --name dev1 [--user U] [--cpus 2] [--mem 4096] [--disk 20] [--qemu <tag>|official] [--virgl] [--no-start]")
 	imageSpec := fs.String("image", "", "image spec, e.g. ubuntu:26.04 or debian:13")
 	distro := fs.String("distro", "", "distro alias for --image (e.g. debian)")
 	version := fs.String("version", "", "version alias for --image (e.g. 13)")
@@ -232,8 +232,6 @@ func CmdCreate(args []string) int {
 	share := fs.String("share", "private", "share mode: private | global | none")
 	smbiosSpoof := fs.Bool("smbios-spoof", false, "present commodity PC hardware in DMI instead of QEMU defaults")
 	qemuBuild := fs.String("qemu", "", "pin the VM to a QEMU build: a pvm-qemu tag or official (default: follow the default build)")
-	avx := fs.Bool("avx", false, "WHPX only: give the VM AVX, on a QEMU build validated for it (the default there)")
-	noAVX := fs.Bool("no-avx", false, "WHPX only: no AVX, the safe CPU profile")
 	virgl := fs.Bool("virgl", false, "give the VM a virgl GPU, which renders OpenGL on the host's GPU (a QEMU build with virgl; no RAM snapshots)")
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
@@ -256,9 +254,6 @@ func CmdCreate(args []string) int {
 		fs.Usage()
 		return 2
 	}
-	if *avx && *noAVX {
-		return fatalf("--avx and --no-avx exclude each other")
-	}
 	if err := vm.ValidateName(*name); err != nil {
 		return fatalf("%v", err)
 	}
@@ -280,20 +275,12 @@ func CmdCreate(args []string) int {
 		}
 	}
 	supports9p := true
-	if runtime.GOOS == "windows" || *qemuBuild != "" || *avx || *virgl {
+	if runtime.GOOS == "windows" || *qemuBuild != "" || *virgl {
 		tc, err := resolveQEMUBuild(p, *qemuBuild)
 		if err != nil {
 			return fatalf("%v", err)
 		}
 		supports9p = tc.SupportsVirtio9p()
-		if *avx {
-			if accel := qemu.Detect(tc, runtime.GOOS); accel != qemu.AccelWHPX {
-				return fatalf("--avx is for WHPX only; VMs on %s already have the host's AVX", accel)
-			}
-			if !tc.Declares[qemu.DeclareWHPXAVX] {
-				return fatalf("--avx: %s is not validated for the WHPX AVX profile by this pvm; see pvm qemu ls", tc.Build.Label())
-			}
-		}
 		if *virgl && !tc.HasVirgl() {
 			return fatalf("--virgl: %s has no virgl GPU validated by this pvm; see pvm qemu ls", tc.Build.Label())
 		}
@@ -360,12 +347,6 @@ func CmdCreate(args []string) int {
 	}
 	if *qemuBuild != "" {
 		body["qemu_build"] = *qemuBuild
-	}
-	// with neither, the daemon gives a WHPX VM AVX on a build validated for it
-	if *avx {
-		body["whpx_avx"] = true
-	} else if *noAVX {
-		body["whpx_avx"] = false
 	}
 	if *virgl {
 		body["virgl"] = true

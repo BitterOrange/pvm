@@ -602,9 +602,6 @@ type createRequest struct {
 	ShareMode   string `json:"share_mode,omitempty"`
 	// QEMUBuild pins the VM to a registered build; empty follows the default.
 	QEMUBuild string `json:"qemu_build,omitempty"`
-	// WHPXAVX nil gives the VM AVX where it can have it: under WHPX, on a
-	// build validated for it, unless config.yaml sets whpx_avx: off.
-	WHPXAVX *bool `json:"whpx_avx,omitempty"`
 	// Virgl gives the VM a virgl GPU; the build must declare virgl.
 	Virgl bool `json:"virgl,omitempty"`
 }
@@ -699,19 +696,9 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, err)
 		return
 	}
-	if req.WHPXAVX != nil {
-		pin.WHPXAVX = *req.WHPXAVX
-	} else if pin.WHPXAVX, err = s.avxByDefault(tc, accel); err != nil {
-		writeErr(w, 500, err)
-		return
-	}
 	prof, err := s.cpuProfile(pin, tc, accel)
 	if err != nil {
 		writeErr(w, 500, err)
-		return
-	}
-	if err := checkAVXRequest(pin.WHPXAVX, accel, tc); err != nil {
-		writeErr(w, 409, err)
 		return
 	}
 	if err := checkVirglRequest(req.Virgl, tc); err != nil {
@@ -761,7 +748,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		TZ: req.TZ, Locale: req.Locale,
 		GitEmail: req.GitEmail, GitName: req.GitName,
 		SmbiosSpoof: req.SmbiosSpoof, ShareMode: req.ShareMode,
-		QEMUBuild: req.QEMUBuild, WHPXAVX: pin.WHPXAVX, Virgl: req.Virgl,
+		QEMUBuild: req.QEMUBuild, Virgl: req.Virgl,
 	}
 	createStart := time.Now()
 	if err := vm.Create(s.P, tc, spec); err != nil {

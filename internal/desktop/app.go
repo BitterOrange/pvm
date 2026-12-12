@@ -23,6 +23,7 @@ import (
 	"github.com/huangzheng2016/pvm/internal/agent"
 	"github.com/huangzheng2016/pvm/internal/buildinfo"
 	"github.com/huangzheng2016/pvm/internal/cli"
+	"github.com/huangzheng2016/pvm/internal/config"
 	"github.com/huangzheng2016/pvm/internal/daemon"
 	"github.com/huangzheng2016/pvm/internal/native"
 	"github.com/huangzheng2016/pvm/internal/paths"
@@ -251,6 +252,8 @@ type State struct {
 	// HostMemMB is the host's memory.
 	HostMemMB int       `json:"host_mem_mb"`
 	QEMU      QEMUState `json:"qemu"`
+	// PerfVMOff: config.yaml sets perfvm: off, so no VM is a PerfVM.
+	PerfVMOff bool `json:"perfvm_off"`
 	// Marker tells pvm.exe that this PVM Desktop can set up QEMU builds.
 	Marker string `json:"marker"`
 }
@@ -281,6 +284,10 @@ func (a *App) State() (State, error) {
 	}
 	if _, err := os.Stat(a.p.DaemonStopMark()); err == nil {
 		st.DaemonStopped = true
+	}
+	// a config.yaml pvm cannot read fails the VM list, which says why
+	if cfg, err := config.Load(a.p.ConfigFile()); err == nil {
+		st.PerfVMOff = !cfg.PerfVMAllowed()
 	}
 	if !a.daemon.Healthy() {
 		st.QEMU = a.readQEMU(nil)

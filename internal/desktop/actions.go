@@ -428,10 +428,11 @@ func (a *App) SetDefaultExit(via string) (Task, error) {
 }
 
 // SetVMQEMU pins a VM to build, a pvm-qemu tag or official, or with
-// "default" lets it follow the default build, and sets its AVX profile.
+// "default" lets it follow the default build; the build decides whether
+// it is a PerfVM.
 // `pvm qemu use --vm` takes a stopped VM, so a running one is stopped
 // first and started again afterwards, which restart must allow.
-func (a *App) SetVMQEMU(name, build string, avx, restart bool) (Task, error) {
+func (a *App) SetVMQEMU(name, build string, restart bool) (Task, error) {
 	if err := a.native(); err != nil {
 		return Task{}, err
 	}
@@ -451,11 +452,7 @@ func (a *App) SetVMQEMU(name, build string, avx, restart bool) (Task, error) {
 	if at < 0 {
 		return Task{}, fmt.Errorf("vm %s does not exist", name)
 	}
-	flag := "--no-avx"
-	if avx {
-		flag = "--avx"
-	}
-	steps := one("qemu", "use", build, "--vm", name, flag)
+	steps := one("qemu", "use", build, "--vm", name)
 	if infos[at].Running {
 		if !restart {
 			return Task{}, fmt.Errorf("%s is running, and restarting it to change its QEMU was not confirmed", name)
@@ -481,8 +478,6 @@ type CreateRequest struct {
 	Apps []string `json:"apps"`
 	// QEMU pins the VM to a build; empty follows the default build.
 	QEMU string `json:"qemu"`
-	// AVX asks for the WHPX AVX profile.
-	AVX bool `json:"avx"`
 }
 
 // checkBuild accepts a build a VM can be pinned to: a pvm-qemu tag or
@@ -622,12 +617,6 @@ func (a *App) CreateVM(r CreateRequest) (Task, error) {
 		"--cpus", strconv.Itoa(r.CPUs), "--mem", strconv.Itoa(r.MemMB), "--disk", strconv.Itoa(r.DiskGB), "--no-start"}
 	if r.QEMU != "" {
 		create = append(create, "--qemu", r.QEMU)
-	}
-	// pvm create alone gives AVX where it can
-	if r.AVX {
-		create = append(create, "--avx")
-	} else {
-		create = append(create, "--no-avx")
 	}
 	steps := one(create...)
 	if route {

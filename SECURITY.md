@@ -160,8 +160,8 @@ Snapshots and missing builds:
 
 CPU profiles:
 
-- On native Windows (WHPX), VMs run without XSAVE (`-cpu host,-xsave`, guest kernel arg `noxsave`) unless they opt into AVX on a build that `pvmqemu.json` declares validated for it. QEMU's WHPX backend passes the host's CET bits through CPUID whatever `-cpu` says (qemu-project/qemu#5031), so the AVX profile also clears user shadow stacks and IBT in the guest kernel (`clearcpuid=user_shstk,ibt`), which the kernel reports as a taint. Capabilities that change guest CPU behaviour come only from `pvmqemu.json`, never from an archive or a probe.
-- pvm checks the guest's `grub.cfg` and `/proc/cmdline` after changing kernel args; if they are missing it stops the VM, which next boots on `qemu64`. `whpx_avx: off` in `config.yaml` turns AVX off for every VM at its next start.
+- On native Windows (WHPX), VMs run without XSAVE (`-cpu host,-xsave`, guest kernel arg `noxsave`) unless their build is one that `pvmqemu.json` declares validated for the PerfVM profile, which gives them the host's CPU features, AVX among them. QEMU's WHPX backend passes the host's CET bits through CPUID whatever `-cpu` says (qemu-project/qemu#5031), so the PerfVM profile also clears user shadow stacks and IBT in the guest kernel (`clearcpuid=user_shstk,ibt`), which the kernel reports as a taint. Capabilities that change guest CPU behaviour come only from `pvmqemu.json`, never from an archive or a probe.
+- pvm checks the guest's `grub.cfg` and `/proc/cmdline` after changing kernel args; if they are missing it stops the VM, which next boots on `qemu64`. `perfvm: off` in `config.yaml` turns PerfVM off for every VM at its next start.
 
 virgl GPU:
 

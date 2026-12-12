@@ -102,55 +102,24 @@ func (s *Server) resolveBuild(id string) (*qemu.Toolchain, error) {
 	return qemu.ResolveBuild(s.P, st, id)
 }
 
-// cpuProfile is the CPU profile a VM gets on tc. It reads config.yaml at
-// each start, so whpx_avx: off takes effect at the next start of every VM.
+// cpuProfile is the CPU profile a VM gets on tc: PerfVM under WHPX on a
+// build validated for it, except for gateways, which only forward
+// traffic. It reads config.yaml at each start, so perfvm: off takes
+// effect at the next start of every VM.
 func (s *Server) cpuProfile(spec *vm.Spec, tc *qemu.Toolchain, accel qemu.Accel) (qemu.CPUProfile, error) {
-	allowed := true
-	if spec.WHPXAVX && accel == qemu.AccelWHPX {
+	allowed := spec.Role != "gateway"
+	if allowed && accel == qemu.AccelWHPX && tc.Declares[qemu.DeclareWHPXAVX] {
 		cfg, err := config.Load(s.P.ConfigFile())
 		if err != nil {
-			return qemu.CPUProfile{}, fmt.Errorf("read %s for whpx_avx: %w", s.P.ConfigFile(), err)
+			return qemu.CPUProfile{}, fmt.Errorf("read %s for perfvm: %w", s.P.ConfigFile(), err)
 		}
-		allowed = cfg.AVXAllowed()
+		allowed = cfg.PerfVMAllowed()
 	}
-	return qemu.Profile(accel, tc, spec.WHPXAVX, allowed), nil
+	return qemu.Profile(accel, tc, allowed), nil
 }
 
 // validBuildID reports whether id can name a registered build.
 func validBuildID(id string) bool { return id == qemu.OfficialID || qemu.ValidTag(id) }
-
-// avxByDefault is whether a new VM gets the WHPX AVX profile when its
-// create request does not say: under WHPX, on a build validated for it,
-// unless config.yaml sets whpx_avx: off.
-func (s *Server) avxByDefault(tc *qemu.Toolchain, accel qemu.Accel) (bool, error) {
-	if accel != qemu.AccelWHPX || !tc.Declares[qemu.DeclareWHPXAVX] {
-		return false, nil
-	}
-	cfg, err := config.Load(s.P.ConfigFile())
-	if err != nil {
-		return false, fmt.Errorf("read %s for whpx_avx: %w", s.P.ConfigFile(), err)
-	}
-	return cfg.AVXAllowed(), nil
-}
-
-// checkAVXRequest refuses AVX for a VM that cannot get it, instead of
-// recording a setting that would have no effect.
-func checkAVXRequest(want bool, accel qemu.Accel, tc *qemu.Toolchain) error {
-	if !want {
-		return nil
-	}
-	if accel != qemu.AccelWHPX {
-		return fmt.Errorf("the AVX profile is for WHPX only; VMs on %s already have the host's AVX", accel)
-	}
-	if !tc.Declares[qemu.DeclareWHPXAVX] {
-		label := "this QEMU"
-		if tc.Build != nil {
-			label = tc.Build.Label()
-		}
-		return fmt.Errorf("%s is not validated for the WHPX AVX profile by this pvm; use a build that is (pvm qemu ls)", label)
-	}
-	return nil
-}
 
 // checkVirglRequest refuses a virgl GPU on a build that does not declare
 // virgl or was not probed to have it on this host; pvm never starts

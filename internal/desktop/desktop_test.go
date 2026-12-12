@@ -393,10 +393,10 @@ func TestActionArgv(t *testing.T) {
 		{"resize a running vm", task(func() (Task, error) {
 			return app.ResizeVM("dev1", Resources{CPUs: 4, MemMB: 2048, DiskGB: 40}, true)
 		}), []string{"stop dev1", "resize dev1 40 --cpus 4", "start dev1 --no-wait"}, ""},
-		{"vm qemu, running", task(func() (Task, error) { return app.SetVMQEMU("dev1", "11.1.3-pvm1", true, true) }),
-			[]string{"stop dev1", "qemu use 11.1.3-pvm1 --vm dev1 --avx", "start dev1 --no-wait"}, ""},
-		{"vm qemu, default", task(func() (Task, error) { return app.SetVMQEMU("dev1", "default", false, true) }),
-			[]string{"stop dev1", "qemu use default --vm dev1 --no-avx", "start dev1 --no-wait"}, ""},
+		{"vm qemu, running", task(func() (Task, error) { return app.SetVMQEMU("dev1", "11.1.3-pvm1", true) }),
+			[]string{"stop dev1", "qemu use 11.1.3-pvm1 --vm dev1", "start dev1 --no-wait"}, ""},
+		{"vm qemu, default", task(func() (Task, error) { return app.SetVMQEMU("dev1", "default", true) }),
+			[]string{"stop dev1", "qemu use default --vm dev1", "start dev1 --no-wait"}, ""},
 		{"vm exit", task(func() (Task, error) { return app.SetVMExit("dev1", "my-exit", true) }), []string{"route dev1 --via my-exit"}, ""},
 		{"vm direct", task(func() (Task, error) { return app.SetVMExit("dev1", "direct", true) }), []string{"route dev1 --via direct"}, ""},
 		{"vm noexit", task(func() (Task, error) { return app.SetVMExit("dev1", "noexit", true) }), []string{"route dev1 --via noexit"}, ""},
@@ -428,13 +428,13 @@ func TestActionArgv(t *testing.T) {
 		{"create, default exit", task(func() (Task, error) {
 			return app.CreateVM(CreateRequest{Name: "dev9", Image: "debian:13", User: "pvm", CPUs: 2, MemMB: 2048, DiskGB: 20})
 		}), []string{
-			"create --name dev9 --image debian:13 --user pvm --cpus 2 --mem 2048 --disk 20 --no-start --no-avx",
+			"create --name dev9 --image debian:13 --user pvm --cpus 2 --mem 2048 --disk 20 --no-start",
 			"start dev9 --no-wait",
 		}, ""},
 		{"create, pinned", task(func() (Task, error) {
-			return app.CreateVM(CreateRequest{Name: "dev9", Image: "debian:13", User: "pvm", CPUs: 2, MemMB: 2048, DiskGB: 20, QEMU: "official", AVX: true})
+			return app.CreateVM(CreateRequest{Name: "dev9", Image: "debian:13", User: "pvm", CPUs: 2, MemMB: 2048, DiskGB: 20, QEMU: "official"})
 		}), []string{
-			"create --name dev9 --image debian:13 --user pvm --cpus 2 --mem 2048 --disk 20 --no-start --qemu official --avx",
+			"create --name dev9 --image debian:13 --user pvm --cpus 2 --mem 2048 --disk 20 --no-start --qemu official",
 			"start dev9 --no-wait",
 		}, ""},
 		{"snapshot", task(func() (Task, error) { return app.SaveSnapshot("dev1", true) }), []string{"snapshot create dev1"}, ""},
@@ -616,10 +616,10 @@ func TestRefusals(t *testing.T) {
 		"resize shrink":           task(func() (Task, error) { return app.ResizeVM("dev1", Resources{CPUs: 2, MemMB: 2048, DiskGB: 10}, true) }),
 		"resize nothing":          task(func() (Task, error) { return app.ResizeVM("dev1", Resources{CPUs: 2, MemMB: 2048, DiskGB: 20}, true) }),
 		"resize, no restart":      task(func() (Task, error) { return app.ResizeVM("dev1", Resources{CPUs: 4, MemMB: 2048, DiskGB: 20}, false) }),
-		"qemu flag build":         task(func() (Task, error) { return app.SetVMQEMU("dev1", "--avx", true, true) }),
-		"qemu bad build":          task(func() (Task, error) { return app.SetVMQEMU("dev1", "latest", false, true) }),
-		"qemu unknown vm":         task(func() (Task, error) { return app.SetVMQEMU("dev7", "default", false, true) }),
-		"qemu, no restart":        task(func() (Task, error) { return app.SetVMQEMU("dev1", "default", false, false) }),
+		"qemu flag build":         task(func() (Task, error) { return app.SetVMQEMU("dev1", "--virgl", true) }),
+		"qemu bad build":          task(func() (Task, error) { return app.SetVMQEMU("dev1", "latest", true) }),
+		"qemu unknown vm":         task(func() (Task, error) { return app.SetVMQEMU("dev7", "default", true) }),
+		"qemu, no restart":        task(func() (Task, error) { return app.SetVMQEMU("dev1", "default", false) }),
 		"route subcommand vm":     task(func() (Task, error) { return app.SetVMExit("default", "my-exit", true) }),
 		"route unconfirmed":       task(func() (Task, error) { return app.SetVMExit("dev1", "my-exit", false) }),
 		"route unknown exit":      task(func() (Task, error) { return app.SetVMExit("dev1", "other", true) }),
@@ -847,7 +847,7 @@ func TestCreateSetsTheExitBeforeTheFirstBoot(t *testing.T) {
 		t.Fatalf("create: %+v, %v", tk, err)
 	}
 	want := []string{
-		"create --name dev9 --image ubuntu:24.04 --user dev --cpus 4 --mem 4096 --disk 40 --no-start --no-avx",
+		"create --name dev9 --image ubuntu:24.04 --user dev --cpus 4 --mem 4096 --disk 40 --no-start",
 		"route dev9 --via my-exit",
 		"app config dev9 --clipboard both --drop on --audio out",
 		"start dev9 --no-wait",
@@ -881,7 +881,7 @@ func TestCreatePinsTheDefaultExit(t *testing.T) {
 		t.Fatalf("create: %+v, %v", tk, err)
 	}
 	want := []string{
-		"create --name dev9 --image ubuntu:24.04 --user dev --cpus 4 --mem 4096 --disk 40 --no-start --no-avx",
+		"create --name dev9 --image ubuntu:24.04 --user dev --cpus 4 --mem 4096 --disk 40 --no-start",
 		"route dev9 --via my-exit",
 		"start dev9 --no-wait",
 	}
@@ -906,7 +906,7 @@ func TestCreateStopsAtTheFailedStep(t *testing.T) {
 		ID: tk.ID, Title: "Create dev9", Done: true,
 		Error: "pvm: it broke (exit status 1)",
 		Steps: []Step{
-			{"pvm create --name dev9 --image ubuntu:24.04 --user dev --cpus 4 --mem 4096 --disk 40 --no-start --no-avx", stepDone},
+			{"pvm create --name dev9 --image ubuntu:24.04 --user dev --cpus 4 --mem 4096 --disk 40 --no-start", stepDone},
 			{"pvm route dev9 --via my-exit", stepFailed},
 			{"pvm app config dev9 --clipboard both --drop on --audio out", stepPending},
 			{"pvm start dev9", stepPending},

@@ -98,43 +98,45 @@ export function exitDialog(vm: { name: string; exit: string; exit_own: boolean }
   });
 }
 
-// QEMUControls pick the build a VM runs on and its AVX profile, in the
-// Change QEMU dialog and on the Create page. "default" follows the default
-// build. AVX is offered only under WHPX, and only on a build this pvm
-// validated for it; elsewhere a VM already has the host's AVX.
-export interface QEMUControls {
-  build: HTMLSelectElement;
-  avx: HTMLInputElement;
-  el: HTMLElement;
-  load(builds: QEMUBuild[], build: string, avx: boolean): void;
-  label(): void;
+// perfMark and compatMark name a VM's CPU profile under WHPX: PerfVM, in
+// magenta and never translated, or the compatible CPU.
+export const perfMark = (): HTMLElement => h("span", { class: "badge badge--perf", lang: "en", title: t.vms.perfTip }, "PerfVM");
+export const compatMark = (): HTMLElement => h("span", { class: "badge", title: t.vms.perfNo }, t.vms.compat);
+
+// cpuNote says what build gives a VM under WHPX: PerfVM on a build this
+// pvm validated for it, unless config.yaml sets perfvm: off.
+export function cpuNote(build: QEMUBuild | undefined): [HTMLElement, string] {
+  if (build?.perfvm && !data.state?.perfvm_off) {
+    return [perfMark(), t.vms.perfYes];
+  }
+  return [compatMark(), build?.perfvm ? t.vms.perfOff : t.vms.perfNo];
 }
 
-// With avxByDefault (the Create page) the box is ticked on a validated build
-// until the user changes it, as pvm create gives AVX by default.
-export function qemuControls(avxByDefault = false): QEMUControls {
+// QEMUControls pick the build a VM runs on, in the Change QEMU dialog and
+// on the Create page. "default" follows the default build. Under WHPX a
+// note says whether the chosen build makes the VM a PerfVM; elsewhere a VM
+// already has the host's CPU.
+export interface QEMUControls {
+  build: HTMLSelectElement;
+  el: HTMLElement;
+  load(builds: QEMUBuild[], build: string): void;
+  label(): void;
+  perfvm(): boolean;
+}
+
+export function qemuControls(): QEMUControls {
   const build = select([], "default");
-  const box = h("input", { type: "checkbox", class: "switch", role: "switch" });
-  let avxTouched = false;
-  box.addEventListener("input", () => (avxTouched = true));
-  const avxTitle = h("span", { class: "label" });
-  const avxNote = h("span", { class: "hint" });
-  const avxField = h("div", { class: "field" }, avxTitle, h("label", { class: "check check--switch" }, box, avxNote));
-  const avx = { box };
+  const cpuTitle = h("span", { class: "label" });
+  const cpuText = h("div", { class: "hint" });
+  const cpuField = h("div", { class: "field" }, cpuTitle, cpuText);
   const el = h("div", { class: "slot" });
   let builds: QEMUBuild[] = [];
   const chosen = () => (build.value === "default" ? builds.find((b) => b.default) : builds.find((b) => b.id === build.value));
+  const whpx = () => data.state?.accel === "whpx";
   const sync = () => {
-    const whpx = data.state?.accel === "whpx";
-    const ok = chosen()?.whpx_avx_ok ?? false;
-    avxField.hidden = !whpx;
-    avx.box.disabled = !ok;
-    if (!ok) {
-      avx.box.checked = false;
-    } else if (avxByDefault && !avxTouched) {
-      avx.box.checked = true;
-    }
-    avxNote.textContent = ok ? t.vms.qemuAVXShort : t.vms.qemuAVXNo;
+    cpuField.hidden = !whpx();
+    const [mark, text] = cpuNote(chosen());
+    cpuText.replaceChildren(mark, " ", text);
   };
   build.addEventListener("input", sync);
   const options = () => {
@@ -143,9 +145,8 @@ export function qemuControls(avxByDefault = false): QEMUControls {
   };
   const c: QEMUControls = {
     build,
-    avx: avx.box,
     el,
-    load(list, id, on) {
+    load(list, id) {
       builds = list;
       build.replaceChildren(...options().map((o) => h("option", { value: o.value }, o.label)));
       // a pin to a build that is gone still shows, so the dialog says so
@@ -153,17 +154,17 @@ export function qemuControls(avxByDefault = false): QEMUControls {
         build.append(h("option", { value: id }, id));
       }
       build.value = id;
-      avx.box.checked = on;
       sync();
     },
     label() {
       const now = build.value;
       build.replaceChildren(...options().map((o) => h("option", { value: o.value }, o.label)));
       build.value = now;
-      avxTitle.textContent = t.vms.qemuAVX;
-      el.replaceChildren(field(t.vms.qemuBuild, build), avxField);
+      cpuTitle.textContent = t.vms.cpuTitle;
+      el.replaceChildren(field(t.vms.qemuBuild, build), cpuField);
       sync();
     },
+    perfvm: () => whpx() && !data.state?.perfvm_off && (chosen()?.perfvm ?? false),
   };
   c.label();
   return c;
@@ -182,14 +183,14 @@ export function qemuDialog(vm: VM): void {
     text: [t.vms.qemuText],
     content: [running && callout("warn", "note", t.vms.qemuRestart(vm.name)), slot],
     submit: running ? t.vms.qemuRestartSubmit : t.vms.qemuSubmit,
-    submitState: () => ({ disabled: !loaded || (q.build.value === now && q.avx.checked === vm.avx) }),
-    onSubmit: () => void act(["vm:" + vm.name], () => backend().SetVMQEMU(vm.name, q.build.value, q.avx.checked, running)),
+    submitState: () => ({ disabled: !loaded || q.build.value === now }),
+    onSubmit: () => void act(["vm:" + vm.name], () => backend().SetVMQEMU(vm.name, q.build.value, running)),
   });
   backend()
     .QEMUBuilds()
     .then(
       (builds) => {
-        q.load(builds, now, vm.avx);
+        q.load(builds, now);
         loaded = true;
         slot.replaceChildren(q.el);
         q.build.dispatchEvent(new Event("input", { bubbles: true }));
@@ -881,7 +882,7 @@ function vmMeta(vm: VM): HTMLElement {
       icon("bolt", "sm"),
       h("span", { lang: "en" }, "QEMU " + (build || "-")),
       vm.qemu_missing && badge(t.vms.qemuMissing, "danger"),
-      vm.avx && h("span", { lang: "en" }, " · AVX"),
+      data.state?.accel === "whpx" && vm.perfvm && h("span", null, " · ", h("span", { class: "perf-text", lang: "en", title: t.vms.perfTip }, "PerfVM")),
     ),
   );
 }

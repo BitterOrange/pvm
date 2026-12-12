@@ -56,7 +56,6 @@ interface Machine {
   // route is the VM's own exit; "" follows the default
   route: string;
   qemu?: string;
-  avx?: boolean;
   user?: string;
   // started is when a running VM started
   started?: number;
@@ -71,7 +70,7 @@ let machines: Machine[] = empty
   ? []
   : [
       { name: "dev1", image: "ubuntu:26.04", cpus: 4, mem_mb: 4096, disk_gb: 20, state: "ready", stage: "", hint: "", route: "", user: "dev", started: Date.now() - 8040_000 },
-      { name: "dev2", image: "debian:13", cpus: 2, mem_mb: 2048, disk_gb: 20, state: "stopped", stage: "", hint: "", route: "my-warp", qemu: "11.1.3-pvm1", avx: true },
+      { name: "dev2", image: "debian:13", cpus: 2, mem_mb: 2048, disk_gb: 20, state: "stopped", stage: "", hint: "", route: "my-warp", qemu: "11.1.3-pvm1" },
       { name: "apptest", image: "ubuntu:24.04", cpus: 4, mem_mb: 8192, disk_gb: 40, state: "starting", stage: "ssh", hint: "", route: "my-exit" },
       { name: "broken", image: "debian:12", cpus: 2, mem_mb: 4096, disk_gb: 20, state: "failed", stage: "", hint: brokenHint, route: "my-warp", qemu: "11.0.2-pvm1" },
     ];
@@ -178,7 +177,7 @@ const projectBuild = (): QEMUBuild => ({
   default: true,
   virtio_9p: false,
   withdrawn: "",
-  whpx_avx_ok: true,
+  perfvm: true,
   size_mb: 148,
   installed_at: new Date(Date.now() - 15 * 86400e3).toISOString(),
 });
@@ -210,6 +209,7 @@ const state: State = {
       ? { found: false, label: "", version: "", path: "", problem: "QEMU from MSYS2 UCRT64 is not installed in C:\\msys64", registered: false }
       : { found: true, label: "QEMU from MSYS2 UCRT64", version: "11.1.0-1", path: "C:\\msys64\\ucrt64\\bin\\qemu-system-x86_64.exe", problem: "", registered: false },
   },
+  perfvm_off: false,
   marker: "pvm-desktop:qemu-builds/1",
 };
 
@@ -460,9 +460,9 @@ function createSteps(r: CreateRequest): Step[] {
   const flags = configFlags(r.app_config);
   return [
     said(
-      "pvm create --name " + r.name + " --image " + r.image + " --user " + r.user + " --cpus " + r.cpus + " --mem " + r.mem_mb + " --disk " + r.disk_gb + " --no-start" + (r.qemu === "" ? "" : " --qemu " + r.qemu) + (r.avx ? " --avx" : " --no-avx"),
+      "pvm create --name " + r.name + " --image " + r.image + " --user " + r.user + " --cpus " + r.cpus + " --mem " + r.mem_mb + " --disk " + r.disk_gb + " --no-start" + (r.qemu === "" ? "" : " --qemu " + r.qemu),
       [...(golden ? [] : ["no prepared image for " + r.image + " yet", "downloading the base image", "baking the prepared image", "prepared " + r.image]), "created " + r.name],
-      () => machines.push({ name: r.name, image: r.image, cpus: r.cpus, mem_mb: r.mem_mb, disk_gb: r.disk_gb, state: "stopped", stage: "", hint: "", route: "", qemu: r.qemu, avx: r.avx }),
+      () => machines.push({ name: r.name, image: r.image, cpus: r.cpus, mem_mb: r.mem_mb, disk_gb: r.disk_gb, state: "stopped", stage: "", hint: "", route: "", qemu: r.qemu }),
       golden ? 500 : 900,
     ),
     ...(r.exit === "" || r.exit === "default" ? [] : [said("pvm route " + r.name + " --via " + r.exit, [r.name + " -> " + r.exit], () => (machine(r.name).route = r.exit))]),
@@ -523,7 +523,7 @@ const backend: Backend = {
         default: m.name === settings.default_vm,
         qemu: m.qemu ?? "",
         qemu_missing: m.qemu !== undefined && !qemuBuilds.some((b) => b.id === m.qemu),
-        avx: m.avx ?? false,
+        perfvm: (m.qemu === undefined || m.qemu === "" ? qemuBuilds.find((b) => b.default) : qemuBuilds.find((b) => b.id === m.qemu))?.perfvm ?? false,
         user: m.user ?? "pvm",
         ip: "100.99.1." + (11 + machines.indexOf(m)),
         uptime_s: m.state === "ready" ? Math.round((Date.now() - (m.started ?? Date.now())) / 1000) : 0,
@@ -623,7 +623,7 @@ const backend: Backend = {
     if (!o.found) {
       return refuse(o.problem);
     }
-    const b: QEMUBuild = { id: "official", label: "QEMU from MSYS2 UCRT64, QEMU 11.1.0", source: "official", version: "11.1.0", path: o.path, default: true, virtio_9p: false, withdrawn: "", whpx_avx_ok: false, size_mb: 0, installed_at: "" };
+    const b: QEMUBuild = { id: "official", label: "QEMU from MSYS2 UCRT64, QEMU 11.1.0", source: "official", version: "11.1.0", path: o.path, default: true, virtio_9p: false, withdrawn: "", perfvm: false, size_mb: 0, installed_at: "" };
     return one("Use the official QEMU", "PVM_BACKEND=native pvm qemu use official", ["using " + b.label + " (" + o.path + ")"], () => setDefault(b));
   },
   UseQEMU: (id) => {
@@ -701,7 +701,7 @@ const backend: Backend = {
       : confirmed
         ? one("Exit of " + name + ": " + via, "pvm route " + name + " --via " + via, [name + " -> " + via], () => (machine(name).route = via === "default" ? "" : via))
         : refuse("changing the exit of " + name + " was not confirmed; a running vm restarts"),
-  SetVMQEMU: (name, build, avx, restart) => {
+  SetVMQEMU: (name, build, restart) => {
     const m = machines.find((x) => x.name === name);
     if (!m) {
       return refuse("vm " + name + " does not exist");
@@ -713,9 +713,8 @@ const backend: Backend = {
       return refuse(name + " is running, and restarting it to change its QEMU was not confirmed");
     }
     const pin = build === "default" ? "" : build;
-    const use = said("pvm qemu use " + build + " --vm " + name + (avx ? " --avx" : " --no-avx"), [name + ": QEMU " + (pin || "the default build")], () => {
+    const use = said("pvm qemu use " + build + " --vm " + name, [name + ": QEMU " + (pin || "the default build")], () => {
       m.qemu = pin;
-      m.avx = avx;
     });
     if (m.state === "stopped") {
       return runTask("QEMU of " + name + ": " + build, [use]);

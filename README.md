@@ -197,7 +197,6 @@ pvm qemu use official       # Homebrew, your distribution or MSYS2
 pvm qemu check --default    # exit 0 ok, 3 not set up, 1 failing
 pvm qemu gc -y              # remove folders left by older versions
 pvm qemu use official --vm dev1   # pin one stopped VM; "default" follows the default again
-pvm qemu use --vm dev1 --no-avx   # Windows: AVX off for one VM; --avx turns it back on
 pvm qemu use --vm dev1 --virgl    # Windows: a virgl GPU for one stopped VM; --no-virgl removes it
 ```
 
@@ -205,7 +204,7 @@ Every build must pass version, accelerator, device, test-start and firmware chec
 
 Each VM runs on the default build unless you pin it, with `pvm create --qemu <tag>|official` or `pvm qemu use ... --vm`. A pinned build that is missing or fails its checks stops that VM with an error; pvm never runs it on another build, and `pvm qemu rm` refuses a build a VM is pinned to.
 
-On Windows (WHPX), a new VM gets the host's AVX on a build this pvm validated for it (the WHPX-AVX column of `pvm qemu ls`); pvm sets the guest kernel args, checks them on a restart, and restarts the VM with AVX. `pvm create --no-avx` creates a VM without AVX, and `pvm qemu use --vm dev1 --avx` or `--no-avx` changes an existing one; VMs created before v1.5.2 keep their setting. `whpx_avx: off` in `~/.pvm/config.yaml` turns AVX off for every VM at its next start, and new VMs are created without it.
+On Windows (WHPX), every VM on a build this pvm validated for it (the PERFVM column of `pvm qemu ls`: the pvm-qemu builds) is a **PerfVM**: it gets the host's CPU features, AVX among them. pvm sets the guest kernel args, checks them on a restart, and restarts the VM as a PerfVM. On other builds, such as the official one, VMs run a compatible CPU without AVX. There is no per-VM switch: a VM's build decides, so `pvm qemu use <tag>|official --vm dev1` changes it. `perfvm: off` in `~/.pvm/config.yaml` is the way out if PerfVMs misbehave on your host: every VM runs the compatible CPU from its next start. A RAM snapshot restores only into the CPU it was taken with: pvm refuses to move a VM that holds one to another build, and after `perfvm: off` its restore fails until you drop it (`pvm snapshot rm dev1`).
 
 On Windows, a VM can have a virgl GPU (off by default): `pvm create --virgl`, or `pvm qemu use --vm dev1 --virgl` for a stopped VM. The guest's OpenGL then runs on the host's GPU, through virglrenderer and ANGLE (Direct3D 11) in QEMU, on a build that has it (the VIRGL column of `pvm qemu ls`; `11.1.3-pvm2` and later on Windows). Apps started with `pvm app` and the desktop of `pvm desktop` then run on an X server that renders OpenGL on that GPU through DRI3 (TigerVNC's Xtigervnc, which needs TigerVNC 1.14 or newer in the VM: Ubuntu 26.04 and Debian 13 have it; on an older one apps refuse to start and say how to turn the GPU off), so every X client uses it, snaps included. A VM with a virgl GPU has no RAM snapshots, as QEMU cannot save its GPU state. Limits: the guest sees OpenGL 2.1 (WebGL 1 and 2 work in Firefox); Chromium apps keep drawing in software, since their GPU process wants OpenGL 3.3.
 
@@ -267,7 +266,7 @@ Next:
 - PVM Desktop: tested from the installers, updating itself, a tray icon, desktop shortcuts for apps, and uninstalling catalog apps
 - `pvm desktop --modern`, the desktop as a host window, by default (1.6.x)
 - `pvm app` on WSL2
-- AVX on WHPX: a long soak on an AMD host
+- PerfVM on WHPX: a long soak on an AMD host
 - a virgl switch in pvm Desktop; sound for snap apps such as Ubuntu's Firefox under `pvm app`
 
 Details and candidates are in [docs/roadmap.md](docs/roadmap.md).

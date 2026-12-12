@@ -22,7 +22,7 @@ const disk = sizeControl("create:disk", () => t.create.disk, 10, 1);
 // the disk slider ends here; the CLI takes more
 const diskMost = 500;
 const exit = select([], "");
-const qemu = qemuControls(true);
+const qemu = qemuControls();
 // the App settings in the same groups and controls as the dialog
 const settings = appSettingsForm("create", { live: false });
 settings.load(newAppConfig);
@@ -55,7 +55,7 @@ let goneExit = "";
 let failure: { what: "imagesError" | "defaultsError" | "catalogError" | ""; detail: string } | null = null;
 // a value the user typed is not replaced by a default read later
 const typed = new Set<HTMLElement>();
-for (const el of [name, user, cpus.range, mem.range, disk.range, exit, image, qemu.build, qemu.avx]) {
+for (const el of [name, user, cpus.range, mem.range, disk.range, exit, image, qemu.build]) {
   el.addEventListener("input", () => typed.add(el));
 }
 
@@ -220,11 +220,10 @@ export function enter(): void {
   // without the list the VM follows the default build, as pvm create does
   b.QEMUBuilds().then(
     (list) => {
-      // AVX is on where the build allows it, as the daemon gives new VMs
-      qemu.load(list, typed.has(qemu.build) ? qemu.build.value : "default", typed.has(qemu.avx) ? qemu.avx.checked : true);
+      qemu.load(list, typed.has(qemu.build) ? qemu.build.value : "default");
       showPreview();
     },
-    () => qemu.load([], "default", false),
+    () => qemu.load([], "default"),
   );
 }
 
@@ -235,7 +234,7 @@ const changed = (key: "clipboard" | "drop" | "audio" | "audio_silence" | "keyrin
 function commands(r: CreateRequest): string[] {
   const list = [
     ["pvm create --name", r.name || "...", "--image", r.image, "--user", r.user, "--cpus", r.cpus, "--mem", r.mem_mb, "--disk", r.disk_gb, "--no-start"]
-      .concat(r.qemu !== "" ? ["--qemu", r.qemu] : [], r.avx ? ["--avx"] : [])
+      .concat(r.qemu !== "" ? ["--qemu", r.qemu] : [])
       .join(" "),
   ];
   if (r.exit !== "" && r.exit !== "default") {
@@ -258,7 +257,7 @@ function showPreview(): void {
   redraw(preview, lines, () => lines.map((line) => command(line)));
   submit.replaceChildren(icon("plus"), t.create.submitNamed(r.name || t.create.vm));
   // as the VM list names the build
-  advancedHint.textContent = "QEMU " + (r.qemu || data.state?.qemu.default || "-") + (r.avx ? " · AVX" : "");
+  advancedHint.replaceChildren("QEMU " + (r.qemu || data.state?.qemu.default || "-"), qemu.perfvm() ? h("span", null, " · ", h("span", { class: "perf-text", lang: "en" }, "PerfVM")) : "");
   resourcesHint.textContent = data.state ? t.create.hostHas(data.state.host_cpus, Math.round(data.state.host_mem_mb / 1024)) : "";
 }
 
@@ -269,7 +268,6 @@ function reset(): void {
   settings.load(newAppConfig);
   renderCpus.load(newAppConfig.render_cpus);
   qemu.build.value = "default";
-  qemu.avx.checked = false;
   for (const el of checks.map(([control]) => control)) {
     complain(el, "", el.closest(".field")?.querySelector(".field-error"));
   }
@@ -298,7 +296,6 @@ function request(): CreateRequest {
     },
     apps: programBoxes.filter((b) => b.checked).map((b) => b.value),
     qemu: qemu.build.value === "default" ? "" : qemu.build.value,
-    avx: qemu.avx.checked && !qemu.avx.disabled,
   };
 }
 

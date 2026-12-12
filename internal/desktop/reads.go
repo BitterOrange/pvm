@@ -44,7 +44,6 @@ type vmInfo struct {
 		// QEMUBuild is the build the VM is pinned to; empty follows the
 		// default build.
 		QEMUBuild string `json:"qemu_build"`
-		WHPXAVX   bool   `json:"whpx_avx"`
 	} `json:"spec"`
 	Running bool `json:"running"`
 	// Uptime is a Go duration, for a running VM.
@@ -140,8 +139,9 @@ type VM struct {
 	QEMU string `json:"qemu"`
 	// QEMUMissing: the build it is pinned to is not installed.
 	QEMUMissing bool `json:"qemu_missing"`
-	// AVX: the VM asked for the WHPX AVX profile.
-	AVX bool `json:"avx"`
+	// PerfVM: under WHPX the VM gets the PerfVM CPU profile at its next
+	// start, as its build is validated for it and perfvm is not off.
+	PerfVM bool `json:"perfvm"`
 	// User is the login user pvm made in the guest; IP its address on
 	// the cluster network, empty before it has one.
 	User string `json:"user"`
@@ -175,6 +175,10 @@ func (a *App) VMs() ([]VM, error) {
 	if err != nil {
 		builds = nil
 	}
+	pins, err := qemu.LoadPins()
+	if err != nil {
+		return nil, err
+	}
 	list := []VM{}
 	for _, in := range infos {
 		if in.Spec.Role == "gateway" {
@@ -184,13 +188,14 @@ func (a *App) VMs() ([]VM, error) {
 			Name: in.Spec.Name, Image: in.Spec.Image,
 			CPUs: in.Spec.CPUs, MemMB: in.Spec.MemMB, DiskGB: in.Spec.DiskGB,
 			Default: in.Spec.Name == cfg.DefaultVM,
-			QEMU:    in.Spec.QEMUBuild, AVX: in.Spec.WHPXAVX,
-			User: in.Spec.User, IP: in.Spec.IP, TZ: in.Spec.TZ, Locale: in.Spec.Locale,
+			QEMU:    in.Spec.QEMUBuild,
+			User:    in.Spec.User, IP: in.Spec.IP, TZ: in.Spec.TZ, Locale: in.Spec.Locale,
 		}
 		if d, err := time.ParseDuration(in.Uptime); err == nil && in.Running {
 			v.UptimeS = int64(d / time.Second)
 		}
 		v.QEMUMissing = builds != nil && v.QEMU != "" && builds.Find(v.QEMU) == nil
+		v.PerfVM = cfg.PerfVMAllowed() && perfVMBuild(builds, pins, v.QEMU)
 		v.State, v.Stage, v.Hint = vmState(in)
 		v.Exit, v.ExitOwn = rt.exitOf(v.Name)
 		list = append(list, v)
@@ -608,4 +613,18 @@ func nonNil(list []string) []string {
 		return []string{}
 	}
 	return list
+}
+
+// perfVMBuild reports whether the build a VM runs on, pinned or the
+// default, is validated for PerfVM.
+func perfVMBuild(builds *qemu.State, pins *qemu.Pins, pinned string) bool {
+	if builds == nil {
+		return false
+	}
+	id := pinned
+	if id == "" {
+		id = builds.Default
+	}
+	b := builds.Find(id)
+	return b != nil && pins.DeclaresFor(b.BuildIdentity)[qemu.DeclareWHPXAVX]
 }

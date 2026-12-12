@@ -472,12 +472,16 @@ func rollbackUpgrade(exe string, noRestart, yes bool) int {
 	return 0
 }
 
-// checkRollbackQEMUPins refuses a rollback to a pvm before v1.5 while VMs
-// are pinned to a QEMU build or use the WHPX AVX profile, or config.yaml
-// sets whpx_avx: that pvm would ignore those settings and run every VM on
-// the default build with its own CPU arguments.
+// perfVMSince is the first release that knows perfvm in config.yaml.
+var perfVMSince = [3]int{1, 5, 5}
+
+// checkRollbackQEMUPins refuses a rollback to a pvm that would misread the
+// QEMU settings: one before v1.5.5 rejects perfvm in config.yaml, and one
+// before v1.5 runs every VM on the default build with its own CPU
+// arguments, so it must not find VMs pinned to a build or guests still
+// booting with the PerfVM kernel args.
 func checkRollbackQEMUPins(version string) error {
-	if !releaseTagPattern.MatchString(version) || !tagBelow(version, [3]int{1, 5, 0}) {
+	if !releaseTagPattern.MatchString(version) || !tagBelow(version, perfVMSince) {
 		return nil
 	}
 	p, err := paths.Default()
@@ -488,28 +492,30 @@ func checkRollbackQEMUPins(version string) error {
 	if err != nil {
 		return err
 	}
-	if cfg.WHPXAVX != "" {
-		return fmt.Errorf("%s does not know whpx_avx in config.yaml; remove that line first", version)
-	}
-	specs, err := vm.ListAll(p)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	var pinned, avxArgs []string
-	for _, s := range specs {
-		if s.QEMUBuild != "" || s.WHPXAVX {
-			pinned = append(pinned, s.Name)
-		} else if strings.Contains(" "+s.KernelArgs+" ", " "+qemu.KernelArgsAVX+" ") {
-			avxArgs = append(avxArgs, s.Name)
+	if tagBelow(version, [3]int{1, 5, 0}) {
+		specs, err := vm.ListAll(p)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		var pinned, perfArgs []string
+		for _, s := range specs {
+			if s.QEMUBuild != "" {
+				pinned = append(pinned, s.Name)
+			} else if strings.Contains(" "+s.KernelArgs+" ", " "+qemu.KernelArgsAVX+" ") {
+				perfArgs = append(perfArgs, s.Name)
+			}
+		}
+		if len(pinned) > 0 {
+			return fmt.Errorf("%s runs every VM on the default QEMU build; pinned to a build: %s. For each, first: pvm qemu use default --vm <vm>", version, strings.Join(pinned, ", "))
+		}
+		// The guest boots with the PerfVM kernel args until its next start
+		// under perfvm: off puts noxsave back.
+		if len(perfArgs) > 0 {
+			return fmt.Errorf("%s does not know the guest kernel args of PerfVM; still booting with them: %s. Set perfvm: off in config.yaml, start each once (pvm start <vm>) and stop it, then remove the perfvm line", version, strings.Join(perfArgs, ", "))
 		}
 	}
-	if len(pinned) > 0 {
-		return fmt.Errorf("%s runs every VM on the default QEMU build; pinned to a build or using AVX: %s. For each, first: pvm qemu use default --vm <vm> --no-avx", version, strings.Join(pinned, ", "))
-	}
-	// The guest still boots with the AVX profile's kernel args until its
-	// next start under this pvm puts noxsave back.
-	if len(avxArgs) > 0 {
-		return fmt.Errorf("%s does not know the guest kernel args of the AVX profile; still booting with them: %s. Start each once first (pvm start <vm>), then stop it", version, strings.Join(avxArgs, ", "))
+	if cfg.PerfVM != "" {
+		return fmt.Errorf("%s does not know perfvm in config.yaml; remove that line first", version)
 	}
 	return nil
 }

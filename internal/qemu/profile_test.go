@@ -14,8 +14,8 @@ func TestProfileArgsOtherAccelsUnchanged(t *testing.T) {
 		AccelKVM: "-accel kvm -cpu host",
 		AccelTCG: "-accel tcg,thread=multi -cpu max",
 	} {
-		p := Profile(accel, tc, true, true)
-		if p.AVX || p.KernelArgs() != "" {
+		p := Profile(accel, tc, true)
+		if p.PerfVM || p.KernelArgs() != "" {
 			t.Errorf("%s: profile %+v wants kernel args %q", accel, p, p.KernelArgs())
 		}
 		for _, pending := range []bool{false, true} {
@@ -38,28 +38,25 @@ func TestProfileWHPX(t *testing.T) {
 	cases := []struct {
 		name     string
 		tc       *Toolchain
-		want     bool
 		allowed  bool
 		args     string // KernelArgs()
 		boot     string
 		pending  bool
 		cpuModel string
 	}{
-		{"safe", plain, false, true, KernelArgsSafe, KernelArgsSafe, false, "host,-xsave"},
-		{"first boot", plain, false, true, KernelArgsSafe, KernelArgsSafe, true, "qemu64"},
-		{"avx not declared", plain, true, true, KernelArgsSafe, KernelArgsSafe, false, "host,-xsave"},
-		{"avx", ok, true, true, KernelArgsAVX, KernelArgsAVX, false, "host,-cet-ss,-cet-ibt"},
-		{"avx before reconcile", ok, true, true, KernelArgsAVX, KernelArgsSafe, false, "host,-xsave"},
-		{"avx args pending", ok, true, true, KernelArgsAVX, KernelArgsAVX, true, "qemu64"},
-		{"kill switch", ok, true, false, KernelArgsSafe, KernelArgsAVX, false, "qemu64"},
-		{"avx turned off", ok, false, true, KernelArgsSafe, KernelArgsAVX, false, "qemu64"},
-		{"build without avx", plain, true, true, KernelArgsSafe, KernelArgsAVX, false, "qemu64"},
-		{"no args recorded", ok, true, true, KernelArgsAVX, "", false, "qemu64"},
-		{"cpuid honoured", fixed, true, true, "", "", false, "host,-cet-ss,-cet-ibt"},
-		{"cpuid honoured, old args", fixed, true, true, "", KernelArgsSafe, false, "host,-xsave"},
+		{"safe", plain, true, KernelArgsSafe, KernelArgsSafe, false, "host,-xsave"},
+		{"first boot", plain, true, KernelArgsSafe, KernelArgsSafe, true, "qemu64"},
+		{"perfvm", ok, true, KernelArgsAVX, KernelArgsAVX, false, "host,-cet-ss,-cet-ibt"},
+		{"perfvm before reconcile", ok, true, KernelArgsAVX, KernelArgsSafe, false, "host,-xsave"},
+		{"perfvm args pending", ok, true, KernelArgsAVX, KernelArgsAVX, true, "qemu64"},
+		{"perfvm off or gateway", ok, false, KernelArgsSafe, KernelArgsAVX, false, "qemu64"},
+		{"build without perfvm", plain, true, KernelArgsSafe, KernelArgsAVX, false, "qemu64"},
+		{"no args recorded", ok, true, KernelArgsAVX, "", false, "qemu64"},
+		{"cpuid honoured", fixed, true, "", "", false, "host,-cet-ss,-cet-ibt"},
+		{"cpuid honoured, old args", fixed, true, "", KernelArgsSafe, false, "host,-xsave"},
 	}
 	for _, c := range cases {
-		p := Profile(AccelWHPX, c.tc, c.want, c.allowed)
+		p := Profile(AccelWHPX, c.tc, c.allowed)
 		if got := p.KernelArgs(); got != c.args {
 			t.Errorf("%s: kernel args %q, want %q", c.name, got, c.args)
 		}
@@ -71,7 +68,7 @@ func TestProfileWHPX(t *testing.T) {
 			t.Errorf("%s: %s", c.name, args)
 		}
 	}
-	irq := Profile(AccelWHPX, &Toolchain{Declares: map[string]bool{DeclareWHPXKernelIrqchip: true}}, false, true)
+	irq := Profile(AccelWHPX, &Toolchain{Declares: map[string]bool{DeclareWHPXKernelIrqchip: true}}, true)
 	if got := irq.Args(KernelArgsSafe, false); got[1] != "whpx,kernel-irqchip=on" {
 		t.Errorf("kernel irqchip: %v", got)
 	}

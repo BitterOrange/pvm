@@ -201,7 +201,7 @@ pvm qemu gc [-y]
 
 `qemu` joins the commands without the update notice. It follows the effective backend like every VM command, so under the WSL backend it is delegated to WSL. `PVM_SKIP_QEMU` is removed. A daily local note appears when the default is not the recommended pin or is revoked.
 
-Phase 2 adds `pvm qemu use <tag>|official|default --vm <vm> [--avx|--no-avx]` and `pvm create --qemu <tag>|official [--avx]`.
+Phase 2 adds `pvm qemu use <tag>|official|default --vm <vm>` and `pvm create --qemu <tag>|official`. Their `--avx|--no-avx` flags were removed in v1.5.5, when the build alone started deciding the CPU profile ([PerfVM](#perfvm)).
 
 ## Error messages
 
@@ -316,7 +316,8 @@ Results: a v1.3.x `pvm upgrade` leaves an adoptable slot through the bridge, and
 | v1.4.x to v1.3.x | `pvm upgrade --rollback` restores the binary and the slot; it never touched PVM Desktop. v1.3.x ignores `builds/` and `qemu.json`, and refuses v1.4 snapshots. `--to` below v1.4.0 is refused; installers: run the old installer. |
 | v1.3.x to v1.5.0 or later | The v1.3.x upgrader gets a 404 for the bridge assets and changes nothing. Upgrade to a v1.4.x first, or `PVM_SKIP_QEMU=1 pvm upgrade`, then `pvm qemu install`. |
 | Between builds | `pvm qemu use <previous>`. |
-| v1.5 to v1.4 | Refused while `whpx_avx` is set in `config.yaml`. |
+| v1.5 to v1.4 | Refused while a VM is pinned to a build or its guest boots with the PerfVM kernel args. |
+| v1.5.5 to v1.5.4 or older | Refused while `perfvm` is set in `config.yaml`, which older releases reject. |
 | Maintainer side | Each phase is a revertible commit set; a bad pvm-qemu tag is revoked in the next pvm release. |
 
 ## The pvm-qemu repository
@@ -419,6 +420,12 @@ The safe profile does not hide AVX from CPUID. Phase 0 found that under WHPX the
 
 AVX is opt-in in v1.5.0 and the default for new VMs on capable builds from v1.5.2, after about 20 hours of real use on an Intel host (10 vCPUs, Claude Desktop) with no guest crash. A create request without `whpx_avx` gets it under WHPX on a build declaring `whpx_avx_ok` unless `whpx_avx: off`; `pvm create --no-avx` and Desktop's unticked box send `false`. Existing VMs are unchanged. An AMD host has not been soaked.
 
+### PerfVM
+
+v1.5.5 names the AVX profile PerfVM and drops the per-VM setting: every user VM whose build declares `whpx_avx_ok` is a PerfVM under WHPX, and every other VM runs the safe profile, called the compatible CPU in the UI. `vm.json` no longer has `whpx_avx` (an old file's key is ignored), the create and pin requests no longer take it, and `pvm create` and `pvm qemu use --vm` lose `--avx|--no-avx`. The global switch is renamed `perfvm` (`auto|off`); `whpx_avx` is now an unknown key and fails the config load. Gateways never get PerfVM. A VM created with `--no-avx` on a validated build becomes a PerfVM at its next start, with one more cold boot for the kernel args; an unconsumed RAM snapshot it holds no longer restores, and the restore error names `pvm snapshot rm`. The build already decided whether a VM could have the profile, so the per-VM switch only added a way to leave it off. The AMD soak is still open, which is why `perfvm: off` stays as the way out.
+
+`pvm qemu ls` names the column PERFVM (and `--json` the field `perfvm`), `pvm qemu use --vm` prints whether the VM is a PerfVM from its next start or why not, and PVM Desktop shows the name in magenta, never translated, with "Compatible" for the others under WHPX.
+
 ## Phases and exit criteria
 
 ### Phase 0: pvm-qemu `11.1.3-pvm1`
@@ -496,7 +503,7 @@ The trust boundary names "the QEMU build selected with `pvm qemu`" instead of "Q
 >
 > A RAM snapshot restores only into the build (id and qemu-system SHA-256) and CPU arguments that wrote it, and pvm refuses to snapshot a VM whose QEMU changed on disk since it started.
 
-v1.5.0 adds: capabilities that change guest CPU behaviour, such as XSAVE under WHPX, are enabled only for builds this pvm release declares after validation, and `whpx_avx: off` in `config.yaml` turns them off for every VM. With the Hard Constraint 1 addendum, the section can name the fingerprint of QEMU's release key.
+v1.5.0 adds: capabilities that change guest CPU behaviour, such as XSAVE under WHPX, are enabled only for builds this pvm release declares after validation, and `whpx_avx: off` (from v1.5.5 `perfvm: off`) in `config.yaml` turns them off for every VM. With the Hard Constraint 1 addendum, the section can name the fingerprint of QEMU's release key.
 
 ### SKILL.md, README and others
 
