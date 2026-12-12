@@ -252,6 +252,7 @@ Update checks are off by default; set `update_check: true` in `~/.pvm/config.yam
 
 Recent releases (all versions are in [docs/release-notes](docs/release-notes), each with a Simplified Chinese translation):
 
+- **v1.5.5**: under WHPX every VM on a validated pvm-qemu build is a PerfVM, with the host's CPU features and AVX, in place of the per-VM AVX switch (`perfvm: off` in `config.yaml` turns it off); `pvm exit test` on a Mihomo exit measures each node's reachability, latency and bandwidth, and the gateway checks them again every 30 minutes; `pvm exit nodes` shows the next subscription update; Go 1.27.5 and dependency updates for published vulnerabilities.
 - **v1.5.4**: with a virgl GPU, apps and the desktop run on Xtigervnc with the GPU's render node, so every X client, snaps such as Ubuntu's Firefox included, renders OpenGL on the GPU through DRI3, about three times faster than through VirtualGL, which is gone (needs TigerVNC 1.14 or newer in the VM); Debian images bake again, as pvm installs gpg first.
 - **v1.5.3**: on Windows (WHPX) new VMs get AVX by default on a build validated for it (`pvm create --no-avx` to leave it out); a virgl GPU per VM on Windows (`--virgl`, with pvm-qemu `11.1.3-pvm2`), whose OpenGL runs on the host's GPU; `pvm upgrade --no-backup` keeps no copy of the old binary to roll back to; scaled `pvm app` windows are smoothed (bilinear) instead of blocky.
 - **v1.5.2**: PVM Desktop rebuilt after its design, with desktop shortcuts for VM programs; Mihomo exits from a subscription link that pvm keeps up to date; `pvm app` sends small updates and the first one after a pause lossless, so a dragged selection follows the pointer without sharpening late; the Firefox snap on core26 starts again, and web apps share one Firefox; a fullscreen video in Firefox fills the screen instead of running off its bottom edge, and text in gedit and Firefox goes out lossless and faster: about 23 instead of 13 fps when scrolling a page of text; Claude Desktop keeps its sign-in tokens, as apps now see the VM's Xfce desktop and Chromium keeps its keys in the keyring; images get each distribution's own Firefox, the snap on Ubuntu, and `pvm app install firefox` moves older Ubuntu VMs to it, which unattended-upgrades swapped in and out of Mozilla's deb; apps see the host's monitors, so menus and fullscreen windows stay on the monitor they belong to.
@@ -263,7 +264,6 @@ Recent releases (all versions are in [docs/release-notes](docs/release-notes), e
 
 Next:
 
-- Mihomo exits from a subscription link, with manual and automatic updates that never switch the selected node; a test of each node's reachability, latency and bandwidth, with reachability and latency checked again every 30 minutes
 - PVM Desktop: tested from the installers, updating itself, a tray icon, desktop shortcuts for apps, and uninstalling catalog apps
 - `pvm desktop --modern`, the desktop as a host window, by default (1.6.x)
 - `pvm app` on WSL2

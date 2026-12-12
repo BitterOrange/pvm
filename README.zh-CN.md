@@ -252,6 +252,7 @@ ufw route allow in on pvmexit1 out on eth0
 
 近期版本（全部版本见 [docs/release-notes](docs/release-notes)，每个版本的中文版为 `vX.Y.Z.zh-CN.md`）：
 
+- **v1.5.5**：WHPX 下运行在已验证 pvm-qemu 构建上的虚拟机都是 PerfVM，获得宿主机的 CPU 特性和 AVX，取代按虚拟机的 AVX 开关（在 `config.yaml` 中设置 `perfvm: off` 可关闭）；Mihomo 出口的 `pvm exit test` 测量每个节点的连通性、延迟和带宽，网关每 30 分钟复查；`pvm exit nodes` 显示订阅的下次更新时间；升级到 Go 1.27.5 并更新有已公布漏洞的依赖。
 - **v1.5.4**：带 virgl GPU 时，应用和桌面运行在使用 GPU render 节点的 Xtigervnc 上，所有 X 客户端（包括 Ubuntu 的 Firefox 等 snap）都通过 DRI3 在 GPU 上渲染 OpenGL，比原先的 VirtualGL 快约三倍，VirtualGL 已移除（需要虚拟机里有 TigerVNC 1.14 或更新版本）；Debian 镜像可以重新烘焙，因为 pvm 会先安装 gpg。
 - **v1.5.3**：Windows（WHPX）上新建的虚拟机在验证过的构建上默认启用 AVX（`pvm create --no-avx` 可不启用）；Windows 上可按虚拟机启用 virgl GPU（`--virgl`，需 pvm-qemu `11.1.3-pvm2`），客户机的 OpenGL 在宿主机 GPU 上运行；`pvm upgrade --no-backup` 不保留旧二进制，也就无法回退；缩放后的 `pvm app` 窗口改用双线性平滑，不再呈块状。
 - **v1.5.2**：PVM Desktop 按设计稿重做，可为虚拟机里的程序建桌面快捷方式；Mihomo 出口可以来自订阅链接，pvm 会保持更新；`pvm app` 的小块更新和停顿后的第一帧直接无损发送，拖选文字时高亮紧跟鼠标，不再先模糊后变清晰；基于 core26 的 Firefox snap 又能启动了，网页应用也能共用同一个 Firefox；Firefox 全屏播放视频时画面正好铺满屏幕，不再超出下边缘；gedit 和 Firefox 里的文字改为无损发送，速度也更快：滚动文字页面从约 13 fps 提高到约 23 fps；应用现在能识别出虚拟机的 Xfce 桌面，Chromium 会把密钥存进密钥环，Claude Desktop 因此能保存登录 token；镜像改用各发行版自带的 Firefox（Ubuntu 上是 snap 版），旧的 Ubuntu 虚拟机运行 `pvm app install firefox` 也会换过去，此前 unattended-upgrades 会让它在 Mozilla 的 deb 和 snap 之间来回切换；应用能看到宿主的多个显示器，菜单和全屏窗口都会落在所属的显示器上。
@@ -263,7 +264,6 @@ ufw route allow in on pvmexit1 out on eth0
 
 接下来：
 
-- Mihomo 出口支持订阅链接导入，以及手动和自动更新，更新时绝不自动切换已选节点；可测试每个节点的连通性、延迟和带宽，连通性和延迟每 30 分钟自动复查
 - PVM Desktop：从安装包完整测试、自行更新、托盘图标、应用的桌面快捷方式，以及卸载目录应用
 - `pvm desktop --modern`（桌面作为宿主机窗口）成为默认（1.6.x）
 - WSL2 上的 `pvm app`
