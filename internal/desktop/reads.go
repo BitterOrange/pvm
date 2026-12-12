@@ -386,6 +386,10 @@ type Subscription struct {
 	// Kept are nodes of the chain that left the subscription; the exit
 	// keeps using them until the user picks others.
 	Kept []string `json:"kept"`
+	// NextUpdate is when the daemon next downloads it (RFC 3339), at the
+	// latest 10 minutes later and only while the gateway runs; "" when
+	// it is updated only by hand.
+	NextUpdate string `json:"next_update"`
 }
 
 // DefaultExit is the exit VMs without their own follow: direct or a
@@ -450,6 +454,9 @@ func exitView(e *exit.Entry, infos []vmInfo, rt routes) Exit {
 				}
 				if !s.UpdatedAt.IsZero() {
 					v.Subscription.UpdatedAt = s.UpdatedAt.UTC().Format(time.RFC3339)
+				}
+				if next := s.NextUpdate(); !next.IsZero() {
+					v.Subscription.NextUpdate = next.UTC().Format(time.RFC3339)
 				}
 			}
 		}

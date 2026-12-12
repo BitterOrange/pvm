@@ -118,6 +118,7 @@ Mihomo 出口：
 
 - Mihomo 出口（`pvm exit import`）作为独立的 GPL-3.0 进程在网关虚拟机内运行，使用受限的 systemd unit（`DynamicUser=yes`、`ProtectSystem=strict`、`NoNewPrivileges=yes`），配置仅 root 可读（`/etc/pvm/mihomo/<name>.yaml`，`0600`），SOCKS5 监听只在回环地址上。
 - 订阅凭据在宿主机上以 `0600` 保存，只推送到网关，从不进入开发虚拟机。
+- 节点测试（对 Mihomo 出口执行 `pvm exit test`，以及 daemon 每 30 分钟的检查）会把带节点凭据的测试配置以 `0600` 权限写到网关的 `/tmp`；`pvm-gateway` 把它移到私有目录，以 `nobody` 身份运行一个临时内核，每个节点一个仅监听本机的 SOCKS 入口，其他流量一律拒绝，测试结束后删除内核的文件。测试请求经各节点发往 `www.gstatic.com` 和 `speed.cloudflare.com`，从不承载虚拟机流量。
 - 订阅链接（`pvm exit import --subscription`）含有服务商的 token：pvm 从标准输入或文件读取，从不放在自己的命令行上，单独保存在 `~/.pvm/exits/sources/<name>.url`（`0600`），输出、错误、日志和 PVM Desktop 中只显示主机名。导入和每次更新时由宿主机直接通过 https 下载，因此服务商会看到宿主机的公网地址；请求中不出现 pvm 字样。更新从不自行切换节点：链路中的节点从订阅中消失后，保留旧的设置，直到用户选择其他节点；下载失败或被网关上的 Mihomo 拒绝的更新会保留之前的配置。
 - 如果 Mihomo 监听不可达，或出口违反了 `--ip-mode` 漂移基线（或解析到中国大陆），`MarkForExit` 会失败即断网，并重置正在进行的中继连接。
 

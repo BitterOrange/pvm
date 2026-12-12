@@ -553,41 +553,9 @@ func exitRm(args []string) int {
 	return 0
 }
 
-// exitTestMihomo samples the public address through the Mihomo core on
-// the gateway: a Mihomo exit has no tunnel of its own to dial from here.
-func exitTestMihomo(name string) int {
-	p, err := paths.Default()
-	if err != nil {
-		return fatalf("%v", err)
-	}
-	c := daemon.NewClient(p)
-	if !c.Healthy() {
-		return fatalf("the daemon is not running, and a Mihomo exit is tested through the gateway: pvm daemon start")
-	}
-	fmt.Printf("probing %s through its Mihomo core on the gateway...\n", name)
-	var res struct {
-		IP      string            `json:"ip"`
-		Service string            `json:"service"`
-		Geo     *netcheck.GeoInfo `json:"geo"`
-	}
-	if err := c.Post("/v1/exits/"+url.PathEscape(name)+"/probe", nil, &res); err != nil {
-		var ae *daemon.APIError
-		if errors.As(err, &ae) && ae.Code == "exit_not_routed" {
-			return fatalf("%s; to test it: %s", ae.Message, ae.NextAction)
-		}
-		return fatalf("no internet through %s: %v", name, err)
-	}
-	loc := ""
-	if res.Geo != nil {
-		loc = fmt.Sprintf(" country=%s tz=%s", res.Geo.CountryCode, res.Geo.Timezone)
-	}
-	fmt.Printf("egress=ok: public exit ip=%s via %s%s\n", res.IP, res.Service, loc)
-	return 0
-}
-
 func exitTest(args []string) int {
 	fs := newFlagSet("exit test", "<name> [--speed]")
-	speed := fs.Bool("speed", false, "also measure tunneled download throughput and RTT")
+	speed := fs.Bool("speed", false, "also measure tunneled download throughput and RTT (a Mihomo exit's test always measures each node's bandwidth)")
 	samples := fs.Int("samples", 3, "speed samples (averaged)")
 	name := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -612,11 +580,12 @@ func exitTest(args []string) int {
 	if err != nil {
 		return fatalf("exit %q not found", name)
 	}
-	if (e.IsWARP() || e.IsMihomo()) && *speed {
-		return fatalf("--speed is available only for pvm-exit nodes")
+	if e.IsWARP() && *speed {
+		return fatalf("--speed is available only for pvm-exit nodes and Mihomo exits")
 	}
+	// a Mihomo exit's test always measures the bandwidth of its nodes
 	if e.IsMihomo() {
-		return exitTestMihomo(name)
+		return exitTestMihomo(name, true)
 	}
 	fmt.Printf("dialing %s (%s %s)...\n", e.Name, e.Transport, e.Endpoint)
 	if e.ServerIP == "" && !e.IsWARP() {

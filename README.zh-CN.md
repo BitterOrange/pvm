@@ -94,6 +94,7 @@ pvm exit add my-exit --server vps.example.com:18443 --token YOUR_TOKEN   # 自�
 pvm exit add-warp my-warp                                                # Cloudflare WARP，无需部署
 pvm exit import my-sub --file clash.yaml --select NODE                   # Clash/Mihomo/Surge 节点
 pvm exit import my-sub --subscription - --select NODE < link.txt         # 来自订阅链接，每天更新
+pvm exit test my-sub                                                     # 每个节点：能否连通、延迟、带宽
 pvm exit set my-sub --chain RELAY,NODE                                   # 切换节点或链路
 pvm route dev1 --via my-exit
 pvm route default --via my-exit                       # 所有没有单独设置路由的虚拟机
@@ -262,7 +263,7 @@ ufw route allow in on pvmexit1 out on eth0
 
 接下来：
 
-- Mihomo 出口支持订阅链接导入，以及手动和自动更新，更新时绝不自动切换已选节点
+- Mihomo 出口支持订阅链接导入，以及手动和自动更新，更新时绝不自动切换已选节点；可测试每个节点的连通性、延迟和带宽，连通性和延迟每 30 分钟自动复查
 - PVM Desktop：从安装包完整测试、自行更新、托盘图标、应用的桌面快捷方式，以及卸载目录应用
 - `pvm desktop --modern`（桌面作为宿主机窗口）成为默认（1.6.x）
 - WSL2 上的 `pvm app`

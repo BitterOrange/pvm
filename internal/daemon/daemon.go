@@ -28,6 +28,7 @@ import (
 	"github.com/huangzheng2016/pvm/internal/cluster"
 	"github.com/huangzheng2016/pvm/internal/config"
 	"github.com/huangzheng2016/pvm/internal/fsutil"
+	"github.com/huangzheng2016/pvm/internal/gateway"
 	"github.com/huangzheng2016/pvm/internal/image"
 	"github.com/huangzheng2016/pvm/internal/keepawake"
 	"github.com/huangzheng2016/pvm/internal/native"
@@ -86,7 +87,13 @@ type Server struct {
 	mihomoMu sync.Mutex
 	// mihomoDeploy stands in for the gateway when set (tests).
 	mihomoDeploy func(name string, cfg []byte) error
-	deskMu       sync.Mutex // serializes desktop start/stop per daemon
+	// mihomoTestMu runs one node test at a time: test cores share their
+	// ports.
+	mihomoTestMu sync.Mutex
+	// mihomoNodeTest stands in for the gateway's node test when set
+	// (tests).
+	mihomoNodeTest func(ctx context.Context, cfg []byte, ports int, speed bool) ([]gateway.NodeTest, error)
+	deskMu         sync.Mutex // serializes desktop start/stop per daemon
 
 	progMu       sync.Mutex // guards prog, vmStatus, statusSaved
 	prog         map[string][]StageEvent
@@ -394,6 +401,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/exits/{name}/mihomo", s.handleMihomoRemove)
 	mux.HandleFunc("POST /v1/exits/{name}/mihomo", s.handleMihomoSet)
 	mux.HandleFunc("POST /v1/exits/{name}/update", s.handleMihomoUpdate)
+	mux.HandleFunc("POST /v1/exits/{name}/nodes/test", s.handleMihomoTest)
 	mux.HandleFunc("GET /v1/diag/gateway/{id}", s.handleGatewayDiag)
 	mux.HandleFunc("GET /v1/jobs", s.handleJobList)
 	mux.HandleFunc("GET /v1/jobs/{id}", s.handleJobGet)

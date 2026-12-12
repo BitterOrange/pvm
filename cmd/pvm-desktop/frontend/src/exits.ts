@@ -1,7 +1,7 @@
-import { backend, errorText, planned, type Exit, type ExitOptions, type MihomoSource, type Task } from "./api";
+import { backend, errorText, planned, type Exit, type ExitOptions, type MihomoHealth, type MihomoSource, type NodeHealth, type Task } from "./api";
 import { output, type Output } from "./diag";
 import { badge, banner, button, callout, command, contextMenu, dialog, field, h, iconButton, input, loading, mono, select, setFieldError, tag, type Child, type MenuItem } from "./dom";
-import { t } from "./i18n";
+import { language, t } from "./i18n";
 import { icon, type IconName } from "./icons";
 import * as prefs from "./prefs";
 import * as rules from "./rules";
@@ -637,15 +637,59 @@ function testOut(name: string): Output {
 }
 
 function test(exit: Exit): void {
-  testOut(exit.name).run(["exit:" + exit.name], "Test exit " + exit.name, () => backend().TestExit(exit.name, exit.kind === "agent"));
+  void testOut(exit.name)
+    .run(["exit:" + exit.name], "Test exit " + exit.name, () => backend().TestExit(exit.name, exit.kind === "agent"))
+    .then(() => exit.kind === "mihomo" && forget(exit.name));
 }
 
 // The nodes of each Mihomo exit: null while they are read, or why they
 // could not be.
 const pools = new Map<string, string[] | string | null>();
+// The last test of each Mihomo exit's nodes: null while it is read or
+// when it cannot be.
+const healths = new Map<string, MihomoHealth | null>();
 function forget(name: string): void {
   pools.delete(name);
+  healths.delete(name);
   touched();
+}
+function health(name: string): MihomoHealth | null {
+  if (!healths.has(name)) {
+    healths.set(name, null);
+    backend()
+      .MihomoNodeHealth(name)
+      .then(
+        (h) => healths.set(name, h),
+        () => healths.set(name, null),
+      )
+      .finally(touched);
+  }
+  return healths.get(name) ?? null;
+}
+
+// at shows a time to come, to the minute.
+function at(stamp: string): string {
+  return new Date(stamp).toLocaleString(language(), { dateStyle: "medium", timeStyle: "short" });
+}
+
+// nodeStat shows a node's last test: its latency, or that it could not be
+// reached, and the bandwidth when it was measured.
+function nodeStat(hh: NodeHealth | undefined): HTMLElement | false {
+  if (!hh) {
+    return false;
+  }
+  const lat = hh.reachable
+    ? badge(t.exits.latency(hh.latency_ms), hh.latency_ms < 300 ? "ok" : hh.latency_ms < 800 ? "warn" : "danger")
+    : badge(t.exits.unreachable, "danger");
+  if (hh.error !== "") {
+    lat.title = hh.error;
+  }
+  return h(
+    "span",
+    { class: "node-stat" },
+    lat,
+    hh.speed_at !== "" && hh.mbps > 0 && h("span", { class: "hint", "data-tip": at(hh.speed_at) }, t.exits.bandwidth(hh.mbps)),
+  );
 }
 function pool(name: string): string[] | string | null {
   if (!pools.has(name)) {
@@ -800,7 +844,7 @@ function testBlock(exit: Exit): HTMLElement {
   const text = exit.kind === "agent" ? t.exits.testAgentText : exit.kind === "warp" ? t.exits.testWarpText : t.exits.testMihomoText;
   const el = block(
     t.exits.testTitle,
-    button(exit.kind === "agent" ? t.exits.testSpeed : t.exits.testConn, () => test(exit), { size: "sm", icon: "pulse", disabled: working, key: "exit:test" }),
+    button(exit.kind === "agent" ? t.exits.testSpeed : exit.kind === "mihomo" ? t.exits.testNodes : t.exits.testConn, () => test(exit), { size: "sm", icon: "pulse", disabled: working, key: "exit:test" }),
     h("p", { class: "hint" }, text),
     testOut(exit.name).el,
   );
@@ -880,6 +924,7 @@ function warpDetail(exit: Exit): Child[] {
 
 function nodeList(exit: Exit, nodes: string[]): HTMLElement {
   const working = busy.has("exit:" + exit.name);
+  const tested = health(exit.name);
   const role = (n: string): string => {
     const i = exit.chain.indexOf(n);
     return i < 0 ? "" : exit.chain.length === 1 ? t.exits.roleCurrent : i === exit.chain.length - 1 ? t.exits.roleExit : t.exits.roleRelay;
@@ -889,6 +934,7 @@ function nodeList(exit: Exit, nodes: string[]): HTMLElement {
       "div",
       { class: "node" + (exit.chain.includes(n) ? " node--current" : ""), role: "listitem", "data-node": n.toLowerCase() },
       h("span", { class: "grow" }, h("b", { lang: "en" }, n), role(n) !== "" && " ", role(n) !== "" && badge(role(n), "accent")),
+      nodeStat(tested?.nodes[n]),
       !(exit.chain.length === 1 && exit.chain[0] === n) &&
         button(t.exits.useOnly, () => void act(["exit:" + exit.name], () => backend().SetMihomoChain(exit.name, [n])).then(() => forget(exit.name)), {
           size: "sm",
@@ -950,6 +996,7 @@ function updatesBlock(exit: Exit): HTMLElement | false {
       [t.exits.lastUpdate, sub.updated_at === "" ? t.exits.neverUpdated : h("span", null, when(sub.updated_at), sub.error === "" ? t.exits.lastOk : t.exits.lastFailed)],
       [t.exits.lastResult, result],
       [t.exits.autoUpdate, every],
+      [t.exits.nextUpdate, sub.next_update === "" ? t.exits.byHandOnly : h("span", null, at(sub.next_update), h("span", { class: "hint" }, t.exits.nextUpdateHint))],
     ),
     h("p", { class: "hint" }, t.exits.updatesHint),
   );
@@ -1000,6 +1047,7 @@ function mihomoDetail(exit: Exit): Child[] {
         ]),
       ),
       h("p", { class: "hint" }, exit.chain.length > 1 ? t.exits.chainMany(exit.chain[0], exit.chain[exit.chain.length - 1]) : t.exits.chainOne),
+      testedLine(exit),
       nodes === null ? loading() : typeof nodes === "string" ? banner(t.exits.nodesError, nodes) : nodeList(exit, nodes),
     ),
     updatesBlock(exit),
@@ -1007,6 +1055,22 @@ function mihomoDetail(exit: Exit): Child[] {
     exit.ip_mode !== "off" && driftBlock(exit),
     testBlock(exit),
   ];
+}
+
+// testedLine says when the nodes were last tested, and how the chain as
+// a whole did.
+function testedLine(exit: Exit): HTMLElement {
+  const tested = health(exit.name);
+  if (!tested || tested.tested_at === "") {
+    return h("p", { class: "hint" }, t.exits.notTested);
+  }
+  return h(
+    "p",
+    { class: "hint row-gap" },
+    h("span", null, t.exits.testedAt, when(tested.tested_at), t.exits.recheck),
+    tested.chain && h("span", null, t.exits.wholeChain),
+    tested.chain && nodeStat(tested.chain),
+  );
 }
 
 // editChain opens the chain editor once the exit's nodes are read.

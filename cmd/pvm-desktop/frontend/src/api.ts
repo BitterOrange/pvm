@@ -151,6 +151,23 @@ export interface Subscription {
   added: string[];
   removed: string[];
   kept: string[]; // nodes of the chain gone from the subscription
+  next_update: string; // RFC 3339; "" when updated only by hand
+}
+
+// The last test of a mihomo node, or of an exit's chain.
+export interface NodeHealth {
+  reachable: boolean;
+  latency_ms: number;
+  error: string;
+  mbps: number; // measured at speed_at
+  speed_at: string; // RFC 3339; "" when bandwidth was never measured
+}
+
+// The last test of a mihomo exit's nodes; tested_at is "" before the first.
+export interface MihomoHealth {
+  tested_at: string;
+  nodes: Record<string, NodeHealth>;
+  chain: NodeHealth | null;
 }
 
 // Where a mihomo exit's nodes come from: a file or a subscription link.
@@ -403,6 +420,8 @@ export interface Backend {
   ReadMihomoNodes(source: MihomoSource): Promise<string[]>;
   // the nodes of a mihomo exit
   MihomoNodes(name: string): Promise<string[]>;
+  // the last test of each node: reachability, latency and bandwidth
+  MihomoNodeHealth(name: string): Promise<MihomoHealth>;
   UpdateMihomoExit(name: string): Promise<Task>;
   // chain runs from the first relay to the exit node
   SetMihomoChain(name: string, chain: string[]): Promise<Task>;

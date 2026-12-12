@@ -426,6 +426,11 @@ type mihomoView struct {
 	Chain        []string                 `json:"chain"`
 	File         string                   `json:"file,omitempty"`
 	Subscription *exit.MihomoSubscription `json:"subscription,omitempty"`
+	// NextUpdate is when the daemon next downloads the subscription;
+	// absent when it is updated only by hand.
+	NextUpdate *time.Time `json:"next_update,omitempty"`
+	// Health is the last test of the nodes, absent before the first.
+	Health *nodeTestView `json:"health,omitempty"`
 }
 
 func (s *Server) handleMihomoNodes(w http.ResponseWriter, r *http.Request) {
@@ -444,10 +449,20 @@ func (s *Server) handleMihomoNodes(w http.ResponseWriter, r *http.Request) {
 		writeCodeErr(w, err)
 		return
 	}
-	writeJSON(w, 200, mihomoView{
+	v := mihomoView{
 		Name: name, Nodes: src.Names(), Skipped: src.Skipped,
 		Selected: e.Mihomo.Selected, Chain: e.Mihomo.Hops(), File: e.Mihomo.File, Subscription: e.Mihomo.Subscription,
-	})
+	}
+	if sub := e.Mihomo.Subscription; sub != nil {
+		if next := sub.NextUpdate(); !next.IsZero() {
+			v.NextUpdate = &next
+		}
+	}
+	if rep := s.loadNodeReport(name); rep != nil {
+		hv := healthView(name, e.Mihomo.Hops(), src.Names(), rep)
+		v.Health = &hv
+	}
+	writeJSON(w, 200, v)
 }
 
 // subscriptionResult is what an update did.
@@ -660,11 +675,13 @@ func (s *Server) handleMihomoRemove(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = os.Remove(mihomoSourcePath(s.P.Home, name))
 	_ = os.Remove(mihomoLinkPath(s.P.Home, name))
+	_ = os.Remove(mihomoHealthPath(s.P.Home, name))
 	writeJSON(w, 200, map[string]any{"removed": name})
 }
 
 // runMihomoUpdates downloads the subscriptions of Mihomo exits again as
-// often as each asks, while the gateway that runs them is up.
+// often as each asks, and checks their nodes every nodeCheckEvery, while
+// the gateway that runs them is up.
 func (s *Server) runMihomoUpdates(ctx context.Context) {
 	wait := 2 * time.Minute
 	for {
@@ -675,6 +692,7 @@ func (s *Server) runMihomoUpdates(ctx context.Context) {
 		}
 		wait = 10 * time.Minute
 		s.updateDueSubscriptions(ctx, time.Now())
+		s.checkDueNodes(ctx, time.Now())
 	}
 }
 

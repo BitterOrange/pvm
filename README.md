@@ -94,6 +94,7 @@ pvm exit add my-exit --server vps.example.com:18443 --token YOUR_TOKEN   # your 
 pvm exit add-warp my-warp                                                # Cloudflare WARP, nothing to deploy
 pvm exit import my-sub --file clash.yaml --select NODE                   # a Clash/Mihomo/Surge node
 pvm exit import my-sub --subscription - --select NODE < link.txt         # from a subscription link, updated daily
+pvm exit test my-sub                                                     # each node: reachable, latency, bandwidth
 pvm exit set my-sub --chain RELAY,NODE                                   # switch node or chain
 pvm route dev1 --via my-exit
 pvm route default --via my-exit                       # every VM without its own route
@@ -262,7 +263,7 @@ Recent releases (all versions are in [docs/release-notes](docs/release-notes), e
 
 Next:
 
-- Mihomo exits from a subscription link, with manual and automatic updates that never switch the selected node
+- Mihomo exits from a subscription link, with manual and automatic updates that never switch the selected node; a test of each node's reachability, latency and bandwidth, with reachability and latency checked again every 30 minutes
 - PVM Desktop: tested from the installers, updating itself, a tray icon, desktop shortcuts for apps, and uninstalling catalog apps
 - `pvm desktop --modern`, the desktop as a host window, by default (1.6.x)
 - `pvm app` on WSL2

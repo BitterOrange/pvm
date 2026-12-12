@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/huangzheng2016/pvm/internal/exit"
 	"github.com/huangzheng2016/pvm/internal/proxyimport"
@@ -259,6 +260,75 @@ func checkNode(node string) error {
 		return fmt.Errorf("%q cannot be a node of a chain", node)
 	}
 	return nil
+}
+
+// NodeHealth is the last test of a Mihomo node, or of an exit's chain.
+type NodeHealth struct {
+	Reachable bool   `json:"reachable"`
+	LatencyMS int    `json:"latency_ms"`
+	Error     string `json:"error"`
+	// Mbps is the bandwidth measured at SpeedAt (RFC 3339), "" when it
+	// never was.
+	Mbps    float64 `json:"mbps"`
+	SpeedAt string  `json:"speed_at"`
+}
+
+// MihomoHealth is the last test of the nodes of a Mihomo exit: TestedAt
+// (RFC 3339) is "" before the first, which the daemon makes within half
+// an hour of the gateway running.
+type MihomoHealth struct {
+	TestedAt string                `json:"tested_at"`
+	Nodes    map[string]NodeHealth `json:"nodes"`
+	// Chain is the chain as a whole, for more than one hop.
+	Chain *NodeHealth `json:"chain"`
+}
+
+// MihomoNodeHealth reads the last test of the nodes of a Mihomo exit.
+func (a *App) MihomoNodeHealth(name string) (MihomoHealth, error) {
+	res := MihomoHealth{Nodes: map[string]NodeHealth{}}
+	if err := a.native(); err != nil {
+		return res, err
+	}
+	if err := checkExit(name); err != nil {
+		return res, err
+	}
+	type health struct {
+		Name      string    `json:"name"`
+		Reachable bool      `json:"reachable"`
+		LatencyMS int       `json:"latency_ms"`
+		Error     string    `json:"error"`
+		Mbps      float64   `json:"mbps"`
+		SpeedAt   time.Time `json:"speed_at"`
+	}
+	var out struct {
+		Health *struct {
+			TestedAt    time.Time `json:"tested_at"`
+			Nodes       []health  `json:"nodes"`
+			ChainHealth *health   `json:"chain_health"`
+		} `json:"health"`
+	}
+	if err := a.daemon.Get("/v1/exits/"+url.PathEscape(name)+"/nodes", &out); err != nil {
+		return res, err
+	}
+	if out.Health == nil {
+		return res, nil
+	}
+	view := func(h health) NodeHealth {
+		v := NodeHealth{Reachable: h.Reachable, LatencyMS: h.LatencyMS, Error: h.Error, Mbps: h.Mbps}
+		if !h.SpeedAt.IsZero() {
+			v.SpeedAt = h.SpeedAt.UTC().Format(time.RFC3339)
+		}
+		return v
+	}
+	res.TestedAt = out.Health.TestedAt.UTC().Format(time.RFC3339)
+	for _, h := range out.Health.Nodes {
+		res.Nodes[h.Name] = view(h)
+	}
+	if c := out.Health.ChainHealth; c != nil {
+		v := view(*c)
+		res.Chain = &v
+	}
+	return res, nil
 }
 
 // MihomoNodes lists the nodes of a Mihomo exit.

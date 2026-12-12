@@ -101,14 +101,23 @@ const DefaultUpdateInterval = "24h"
 // UpdateDue reports whether the daemon downloads the subscription again
 // at now. A failed download is retried within the hour.
 func (s *MihomoSubscription) UpdateDue(now time.Time) bool {
+	next := s.NextUpdate()
+	return !next.IsZero() && !now.Before(next)
+}
+
+// NextUpdate is when the daemon next downloads the subscription, zero when
+// it is updated only by hand. The daemon looks every 10 minutes and only
+// while the gateway runs, so the download comes at that time or a little
+// after it.
+func (s *MihomoSubscription) NextUpdate() time.Time {
 	every := UpdateIntervals[s.Every]
 	if every == 0 {
-		return false
+		return time.Time{}
 	}
 	if s.Error != "" {
 		every = min(every, time.Hour)
 	}
-	return !now.Before(s.UpdatedAt.Add(every))
+	return s.UpdatedAt.Add(every)
 }
 
 type WARPAccount struct {
