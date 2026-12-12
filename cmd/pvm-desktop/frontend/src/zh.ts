@@ -71,6 +71,11 @@ export const zh: Messages = {
       "虚拟机用更少的像素绘制窗口，再由宿主机放大显示：1.5 倍时要画的像素不到原来的一半。Claude Desktop 等程序会因此画得更快，文字大小不变，但会略显模糊。已打开的窗口会重新连接，立即生效，并在宿主机上保持原来的大小。",
     scaleOf: (scale) => scale + "×",
     scaleNone: "不缩放",
+    gpu: "GPU 绘制",
+    gpuGl: "用虚拟机的 GPU",
+    gpuOff: "软件绘制",
+    gpuHint:
+      "Chrome、Claude Desktop 等 Chromium 和 Electron 程序的绘制方式。软件绘制时，窗口传到本机的帧率更高。用虚拟机的 virgl GPU 绘制更省 CPU，但每一帧都要从 GPU 读回，滚动和动画没那么流畅；虚拟机没有 virgl GPU 时这些程序无法启动。对之后启动的程序生效。",
     keyring: "密钥环",
     keyringOff: "交给虚拟机",
     keyringHost: "密码保存在本机",
@@ -79,7 +84,7 @@ export const zh: Messages = {
 
     interaction: "交互",
     advanced: "高级",
-    advancedHint: "渲染进程 CPU、静音、密钥环",
+    advancedHint: "GPU 绘制、渲染进程 CPU、静音、密钥环",
     performance: "性能",
     security: "安全",
     about: (name) => "关于" + name,

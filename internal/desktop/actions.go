@@ -291,6 +291,8 @@ type AppConfig struct {
 	// Keyring is off or host: whether pvm encrypts the VM's login keyring
 	// with a password kept on the host and unlocks it for the apps.
 	Keyring string `json:"keyring"`
+	// GPU is how Chromium and Electron apps draw: off or gl.
+	GPU string `json:"gpu"`
 }
 
 // maxRenderCPUs is the daemon's bound on --render-cpus.
@@ -308,6 +310,7 @@ func (c AppConfig) args() ([]string, error) {
 		{"--audio-silence", c.AudioSilence, []string{"skip", "send"}},
 		{"--scale", c.Scale, []string{"1", "1.25", "1.5", "2"}},
 		{"--keyring", c.Keyring, []string{"off", "host"}},
+		{"--gpu", c.GPU, []string{"off", "gl"}},
 	} {
 		if f.value == "" {
 			continue

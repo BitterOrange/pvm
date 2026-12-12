@@ -91,6 +91,18 @@ type appState struct {
 	// next server start moves pvm's earlier empty-password keyring to
 	// host, and records off for a VM without one.
 	Keyring string `json:"keyring,omitempty"`
+	// GPU is how Chromium and Electron apps draw: off (the default, in
+	// software) or gl (on the virgl GPU).
+	GPU string `json:"gpu,omitempty"`
+}
+
+var gpuModes = []string{"off", "gl"}
+
+func (st *appState) gpu() string {
+	if st.GPU == "" {
+		return "off"
+	}
+	return st.GPU
 }
 
 var keyringModes = []string{"off", "host"}
@@ -192,7 +204,7 @@ done
 
 // policy is the answer of the app config routes, with the defaults named.
 func (st *appState) policy() map[string]any {
-	return map[string]any{"clipboard": st.clipboard(), "drop": st.Drop, "audio": st.audio(), "audio_silence": st.audioSilence(), "render_cpus": st.renderCPUs(), "scale": st.scale(), "keyring": st.keyring()}
+	return map[string]any{"clipboard": st.clipboard(), "drop": st.Drop, "audio": st.audio(), "audio_silence": st.audioSilence(), "render_cpus": st.renderCPUs(), "scale": st.scale(), "keyring": st.keyring(), "gpu": st.gpu()}
 }
 
 // clipToGuest reports whether host clipboard content may enter the VM.
@@ -512,20 +524,58 @@ if ! systemctl --user is-active --quiet ` + appServerUnit + `; then
   rm -f "$d/xpra.sock"
 ` + xvnc + `  # the server starts that PulseAudio, which refuses to while PULSE_SERVER
   # names a server; its audio processes start through xpra-start.py too.
+  # Without XDG_RUNTIME_DIR it took the autospawn lock in /tmp, which the
+  # desktop server's PulseAudio shares: the second one waited on it for
+  # good, without a socket, and its server forwarded no sound.
   # A stop signals only the server: it tells its clients it shuts down and
   # ends its X server itself. Signalled with it, the X server went first,
   # the server died on the X error, and clients saw a lost connection and
   # kept reconnecting.
-  systemd-run --user --quiet --collect --unit=` + appServerUnit + ` -p KillMode=mixed -E DISPLAY=` + appDisplay + ` -E "XPRA_AUDIO_COMMAND=python3 $d/xpra-start.py"` + xvncEnv + ` -- env -u PULSE_SERVER python3 "$d/xpra-start.py" start ` + appDisplay + ` --bind="$d/xpra.sock,auth=file:filename=$d/xpra.secret"` + xvncOpt + ` ` + strings.Join(opts, " ") + `
+  systemd-run --user --quiet --collect --unit=` + appServerUnit + ` -p KillMode=mixed -E DISPLAY=` + appDisplay + ` -E "XPRA_AUDIO_COMMAND=python3 $d/xpra-start.py" -E "PULSE_RUNTIME_PATH=$(dirname "$d")/xpra/` + strings.TrimPrefix(appDisplay, ":") + `/pulse"` + xvncEnv + ` -- env -u PULSE_SERVER python3 "$d/xpra-start.py" start ` + appDisplay + ` --bind="$d/xpra.sock,auth=file:filename=$d/xpra.secret"` + xvncOpt + ` ` + strings.Join(opts, " ") + `
 fi
+up=
 for i in $(seq 1 300); do
-  if [ -S "$d/xpra.sock" ] && DISPLAY=` + appDisplay + ` xset q >/dev/null 2>&1; then exit 0; fi
+  if [ -S "$d/xpra.sock" ] && DISPLAY=` + appDisplay + ` xset q >/dev/null 2>&1; then up=1; break; fi
   systemctl --user is-active --quiet ` + appServerUnit + ` || break
   sleep 0.1
 done
-echo "xpra server did not come up:" >&2
-journalctl --user -u ` + appServerUnit + ` -n 30 --no-pager >&2 || true
-exit 1
+if [ -z "$up" ]; then
+  echo "xpra server did not come up:" >&2
+  journalctl --user -u ` + appServerUnit + ` -n 30 --no-pager >&2 || true
+  exit 1
+fi
+` + appSnapAudio(appDisplay)
+}
+
+// appSnapAudio routes the sound of snap apps through the Xpra server on
+// display. Their launcher, as Ubuntu's Firefox's does, points them at the
+// session's PulseAudio, whatever PULSE_SERVER says, and that one has only a
+// null sink: their sound went nowhere. Tunnels from it to the server's
+// PulseAudio, made its default sink and source, carry their sound to the
+// host and the host's microphone to them; other apps keep going to the
+// server's PulseAudio directly. Streams already playing move to the
+// tunnel. A tunnel unloads itself when the server goes away, so this runs
+// whenever the server is checked; with the app and the desktop server
+// both running, the one checked last gets the sound. Sound is not worth
+// failing an app for.
+func appSnapAudio(display string) string {
+	n := strings.TrimPrefix(display, ":")
+	return `r="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+xp="$r/xpra/` + n + `/pulse/native"
+sp="--server=unix:$r/pulse/native"
+if command -v pactl >/dev/null && [ -S "$r/pulse/native" ]; then
+  for i in $(seq 1 50); do [ -S "$xp" ] && break; sleep 0.1; done
+  mods=$(pactl $sp list short modules 2>/dev/null || true)
+  printf '%s\n' "$mods" | grep -q "module-tunnel-sink	server=unix:$xp " ||
+    pactl $sp load-module module-tunnel-sink "server=unix:$xp" sink_name=pvm-xpra-` + n + ` >/dev/null 2>&1 || true
+  printf '%s\n' "$mods" | grep -q "module-tunnel-source	server=unix:$xp " ||
+    pactl $sp load-module module-tunnel-source "server=unix:$xp" source=Xpra-Mic-Source source_name=pvm-xpra-mic-` + n + ` >/dev/null 2>&1 || true
+  pactl $sp set-default-sink pvm-xpra-` + n + ` >/dev/null 2>&1 || true
+  pactl $sp set-default-source pvm-xpra-mic-` + n + ` >/dev/null 2>&1 || true
+  for i in $(pactl $sp list short sink-inputs 2>/dev/null | cut -f1); do
+    pactl $sp move-sink-input "$i" pvm-xpra-` + n + ` >/dev/null 2>&1 || true
+  done
+fi
 `
 }
 
@@ -644,17 +694,42 @@ for lib in libgtk-nocsd.so.0 libgtk3-nocsd.so.0; do
 done
 `
 
-// appChromium sets nogpu to --disable-gpu when the program is a
-// Chromium build, such as Electron apps and Chrome, which ship V8's
-// startup snapshot next to the binary. Without a GPU Chromium would
-// emulate OpenGL in software and then composite, which is slower than its
-// plain software drawing: resizing, scrolling and hover lagged. A virgl
-// GPU offers OpenGL 2.1, and Chromium's GPU process needs 3.3. A launcher
+// appChromium sets chromium when the program is a Chromium build, such
+// as Electron apps and Chrome, which ship V8's startup snapshot next to
+// the binary, and then gpu and gpuenv to the options and environment of
+// the gpu setting. off is --disable-gpu: without a GPU
+// Chromium would emulate OpenGL in software and then composite, which is
+// slower than its plain software drawing; resizing, scrolling and hover
+// lagged. gl is ANGLE on the virgl GPU's OpenGL. virgl offers OpenGL
+// 2.1 and Chromium's GPU process needs 3.3, so Mesa claims 3.3 for the
+// app alone, as Firefox broke with that claim. ANGLE on the GPU's OpenGL
+// ES 3.1 drew windows that reached the X server black.
+//
+// Without the virgl GPU, gl prints appNeedsVirgl and fails. A launcher
 // script that execs Chromium is not recognized.
-const appChromium = `nogpu=
-bin=$(readlink -f "$(command -v "$1")")
-[ -f "${bin%/*}/v8_context_snapshot.bin" ] && nogpu=--disable-gpu
+func appChromium(gpu string, virgl bool) string {
+	need := ""
+	if gpu != "off" && !virgl {
+		need = `  echo "` + appNeedsVirgl + `"
+  exit 5
 `
+	}
+	opts := map[string]string{
+		"off": `gpu=--disable-gpu`,
+		"gl":  `gpu="--use-gl=angle --use-angle=gl" gpuenv="-E MESA_GL_VERSION_OVERRIDE=3.3COMPAT -E MESA_GLSL_VERSION_OVERRIDE=330"`,
+	}[gpu]
+	return `chromium= gpu= gpuenv=
+bin=$(readlink -f "$(command -v "$1")")
+if [ -f "${bin%/*}/v8_context_snapshot.bin" ]; then
+  chromium=1
+` + need + `  ` + opts + `
+fi
+`
+}
+
+// appNeedsVirgl is the line the launch script prints when a Chromium app
+// is to draw on the virgl GPU of a VM without one.
+const appNeedsVirgl = "NEEDS_VIRGL"
 
 // appRenderUnpinned is the line the launch script prints when it was to
 // limit a Chromium app's renderers and found none.
@@ -706,8 +781,9 @@ fi
 // if it exits within the first seconds; web apps go to webappLaunchScript.
 // A command starts in cwd when one is given.
 // A Chromium app's renderers are limited to renderCPUs vCPUs when the VM
-// has more; 0 is no limit.
-func appLaunchScript(a *appRecord, cwd, root string, renderCPUs int) string {
+// has more; 0 is no limit. gpu is how a Chromium app draws (off or gl),
+// and virgl whether the VM has the virgl GPU.
+func appLaunchScript(a *appRecord, cwd, root string, renderCPUs int, gpu string, virgl bool) string {
 	if a.Kind == "url" {
 		return webappLaunchScript(a)
 	}
@@ -721,7 +797,7 @@ func appLaunchScript(a *appRecord, cwd, root string, renderCPUs int) string {
 		// the zygotes are pinned as soon as they show, before most
 		// renderers fork; a renderer forked before that is pinned after
 		pin = appRenderPin(unit, renderCPUs) + `limit=
-[ -n "$nogpu" ] && [ "$(nproc)" -gt ` + strconv.Itoa(renderCPUs) + ` ] && limit=1
+[ -n "$chromium" ] && [ "$(nproc)" -gt ` + strconv.Itoa(renderCPUs) + ` ] && limit=1
 `
 		pinWait = `if [ -n "$limit" ]; then
   for i in $(seq 1 50); do pin_render && break; sleep 0.2; done
@@ -740,11 +816,11 @@ if ! command -v "$1" >/dev/null 2>&1; then
   echo "NOT_INSTALLED"
   exit 3
 fi
-` + workDir + appNoCSD + appChromium + pin + `prog=$1
+` + workDir + appNoCSD + appChromium(gpu, virgl) + pin + `prog=$1
 shift
 systemctl --user reset-failed ` + unit + ` >/dev/null 2>&1 || true
 before=$(DISPLAY=` + appDisplay + ` wmctrl -l 2>/dev/null | awk '{print $1}')
-systemd-run --user --quiet --collect --unit=` + unit + workDirOpt + ` ` + appXEnv + ` $nocsd -- "$prog" $nogpu "$@"
+systemd-run --user --quiet --collect --unit=` + unit + workDirOpt + ` ` + appXEnv + ` $nocsd $gpuenv -- "$prog" $gpu "$@"
 ` + pinWait + `# up to 2 s for the app to fail at once, which a new window ends early
 for i in $(seq 1 25); do
   systemctl --user is-active --quiet ` + unit + ` || break
@@ -1047,11 +1123,15 @@ func (s *Server) handleAppStart(w http.ResponseWriter, r *http.Request) {
 			log.Printf("app %s/%s: roll back record: %v", spec.Name, id, err)
 		}
 	}
-	out, err := s.guestRunCtx(ctx, spec, appLaunchScript(&rec, req.Cwd, req.CwdRoot, st.renderCPUs()))
+	out, err := s.guestRunCtx(ctx, spec, appLaunchScript(&rec, req.Cwd, req.CwdRoot, st.renderCPUs(), st.gpu(), spec.Virgl))
 	if err != nil {
 		rollback()
 		if hasLine(out, appCwdMissing) {
 			writeErr(w, 400, fmt.Errorf("%s is not in %s", req.CwdRoot, spec.Name))
+			return
+		}
+		if hasLine(out, appNeedsVirgl) {
+			writeErr(w, 400, fmt.Errorf("%s draws on the virgl GPU (app gpu %s), which %s does not have; turn the GPU on with `pvm qemu use --vm %s --virgl`, or draw in software with `pvm app config %s --gpu off`", rec.Argv[0], st.gpu(), spec.Name, spec.Name, spec.Name))
 			return
 		}
 		if strings.Contains(out, "NOT_INSTALLED") {
@@ -1386,6 +1466,7 @@ func (s *Server) handleAppConfig(w http.ResponseWriter, r *http.Request) {
 		RenderCPUs   *int     `json:"render_cpus"`
 		Scale        *float64 `json:"scale"`
 		Keyring      string   `json:"keyring"`
+		GPU          string   `json:"gpu"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, fmt.Errorf("bad request: %v", err))
@@ -1461,6 +1542,16 @@ func (s *Server) handleAppConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		// off is kept too: a decided VM is never moved to host
 		st.Keyring = req.Keyring
+	}
+	if req.GPU != "" {
+		if !slices.Contains(gpuModes, req.GPU) {
+			writeErr(w, 400, fmt.Errorf("--gpu must be one of %s", strings.Join(gpuModes, ", ")))
+			return
+		}
+		st.GPU = req.GPU
+		if st.GPU == "off" {
+			st.GPU = ""
+		}
 	}
 	if err := s.saveAppState(name, st); err != nil {
 		writeErr(w, 500, err)

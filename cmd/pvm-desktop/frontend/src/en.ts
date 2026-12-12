@@ -78,6 +78,11 @@ export const en = {
       "The VM draws its windows at fewer pixels and the host enlarges them: at 1.5 it draws less than half as many. Programs such as Claude Desktop then draw faster, and text keeps its size but looks softer. Open windows are attached again to apply it and keep their size on the host.",
     scaleOf: (scale: string) => scale + "×",
     scaleNone: "No scaling",
+    gpu: "GPU drawing",
+    gpuGl: "On the VM's GPU",
+    gpuOff: "In software",
+    gpuHint:
+      "How Chromium and Electron programs, such as Chrome and Claude Desktop, draw. In software their windows reach this computer at more frames a second. On the VM's virgl GPU they take less CPU, but each frame must be read back from the GPU, so scrolling and animations are less smooth; without the virgl GPU these programs do not start. Applies to programs started afterwards.",
     keyring: "Keyring",
     keyringOff: "Left to the VM",
     keyringHost: "Password kept on this computer",
@@ -87,7 +92,7 @@ export const en = {
     // The groups of App settings, and what each setting says around it.
     interaction: "Interaction",
     advanced: "Advanced",
-    advancedHint: "Render CPUs, silence, keyring",
+    advancedHint: "GPU drawing, render CPUs, silence, keyring",
     performance: "Performance",
     security: "Security",
     about: (name: string) => "About " + name,

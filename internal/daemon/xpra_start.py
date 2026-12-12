@@ -65,9 +65,12 @@
 # rgb. At pvm's fixed quality Xpra sent every update lossy and the same
 # area lossless again at least 100 ms after the window stopped changing,
 # so a selection being dragged trailed the pointer and sharpened late.
-# Updates that keep coming, such as scrolling, stay lossy, unless the
-# window's text compresses well as rgb: then any update is rgb, which took
-# about a millisecond where webp took 60 for gedit's dragged selection.
+# Larger updates are judged as they are encoded: lz4 compresses rows
+# spread over the update, and if they shrink to a quarter or less, as text
+# does, the update goes out as rgb instead of jpeg or webp. Chrome
+# scrolling text at 1600x900 then took about 30 ms a frame where jpeg took
+# 80, sent 0.8 MB where jpeg sent 1.1 to 1.4, and reached the client at 20
+# frames a second instead of 11. Photos and video stay jpeg.
 #
 # Xpra starts its audio processes through this file too
 # (XPRA_AUDIO_COMMAND), and the sound the VM plays is read every 50 ms and
@@ -431,10 +434,12 @@ _LOSSLESS_PIXELS = 256 * 1024
 # maximized Claude Desktop; whole-window repaints stay lossy
 _QUIET_LOSSLESS_PIXELS = 1200 * 1000
 _QUIET_SECONDS = 0.3
-# larger updates also go out as rgb while rgb shrinks the window's pixels
-# to this share of their 4 bytes, judged on updates of at least this size
-_RGB_GOOD_RATIO = 0.15
-_RGB_SAMPLE_PIXELS = 16 * 1024
+# a larger update goes out as rgb when lz4 shrinks its pixels to this
+# share of their 4 bytes: text at a quarter or less, photos at 0.7 and more
+_RGB_GOOD_RATIO = 0.25
+# a judgement holds this long, as sampling costs a few milliseconds in a
+# busy VM; an update that went out as rgb is judged by its real size
+_RGB_JUDGED_SECONDS = 0.5
 _update_encoding_options = WindowSource.update_encoding_options
 _do_get_auto_encoding = WindowSource.do_get_auto_encoding
 
@@ -447,15 +452,6 @@ def update_encoding_options(self, force_reload=False):
 WindowSource.update_encoding_options = update_encoding_options
 
 
-def _rgb_compresses(self):
-    """Whether the window's last sizeable rgb update compressed well, as
-    text does: rgb then costs about a millisecond where webp took 60."""
-    for when, coding, pixels, _bpp, csize, _elapsed in reversed(tuple(self.statistics.encoding_stats)):
-        if coding.startswith("rgb") and pixels >= _RGB_SAMPLE_PIXELS:
-            return csize <= _RGB_GOOD_RATIO * 4 * pixels
-    return False
-
-
 def do_get_auto_encoding(self, w, h, options, current_encoding, encoding_options):
     n = w * h
     if not self.has_shape and self.encoding != "grayscale":
@@ -466,8 +462,6 @@ def do_get_auto_encoding(self, w, h, options, current_encoding, encoding_options
             recent = sum(ew * eh for when, _x, _y, ew, eh in tuple(self.statistics.last_damage_events)
                          if now - when < _QUIET_SECONDS)
             lossless = recent <= 2 * n
-        if not lossless:
-            lossless = _rgb_compresses(self)
         if lossless:
             if self.image_depth > 24 and self.client_bit_depth > 24 and "rgb32" in encoding_options:
                 return "rgb32"
@@ -477,6 +471,52 @@ def do_get_auto_encoding(self, w, h, options, current_encoding, encoding_options
 
 
 WindowSource.do_get_auto_encoding = do_get_auto_encoding
+
+from xpra.net.lz4.lz4 import compress as lz4_compress  # noqa: E402
+
+_make_data_packet = WindowSource.make_data_packet
+
+
+def _lz4_ratio(image):
+    """lz4's ratio on 8 strips of rows spread over the image, a 32nd of it."""
+    if image.get_bytesperpixel() != 4:
+        return None
+    h = image.get_height()
+    stride = image.get_rowstride()
+    rows = max(1, h // 256)
+    pixels = memoryview(image.get_pixels())
+    data = b"".join(pixels[(i * h // 8) * stride:(i * h // 8 + rows) * stride] for i in range(8))
+    return len(lz4_compress(data)) / len(data)
+
+
+def _last_rgb(self):
+    for when, coding, pixels, _bpp, csize, _elapsed in reversed(tuple(self.statistics.encoding_stats)):
+        if coding.startswith("rgb") and pixels >= _LOSSLESS_PIXELS:
+            return when, csize <= _RGB_GOOD_RATIO * 4 * pixels
+    return 0.0, False
+
+
+def make_data_packet(self, damage_time, process_damage_time, image, coding, sequence, options, flush=0):
+    rgb = "rgb32" if self.image_depth > 24 and self.client_bit_depth > 24 else "rgb24"
+    if (coding in ("jpeg", "webp") and not self.has_shape and rgb in self._encoders
+            and image.get_width() * image.get_height() >= _LOSSLESS_PIXELS):
+        now = monotonic()
+        rgb_at, rgb_ok = _last_rgb(self)
+        judged_at, judged_ok = getattr(self, "_pvm_rgb_judged", (0.0, False))
+        if now - rgb_at < _RGB_JUDGED_SECONDS and rgb_at >= judged_at:
+            ok = rgb_ok
+        elif now - judged_at < _RGB_JUDGED_SECONDS:
+            ok = judged_ok
+        else:
+            ratio = _lz4_ratio(image)
+            ok = ratio is not None and ratio <= _RGB_GOOD_RATIO
+            self._pvm_rgb_judged = (now, ok)
+        if ok:
+            coding = rgb
+    return _make_data_packet(self, damage_time, process_damage_time, image, coding, sequence, options, flush)
+
+
+WindowSource.make_data_packet = make_data_packet
 
 def _patch_frames(window_module):
     from xpra.x11.error import xswallow

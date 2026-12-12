@@ -319,11 +319,12 @@ func (a *App) AppSettings(vm string) (AppConfig, error) {
 		RenderCPUs   int     `json:"render_cpus"`
 		Scale        float64 `json:"scale"`
 		Keyring      string  `json:"keyring"`
+		GPU          string  `json:"gpu"`
 	}
 	if err := a.daemon.Get("/v1/vms/"+url.PathEscape(vm)+"/apps/config", &resp); err != nil {
 		return AppConfig{}, err
 	}
-	c := AppConfig{Clipboard: resp.Clipboard, Drop: "off", Audio: resp.Audio, AudioSilence: resp.AudioSilence, RenderCPUs: strconv.Itoa(resp.RenderCPUs), Scale: strconv.FormatFloat(resp.Scale, 'f', -1, 64), Keyring: resp.Keyring}
+	c := AppConfig{Clipboard: resp.Clipboard, Drop: "off", Audio: resp.Audio, AudioSilence: resp.AudioSilence, RenderCPUs: strconv.Itoa(resp.RenderCPUs), Scale: strconv.FormatFloat(resp.Scale, 'f', -1, 64), Keyring: resp.Keyring, GPU: resp.GPU}
 	if resp.Drop {
 		c.Drop = "on"
 	}

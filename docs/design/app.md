@@ -90,7 +90,28 @@ Measured on a native Windows host with WHPX, Claude Desktop maximized at scale 1
 - A single pointer move still reached the host screen 60 to 85 ms later, before and after.
 - A switch between conversations painted the new one 250 to 350 ms after the click, as before; the time is Claude Desktop's own (about 500 ms of its renderer's main thread per switch).
 
-Larger updates of text also go out as rgb. gedit repaints from the line under the pointer to the bottom of its window at every step of a dragged selection, and Firefox repaints its whole window when it scrolls; both were jpeg or webp at 40 to 65 ms an update, which capped them at 13 to 16 updates a second. Text compresses to about a tenth with rgb, in 1 to 16 ms, and smaller than jpeg at quality 80. So any update goes out as rgb while the window's last rgb update of at least 16384 pixels compressed to 15% or less. Photos and video compress worse with rgb: their windows keep jpeg, and a window whose content changes from text to a photo sends at most one large rgb update before it does.
+Larger updates of text also go out as rgb. gedit repaints from the line under the pointer to the bottom of its window at every step of a dragged selection, and Firefox repaints its whole window when it scrolls; both were jpeg or webp at 40 to 65 ms an update, which capped them at 13 to 16 updates a second. Text compresses to a tenth to a quarter with rgb, faster than jpeg at quality 80 and to fewer bytes. Photos and video compress to 0.7 and more, and keep jpeg.
+
+The first rule judged a window by its last rgb update of at least 16384 pixels, sent as rgb while that one had compressed to 15% or less. A window that scrolled from the start never sent a large rgb update, so it stayed jpeg: Chrome scrolling a page of four text columns at 1600x900 went out as jpeg at 80 ms and 1.1 to 1.4 MB a frame, where rgb took 30 ms and 0.8 MB. A small rgb update elsewhere in the window, compressed to nearly nothing, could also send a photo out as rgb. Updates of at least 262144 pixels are now judged in the encode thread, where the pixels are: lz4 compresses 8 strips of rows spread over the update, a 32nd of it, and the update goes out as rgb if they shrink to a quarter or less. The judgement holds for 0.5 s, as sampling took a few milliseconds in a busy VM; while the window sends rgb, the real size of its last large rgb update decides instead.
+
+Measured with Chrome 159 in an 8-vCPU WHPX VM with AVX, the Xpra client attached, frames that reached the client per second (pixels sent over the window's size):
+
+| 1600x900 | Before | After |
+| --- | --- | --- |
+| Scrolling text | jpeg, 11 fps | rgb24, 19 to 20 fps |
+| CSS animation over text | jpeg and webp, 13 fps | mostly rgb24, 13 fps |
+| Panning a photo-like canvas | jpeg, 21 to 22 fps | jpeg, 20 to 22 fps |
+
+Maximized at 2560x1351, scrolling reached 9 to 10 fps either way: Chrome drew no more than about 10 frames a second in software, on 2.5 vCPUs.
+
+Claude Desktop in a 10-vCPU VM, a long conversation scrolled with the wheel at 1920x1128: jpeg sent 21 frames a second with the Xpra server at 107% of a vCPU, rgb 24 to 25 with the server at 63 to 78%. Xpra then sent every frame Claude drew (its batch delay 0 to 3 ms, the client's acknowledgement 21 ms), so how often Claude draws is what limits it. The first rule's choice depended on the window's past: the same scroll went out as jpeg in a fresh server and as rgb after any earlier large rgb update, however old.
+
+Two other changes did not help:
+
+- Encoding a large update as 4 bands in parallel threads. The encoders release the GIL, and in an idle VM 4 bands took 18 ms of jpeg where one took 41. In the server, with Chrome busy, a frame of 4 bands took 39 ms against 30, and scrolling fell from 19 to 13 fps: the vCPUs were already slowed by the host, and the client acknowledged 4 times the packets.
+- A shorter GIL switch interval (0.5 ms instead of 5): no change.
+
+Encoding in the server ran 2.5 to 5 times slower than the same encoder on the same frame in an idle VM. Part of it is Windows: it throttled QEMU, a process without a window, as background work (EcoQoS). pvm now takes the QEMU processes it starts out of power throttling (`SetProcessInformation` with `ProcessPowerThrottling`): in an idle VM jpeg took 20 ms a frame instead of 29 and lz4 8 instead of 12, and with the Xpra client attached Chrome scrolled at 24 to 27 fps instead of 18 to 21, reaching the client at 12 instead of 11 fps with jpeg and 20 instead of 17 with rgb. The host, a laptop i9-12900H on the balanced power plan, then ran at about half its nominal clock with 13 of 20 threads busy.
 
 Measured in a VM on a native Windows host with WHPX, from the server's `compress` log; the scrolls are 60 wheel steps in Firefox at 2048x1100, on offline pages:
 
@@ -174,6 +195,39 @@ Measured in a 1-vCPU WHPX VM on a host at 125%: gedit at 1450x849 in the VM, thr
 | Scale 1 | 14 ms | 10 ms |
 | Scale 1, gedit drawing at 1.25 itself (`GDK_DPI_SCALE=1.25`, 1812x1061) | 15 ms | 8 ms |
 
+## GPU drawing for Chromium apps
+
+The launch script recognizes a Chromium program by `v8_context_snapshot.bin` next to the binary and passes it what `pvm app config <vm> --gpu off|gl` asks for. `off`, the default and stored as no value, draws in software; `gl` draws on the virgl GPU, and in a VM without virgl makes the script fail with `NEEDS_VIRGL`, and `pvm app` says how to turn the GPU on or switch to `off`.
+
+What a virgl guest offers Chromium, in Ubuntu 26.04 on Xtigervnc: desktop OpenGL 2.1 (compatibility profile) and OpenGL ES 3.1, with the renderer string `virgl (ANGLE (NVIDIA, ...))`, as the host draws through ANGLE too. Chrome without flags gets no usable GPU process and falls back to software.
+
+- `gl`: `--use-gl=angle --use-angle=gl` needs OpenGL 3.3, so `MESA_GL_VERSION_OVERRIDE=3.3COMPAT`. It also needs `MESA_GLSL_VERSION_OVERRIDE=330`: without it Skia's shaders fail with "GLSL 3.30 is not supported" and the GPU process crashes. The overrides only raise the version Mesa claims; whether some Chromium feature reaches past what virgl really has is unconfirmed, and the pages measured here drew correctly.
+- `off`: `--disable-gpu`, as before. Chromium's software OpenGL (SwiftShader) is slower than its plain software drawing.
+- ANGLE on OpenGL ES (`--use-angle=gles`) is not offered. It starts once Mesa's driconf option `force_gl_renderer=virgl` hides the host's GPU name, which ANGLE refuses for OpenGL ES drivers, and WebGL then reports `ANGLE (Mesa, virgl, OpenGL ES 3.1)`; but the window reached the X server black. `xpra screenshot` of Chrome's window was all zero with it and showed the page with `gl` and `off`, and Mesa's `es2gears_x11` and `glxgears` showed up on the same server, so it is ANGLE's OpenGL ES path on X11, not EGL or virgl. Its frame rates looked best because the frames were black.
+
+Measured in a 4-vCPU WHPX VM with 4 GB and a virgl GPU (NVIDIA RTX 3080 on the host), Chrome 159, a 1600x900 window, a test page that runs a CSS animation, scrolls a long page or clears a WebGL canvas every frame. Frame rates from `requestAnimationFrame`, CPU of all Chrome processes in the VM (100% is one vCPU):
+
+| Page | No client attached: `off` | `gl` | Xpra client attached: `off` | `gl` |
+| --- | --- | --- | --- | --- |
+| CSS animation | 54 fps, 110% | 61 fps, 39% | 39 fps, 102% | 40 fps, 51% |
+| Scroll | 56 fps, 199% | 60 fps, 69% | 36 fps, 181% | 35 fps, 74% |
+| WebGL clear | 60 fps, 11% | 61 fps, 62% | | |
+
+On the GPU Chrome needs half the CPU or less for the same frame rate; scrolling in software took two vCPUs. WebGL in software is cheap here because Chrome turns WebGL off without a GPU (renderer `none`); the page clears nothing.
+
+But what reaches the client is fewer frames with `gl`, so `off` is the default. Chrome's frames are then in the GPU's memory, and Xpra reads each one back through Xtigervnc and virgl: in the server's log a 1600x900 frame took 50 to 57 ms to read where a software one took 15 to 18, and the frames waited longer to be sent. Measured in an 8-vCPU WHPX VM with AVX, the Xpra client attached, frames that reached the client per second:
+
+| | `off` | `gl` |
+| --- | --- | --- |
+| Scrolling text, 1600x900 | 8 to 12 fps with jpeg, 19 to 20 with rgb | 5 to 6 fps |
+| CSS animation, 1600x900 | 10 fps | 7 fps |
+| Scrolling text, 2560x1351 | 9 to 10 fps | 4 to 6 fps |
+| Panning a photo-like canvas, 2560x1351 | 9 to 10 fps | 5 fps |
+
+`gl` stays for a VM whose CPU matters more than its frame rate.
+
+Animations ran at their default during these measurements, not reduced: the page reported `prefers-reduced-motion: no-preference`. Chrome on X11 takes that from GTK's `gtk-enable-animations`, which is on under the app server. Setting `enable-animations` in GNOME's gsettings changed nothing, as no settings daemon passes it to the session's GTK; `gtk-enable-animations=0` in `~/.config/gtk-3.0/settings.ini` did turn it to `reduce`. Xpra changes gsettings only for a desktop-mode server. pvm sets neither.
+
 ## Sound
 
 The server runs its own PulseAudio (`xpra-audio-server`) with `--speaker=on --microphone=on`. The guest session runs a PulseAudio of its own, with only a null sink, which apps would otherwise use; the server script puts `PULSE_SERVER` for the server's in the user manager's environment, which app units inherit, and starts the server without it, as its PulseAudio refuses to start while one is named. The client decides, from `pvm app config <vm> --audio`:
@@ -181,6 +235,10 @@ The server runs its own PulseAudio (`xpra-audio-server`) with `--speaker=on --mi
 - `out` (default): `--speaker=on --microphone=no`; VM sound plays on the host's default output device.
 - `both`: also `--microphone=on`; the host's default input device records into the VM's default source.
 - `off`: neither.
+
+Snap apps do not take `PULSE_SERVER`: the snap launcher, as Ubuntu's Firefox's does, points them at `$XDG_RUNTIME_DIR/pulse/native`, the session's PulseAudio (PipeWire on Ubuntu 26.04), and that has only a null sink, so their sound went nowhere. Whenever the server script finds the server up, it loads `module-tunnel-sink` and `module-tunnel-source` into the session's sound server, pointing at the Xpra server's PulseAudio (sink `pvm-xpra-100`, source `pvm-xpra-mic-100` on the Xpra side's `Xpra-Mic-Source`), makes them the default and moves streams already playing to the sink. Other apps keep going to the server's PulseAudio directly. A tunnel unloads itself when its server goes away, and the next start or attach makes it again; `pvm desktop --modern` does the same for `:101`, and whichever server was checked last gets the sound. Measured: a tone played into the session's default sink reached the server's speaker monitor at its full level, on PulseAudio and on PipeWire, and a tone played into `Xpra-Microphone` reached the session's default source; with nothing playing, the sound servers used no more CPU with the tunnels than without (0 and 1 clock ticks in 20 s). In dev1 a video in the Firefox snap played on the host.
+
+Each server's PulseAudio has its own runtime directory, `PULSE_RUNTIME_PATH=$XDG_RUNTIME_DIR/xpra/<display>/pulse`. Xpra starts it without `XDG_RUNTIME_DIR`, so both took the autospawn lock in `/tmp/pulse-*`: the second, the desktop server's while the app server ran, waited on the lock for good and never made its socket, and the desktop server logged `audio forwarding is disabled`.
 
 Both directions use Opus. Measured on a Windows host: a 440 Hz tone played in the VM with `paplay` was recorded from the host's output device through WASAPI loopback at about 440 Hz, and a recording in the VM picked up the host's default microphone. Before `PULSE_SERVER` was set, apps played into the session's null sink and the host heard nothing.
 
