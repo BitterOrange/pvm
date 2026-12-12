@@ -256,6 +256,7 @@ ufw route allow in on pvmexit1 out on eth0
 
 近期版本（全部版本见 [docs/release-notes](docs/release-notes)，每个版本的中文版为 `vX.Y.Z.zh-CN.md`）：
 
+- **v1.5.6**：`pvm exit invite` 经 SSH 在出口的 VPS 上生成一次性邀请串，PVM Desktop 的“生成邀请”可以用了；`pvm app config --gpu gl` 让 Chromium 和 Electron 应用在 virgl GPU 上绘制；`pvm app` 里滚动文字改为无损发送，帧率约提高一倍；Ubuntu 的 Firefox 等 snap 应用有了声音，在 pvm 桌面里会说明为何无法启动；Windows 上的 QEMU 不再被当作后台任务限流。
 - **v1.5.5**：WHPX 下运行在已验证 pvm-qemu 构建上的虚拟机都是 PerfVM，获得宿主机的 CPU 特性和 AVX，取代按虚拟机的 AVX 开关（在 `config.yaml` 中设置 `perfvm: off` 可关闭）；Mihomo 出口的 `pvm exit test` 测量每个节点的连通性、延迟和带宽，网关每 30 分钟复查；`pvm exit nodes` 显示订阅的下次更新时间；升级到 Go 1.27.5 并更新有已公布漏洞的依赖。
 - **v1.5.4**：带 virgl GPU 时，应用和桌面运行在使用 GPU render 节点的 Xtigervnc 上，所有 X 客户端（包括 Ubuntu 的 Firefox 等 snap）都通过 DRI3 在 GPU 上渲染 OpenGL，比原先的 VirtualGL 快约三倍，VirtualGL 已移除（需要虚拟机里有 TigerVNC 1.14 或更新版本）；Debian 镜像可以重新烘焙，因为 pvm 会先安装 gpg。
 - **v1.5.3**：Windows（WHPX）上新建的虚拟机在验证过的构建上默认启用 AVX（`pvm create --no-avx` 可不启用）；Windows 上可按虚拟机启用 virgl GPU（`--virgl`，需 pvm-qemu `11.1.3-pvm2`），客户机的 OpenGL 在宿主机 GPU 上运行；`pvm upgrade --no-backup` 不保留旧二进制，也就无法回退；缩放后的 `pvm app` 窗口改用双线性平滑，不再呈块状。
