@@ -19,14 +19,14 @@ type Config struct {
 	UpdateCheck bool     `yaml:"update_check"`
 	Backend     string   `yaml:"backend,omitempty"` // auto | native | wsl (Windows host mode)
 	DefaultVM   string   `yaml:"default_vm,omitempty"`
-	// WHPXAVX is the global switch for the WHPX AVX profile: auto (the
-	// default) lets VMs that ask for AVX use it, off reverts every VM to
-	// the safe profile at its next start.
-	WHPXAVX string `yaml:"whpx_avx,omitempty"`
+	// PerfVM is the global switch for the PerfVM CPU profile under WHPX:
+	// auto (the default) gives it to every VM on a build validated for
+	// it, off reverts every VM to the safe profile at its next start.
+	PerfVM string `yaml:"perfvm,omitempty"`
 }
 
-// AVXAllowed reports whether whpx_avx lets VMs use the WHPX AVX profile.
-func (c *Config) AVXAllowed() bool { return c.WHPXAVX != "off" }
+// PerfVMAllowed reports whether perfvm lets VMs use the PerfVM profile.
+func (c *Config) PerfVMAllowed() bool { return c.PerfVM != "off" }
 
 type Defaults struct {
 	CPUs   int `yaml:"cpus"`
@@ -74,10 +74,10 @@ func parse(data []byte) (*Config, error) {
 	default:
 		return nil, fmt.Errorf("invalid backend %q (want auto, native, or wsl)", cfg.Backend)
 	}
-	switch cfg.WHPXAVX {
+	switch cfg.PerfVM {
 	case "", "auto", "off":
 	default:
-		return nil, fmt.Errorf("invalid whpx_avx %q (want auto or off)", cfg.WHPXAVX)
+		return nil, fmt.Errorf("invalid perfvm %q (want auto or off)", cfg.PerfVM)
 	}
 	if cfg.DefaultVM != "" {
 		if err := vm.ValidateName(cfg.DefaultVM); err != nil {

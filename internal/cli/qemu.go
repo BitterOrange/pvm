@@ -16,7 +16,7 @@ import (
 	"github.com/huangzheng2016/pvm/internal/vm"
 )
 
-const qemuUsage = "[ls [--json]] | install [<tag>] [--file <archive>] [--use] [--unpinned] [-y] | use <tag>|official [-y] | use [<tag>|official|default] --vm <vm> [--avx|--no-avx] [--virgl|--no-virgl] | check [<tag>|official|--default] [--read-only] | rm <tag>|official [-y] | gc [-y]"
+const qemuUsage = "[ls [--json]] | install [<tag>] [--file <archive>] [--use] [--unpinned] [-y] | use <tag>|official [-y] | use [<tag>|official|default] --vm <vm> [--virgl|--no-virgl] | check [<tag>|official|--default] [--read-only] | rm <tag>|official [-y] | gc [-y]"
 
 // splitArgs separates flags from positional arguments in any order.
 func splitArgs(args []string, withValue map[string]bool) (pos []string, flags map[string]string, err error) {
@@ -88,14 +88,14 @@ func CmdQEMU(args []string) int {
 		return qemuInstall(p, tag, flags["file"], hasFlag(flags, "use"), hasFlag(flags, "unpinned"), yes)
 	case "use":
 		if hasFlag(flags, "vm") {
-			if err := knownFlags(flags, "vm", "avx", "no-avx", "virgl", "no-virgl"); err != nil || len(pos) > 1 {
+			if err := knownFlags(flags, "vm", "virgl", "no-virgl"); err != nil || len(pos) > 1 {
 				return usageErr(err)
 			}
 			build := ""
 			if len(pos) == 1 {
 				build = pos[0]
 			}
-			return qemuUseVM(p, flags["vm"], build, hasFlag(flags, "avx"), hasFlag(flags, "no-avx"), hasFlag(flags, "virgl"), hasFlag(flags, "no-virgl"))
+			return qemuUseVM(p, flags["vm"], build, hasFlag(flags, "virgl"), hasFlag(flags, "no-virgl"))
 		}
 		if err := knownFlags(flags, "y", "yes"); err != nil || len(pos) != 1 {
 			return usageErr(err)
@@ -171,8 +171,8 @@ type qemuListBuild struct {
 	Label   string `json:"label"`
 	SizeMB  int64  `json:"size_mb,omitempty"`
 	Problem string `json:"problem,omitempty"`
-	// AVX: this pvm validated the build for the WHPX AVX profile.
-	AVX bool `json:"whpx_avx_ok,omitempty"`
+	// PerfVM: this pvm validated the build for PerfVM under WHPX.
+	PerfVM bool `json:"perfvm,omitempty"`
 	// Virgl: this pvm validated the build's virgl GPU.
 	Virgl bool `json:"virgl,omitempty"`
 	// VMs are the VMs pinned to the build.
@@ -201,7 +201,7 @@ func qemuList(p *paths.Paths, asJSON bool) int {
 	l := qemuListing{Default: st.Default, Recommended: pins.RecommendedTag(), Revoked: pins.Revoked}
 	for _, b := range st.Builds {
 		declares := pins.DeclaresFor(b.BuildIdentity)
-		lb := qemuListBuild{Build: b, Default: b.ID == st.Default, Label: b.Label(), AVX: declares[qemu.DeclareWHPXAVX], Virgl: declares[qemu.DeclareVirgl] && b.Caps.Virgl}
+		lb := qemuListBuild{Build: b, Default: b.ID == st.Default, Label: b.Label(), PerfVM: declares[qemu.DeclareWHPXAVX], Virgl: declares[qemu.DeclareVirgl] && b.Caps.Virgl}
 		if lb.VMs, err = pinnedVMs(p, b.ID); err != nil {
 			return fatalf("%v", err)
 		}
@@ -228,7 +228,7 @@ func qemuList(p *paths.Paths, asJSON bool) int {
 		fmt.Println("no QEMU builds registered")
 	} else {
 		tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-		fmt.Fprintln(tw, "DEFAULT\tBUILD\tSOURCE\tQEMU\tVIRTIO-9P\tWHPX-AVX\tVIRGL\tSIZE\tPINNED\tPATH")
+		fmt.Fprintln(tw, "DEFAULT\tBUILD\tSOURCE\tQEMU\tVIRTIO-9P\tPERFVM\tVIRGL\tSIZE\tPINNED\tPATH")
 		for _, b := range l.Builds {
 			mark, size := "", ""
 			if b.Default {
@@ -241,12 +241,12 @@ func qemuList(p *paths.Paths, asJSON bool) int {
 			if b.Source == qemu.SourceOfficial {
 				src = qemu.ChannelLabel(b.Channel)
 			}
-			nine, avx, virgl, pinned := "no", "no", "no", "-"
+			nine, perf, virgl, pinned := "no", "no", "no", "-"
 			if b.Caps.Virtio9p {
 				nine = "yes"
 			}
-			if b.AVX {
-				avx = "yes"
+			if b.PerfVM {
+				perf = "yes"
 			}
 			if b.Virgl {
 				virgl = "yes"
@@ -254,7 +254,7 @@ func qemuList(p *paths.Paths, asJSON bool) int {
 			if len(b.VMs) > 0 {
 				pinned = strings.Join(b.VMs, ",")
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", mark, b.ID, src, b.Version, nine, avx, virgl, size, pinned, b.System)
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", mark, b.ID, src, b.Version, nine, perf, virgl, size, pinned, b.System)
 		}
 		tw.Flush()
 		for _, b := range l.Builds {
@@ -382,14 +382,11 @@ func qemuUse(p *paths.Paths, id string) int {
 }
 
 // qemuUseVM pins a stopped VM to a build, or back to the default, and sets
-// its AVX profile and virgl GPU; the daemon applies the guest kernel args
-// at its next start.
-func qemuUseVM(p *paths.Paths, name, build string, avx, noAVX, virgl, noVirgl bool) int {
+// its virgl GPU; the daemon applies the guest kernel args of the build's
+// CPU profile at its next start.
+func qemuUseVM(p *paths.Paths, name, build string, virgl, noVirgl bool) int {
 	if err := vm.ValidateName(name); err != nil {
 		return fatalf("%v", err)
-	}
-	if avx && noAVX {
-		return usageErr(fmt.Errorf("--avx and --no-avx are mutually exclusive"))
 	}
 	if virgl && noVirgl {
 		return usageErr(fmt.Errorf("--virgl and --no-virgl are mutually exclusive"))
@@ -398,14 +395,11 @@ func qemuUseVM(p *paths.Paths, name, build string, avx, noAVX, virgl, noVirgl bo
 	if build != "" {
 		body["build"] = build
 	}
-	if avx || noAVX {
-		body["whpx_avx"] = avx
-	}
 	if virgl || noVirgl {
 		body["virgl"] = virgl
 	}
 	if len(body) == 0 {
-		return usageErr(fmt.Errorf("give a build (a tag, official or default), --avx/--no-avx or --virgl/--no-virgl"))
+		return usageErr(fmt.Errorf("give a build (a tag, official or default) or --virgl/--no-virgl"))
 	}
 	c, err := ensureDaemon(p)
 	if err != nil {
@@ -414,8 +408,8 @@ func qemuUseVM(p *paths.Paths, name, build string, avx, noAVX, virgl, noVirgl bo
 	var resp struct {
 		QEMUBuild      string `json:"qemu_build"`
 		Build          string `json:"build"`
-		WHPXAVX        bool   `json:"whpx_avx"`
-		AVXActive      bool   `json:"avx_active"`
+		PerfVM         bool   `json:"perfvm"`
+		NoPerfVM       string `json:"no_perfvm,omitempty"`
 		Virgl          bool   `json:"virgl"`
 		KernelArgs     string `json:"kernel_args"`
 		WantKernelArgs string `json:"want_kernel_args"`
@@ -429,12 +423,10 @@ func qemuUseVM(p *paths.Paths, name, build string, avx, noAVX, virgl, noVirgl bo
 	}
 	fmt.Printf("%s: QEMU %s (now %s)\n", name, pin, resp.Build)
 	switch {
-	case resp.AVXActive:
-		fmt.Printf("%s: AVX on\n", name)
-	case resp.WHPXAVX:
-		fmt.Printf("%s: AVX requested, but off because config.yaml sets whpx_avx: off\n", name)
-	case noAVX:
-		fmt.Printf("%s: AVX off\n", name)
+	case resp.PerfVM:
+		fmt.Printf("%s: PerfVM from its next start (the host's CPU features, AVX among them)\n", name)
+	case resp.NoPerfVM != "":
+		fmt.Printf("%s: compatible CPU, without AVX, from its next start: %s\n", name, resp.NoPerfVM)
 	}
 	if virgl || noVirgl {
 		if resp.Virgl {

@@ -56,8 +56,8 @@ type QEMUBuild struct {
 	Default   bool   `json:"default"`
 	Virtio9p  bool   `json:"virtio_9p"`
 	Withdrawn string `json:"withdrawn"`
-	// AVX: this pvm validated the build for the WHPX AVX profile.
-	AVX bool `json:"whpx_avx_ok"`
+	// PerfVM: this pvm validated the build for PerfVM under WHPX.
+	PerfVM bool `json:"perfvm"`
 	// SizeMB and InstalledAt (RFC 3339) are known for project builds only:
 	// pvm keeps their files.
 	SizeMB      int64  `json:"size_mb"`
@@ -156,7 +156,7 @@ func (a *App) QEMUBuilds() ([]QEMUBuild, error) {
 	}
 	out := []QEMUBuild{}
 	for _, b := range st.Builds {
-		qb := QEMUBuild{ID: b.ID, Label: b.Label(), Source: b.Source, Version: b.Version, Path: b.System, Default: b.ID == st.Default, Virtio9p: b.Caps.Virtio9p, AVX: pins.DeclaresFor(b.BuildIdentity)[qemu.DeclareWHPXAVX]}
+		qb := QEMUBuild{ID: b.ID, Label: b.Label(), Source: b.Source, Version: b.Version, Path: b.System, Default: b.ID == st.Default, Virtio9p: b.Caps.Virtio9p, PerfVM: pins.DeclaresFor(b.BuildIdentity)[qemu.DeclareWHPXAVX]}
 		if b.Source == qemu.SourceProject {
 			qb.Withdrawn = pins.RevokedReason(b.ID)
 		}

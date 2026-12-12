@@ -197,7 +197,6 @@ pvm qemu use official       # 使用 Homebrew、发行版或 MSYS2 的 QEMU
 pvm qemu check --default    # 退出码 0 正常，3 未配置，1 不合格
 pvm qemu gc -y              # 清理旧版本留下的目录
 pvm qemu use official --vm dev1   # 固定一台已停止的虚拟机；用 default 恢复跟随默认构建
-pvm qemu use --vm dev1 --no-avx   # Windows：关闭一台虚拟机的 AVX；--avx 重新启用
 pvm qemu use --vm dev1 --virgl    # Windows：给一台已停止的虚拟机加 virgl GPU；--no-virgl 去掉
 ```
 
@@ -205,7 +204,7 @@ pvm qemu use --vm dev1 --virgl    # Windows：给一台已停止的虚拟机加 
 
 每台虚拟机默认使用默认构建，也可以用 `pvm create --qemu <tag>|official` 或 `pvm qemu use ... --vm` 固定到某个构建。固定的构建缺失或检查不通过时，这台虚拟机会报错无法启动；pvm 绝不换用其他构建运行它，`pvm qemu rm` 也会拒绝删除被固定的构建。
 
-在 Windows（WHPX）上，新建的虚拟机在本 pvm 验证过的构建上（见 `pvm qemu ls` 的 WHPX-AVX 列）默认使用宿主机的 AVX；pvm 会设置客户机内核参数，重启一次检查参数，再以 AVX 重启虚拟机。`pvm create --no-avx` 新建不带 AVX 的虚拟机，`pvm qemu use --vm dev1 --avx` 或 `--no-avx` 修改已有的虚拟机；v1.5.2 之前创建的虚拟机保持原来的设置。在 `~/.pvm/config.yaml` 里设置 `whpx_avx: off`，所有虚拟机下次启动时都会关闭 AVX，新建的虚拟机也不带 AVX。
+在 Windows（WHPX）上，运行在本 pvm 验证过的构建上（见 `pvm qemu ls` 的 PERFVM 列，即 pvm-qemu 构建）的虚拟机都是 **PerfVM**：它使用宿主机的 CPU 特性，包括 AVX。pvm 会设置客户机内核参数，重启一次检查参数，再以 PerfVM 重启虚拟机。在其他构建（例如官方构建）上，虚拟机使用不带 AVX 的兼容 CPU。没有单台虚拟机的开关：由虚拟机的构建决定，所以用 `pvm qemu use <tag>|official --vm dev1` 切换。如果 PerfVM 在你的主机上出问题，在 `~/.pvm/config.yaml` 里设置 `perfvm: off`，所有虚拟机下次启动时都改用兼容 CPU。RAM 快照只能恢复到拍摄时的 CPU 配置：虚拟机有快照时 pvm 拒绝把它换到另一个构建；设置 `perfvm: off` 后，快照会恢复失败，需要先删除（`pvm snapshot rm dev1`）。
 
 在 Windows 上，虚拟机可以带 virgl GPU（默认不带）：`pvm create --virgl`，或对已停止的虚拟机执行 `pvm qemu use --vm dev1 --virgl`。客户机的 OpenGL 随后通过 QEMU 里的 virglrenderer 和 ANGLE（Direct3D 11）在宿主机 GPU 上运行，前提是构建带有它（见 `pvm qemu ls` 的 VIRGL 列；Windows 上为 `11.1.3-pvm2` 及之后的构建）。随后用 `pvm app` 启动的应用和 `pvm desktop` 的桌面运行在一个通过 DRI3 在这个 GPU 上渲染 OpenGL 的 X 服务器上（TigerVNC 的 Xtigervnc，需要虚拟机里有 TigerVNC 1.14 或更新版本：Ubuntu 26.04 和 Debian 13 都有；版本更旧时应用会拒绝启动，并说明如何关闭 GPU），因此所有 X 客户端都会用到它，snap 也不例外。带 virgl GPU 的虚拟机没有 RAM 快照，因为 QEMU 无法保存它的 GPU 状态。限制：客户机看到的是 OpenGL 2.1（Firefox 里 WebGL 1 和 2 可用）；Chromium 应用仍用软件绘制，因为它们的 GPU 进程需要 OpenGL 3.3。
 
@@ -267,7 +266,7 @@ ufw route allow in on pvmexit1 out on eth0
 - PVM Desktop：从安装包完整测试、自行更新、托盘图标、应用的桌面快捷方式，以及卸载目录应用
 - `pvm desktop --modern`（桌面作为宿主机窗口）成为默认（1.6.x）
 - WSL2 上的 `pvm app`
-- WHPX 上的 AVX：在 AMD 主机上做长时间测试
+- WHPX 上的 PerfVM：在 AMD 主机上做长时间测试
 - pvm Desktop 里的 virgl 开关；让 `pvm app` 里的 snap 应用（如 Ubuntu 的 Firefox）有声音
 
 细节和候选项见 [docs/roadmap.md](docs/roadmap.md)。

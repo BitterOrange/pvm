@@ -14,6 +14,7 @@ export interface State {
   host_cpus: number; // the host's logical processors
   host_mem_mb: number;
   qemu: QEMUState;
+  perfvm_off: boolean; // config.yaml sets perfvm: off
   marker: string;
 }
 
@@ -53,7 +54,7 @@ export interface QEMUBuild {
   default: boolean;
   virtio_9p: boolean;
   withdrawn: string;
-  whpx_avx_ok: boolean;
+  perfvm: boolean; // validated for PerfVM under WHPX
   size_mb: number; // project builds only
   installed_at: string; // RFC 3339, project builds only
 }
@@ -87,7 +88,7 @@ export interface VM {
   default: boolean;
   qemu: string; // the build the VM is pinned to; "" follows the default
   qemu_missing: boolean; // the pinned build is not installed
-  avx: boolean;
+  perfvm: boolean; // under WHPX: a PerfVM from its next start
   user: string;
   ip: string; // "" before it has one
   uptime_s: number; // how long a running VM has run
@@ -211,7 +212,6 @@ export interface CreateRequest {
   app_config: AppConfig;
   apps: string[];
   qemu: string;
-  avx: boolean;
 }
 
 export interface Resources {
@@ -365,7 +365,7 @@ export interface Backend {
   ResizeVM(name: string, resources: Resources, restart: boolean): Promise<Task>;
   SetVMExit(name: string, via: string, confirmed: boolean): Promise<Task>;
   // build is a pvm-qemu tag, official, or default
-  SetVMQEMU(name: string, build: string, avx: boolean, restart: boolean): Promise<Task>;
+  SetVMQEMU(name: string, build: string, restart: boolean): Promise<Task>;
   SetDefaultExit(via: string): Promise<Task>;
   CreateVM(request: CreateRequest): Promise<Task>;
   AddExit(request: AddExitRequest): Promise<Task>;

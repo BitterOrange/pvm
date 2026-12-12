@@ -95,11 +95,11 @@ func cmdlineMatches(cmdline, want string) bool {
 
 // reconcileKernelArgs brings a user VM's guest kernel args to what its CPU
 // profile needs, in either direction: after the first boot of a base
-// image, after `pvm qemu use --vm ... --avx|--no-avx`, and after
-// whpx_avx: off. It records the new args, cold-boots (a -no-reboot guest
-// cannot restart itself) and checks /proc/cmdline. Args for the AVX
-// profile are checked on a pending (qemu64) boot first, so the guest never
-// gets the AVX profile without them. On a mismatch the VM is stopped and
+// image, after `pvm qemu use --vm` moves it to a build with or without
+// PerfVM, and after perfvm: off. It records the new args, cold-boots (a
+// -no-reboot guest cannot restart itself) and checks /proc/cmdline. Args
+// for PerfVM are checked on a pending (qemu64) boot first, so the guest
+// never gets the PerfVM profile without them. On a mismatch the VM is stopped and
 // left pending, so its next boot runs on the CPU model that is safe
 // without the args. spec is updated in place.
 func (s *Server) reconcileKernelArgs(ctx context.Context, spec *vm.Spec, seq uint64) error {

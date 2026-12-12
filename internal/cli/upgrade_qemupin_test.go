@@ -36,20 +36,25 @@ func TestRollbackRefusesQEMUPins(t *testing.T) {
 	}
 	save(&vm.Spec{Name: "dev2", Image: "ubuntu:26.04", User: "dev", KernelArgs: qemu.KernelArgsAVX})
 	if err := checkRollbackQEMUPins("v1.4.1"); err == nil || !strings.Contains(err.Error(), "still booting with them: dev2.") {
-		t.Fatalf("AVX kernel args must refuse the rollback: %v", err)
+		t.Fatalf("PerfVM kernel args must refuse the rollback: %v", err)
 	}
-	save(&vm.Spec{Name: "dev2", Image: "ubuntu:26.04", User: "dev", KernelArgs: qemu.KernelArgsAVX, QEMUBuild: "official", WHPXAVX: true})
-	if err := checkRollbackQEMUPins("v1.4.1"); err == nil || !strings.Contains(err.Error(), "using AVX: dev2.") {
+	save(&vm.Spec{Name: "dev2", Image: "ubuntu:26.04", User: "dev", KernelArgs: qemu.KernelArgsAVX, QEMUBuild: "official"})
+	if err := checkRollbackQEMUPins("v1.4.1"); err == nil || !strings.Contains(err.Error(), "pinned to a build: dev2.") {
 		t.Fatalf("a pin must refuse the rollback: %v", err)
 	}
 	if err := checkRollbackQEMUPins("v1.5.0"); err != nil {
 		t.Fatalf("a v1.5 rollback point knows pins: %v", err)
 	}
 	save(&vm.Spec{Name: "dev2", Image: "ubuntu:26.04", User: "dev", KernelArgs: qemu.KernelArgsSafe})
-	if err := os.WriteFile(p.ConfigFile(), []byte("whpx_avx: off\n"), 0o600); err != nil {
+	if err := os.WriteFile(p.ConfigFile(), []byte("perfvm: off\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkRollbackQEMUPins("v1.4.1"); err == nil || !strings.Contains(err.Error(), "whpx_avx") {
-		t.Fatalf("whpx_avx in config.yaml must refuse the rollback: %v", err)
+	for _, v := range []string{"v1.4.1", "v1.5.4"} {
+		if err := checkRollbackQEMUPins(v); err == nil || !strings.Contains(err.Error(), "perfvm") {
+			t.Fatalf("perfvm in config.yaml must refuse a rollback to %s: %v", v, err)
+		}
+	}
+	if err := checkRollbackQEMUPins("v1.5.5"); err != nil {
+		t.Fatalf("v1.5.5 knows perfvm: %v", err)
 	}
 }

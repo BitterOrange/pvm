@@ -29,13 +29,16 @@ import { appIcon, appMenu, entryOf, launch, readIcons, iconsOf } from "./apps";
 import { act, actStart, busy, data, memory, nav } from "./store";
 import {
   appSettingsForm,
+  compatMark,
   configFlags,
+  cpuNote,
   deleteDialog,
   qemuName,
   exitDialog,
   installDialog,
   openFiles,
   openTerminal,
+  perfMark,
   resizeDialog,
   settingRows,
   stageBars,
@@ -324,7 +327,7 @@ function overview(vm: VM): Child[] {
           h("span", { lang: "en" }, build || "-"),
           badge(vm.qemu === "" ? t.vm.followsBuild : t.vm.pinned),
           vm.qemu_missing && badge(t.vms.qemuMissing, "danger"),
-          vm.avx && badge("AVX", "outline"),
+          data.state?.accel === "whpx" && (vm.perfvm ? perfMark() : compatMark()),
           h("button", { type: "button", class: "linkbtn", "data-key": "vmpage:to-adv", onclick: () => ((tab = "advanced"), draw()) }, t.vm.changeUnder),
         ),
       ),
@@ -706,27 +709,14 @@ function advancedTab(vm: VM): Child[] {
   const now = vm.qemu === "" ? "default" : vm.qemu;
   const chosen = (value: string) => (detail.builds ?? []).find((b) => (value === "default" ? b.default : b.id === value));
   const build = select(qemuOptions(vm), now, { "aria-label": t.vm.qemuTitle, "data-key": "vmpage:qemu", disabled: !stopped || working || !detail.builds });
-  const avxOK = chosen(now)?.whpx_avx_ok ?? false;
-  const avx = h("input", {
-    type: "checkbox",
-    class: "switch",
-    role: "switch",
-    "aria-label": t.vms.qemuAVX,
-    "data-key": "vmpage:avx",
-    disabled: !stopped || working || !avxOK,
-  });
-  avx.checked = vm.avx;
-  build.addEventListener("change", () => {
-    const ok = chosen(build.value)?.whpx_avx_ok ?? false;
-    run(["vm:" + vm.name], () => backend().SetVMQEMU(vm.name, build.value, ok && vm.avx, false));
-  });
-  avx.addEventListener("change", () => run(["vm:" + vm.name], () => backend().SetVMQEMU(vm.name, now, avx.checked, false)));
+  const [cpuMark, cpuText] = cpuNote(chosen(now));
+  build.addEventListener("change", () => run(["vm:" + vm.name], () => backend().SetVMQEMU(vm.name, build.value, false)));
   return [
     h(
       "section",
       { class: "panel" },
       row(t.vm.qemuTitle, [t.vm.qemuHint, !stopped && h("span", { class: "hint--warn" }, t.vm.stopFirst(vm.name)), detail.errors.builds && h("span", { lang: "en" }, detail.errors.builds)], build),
-      data.state?.accel === "whpx" && row(t.vms.qemuAVX, [avxOK ? t.vms.qemuAVXHint : t.vms.qemuAVXNo], avx),
+      data.state?.accel === "whpx" && row(t.vms.cpuTitle, [cpuText], cpuMark),
       row(
         t.vm.defaultTitle,
         [t.vm.defaultHint],

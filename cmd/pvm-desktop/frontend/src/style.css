@@ -76,6 +76,9 @@
   --danger-text: #A51C2B;
   --danger-soft: #FBE9EA;
   --danger-border: #F0C4C8;
+  /* PerfVM: magenta, for the name only */
+  --perf-text: #A0237A;
+  --perf-soft: #F8E5F1;
   --neutral-soft: #EEECE4;
   --focus: #2A78D6;
 
@@ -198,6 +201,10 @@
     --danger-text: #F0958C;
     --danger-soft: rgba(229, 72, 77, 0.18);
     --danger-border: rgba(229, 72, 77, 0.38);
+  --perf-text: #EE8FCC;
+  --perf-soft: rgba(214, 64, 164, 0.20);
+    --perf-text: #EE8FCC;
+    --perf-soft: rgba(214, 64, 164, 0.20);
     --neutral-soft: rgba(240, 238, 230, 0.10);
     --focus: #6FA8F0;
     --term-bg: #141413;
@@ -909,6 +916,14 @@ textarea {
 .badge--accent {
   background: var(--accent-soft);
   color: var(--accent-text);
+}
+.badge--perf {
+  background: var(--perf-soft);
+  color: var(--perf-text);
+}
+.perf-text {
+  color: var(--perf-text);
+  font-weight: 600;
 }
 .badge--outline {
   background: transparent;

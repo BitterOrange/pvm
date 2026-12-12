@@ -54,9 +54,6 @@ type Spec struct {
 	// QEMUBuild pins the VM to a registered QEMU build (a pvm-qemu tag or
 	// "official"); empty follows the default build.
 	QEMUBuild string `json:"qemu_build,omitempty"`
-	// WHPXAVX asks for the WHPX AVX profile, used when the build declares
-	// it and config.yaml's whpx_avx is not off.
-	WHPXAVX bool `json:"whpx_avx,omitempty"`
 	// Virgl gives the VM a virgl GPU, which needs a build that declares
 	// virgl; see qemu.VMConfig.Virgl.
 	Virgl bool `json:"virgl,omitempty"`
