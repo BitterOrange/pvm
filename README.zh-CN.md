@@ -289,7 +289,7 @@ go test ./...
 ```
 
 - Windows 上先安装 Git for Windows、Go 和 garble，然后在 PowerShell 里运行 `.\script\build.ps1`，它会生成 `pvm.exe`。
-- `./script/build-desktop.sh` 构建 `pvm-desktop.exe`，需要 Node.js 22；`go build ./...` 和 `go test ./...` 不需要。
+- `./script/build-desktop.sh` 构建 `pvm-desktop.exe`，需要 Node.js 24；`go build ./...` 和 `go test ./...` 不需要。
 - 不要在 Windows 上运行全量 `go test ./...`：测试套件按 Unix 编写，许多测试会因无关原因失败。请只运行相关的定向测试（如 `go test ./internal/qemu -run Accel`），全量测试放在 Linux、macOS 或 WSL2 上。
 - 任何构建都不包含 QEMU。CI 会对照 pvm-qemu 的发布和构建证明核对固定的构建。
 

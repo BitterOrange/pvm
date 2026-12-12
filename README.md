@@ -289,7 +289,7 @@ go test ./...
 ```
 
 - On Windows, install Git for Windows, Go and garble, then run `.\script\build.ps1` from PowerShell; it writes `pvm.exe`.
-- `./script/build-desktop.sh` builds `pvm-desktop.exe` and needs Node.js 22. `go build ./...` and `go test ./...` do not.
+- `./script/build-desktop.sh` builds `pvm-desktop.exe` and needs Node.js 24. `go build ./...` and `go test ./...` do not.
 - Do not run the full `go test ./...` on Windows: the suite is written for Unix and many tests fail there for unrelated reasons. Run targeted tests, such as `go test ./internal/qemu -run Accel`, and the full suite on Linux, macOS or WSL2.
 - No build includes QEMU. CI checks the pinned pvm-qemu builds against their releases and attestations.
 
