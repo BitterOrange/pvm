@@ -8,10 +8,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"text/tabwriter"
+	"time"
 
 	"github.com/huangzheng2016/pvm/internal/daemon"
 	"github.com/huangzheng2016/pvm/internal/exit"
+	"github.com/huangzheng2016/pvm/internal/paths"
 	"github.com/huangzheng2016/pvm/internal/proxyimport"
 )
 
@@ -195,6 +199,8 @@ func exitNodes(args []string) int {
 		Chain        []string                 `json:"chain"`
 		File         string                   `json:"file"`
 		Subscription *exit.MihomoSubscription `json:"subscription"`
+		NextUpdate   *time.Time               `json:"next_update"`
+		Health       *nodeTestView            `json:"health"`
 	}
 	if err := c.Get("/v1/exits/"+url.PathEscape(args[0])+"/nodes", &out); err != nil {
 		return fatalf("%v", err)
@@ -213,32 +219,176 @@ func exitNodes(args []string) int {
 			}
 		}
 		fmt.Printf("source: subscription from %s, updated %s; last update %s\n", sub.Host, everyText(sub.Every), last)
+		fmt.Printf("next update: %s\n", nextUpdateText(out.NextUpdate))
 	} else if out.File != "" {
 		fmt.Printf("source: %s\n", sanitizeText(out.File))
 	}
 	fmt.Printf("chain: %s\n", sanitizeText(strings.Join(out.Chain, " -> ")))
-	for _, n := range out.Nodes {
-		role := ""
-		for i, h := range out.Chain {
-			if h != n {
-				continue
+	if out.Health == nil {
+		for _, n := range out.Nodes {
+			role := nodeRole(n, out.Chain, kept)
+			if role != "" {
+				role = "  (" + role + ")"
 			}
-			role = "exit"
-			if i < len(out.Chain)-1 {
-				role = fmt.Sprintf("relay %d", i+1)
-			}
+			fmt.Printf("  %s%s\n", sanitizeText(n), role)
 		}
-		for _, k := range kept {
-			if k == n {
-				role += ", no longer in the subscription"
-			}
-		}
-		if role != "" {
-			role = "  (" + role + ")"
-		}
-		fmt.Printf("  %s%s\n", sanitizeText(n), role)
+		fmt.Printf("not tested yet: pvm exit test %s\n", out.Name)
+	} else {
+		fmt.Printf("last test: %s\n", out.Health.TestedAt.Local().Format("2006-01-02 15:04"))
+		printNodeHealth(out.Health, kept)
 	}
 	warnKept(out.Name, kept)
+	return 0
+}
+
+// nextUpdateText is when the daemon next downloads a subscription: it
+// looks every 10 minutes and only while the gateway runs.
+func nextUpdateText(next *time.Time) string {
+	if next == nil {
+		return "only by hand (pvm exit update NAME)"
+	}
+	if !next.After(time.Now()) {
+		return "due; within 10 minutes while the gateway runs"
+	}
+	return "about " + next.Local().Format("2006-01-02 15:04") + " (while the gateway runs)"
+}
+
+// nodeRole is a node's place in the chain, and whether the subscription
+// dropped it.
+func nodeRole(n string, chain, kept []string) string {
+	role := ""
+	for i, h := range chain {
+		if h != n {
+			continue
+		}
+		role = "exit"
+		if i < len(chain)-1 {
+			role = fmt.Sprintf("relay %d", i+1)
+		}
+	}
+	if slices.Contains(kept, n) {
+		if role != "" {
+			role += ", "
+		}
+		role += "no longer in the subscription"
+	}
+	return role
+}
+
+// nodeHealth is the daemon's last test of one node.
+type nodeHealth struct {
+	Name      string    `json:"name,omitempty"`
+	Reachable bool      `json:"reachable"`
+	LatencyMS int       `json:"latency_ms,omitempty"`
+	Error     string    `json:"error,omitempty"`
+	TestedAt  time.Time `json:"tested_at"`
+	Mbps      float64   `json:"mbps,omitempty"`
+	SpeedAt   time.Time `json:"speed_at,omitzero"`
+}
+
+type nodeTestView struct {
+	Name        string       `json:"name"`
+	TestedAt    time.Time    `json:"tested_at"`
+	Chain       []string     `json:"chain"`
+	Nodes       []nodeHealth `json:"nodes"`
+	ChainHealth *nodeHealth  `json:"chain_health,omitempty"`
+}
+
+func (h nodeHealth) cells(testedAt time.Time) (state, latency, speed, note string) {
+	state, latency, speed = "unreachable", "-", "-"
+	if h.Reachable {
+		state, latency = "ok", fmt.Sprintf("%d ms", h.LatencyMS)
+	}
+	if !h.SpeedAt.IsZero() && h.Mbps > 0 {
+		speed = fmt.Sprintf("%.1f Mbit/s", h.Mbps)
+		if h.SpeedAt.Before(testedAt) {
+			speed += " (" + h.SpeedAt.Local().Format("01-02 15:04") + ")"
+		}
+	}
+	return state, latency, speed, sanitizeText(h.Error)
+}
+
+// printNodeHealth lists each node with its reachability, latency and
+// bandwidth, and the chain as a whole after them.
+func printNodeHealth(v *nodeTestView, kept []string) {
+	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "  NODE\tROLE\tSTATE\tLATENCY\tBANDWIDTH\tNOTE")
+	for _, h := range v.Nodes {
+		state, latency, speed, note := h.cells(v.TestedAt)
+		role := nodeRole(h.Name, v.Chain, kept)
+		if role == "" {
+			role = "-"
+		}
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n", sanitizeText(h.Name), role, state, latency, speed, note)
+	}
+	if c := v.ChainHealth; c != nil {
+		state, latency, speed, note := c.cells(v.TestedAt)
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n", sanitizeText(strings.Join(v.Chain, " -> ")), "whole chain", state, latency, speed, note)
+	}
+	tw.Flush()
+}
+
+// exitTestMihomo tests every node of a Mihomo exit through a test core on
+// the gateway: reachability and latency, then bandwidth one node at a
+// time. It fails when the exit's own path, its node or its chain, is
+// unreachable.
+func exitTestMihomo(name string, speed bool) int {
+	p, err := paths.Default()
+	if err != nil {
+		return fatalf("%v", err)
+	}
+	c, err := daemon.Ensure(p)
+	if err != nil {
+		return fatalf("%v", err)
+	}
+	var nodes struct {
+		Nodes []string `json:"nodes"`
+		Chain []string `json:"chain"`
+	}
+	if err := c.Get("/v1/exits/"+url.PathEscape(name)+"/nodes", &nodes); err != nil {
+		return fatalf("%v", err)
+	}
+	what := "reachability and latency"
+	if speed {
+		what += ", then bandwidth one node at a time (up to about 15 s each)"
+	}
+	if !jsonOutput {
+		fmt.Printf("testing the %d nodes of %s through a test core on the gateway: %s...\n", len(nodes.Nodes), name, what)
+	}
+	var v nodeTestView
+	if err := c.Post("/v1/exits/"+url.PathEscape(name)+"/nodes/test", map[string]any{"speed": speed}, &v); err != nil {
+		return fatalf("%v", err)
+	}
+	// the exit's own path: the chain as a whole, or its one node
+	own := v.ChainHealth
+	for i := range v.Nodes {
+		if own == nil && len(v.Chain) == 1 && v.Nodes[i].Name == v.Chain[0] {
+			own = &v.Nodes[i]
+		}
+	}
+	if jsonOutput {
+		_ = writeJSONOut(map[string]any{"status": "completed", "data": v})
+	} else {
+		printNodeHealth(&v, nil)
+		up, best := 0, -1
+		for i, h := range v.Nodes {
+			if !h.Reachable {
+				continue
+			}
+			up++
+			if best < 0 || h.LatencyMS < v.Nodes[best].LatencyMS {
+				best = i
+			}
+		}
+		fmt.Printf("%d of %d nodes reachable", up, len(v.Nodes))
+		if best >= 0 {
+			fmt.Printf("; lowest latency: %s (%d ms)", sanitizeText(v.Nodes[best].Name), v.Nodes[best].LatencyMS)
+		}
+		fmt.Println()
+	}
+	if own == nil || !own.Reachable {
+		return fatalf("exit %s is unreachable through %s; pick another node: pvm exit set %s --chain NODE", name, sanitizeText(strings.Join(v.Chain, " -> ")), name)
+	}
 	return 0
 }
 

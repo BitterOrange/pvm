@@ -27,3 +27,20 @@ func TestSubscriptionUpdateDue(t *testing.T) {
 		}
 	}
 }
+
+func TestSubscriptionNextUpdate(t *testing.T) {
+	at := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		every, err string
+		want       time.Time
+	}{
+		{"24h", "", at.Add(24 * time.Hour)},
+		{"7d", "the server answered 503", at.Add(time.Hour)},
+		{"off", "", time.Time{}},
+	} {
+		sub := &MihomoSubscription{Every: c.every, Error: c.err, UpdatedAt: at}
+		if got := sub.NextUpdate(); !got.Equal(c.want) {
+			t.Errorf("every %s, error %q: next %v, want %v", c.every, c.err, got, c.want)
+		}
+	}
+}

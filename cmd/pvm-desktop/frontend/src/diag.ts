@@ -12,7 +12,8 @@ import { appendLine, statusBadge, watch, whenStarted } from "./tasks";
 export interface Output {
   el: HTMLElement;
   // run starts call, whose task has the given title, and shows its lines.
-  run(keys: string[], title: string, call: () => Promise<Task>): void;
+  // run resolves once the task has ended
+  run(keys: string[], title: string, call: () => Promise<Task>): Promise<void>;
 }
 
 export function output(): Output {
@@ -37,7 +38,7 @@ export function output(): Output {
       log.replaceChildren();
       state.replaceChildren(h("strong", { lang: "en" }, title));
       cancel = whenStarted(title, follow);
-      void act(keys, call, true).then((o) => {
+      return act(keys, call, true).then((o) => {
         cancel();
         if (o.task) {
           follow(o.task.id);

@@ -20,6 +20,7 @@ import {
   type Exit,
   type Image,
   type MihomoSource,
+  type NodeHealth,
   type Mount,
   type Planned,
   type PortMap,
@@ -109,7 +110,7 @@ let nodes: ExitNode[] = empty
         locale: "zh_HK.UTF-8",
         chain: ["HK 01", "JP 01"],
         pool: [...pool],
-        sub: { host: "sub.example.com", every: "24h", updated_at: hoursAgo(3), error: "", added: ["TW 01"], removed: [], kept: [] },
+        sub: { host: "sub.example.com", every: "24h", updated_at: hoursAgo(3), error: "", added: ["TW 01"], removed: [], kept: [], next_update: new Date(Date.now() + 21 * 3600e3).toISOString() },
       },
     ];
 if (scene === "orphan") {
@@ -916,7 +917,7 @@ const backend: Backend = {
     return host === ""
       ? refuse("the subscription link must start with https://")
       : one("Add exit " + name, "pvm exit import " + name + " --subscription - --select " + JSON.stringify(node), ["downloaded " + pool.length + " nodes from " + host, "selected " + node, "Mihomo is running on the gateway", "added " + name], () =>
-          nodes.push({ name, kind: "mihomo", endpoint: "", tz: "", locale: "", chain: [node], pool: [...pool], sub: { host, every: "24h", updated_at: new Date().toISOString(), error: "", added: [], removed: [], kept: [] } }),
+          nodes.push({ name, kind: "mihomo", endpoint: "", tz: "", locale: "", chain: [node], pool: [...pool], sub: { host, every: "24h", updated_at: new Date().toISOString(), error: "", added: [], removed: [], kept: [], next_update: new Date(Date.now() + 24 * 3600e3).toISOString() } }),
         );
   },
   ReadMihomoNodes: async (src: MihomoSource) => {
@@ -929,6 +930,19 @@ const backend: Backend = {
   MihomoNodes: async (name) => {
     const n = exitNode(name);
     return n?.kind === "mihomo" ? [...(n.pool ?? [])] : refuse("exit " + name + " is not a Mihomo exit");
+  },
+  MihomoNodeHealth: async (name) => {
+    const n = exitNode(name);
+    if (n?.kind !== "mihomo") {
+      return refuse("exit " + name + " is not a Mihomo exit");
+    }
+    const nodes: Record<string, NodeHealth> = {};
+    (n.pool ?? []).forEach((x, i) => {
+      const reachable = i % 5 !== 4;
+      nodes[x] = { reachable, latency_ms: reachable ? 90 + ((i * 137) % 900) : 0, error: reachable ? "" : "timed out", mbps: reachable && i % 2 === 0 ? 20 + ((i * 31) % 180) : 0, speed_at: reachable && i % 2 === 0 ? hoursAgo(2) : "" };
+    });
+    const chain = (n.chain?.length ?? 0) > 1 ? { reachable: true, latency_ms: 420, error: "", mbps: 0, speed_at: "" } : null;
+    return { tested_at: hoursAgo(0.2), nodes, chain };
   },
   UpdateMihomoExit: (name) => {
     const n = exitNode(name);

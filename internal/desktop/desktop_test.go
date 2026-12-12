@@ -1281,7 +1281,7 @@ var boundMethods = []string{
 	"AddExit", "AddMount", "AddShortcut", "AddWarpExit", "AppIcons", "AppSettings", "AuditVM", "Catalog", "CheckForUpgrade", "CheckQEMUAgain", "CheckVM",
 	"CleanQEMU", "ClearDefaultVM", "CloneWorkspace", "ConfigureApps", "CreateDefaults", "CreateVM", "CreateWorkspace", "DefaultExit", "DeleteVM", "DeployExit", "Disk", "Doctor",
 	"EndLaunchCard", "Exits", "ExplainRoute", "ExportClientConfig", "ExportDiag", "Images", "ImportMihomoExit", "ImportMihomoSubscription", "InstallApps", "InstallQEMU", "InstallQEMUBuild",
-	"InstallQEMUFromFile", "InstalledApps", "LaunchCard", "MapPort", "MihomoNodes", "Mounts", "OpenDataFolder", "OpenFiles", "OpenTerminal", "OpenWorkspaceFiles",
+	"InstallQEMUFromFile", "InstalledApps", "LaunchCard", "MapPort", "MihomoNodeHealth", "MihomoNodes", "Mounts", "OpenDataFolder", "OpenFiles", "OpenTerminal", "OpenWorkspaceFiles",
 	"OpenWorkspaceFolder", "OpenWorkspaceTerminal", "PickFolder", "PickMihomoFile", "PickQEMUArchive", "PickSaveFile", "Ports",
 	"QEMUBuilds", "QEMULeftovers", "QEMUPinned", "ReadMihomoNodes", "RemoveExit", "RemoveMount", "RemoveQEMU", "RemoveShortcut", "RemoveSnapshot", "RemoveWorkspace", "ResizeVM", "RouteRules",
 	"RunApp", "RunCatalogApp", "RunWorkspaceApp", "SaveRouteRules", "SaveSnapshot", "SetAppAtLogin", "SetDaemonAtLogin",

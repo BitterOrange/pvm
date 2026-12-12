@@ -290,7 +290,13 @@ function tester(): HTMLElement | false {
     setFieldError(tryTarget, "");
     tryOut.run(["rules:try"], "Where " + tryVM + " sends " + target, () => backend().ExplainRoute(tryVM, target));
   };
-  tryTarget.onkeydown = (e) => e.key === "Enter" && go();
+  // a handler property that returns false cancels the key, so this one
+  // returns nothing
+  tryTarget.onkeydown = (e) => {
+    if (e.key === "Enter") {
+      go();
+    }
+  };
   return h(
     "section",
     { class: "panel panel--pad" },

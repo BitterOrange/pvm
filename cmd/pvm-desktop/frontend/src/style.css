@@ -4464,6 +4464,13 @@ details.fold--flat > .fold-body {
   flex: 1;
   min-width: 0;
 }
+.node-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  white-space: nowrap;
+}
 .node--current {
   background: var(--accent-soft);
 }
