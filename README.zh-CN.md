@@ -280,7 +280,7 @@ ufw route allow in on pvmexit1 out on eth0
 
 ## 开发
 
-构建使用 Go 1.27.4 和 garble v0.18.0，两者版本都在 CI 中固定。
+构建使用 Go 1.27.5 和 garble v0.18.0，两者版本都在 CI 中固定。
 
 ```bash
 go install mvdan.cc/garble@v0.18.0
