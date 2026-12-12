@@ -681,6 +681,13 @@ export const en = {
 
     inviteFor: (name: string) => "Invite someone to " + name,
     inviteForText: "They choose Add an exit → Join with an invite in PVM Desktop and paste this. An invite works once.",
+    inviteHow: "pvm makes it on the exit's VPS over ssh, with the VPS's own pvm-exit.",
+    inviteClient: "The other computer's name",
+    inviteClientHint: "Names its token on the exit, so it can be revoked later: pvm-exit token rm.",
+    inviteClientBad: "Use 1 to 64 letters, digits, dots, dashes or underscores.",
+    inviteSSH: "SSH destination of the VPS",
+    inviteSSHHint: "As for ssh, such as root@vps.example.com. Asked once; your ssh key must work without a passphrase prompt.",
+    inviteVia: (ssh: string) => "Over ssh to " + ssh + ".",
     inviteSecret: "An invite is a one-time password; send it only over a channel you trust.",
     copyInvite: "Copy invite",
   },

@@ -331,7 +331,18 @@ func exitDeploy(args []string) int {
 	if *locale != "" {
 		add = append(add, "--locale", *locale)
 	}
-	return exitAdd(add)
+	if code := exitAdd(add); code != 0 {
+		return code
+	}
+	// pvm exit invite reaches the VPS the same way later
+	if e, err := exit.LoadEntry(dir, name); err == nil {
+		e.SSH, e.SSHOpts = *target, []string(sshOpts)
+		err = exit.SaveEntry(dir, e)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "pvm: the exit was added, but its ssh destination was not saved (%v); pass --ssh to pvm exit invite\n", err)
+		}
+	}
+	return 0
 }
 
 func sshHost(target string) string {

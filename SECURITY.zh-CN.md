@@ -204,6 +204,7 @@ SSH：
 
 - 出口控制面使用 HTTPS、bearer token 和证书指纹固定；数据面使用 WireGuard。请通过可信渠道核对初始指纹：仅靠首次使用时信任，无法认证第一次连接。`pvm-exit invite` 生成的邀请串带有指纹，它能在多大程度上认证服务器，取决于它经过的渠道：`pvm exit deploy` 经 SSH 取回邀请串，而 SSH 已经认证了 VPS；从聊天软件里粘贴的邀请串，可信程度只等于那个聊天软件。
 - `pvm exit deploy` 需要 sudo 密码时，pvm 在宿主机终端上不回显地读取，并经 SSH 连接只发送一次。在 VPS 上它只存在于安装 shell 的一个变量里，通过 stdin 交给 `sudo -S`：不出现在命令行、环境变量和文件中，sudo 执行的命令也拿不到 stdin。密码不会保存在任何地方。
+- `pvm exit invite` 经 SSH 在 VPS 上调用那里的 `pvm-exit invite` 生成邀请串，宿主机不保存 admin token，只在出口条目里记下 SSH 地址和选项。邀请串经这条 SSH 连接传回，打印出来（或显示在 PVM Desktop 里）由用户转交：它是一次性的密钥，只能通过可信渠道发送。sudo 需要密码时直接报错，不会提示输入。
 - 出口 token 分角色。admin token 文件和 admin token 可以管理服务器；邀请串发放的 enroll token 只能注册 peer，只能看到和删除自己的 peer，并受 peer 数量上限约束（默认 64）。服务器只保存已发放 token 和邀请串的 SHA-256 哈希（`auth.json`，权限 `0600`）。邀请串只能用一次，会过期：默认 15 分钟，最长 24 小时。`pvm-exit token rm` 吊销 token 时一并删除它的 peer，丢失的宿主机也就失去了隧道。`pvm exit rm` 删掉最后一个 peer 后会吊销本机的 enroll token，服务器上不会留下不再使用却仍有效的 token。
 - `pvm-exit` 以无特权的 `pvm-exit` 用户运行，并启用 `NoNewPrivileges`、`ProtectSystem=full` 和 `ProtectHome`。内核 NAT 只授予 `CAP_NET_ADMIN` 和 `CAP_NET_RAW`，但这两项仍能修改 VPS 的网络配置，所以不要让其他程序共用这个用户；用户态 NAT 不授予任何 capability，`pvm-exit init --user` 则完全不需要 root。旧的 `pvm exit-agent install` 服务在用 `pvm-exit init --migrate` 迁移之前仍以 root 运行。
 - 优先用 `--token-file` 指向只有所有者可读的普通文件，避免 bearer token 出现在进程参数和 shell 历史中。升级时保留现有服务 unit 的 token 和指纹；遇到证书指纹不符要先查明原因，不要直接固定新值。

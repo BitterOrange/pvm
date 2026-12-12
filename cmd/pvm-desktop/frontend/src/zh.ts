@@ -653,6 +653,13 @@ export const zh: Messages = {
 
     inviteFor: (name) => "邀请别人使用 " + name,
     inviteForText: "对方在 PVM Desktop 里选“添加出口 → 用邀请加入”，粘贴这段邀请。邀请只能用一次。",
+    inviteHow: "pvm 经 SSH 登录出口所在的 VPS，用那里的 pvm-exit 生成邀请。",
+    inviteClient: "对方电脑的名字",
+    inviteClientHint: "作为它在出口上的令牌名，以后可以用 pvm-exit token rm 撤销。",
+    inviteClientBad: "只能用 1 到 64 个字母、数字、点、短横线或下划线。",
+    inviteSSH: "VPS 的 SSH 地址",
+    inviteSSHHint: "和 ssh 命令的写法一样，例如 root@vps.example.com。只需填一次；SSH 密钥不能在使用时要求输入口令。",
+    inviteVia: (ssh) => "经 SSH 连接 " + ssh + "。",
     inviteSecret: "邀请等同于一次性的密码，只通过可信的渠道发送。",
     copyInvite: "复制邀请",
   },

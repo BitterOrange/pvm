@@ -5,7 +5,7 @@ import { language, t } from "./i18n";
 import { icon, type IconName } from "./icons";
 import * as prefs from "./prefs";
 import * as rules from "./rules";
-import { act, busy, data, toast, touched } from "./store";
+import { act, busy, data, refresh, toast, touched } from "./store";
 import { kindName } from "./vms";
 import { when } from "./workspaces";
 
@@ -575,30 +575,46 @@ function chainDialog(exit: Exit, nodes: string[]): void {
 }
 
 function inviteDialog(exit: Exit): void {
-  const p = planned();
-  if (!p) {
-    return;
-  }
-  const code = h("div", { class: "slot" }, loading());
-  let invite = "";
+  const client = input({ class: "input input--mono", placeholder: "laptop" });
+  const ssh = input({ class: "input input--mono", placeholder: "root@vps.example.com" });
   dialog({
     title: [t.exits.inviteFor(exit.name)],
-    content: [h("p", null, t.exits.inviteForText), code, h("p", { class: "hint" }, t.exits.inviteSecret)],
+    text: [t.exits.inviteHow],
+    content: [
+      field(t.exits.inviteClient, client, t.exits.inviteClientHint),
+      exit.ssh === "" && field(t.exits.inviteSSH, ssh, t.exits.inviteSSHHint),
+      exit.ssh !== "" && h("p", { class: "hint" }, t.exits.inviteVia(exit.ssh)),
+    ],
+    submit: t.exits.inviteMake,
+    narrow: true,
+    submitState: () => ({ disabled: client.value.trim() === "" || (exit.ssh === "" && ssh.value.trim() === "") }),
+    validate: () => {
+      setFieldError(client, /^[A-Za-z0-9._-]{1,64}$/.test(client.value.trim()) ? "" : t.exits.inviteClientBad);
+      return !client.hasAttribute("aria-invalid");
+    },
+    onSubmit: () =>
+      backend()
+        .CreateExitInvite(exit.name, client.value.trim(), exit.ssh === "" ? ssh.value.trim() : "")
+        .then(
+          (invite) => {
+            void refresh();
+            showInvite(exit, invite);
+            return "";
+          },
+          (e) => errorText(e),
+        ),
+  });
+}
+
+// showInvite shows an invite made for exit, to copy.
+function showInvite(exit: Exit, invite: string): void {
+  dialog({
+    title: [t.exits.inviteFor(exit.name)],
+    content: [h("p", null, t.exits.inviteForText), command(invite), h("p", { class: "hint" }, t.exits.inviteSecret)],
     submit: t.exits.copyInvite,
     narrow: true,
-    onSubmit: () => {
-      if (invite !== "") {
-        void navigator.clipboard?.writeText(invite);
-      }
-    },
+    onSubmit: () => void navigator.clipboard?.writeText(invite),
   });
-  p.CreateExitInvite(exit.name).then(
-    (v) => {
-      invite = v;
-      code.replaceChildren(command(v));
-    },
-    (e) => code.replaceChildren(banner(t.common.notRun, errorText(e))),
-  );
 }
 
 async function exportConfig(exit: Exit): Promise<void> {
@@ -907,8 +923,8 @@ function agentDetail(exit: Exit): Child[] {
       deviceRow(
         "link",
         t.exits.inviteMake,
-        [t.exits.inviteMakeText, !p && t.common.gap + t.exits.plannedNew],
-        button(t.exits.createMore, () => inviteDialog(exit), { size: "sm", key: "exit:invite", disabled: !p, title: p ? undefined : t.exits.plannedNew }),
+        [t.exits.inviteMakeText],
+        button(t.exits.createMore, () => inviteDialog(exit), { size: "sm", disabled: working, key: "exit:invite" }),
       ),
     ),
   ];
@@ -1096,7 +1112,7 @@ function exitMenu(exit: Exit): MenuItem[] {
   return [
     { label: t.exits.test, icon: "pulse", action: () => test(exit) },
     exit.kind === "agent" && { label: t.exits.exportWg, icon: "download", action: () => void exportConfig(exit) },
-    exit.kind === "agent" && { label: t.exits.makeInvite, icon: "link", action: () => inviteDialog(exit), disabled: !planned() },
+    exit.kind === "agent" && { label: t.exits.makeInvite, icon: "link", action: () => inviteDialog(exit) },
     exit.kind === "mihomo" && { label: t.exits.editChain, icon: "edit", action: () => editChain(exit) },
     { label: t.exits.removeMore(exit.name), icon: "trash", action: () => removeDialog(exit), danger: true, divided: true },
   ].filter(Boolean) as MenuItem[];

@@ -75,6 +75,7 @@ network:
                 add cloudflare warp: pvm exit add-warp my-warp
                 set up a vps over ssh and add it: pvm exit deploy my-exit --ssh root@vps.example.com [--user-mode]
                 join an exit with an invite: pvm exit add my-exit --invite <pvmx1:...|->
+                make an invite for another host on the exit's vps: pvm exit invite my-exit laptop [--ssh root@vps.example.com] [--ttl 15m]
                 export a standard wireguard client: pvm exit client-config my-exit [-o phone.conf]
 
 image:

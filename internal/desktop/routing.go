@@ -530,3 +530,33 @@ func (a *App) runJSON(argv []string, out any) error {
 	}
 	return json.Unmarshal(res.Data, out)
 }
+
+// CreateExitInvite makes a one-time invite on an agent exit's VPS for
+// client, another host, over ssh: pvm exit invite. ssh is the VPS's ssh
+// destination, needed once when pvm does not know it; it runs in batch
+// mode, so the key must be loaded or need no passphrase.
+func (a *App) CreateExitInvite(name, client, ssh string) (string, error) {
+	if err := a.native(); err != nil {
+		return "", err
+	}
+	if err := checkExit(name); err != nil {
+		return "", err
+	}
+	if !exit.ValidTokenName(client) {
+		return "", fmt.Errorf("invalid computer name %q (1-64 letters, digits, '.', '_' or '-')", client)
+	}
+	argv := []string{"exit", "invite", name, client, "--json"}
+	if ssh != "" {
+		if strings.HasPrefix(ssh, "-") || strings.ContainsAny(ssh, " \t") {
+			return "", fmt.Errorf("invalid ssh destination %q", ssh)
+		}
+		argv = append(argv, "--ssh", ssh)
+	}
+	var out struct {
+		Invite string `json:"invite"`
+	}
+	if err := a.runJSON(argv, &out); err != nil {
+		return "", err
+	}
+	return out.Invite, nil
+}

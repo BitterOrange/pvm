@@ -31,7 +31,7 @@ func CmdExitAgent(args []string) int {
 
 func CmdExit(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: pvm exit <add|add-warp|import|update|nodes|deploy|set|ls|rm|test|client-config> [args]")
+		fmt.Fprintln(os.Stderr, "usage: pvm exit <add|add-warp|import|update|nodes|deploy|invite|set|ls|rm|test|client-config> [args]")
 		return 2
 	}
 	switch args[0] {
@@ -59,6 +59,8 @@ func CmdExit(args []string) int {
 		return exitRm(args[1:])
 	case "test":
 		return exitTest(args[1:])
+	case "invite":
+		return exitInvite(args[1:])
 	case "client-config":
 		return exitClientConfig(args[1:])
 	default:

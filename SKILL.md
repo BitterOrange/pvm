@@ -387,6 +387,8 @@ Options:
 - `--migrate` takes over a VPS deployed with `pvm exit-agent install` (pvm v1.4.x and earlier); see below.
 - A VPS with the `.deb` installed keeps it: deploy only creates the invite, and refuses `--binary` or another `--tag` (upgrade the package instead).
 
+Invites for other hosts: `pvm exit invite my-exit laptop [--ssh root@vps.example.com] [--ssh-opt OPT]... [--ttl 15m] [--raw] [--json]` makes one on the VPS over SSH and prints the `pvm exit add` line for the other host (`--raw`: only the invite). It runs the VPS's own `pvm-exit invite` (a user-mode install as the SSH user, a system one as root, or with `sudo -n`; a sudo that wants a password is refused with the command to run there), passing `--server` as the address this host uses for the exit, so a VPS without `public_endpoint` works too. The SSH destination comes from `pvm exit deploy`, or from the last `--ssh`, saved in the exit entry; no admin token is kept on the host. Without a terminal, ssh runs in batch mode.
+
 Without SSH from the host, set up the VPS by hand and pass the invite:
 
 ```bash
