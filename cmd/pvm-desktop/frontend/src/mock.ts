@@ -92,6 +92,8 @@ interface ExitNode {
   sub?: Subscription;
   // the nodes of a mihomo exit
   pool?: string[];
+  // where an agent exit's VPS is reached over ssh
+  ssh?: string;
 }
 
 const pool = ["HK 01", "HK 02", "JP 01", "JP 02", "SG 01", "TW 01", "US 01", "US 02"];
@@ -100,7 +102,7 @@ const hoursAgo = (hours: number): string => new Date(Date.now() - hours * 3600_0
 let nodes: ExitNode[] = empty
   ? []
   : [
-      { name: "my-exit", kind: "agent", endpoint: "203.0.113.10:51820", tz: "", tz_auto: "Asia/Tokyo", locale: "ja_JP.UTF-8", transport: "tcp", ip_mode: "dynamic", ip_scope: "country", anchor: "Tokyo, JP" },
+      { name: "my-exit", kind: "agent", endpoint: "203.0.113.10:51820", tz: "", tz_auto: "Asia/Tokyo", locale: "ja_JP.UTF-8", transport: "tcp", ip_mode: "dynamic", ip_scope: "country", anchor: "Tokyo, JP", ssh: "root@vps.example.com" },
       { name: "my-warp", kind: "warp", endpoint: "203.0.113.20:2408", tz: "", tz_auto: "America/Los_Angeles", locale: "" },
       {
         name: "my-sub",
@@ -500,10 +502,6 @@ const planned: Planned = {
     one("Uninstall " + id + " from " + vm, "pvm app uninstall " + vm + " " + id, ["removing " + id, "uninstalled " + id], () => {
       installed[vm] = (installed[vm] ?? []).filter((x) => x !== id);
     }),
-  CreateExitInvite: async (name) => {
-    await sleep(600);
-    return exitNode(name) ? "pvmx1:EXAMPLE-INVITE-0000" : refuse("exit " + name + " does not exist");
-  },
 };
 
 const backend: Backend = {
@@ -590,6 +588,7 @@ const backend: Backend = {
       subscription: n.sub ? structuredClone(n.sub) : null,
       vms: machines.filter((m) => (m.route === "" ? defaultExit : m.route) === n.name).map((m) => m.name).sort(),
       rules: routeRules.filter((r) => r.action === "proxy" && r.exit === n.name).map((r) => r.type + " " + r.pattern),
+      ssh: n.ssh ?? "",
     })),
   DefaultExit: async () => defaultExit,
   Workspaces: async () => structuredClone(workspaces),
@@ -930,6 +929,20 @@ const backend: Backend = {
   MihomoNodes: async (name) => {
     const n = exitNode(name);
     return n?.kind === "mihomo" ? [...(n.pool ?? [])] : refuse("exit " + name + " is not a Mihomo exit");
+  },
+  CreateExitInvite: async (name, client, ssh) => {
+    await sleep(600);
+    const n = exitNode(name);
+    if (!n) {
+      return refuse("exit " + name + " does not exist");
+    }
+    if ((n.ssh ?? "") === "" && ssh === "") {
+      return refuse("pvm does not know how to reach " + name + " over ssh; pass it once: pvm exit invite " + name + " " + client + " --ssh root@vps.example.com");
+    }
+    if (ssh !== "") {
+      n.ssh = ssh;
+    }
+    return "pvmx1:EXAMPLE-INVITE-0000";
   },
   MihomoNodeHealth: async (name) => {
     const n = exitNode(name);

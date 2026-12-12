@@ -821,13 +821,18 @@ shift
 systemctl --user reset-failed ` + unit + ` >/dev/null 2>&1 || true
 before=$(DISPLAY=` + appDisplay + ` wmctrl -l 2>/dev/null | awk '{print $1}')
 systemd-run --user --quiet --collect --unit=` + unit + workDirOpt + ` ` + appXEnv + ` $nocsd $gpuenv -- "$prog" $gpu "$@"
-` + pinWait + `# up to 2 s for the app to fail at once, which a new window ends early
-for i in $(seq 1 25); do
-  systemctl --user is-active --quiet ` + unit + ` || break
-  DISPLAY=` + appDisplay + ` wmctrl -l 2>/dev/null | before="$before" awk 'BEGIN {n = split(ENVIRON["before"], w, "\n"); for (i = 1; i <= n; i++) old[w[i]] = 1} !($1 in old) {f = 1} END {exit !f}' && break
+` + pinWait + `# up to 2 s for a new window. An app that ends without one failed; one
+# that hands its window to a running instance, as Thunar does, ends with
+# one, and a unit that ended is gone (--collect) with its exit status.
+win=
+for i in $(seq 1 30); do
+  if DISPLAY=` + appDisplay + ` wmctrl -l 2>/dev/null | before="$before" awk 'BEGIN {n = split(ENVIRON["before"], w, "\n"); for (i = 1; i <= n; i++) old[w[i]] = 1} !($1 in old) {f = 1} END {exit !f}'; then
+    win=1
+    break
+  fi
   sleep 0.05
 done
-if ! systemctl --user is-active --quiet ` + unit + `; then
+if [ -z "$win" ] && ! systemctl --user is-active --quiet ` + unit + `; then
   echo "app exited right away:" >&2
   journalctl --user -u ` + unit + ` -n 30 --no-pager >&2 || true
   exit 1
@@ -1046,9 +1051,11 @@ func (s *Server) recoverAppForwards(specs []*vm.Spec) {
 	}
 }
 
-// attachInfo reports whether a client is attached, and when none is,
-// reserves the start of one for the caller. force reports none.
-func (s *Server) attachInfo(spec *vm.Spec, st *appState, f *streamForward, force bool) (appAttach, error) {
+// attachInfo reports whether a client is attached, and with reserve, when
+// none is, reserves the start of one for the caller. force reports none.
+// An app start does not reserve: pvm app asks for a client before the
+// app, and pvm app --no-attach starts none.
+func (s *Server) attachInfo(spec *vm.Spec, st *appState, f *streamForward, force, reserve bool) (appAttach, error) {
 	pw, _, err := s.appSecret(spec.Name)
 	if err != nil {
 		return appAttach{}, err
@@ -1056,7 +1063,7 @@ func (s *Server) attachInfo(spec *vm.Spec, st *appState, f *streamForward, force
 	s.apps.mu.Lock()
 	defer s.apps.mu.Unlock()
 	connected := !force && (f.active.Load() > 0 || time.Since(s.apps.pending[spec.Name]) < appAttachGrace)
-	if !connected {
+	if !connected && reserve {
 		if s.apps.pending == nil {
 			s.apps.pending = make(map[string]time.Time)
 		}
@@ -1177,7 +1184,7 @@ func (s *Server) handleAppStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	att, err := s.attachInfo(spec, st, f, false)
+	att, err := s.attachInfo(spec, st, f, false, false)
 	if err != nil {
 		writeErr(w, 500, err)
 		return
@@ -1441,7 +1448,7 @@ func (s *Server) handleAppAttach(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	att, err := s.attachInfo(spec, st, f, r.URL.Query().Get("force") == "1")
+	att, err := s.attachInfo(spec, st, f, r.URL.Query().Get("force") == "1", true)
 	if err != nil {
 		writeErr(w, 500, err)
 		return

@@ -139,6 +139,8 @@ export interface Exit {
   subscription: Subscription | null;
   vms: string[];
   rules: string[];
+  // ssh reaches an agent exit's VPS to make invites; "" when unknown
+  ssh: string;
 }
 
 // The link of a subscription holds the provider's token and never
@@ -423,6 +425,8 @@ export interface Backend {
   MihomoNodes(name: string): Promise<string[]>;
   // the last test of each node: reachability, latency and bandwidth
   MihomoNodeHealth(name: string): Promise<MihomoHealth>;
+  // the invite, pvmx1:..., made on the VPS over ssh; ssh is needed once
+  CreateExitInvite(name: string, client: string, ssh: string): Promise<string>;
   UpdateMihomoExit(name: string): Promise<Task>;
   // chain runs from the first relay to the exit node
   SetMihomoChain(name: string, chain: string[]): Promise<Task>;
@@ -491,8 +495,6 @@ export interface Bridge {
 // shows it greyed out.
 export interface Planned {
   SetExitTransport(name: string, transport: string): Promise<Task>;
-  // the invite, pvmx1:...
-  CreateExitInvite(name: string): Promise<string>;
   UninstallApp(vm: string, id: string): Promise<Task>;
 }
 

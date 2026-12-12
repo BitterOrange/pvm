@@ -78,7 +78,7 @@ if ! systemctl --user is-active --quiet ` + desktopXpraUnit + `; then
 ` + xvnc + `  # the app server's D-Bus session and its display stay out of the
   # desktop's: Xpra starts a session bus for the display, as the VNC
   # desktop's startxfce4 did
-  systemd-run --user --quiet --collect --unit=` + desktopXpraUnit + ` -p KillMode=mixed -E DISPLAY=` + desktopXpraDisplay + ` -E "XPRA_AUDIO_COMMAND=python3 $d/xpra-start.py" -E "PULSE_RUNTIME_PATH=$(dirname "$d")/xpra/` + strings.TrimPrefix(desktopXpraDisplay, ":") + `/pulse"` + xvncEnv + ` -- env -u PULSE_SERVER -u DBUS_SESSION_BUS_ADDRESS -u SESSION_MANAGER python3 "$d/xpra-start.py" start-desktop ` + desktopXpraDisplay + ` --bind="$d/xpra-desktop.sock,auth=file:filename=$d/xpra.secret"` + xvncOpt + ` ` + strings.Join(opts, " ") + `
+  systemd-run --user --quiet --collect --unit=` + desktopXpraUnit + ` -p KillMode=mixed -E DISPLAY=` + desktopXpraDisplay + ` -E PVM_DESKTOP=1 -E "XPRA_AUDIO_COMMAND=python3 $d/xpra-start.py" -E "PULSE_RUNTIME_PATH=$(dirname "$d")/xpra/` + strings.TrimPrefix(desktopXpraDisplay, ":") + `/pulse"` + xvncEnv + ` -- env -u PULSE_SERVER -u DBUS_SESSION_BUS_ADDRESS -u SESSION_MANAGER python3 "$d/xpra-start.py" start-desktop ` + desktopXpraDisplay + ` --bind="$d/xpra-desktop.sock,auth=file:filename=$d/xpra.secret"` + xvncOpt + ` ` + strings.Join(opts, " ") + `
 fi
 up=
 for i in $(seq 1 300); do
@@ -145,6 +145,10 @@ func (s *Server) handleDesktopXpra(w http.ResponseWriter, r *http.Request) {
 	}
 	pw, secret, err := s.appSecret(spec.Name)
 	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	if err := s.installSnapGuard(ctx, spec); err != nil {
 		writeErr(w, 500, err)
 		return
 	}

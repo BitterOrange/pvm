@@ -148,11 +148,15 @@ type Entry struct {
 	// override (exit set --tz); AutoTZ, used when TZ is empty, is the
 	// zone of the exit's public IP once a VM routed through it, and the
 	// exit server's own zone before that.
-	TZ        string               `json:"tz,omitempty"`
-	AutoTZ    string               `json:"auto_tz,omitempty"`
-	Locale    string               `json:"locale,omitempty"`
-	Policy    *netcheck.ExitPolicy `json:"policy,omitempty"`
-	CreatedAt time.Time            `json:"created_at"`
+	TZ     string               `json:"tz,omitempty"`
+	AutoTZ string               `json:"auto_tz,omitempty"`
+	Locale string               `json:"locale,omitempty"`
+	Policy *netcheck.ExitPolicy `json:"policy,omitempty"`
+	// SSH and SSHOpts reach the exit's VPS, as pvm exit deploy or
+	// pvm exit invite --ssh last did, so that invites can be made there.
+	SSH       string    `json:"ssh,omitempty"`
+	SSHOpts   []string  `json:"ssh_opts,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 func (e *Entry) IsWARP() bool   { return e.Provider == ProviderWARP }

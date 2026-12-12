@@ -369,6 +369,9 @@ type Exit struct {
 	VMs []string `json:"vms"`
 	// Rules are the split rules that name this exit.
 	Rules []string `json:"rules"`
+	// SSH is where pvm reaches an agent exit's VPS to make invites, as
+	// pvm exit deploy or pvm exit invite --ssh last did; "" when unknown.
+	SSH string `json:"ssh"`
 }
 
 // Subscription is a Mihomo exit's subscription. Its link holds the
@@ -436,8 +439,8 @@ func exitView(e *exit.Entry, infos []vmInfo, rt routes) Exit {
 	v := Exit{
 		Name: e.Name, Kind: "agent", Endpoint: e.Endpoint,
 		TZ: e.TZ, TZAuto: e.AutoTZ, Locale: e.Locale,
-		Default: rt.DefaultExit == e.Name,
-		VMs:     []string{}, Rules: []string{}, Chain: []string{},
+		Default: rt.DefaultExit == e.Name, SSH: e.SSH,
+		VMs: []string{}, Rules: []string{}, Chain: []string{},
 	}
 	switch {
 	case e.IsWARP():

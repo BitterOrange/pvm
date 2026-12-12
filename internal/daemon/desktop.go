@@ -17,6 +17,7 @@ import (
 	"log"
 
 	"github.com/huangzheng2016/pvm/internal/fsutil"
+	"github.com/huangzheng2016/pvm/internal/image"
 	"github.com/huangzheng2016/pvm/internal/qemu"
 	"github.com/huangzheng2016/pvm/internal/vm"
 )
@@ -370,6 +371,8 @@ func (s *Server) startDesktopSession(spec *vm.Spec, st *desktopState) error {
 	xstartup := `#!/bin/sh
 unset SESSION_MANAGER
 unset DBUS_SESSION_BUS_ADDRESS
+# for the snap guard: snap apps cannot start on this session bus
+export PVM_DESKTOP=1
 exec startxfce4
 `
 	// The files are named on the command line: TigerVNC 1.15 reads its
@@ -394,6 +397,12 @@ nohup websockify -D --web /usr/share/novnc %d 127.0.0.1:%d >/dev/null 2>&1
 	if spec.Virgl {
 		script = "set -e\n" + appRenderNodeScript + script
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	err := s.installSnapGuard(ctx, spec)
+	cancel()
+	if err != nil {
+		return err
+	}
 	if out, err := s.sshRun(spec, script); err != nil {
 		return fmt.Errorf("start desktop session: %v\n%s", err, out)
 	}
@@ -405,4 +414,18 @@ nohup websockify -D --web /usr/share/novnc %d 127.0.0.1:%d >/dev/null 2>&1
 		time.Sleep(2 * time.Second)
 	}
 	return fmt.Errorf("novnc did not become ready on :%d within 60s", desktopWebPort)
+}
+
+// installSnapGuard puts pvm's guard in front of /usr/bin/snap before a
+// desktop starts (image.SnapGuardScript). It runs as root through the
+// agent, with the script on stdin: inline it outgrew the command line.
+func (s *Server) installSnapGuard(ctx context.Context, spec *vm.Spec) error {
+	out, code, err := s.runGuestCapture(ctx, spec.Name, []string{"bash", "-s"}, image.SnapGuardScript, 60)
+	if err != nil {
+		return fmt.Errorf("install the snap guard: %w", err)
+	}
+	if code != 0 {
+		return fmt.Errorf("install the snap guard: exit status %d: %s", code, strings.TrimSpace(out))
+	}
+	return nil
 }

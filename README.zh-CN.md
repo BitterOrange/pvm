@@ -144,6 +144,8 @@ pvm app stop dev1 --all
 
 `pvm desktop dev1 --modern` 把同一个桌面作为宿主机上的一个窗口打开，和 `pvm app` 一样经由 Xpra，沿用该虚拟机 `pvm app config` 的剪贴板、文件拖放和声音设置，并支持宿主机输入法。调整窗口大小时桌面随之改变。目前需要显式选择；`--legacy` 表示 noVNC 页面，在 1.6.x 把 `--modern` 改为默认之前它仍是默认。`pvm desktop dev1 --stop` 停止任一种。
 
+snap 应用（例如 Ubuntu 的 Firefox）在两种桌面里都无法启动；尝试启动时会弹窗说明，并给出改用的 `pvm app` 命令。
+
 ### 工作区
 
 工作区把一个宿主机目录绑定到一台虚拟机的 `/workspace/<id>`：
@@ -230,6 +232,8 @@ SSH 已经验证了 VPS 的身份，所以证书指纹随一次性邀请串一�
 ```bash
 sudo pvm-exit invite laptop        # 输出：pvm exit add my-exit --invite pvmx1:...
 ```
+
+能经 SSH 连到 VPS 的宿主机上，`pvm exit invite my-exit laptop` 会在 VPS 上生成邀请串，并打印给另一台电脑用的 `pvm exit add` 命令；它记得 `pvm exit deploy` 用过的 SSH 地址，否则第一次用 `--ssh root@vps.example.com` 指定；`--ttl` 设置有效期（最长 24 小时）。PVM Desktop 在 pvm-exit 出口页面的"生成邀请"里提供同样的功能。
 
 邀请串只能用一次，15 分钟后过期。它给宿主机发放一个独立的 token，只能注册 peer，不能管理服务器；用 `pvm-exit token ls` 和 `pvm-exit token rm <id>` 查看和吊销；`pvm exit rm` 在本机 token 不再有 peer 时也会吊销它。用 pvm v1.4.x 或更早版本的 `pvm exit-agent install` 部署的 VPS，用 `pvm-exit init --migrate`（或 `pvm exit deploy ... --migrate`）迁移，token、指纹和 peer 都保留。pvm v1.5.0 已没有 `pvm exit-agent`，所以要先迁移这样的 VPS，再升级它上面的 pvm。详见 [SKILL.md](SKILL.md#standard-flow-deploy-an-exit-over-ssh)。
 

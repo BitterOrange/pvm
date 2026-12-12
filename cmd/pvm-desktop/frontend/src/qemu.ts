@@ -3,6 +3,7 @@
 
 import { backend, errorText, openURL, type QEMUBuild, type QEMUPinned, type QEMUState, type Task } from "./api";
 import { badge, banner, button, callout, command, dialog, h, loading, mono, spinner } from "./dom";
+import { type Part } from "./en";
 import { t } from "./i18n";
 import { icon } from "./icons";
 import { act, busy, data, touched } from "./store";
@@ -268,6 +269,16 @@ function ago(iso: string): string {
   return days < 1 ? t.qemu.today : days < 14 ? t.qemu.daysAgo(days) : days < 60 ? t.qemu.weeksAgo(Math.floor(days / 7)) : t.qemu.monthsAgo(Math.floor(days / 30));
 }
 
+// buildMode says which CPU mode the build runs VMs in under WHPX, with
+// the name PerfVM in its colour.
+function buildMode(b: QEMUBuild): Part[] {
+  const perfvm = h("span", { class: "perf-text", lang: "en" }, "PerfVM");
+  if (b.perfvm) {
+    return t.qemu.perfBuild(perfvm);
+  }
+  return b.source === "official" ? t.qemu.compatOfficial(perfvm) : t.qemu.compatProject(perfvm);
+}
+
 function buildRow(b: QEMUBuild): HTMLElement {
   const working = busy.has("qemu");
   const q = data.state!.qemu;
@@ -295,7 +306,7 @@ function buildRow(b: QEMUBuild): HTMLElement {
         b.withdrawn !== "" && badge(t.qemu.withdrawnShort, "danger"),
       ),
       h("div", { class: "li-sub" }, sub.filter(Boolean).join(" · ")),
-      !b.virtio_9p && h("div", { class: "li-sub" }, t.qemu.no9p),
+      data.state!.accel === "whpx" && h("div", { class: "li-sub" }, ...buildMode(b)),
       b.withdrawn !== "" && h("div", { class: "li-sub li-sub--warn" }, t.qemu.withdrawn(b.withdrawn)),
     ),
     h(
