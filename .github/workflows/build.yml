@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
-  GO_VERSION: '1.27.4'
+  GO_VERSION: '1.27.5'
   GARBLE_VERSION: 'v0.18.0'
   NODE_VERSION: '22.22.1'
   GOVULNCHECK_VERSION: 'v1.9.0'
@@ -386,14 +386,14 @@ jobs:
           chmod +x pvm
           test "$(./pvm version)" = "$(cat VERSION)"
           go version -m pvm > "$RUNNER_TEMP/build-info.txt"
-          grep -F 'go1.27.4' "$RUNNER_TEMP/build-info.txt"
+          grep -F 'go1.27.5' "$RUNNER_TEMP/build-info.txt"
           grep -F 'github.com/huangzheng2016/pvm/cmd/pvm' "$RUNNER_TEMP/build-info.txt"
           if [ '${{ matrix.out }}' = 'pvm_linux_amd64' ]; then
             go version -m pvm.exe > "$RUNNER_TEMP/build-info-win.txt"
-            grep -F 'go1.27.4' "$RUNNER_TEMP/build-info-win.txt"
+            grep -F 'go1.27.5' "$RUNNER_TEMP/build-info-win.txt"
             grep -F 'github.com/huangzheng2016/pvm/cmd/pvm' "$RUNNER_TEMP/build-info-win.txt"
             go version -m pvm-desktop.exe > "$RUNNER_TEMP/build-info-desktop.txt"
-            grep -F 'go1.27.4' "$RUNNER_TEMP/build-info-desktop.txt"
+            grep -F 'go1.27.5' "$RUNNER_TEMP/build-info-desktop.txt"
             grep -F 'github.com/huangzheng2016/pvm/cmd/pvm-desktop' "$RUNNER_TEMP/build-info-desktop.txt"
             grep -F -e '-tags=desktop,production,wv2runtime.browser' "$RUNNER_TEMP/build-info-desktop.txt"
           fi
@@ -401,7 +401,7 @@ jobs:
             chmod +x pvm-exit
             test "$(./pvm-exit version)" = "$(cat VERSION)"
             go version -m pvm-exit > "$RUNNER_TEMP/build-info-exit.txt"
-            grep -F 'go1.27.4' "$RUNNER_TEMP/build-info-exit.txt"
+            grep -F 'go1.27.5' "$RUNNER_TEMP/build-info-exit.txt"
             grep -F 'github.com/huangzheng2016/pvm/cmd/pvm-exit' "$RUNNER_TEMP/build-info-exit.txt"
           fi
       - name: Check release readiness

@@ -280,7 +280,7 @@ Details and candidates are in [docs/roadmap.md](docs/roadmap.md).
 
 ## Development
 
-Builds use Go 1.27.4 and garble v0.18.0, both pinned in CI.
+Builds use Go 1.27.5 and garble v0.18.0, both pinned in CI.
 
 ```bash
 go install mvdan.cc/garble@v0.18.0
