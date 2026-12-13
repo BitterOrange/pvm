@@ -250,6 +250,19 @@ export const en = {
   },
 
   vms: {
+    powerPerf: "Performance",
+    powerEco: "Efficiency",
+    powerWhy: {
+      idle: "Idle: on the efficiency cores, with Windows' power saving",
+      busy: "Busy: on the performance cores",
+      app: "An app or the desktop was opened",
+      exec: "A command was run in it",
+      input: "You are typing or using a window of it",
+      start: "Started by hand: until ready, and a minute after",
+      login: "Started at sign-in: efficiency until ready",
+      off: "power: off in config.yaml",
+      pending: "Starting",
+    },
     details: (name: string) => "Open the page of " + name,
     detailsItem: "Open details",
     runItem: "Open a program by command...",
@@ -786,6 +799,9 @@ export const en = {
     daemonAtLoginHint: "It runs the VMs, exits and workspaces.",
     appAtLogin: "Open PVM Desktop at sign-in",
     appAtLoginHint: "Opens this window after you sign in to Windows.",
+    daemonTaskOld: "The daemon's sign-in task predates starting VMs at sign-in. Turn Start the daemon at sign-in off and on to update it.",
+    power: "Schedule VMs by load",
+    powerHint: "Idle VMs run on the efficiency cores with Windows' power saving; busy ones, and ones you are using, on the performance cores. Off runs every VM at full speed.",
     advanced: "Advanced",
     slow: "slow",
     open: "Open",
@@ -949,6 +965,12 @@ export const en = {
   },
 
   vm: {
+    powerTitle: "Scheduling",
+    powerFull: "Full speed",
+    autostartTitle: "Start at sign-in",
+    autostartHint: "Starts when the daemon starts at sign-in, in efficiency mode until it is ready.",
+    autostartNoDaemon: "The daemon does not start at sign-in; turn that on in Settings.",
+    autostartOldTask: "The daemon's sign-in task predates this; turn Start the daemon at sign-in off and on in Settings.",
     tabs: { overview: "Overview", snapshot: "Snapshot", ports: "Port maps", mounts: "Mounts", apps: "Apps", advanced: "Advanced" },
     state: "State",
     cpuMemory: "CPU · memory",

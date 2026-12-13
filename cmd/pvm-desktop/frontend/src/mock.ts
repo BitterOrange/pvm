@@ -60,6 +60,7 @@ interface Machine {
   user?: string;
   // started is when a running VM started
   started?: number;
+  autostart?: boolean;
 }
 
 // The app settings of each VM; one without an entry has pvm's defaults.
@@ -166,7 +167,7 @@ let workspaces: Workspace[] = empty
       { id: "site", vm: "apptest", mode: "copy", host_path: "C:\\Users\\me\\site", guest_path: "/workspace/site", read_only: false, last_transfer: new Date(Date.now() - 26 * 3600000).toISOString() },
     ];
 
-const settings: Settings = { default_vm: empty ? "" : "dev1", daemon_at_login: true, app_at_login: false };
+const settings: Settings = { default_vm: empty ? "" : "dev1", daemon_at_login: true, daemon_at_login_old: false, app_at_login: false, power: "auto" };
 
 const noQEMU = scene === "noqemu" || scene === "installing";
 const tag = "11.1.3-pvm1";
@@ -528,6 +529,10 @@ const backend: Backend = {
         uptime_s: m.state === "ready" ? Math.round((Date.now() - (m.started ?? Date.now())) / 1000) : 0,
         tz: exitTZ(exitNode(m.route === "" ? defaultExit : m.route)),
         locale: exitNode(m.route === "" ? defaultExit : m.route)?.locale || (exitTZ(exitNode(m.route === "" ? defaultExit : m.route)) ? "en_US.UTF-8" : ""),
+        autostart: m.autostart ?? false,
+        power: m.state === "stopped" ? ("" as const) : settings.power === "off" ? ("full" as const) : m.name === "dev1" ? ("perf" as const) : ("eco" as const),
+        power_reason: settings.power === "off" ? "off" : m.name === "dev1" ? "app" : "idle",
+        power_since: new Date(Date.now() - 95_000).toISOString(),
       }))
       .sort((a, b) => a.name.localeCompare(b.name)),
   InstalledApps: async (vm) => {
@@ -822,6 +827,14 @@ const backend: Backend = {
     ]),
   RemoveWorkspace: (id, confirmed) =>
     confirmed ? one("Remove workspace " + id, "pvm workspace rm " + id + " -y", ["removed " + id], () => (workspaces = workspaces.filter((w) => w.id !== id))) : refuse("removing workspace " + id + " was not confirmed"),
+  SetVMAutostart: (name, on) =>
+    one(on ? "Start " + name + " at sign-in" : "Do not start " + name + " at sign-in", "pvm autostart " + name + (on ? " on" : " off"), [], () => {
+      const m = machines.find((x) => x.name === name);
+      if (m) {
+        m.autostart = on;
+      }
+    }),
+  SetPower: (mode) => one("Power: " + mode, "pvm power " + mode, [], () => (settings.power = mode === "off" ? "off" : "auto")),
   SetDaemonAtLogin: (on) =>
     on
       ? one("Start the daemon at login", "pvm daemon install", [], () => (settings.daemon_at_login = true))

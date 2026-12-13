@@ -101,6 +101,18 @@ export function exitDialog(vm: { name: string; exit: string; exit_own: boolean }
 // perfMark and compatMark name a VM's CPU profile under WHPX: PerfVM, in
 // magenta and never translated, or the compatible CPU.
 export const perfMark = (): HTMLElement => h("span", { class: "badge badge--perf", lang: "en", title: t.vms.perfTip }, "PerfVM");
+// powerMark shows how a running VM is scheduled: performance or
+// efficiency, with why on hover; nothing when it runs at full speed.
+export function powerMark(vm: VM): HTMLElement | null {
+  if (vm.power !== "perf" && vm.power !== "eco") {
+    return null;
+  }
+  const why = t.vms.powerWhy[vm.power_reason as keyof typeof t.vms.powerWhy] ?? vm.power_reason;
+  const el = badge(vm.power === "perf" ? t.vms.powerPerf : t.vms.powerEco, vm.power === "perf" ? "accent" : "ok");
+  el.title = why;
+  return el;
+}
+
 export const compatMark = (): HTMLElement => h("span", { class: "badge", title: t.vms.perfNo }, t.vms.compat);
 
 // cpuNote says what build gives a VM under WHPX: PerfVM on a build this
@@ -888,6 +900,7 @@ function vmMeta(vm: VM): HTMLElement {
       vm.qemu_missing && badge(t.vms.qemuMissing, "danger"),
       data.state?.accel === "whpx" && vm.perfvm && h("span", null, " · ", h("span", { class: "perf-text", lang: "en", title: t.vms.perfTip }, "PerfVM")),
     ),
+    powerMark(vm),
   );
 }
 

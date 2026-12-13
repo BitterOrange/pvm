@@ -86,6 +86,8 @@ function signIn(s: Settings): HTMLElement {
     t.settings.signIn,
     toggle("settings-daemon-login", t.settings.daemonAtLogin, t.settings.daemonAtLoginHint, s.daemon_at_login, (on) => void act(["settings"], () => backend().SetDaemonAtLogin(on))),
     toggle("settings-app-login", t.settings.appAtLogin, t.settings.appAtLoginHint, s.app_at_login, (on) => void act(["settings"], () => backend().SetAppAtLogin(on))),
+    ...(s.daemon_at_login_old ? [h("div", { class: "panel-notes" }, callout("info", "note", t.settings.daemonTaskOld))] : []),
+    toggle("settings-power", t.settings.power, t.settings.powerHint, s.power === "auto", (on) => void act(["settings"], () => backend().SetPower(on ? "auto" : "off"))),
   );
 }
 

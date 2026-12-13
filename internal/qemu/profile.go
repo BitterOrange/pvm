@@ -21,10 +21,14 @@ const (
 	// pvm validated, so a VM may get a virgl GPU (virtio-vga-gl
 	// rendering through egl-headless on the host's GPU).
 	DeclareVirgl = "virgl"
+	// DeclareRAMDiscard: on Windows the build returns the guest's free
+	// pages to the host (DiscardVirtualMemory), so the balloon reports
+	// them and gives idle memory back.
+	DeclareRAMDiscard = "ram_discard"
 )
 
 // KnownDeclares are the capabilities pvmqemu.json may declare.
-var KnownDeclares = []string{DeclareWHPXAVX, DeclareWHPXCPUIDCET, DeclareWHPXKernelIrqchip, DeclareVirgl}
+var KnownDeclares = []string{DeclareWHPXAVX, DeclareWHPXCPUIDCET, DeclareWHPXKernelIrqchip, DeclareVirgl, DeclareRAMDiscard}
 
 // Guest kernel args of the WHPX profiles. noxsave keeps the guest from
 // enabling XSAVE, and so CET. With XSAVE on, QEMU's WHPX backend passes

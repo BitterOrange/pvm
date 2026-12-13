@@ -153,6 +153,7 @@ func newFixture(t *testing.T) *fixture {
 		appAtLogin:    func() (bool, error) { return f.atLogin != nil && *f.atLogin, nil },
 		setAppAtLogin: func(on bool) error { f.atLogin = &on; return nil },
 		daemonAtLogin: func() (bool, error) { return true, nil },
+		daemonTaskOld: func() bool { return false },
 	}
 	return f
 }
@@ -308,7 +309,7 @@ func TestReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if settings != (Settings{DefaultVM: "dev3", DaemonAtLogin: true}) {
+	if settings != (Settings{DefaultVM: "dev3", DaemonAtLogin: true, Power: "auto"}) {
 		t.Fatalf("settings = %+v", settings)
 	}
 
@@ -1287,7 +1288,7 @@ var boundMethods = []string{
 	"OpenWorkspaceFolder", "OpenWorkspaceTerminal", "PickFolder", "PickMihomoFile", "PickQEMUArchive", "PickSaveFile", "Ports",
 	"QEMUBuilds", "QEMULeftovers", "QEMUPinned", "ReadMihomoNodes", "RemoveExit", "RemoveMount", "RemoveQEMU", "RemoveShortcut", "RemoveSnapshot", "RemoveWorkspace", "ResizeVM", "RouteRules",
 	"RunApp", "RunCatalogApp", "RunWorkspaceApp", "SaveRouteRules", "SaveSnapshot", "SetAppAtLogin", "SetDaemonAtLogin",
-	"SetDefaultExit", "SetDefaultVM", "SetExitOptions", "SetMihomoChain", "SetMihomoUpdateEvery", "SetVMExit", "SetVMQEMU", "Settings", "Shortcuts", "Snapshot", "StartDaemon", "StartVM",
+	"SetDefaultExit", "SetDefaultVM", "SetExitOptions", "SetMihomoChain", "SetMihomoUpdateEvery", "SetPower", "SetVMAutostart", "SetVMExit", "SetVMQEMU", "Settings", "Shortcuts", "Snapshot", "StartDaemon", "StartVM",
 	"State", "StopDaemon", "StopTask", "StopVM", "SyncWorkspace", "TakeLaunches", "TestExit", "UnmapPort", "UpdateMihomoExit", "Upgrade", "UseOfficialQEMU", "UseQEMU", "VMs",
 	"Workspaces",
 }

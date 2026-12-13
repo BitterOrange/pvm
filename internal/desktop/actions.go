@@ -1073,3 +1073,28 @@ func (a *App) SetAppAtLogin(on bool) error {
 	}
 	return a.sys.setAppAtLogin(on)
 }
+
+// SetVMAutostart sets whether a VM starts when the daemon starts at login.
+func (a *App) SetVMAutostart(name string, on bool) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if err := vm.ValidateName(name); err != nil {
+		return Task{}, err
+	}
+	if on {
+		return a.runTask("Start "+name+" at sign-in", one("autostart", name, "on")), nil
+	}
+	return a.runTask("Do not start "+name+" at sign-in", one("autostart", name, "off")), nil
+}
+
+// SetPower sets config.yaml's power: auto or off.
+func (a *App) SetPower(mode string) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if mode != "auto" && mode != "off" {
+		return Task{}, fmt.Errorf("invalid power %q (want auto or off)", mode)
+	}
+	return a.runTask("Power: "+mode, one("power", mode)), nil
+}

@@ -159,8 +159,21 @@ func TestBuildArgsGPU(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(joined(args), "virtio-balloon-pci,free-page-reporting=on,deflate-on-oom=on") {
-		t.Error("balloon on must add virtio-balloon with free-page-reporting and deflate-on-oom")
+	want := "virtio-balloon-pci,free-page-reporting=on,deflate-on-oom=on"
+	if runtime.GOOS == "windows" {
+		want = "virtio-balloon-pci,free-page-reporting=off,deflate-on-oom=on"
+	}
+	if !strings.Contains(joined(args), want) {
+		t.Errorf("balloon on must add %s", want)
+	}
+	if got := balloonDevice(&Toolchain{}, "windows"); !strings.Contains(got, "free-page-reporting=off") {
+		t.Errorf("windows without ram_discard: %s", got)
+	}
+	if got := balloonDevice(&Toolchain{Declares: map[string]bool{DeclareRAMDiscard: true}}, "windows"); !strings.Contains(got, "free-page-reporting=on") {
+		t.Errorf("windows with ram_discard: %s", got)
+	}
+	if got := balloonDevice(&Toolchain{}, "linux"); !strings.Contains(got, "free-page-reporting=on") {
+		t.Errorf("linux: %s", got)
 	}
 }
 

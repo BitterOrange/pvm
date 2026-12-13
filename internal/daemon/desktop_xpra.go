@@ -102,6 +102,7 @@ func (s *Server) handleDesktopXpra(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	s.powerHold(spec.Name, holdApp, reasonApp)
 	size := r.URL.Query().Get("size")
 	if size == "" {
 		size = "1920x1080"

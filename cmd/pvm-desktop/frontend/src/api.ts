@@ -94,6 +94,12 @@ export interface VM {
   uptime_s: number; // how long a running VM has run
   tz: string; // the region its exit gave it
   locale: string;
+  autostart: boolean; // starts when the daemon starts at sign-in
+  // how a running VM is scheduled: perf, eco or full (power: off); "" when
+  // stopped or not known yet
+  power: "" | "perf" | "eco" | "full";
+  power_reason: string; // idle, busy, app, exec, input, start, login, off
+  power_since: string; // RFC 3339
 }
 
 export interface CatalogApp {
@@ -192,7 +198,9 @@ export interface Workspace {
 export interface Settings {
   default_vm: string;
   daemon_at_login: boolean;
+  daemon_at_login_old: boolean; // the login task predates autostart
   app_at_login: boolean;
+  power: "auto" | "off";
 }
 
 export interface Image {
@@ -401,6 +409,8 @@ export interface Backend {
   CreateWorkspace(request: CreateWorkspaceRequest): Promise<Task>;
   RemoveWorkspace(id: string, confirmed: boolean): Promise<Task>;
   SetDaemonAtLogin(on: boolean): Promise<Task>;
+  SetVMAutostart(name: string, on: boolean): Promise<Task>;
+  SetPower(mode: string): Promise<Task>;
   InstallQEMU(): Promise<Task>;
   InstallQEMUFromFile(path: string): Promise<Task>;
   UseOfficialQEMU(): Promise<Task>;

@@ -43,12 +43,14 @@ PVM Desktop (`pvm-desktop.exe`, Windows) is another client of the same daemon an
 - Text from VMs and the daemon API is shown as text and never interpreted as HTML.
 - App icons come from the VMs. The daemon accepts only PNG and SVG files of at most 256 KiB whose first bytes match their type, and the window shows them only as images, where an SVG runs no script and loads nothing; its content policy allows `data:` URLs for images and nothing else.
 - Opening the app at login is a per-user `Run` registry value that the app writes on request and the uninstaller removes.
+- The daemon's login task (`pvm daemon install`) is a per-user scheduled task that runs `pvm daemon start --at-login` with least privilege; it starts the VMs set with `pvm autostart`. When the daemon finds a task from an earlier version it rewrites it with the same program and user, without running it, unless the daemon runs for another `PVM_HOME`. On Windows the daemon also raises QEMU to above-normal priority with its vCPU threads lowest within it, and moves vCPU threads between CPU sets and power throttling states; these change only scheduling of the processes it started.
 
 ### The guest binary and channels
 
 - The Linux guest uses a separate binary with only `agent`, `map`, and `skill`. It has no host lifecycle, route, mount, exit, or `security` commands.
 - Every local guest user can use `map`; requests carry no VM name. The daemon derives the VM identity from that guest's virtio-serial channel and limits list, add, and remove operations to maps owned by that VM. These maps still create host loopback listeners into the current VM.
 - Each VM has a `pvm.stream` virtio-serial port for display, measurement and TCP port-map streams. Only the host daemon opens streams on it, by naming a target from a fixed allowlist in the guest agent (`novnc`, `xpra:<uid>`, clipboard targets, `tcp:<port>` to guest loopback). The guest cannot open a stream, connect to host addresses, or reach the network through it, so the VM's egress path and kill-switch are unchanged. TCP port maps carried over `pvm.stream` reach only `127.0.0.1:<port>` inside that VM and consume no gateway slirp socket. The daemon exposes these streams only through its own authenticated API.
+- `pvm ssh`, workspace transfers and `pvm ssh-config` reach a user VM's sshd through `pvm __ssh-stream <vm>`: the daemon opens the `tcp:22` stream on that VM's `pvm.stream` port through its authenticated API, and ssh still authenticates the VM user with the VM's pvm key. The gateway VM is no longer on that path; a VM without the port falls back to the gateway hop.
 - This reduced command surface is not an OS privilege sandbox. The guest agent service runs as root and accepts exec requests from the host, so the host retains full control of the guest. `pvm security` is a host command and is intentionally absent from the guest binary.
 
 ### The dashboard

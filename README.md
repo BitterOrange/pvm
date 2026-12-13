@@ -177,6 +177,14 @@ A window for the common tasks, on Windows with the native backend. Open it from 
 
 Every change runs `pvm.exe`, so the app can do nothing the CLI cannot. It needs the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 normally have. It has not yet been tested end to end from the installers. See [docs/design/gui.md](docs/design/gui.md).
 
+### Power and starting at sign-in
+
+On Windows the daemon schedules every running VM and gateway by load. An idle one runs in **eco**: its vCPUs on the efficiency cores of a hybrid CPU, under Windows' power saving, and QEMU's 1 ms timer requests ignored, which takes an idle VM's QEMU from about a quarter of a core to under a tenth. A VM that is busy, that just had an app, the desktop or a command opened, or that you are typing into over `pvm ssh` or one of its windows runs in **perf**: its vCPUs on the performance cores, at full speed. It returns to eco after a minute of idle. `pvm ls` shows the mode in its POWER column, and only VMs out of eco keep the host awake. `pvm power off` (or `power: off` in `~/.pvm/config.yaml`) runs every VM at full speed.
+
+In both modes QEMU's own threads, which carry the disk, the network and the streams of `pvm ssh` and `pvm app`, run ahead of its vCPUs, so a busy VM keeps answering. `pvm ssh` reaches a VM over its `pvm.stream` channel instead of through the gateway: keystrokes echo in about 3 ms instead of 23. On Windows the balloon no longer reports free pages, which QEMU there cannot give back to Windows: the reports froze the whole guest for seconds while its memory churned.
+
+`pvm autostart dev1 on` starts a VM when the daemon starts at sign-in, in eco until it is ready; `pvm autostart` lists them. The sign-in service of `pvm daemon install` starts them; on Windows the daemon updates a task from an earlier version by itself.
+
 ### Architecture
 
 The host `pvm` binary is the CLI and the daemon, and also runs as the VPS exit agent. VMs run a separate small guest agent. A managed gateway VM provides DNS, routing, the WireGuard tunnels and the kill switch.
@@ -273,7 +281,7 @@ Next:
 - `pvm desktop --modern`, the desktop as a host window, by default (1.6.x)
 - `pvm app` on WSL2
 - PerfVM on WHPX: a long soak on an AMD host
-- a virgl switch in pvm Desktop
+- a virgl switch in PVM Desktop
 
 Details and candidates are in [docs/roadmap.md](docs/roadmap.md).
 

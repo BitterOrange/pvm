@@ -426,9 +426,31 @@ v1.5.5 names the AVX profile PerfVM and drops the per-VM setting: every user VM 
 
 `pvm qemu ls` names the column PERFVM (and `--json` the field `perfvm`), `pvm qemu use --vm` prints whether the VM is a PerfVM from its next start or why not, and PVM Desktop shows the name in magenta, never translated, with "Compatible" for the others under WHPX.
 
-### Power throttling on Windows
+### Scheduling by load on Windows
 
-Windows decides for itself whether to throttle a process as background work (EcoQoS), and QEMU, which has no window, was throttled: in an idle WHPX VM Xpra's jpeg encoder took 29 ms a frame instead of 20, and with Chrome scrolling under `pvm app` it drew 18 to 21 frames a second instead of 24 to 27. Right after QEMU starts, pvm turns execution-speed throttling off for it with `SetProcessInformation(ProcessPowerThrottling)`, for every VM and the gateway. A failure is logged and the VM runs as before. In a 10-vCPU VM scrolling Claude Desktop, which kept its vCPUs well below full, it made no measurable difference. On battery the VM's vCPUs then draw what they need instead of what Windows would allow a background process; details in [app.md](app.md#lossless-small-updates).
+Windows decides for itself whether to throttle a process as background work (EcoQoS), and QEMU, which has no window, was throttled: in an idle WHPX VM Xpra's jpeg encoder took 29 ms a frame instead of 20, and with Chrome scrolling under `pvm app` it drew 18 to 21 frames a second instead of 24 to 27. Right after QEMU starts, pvm turns execution-speed throttling off for it (`SetProcessInformation(ProcessPowerThrottling)`); from v1.5.7 the power controller (`internal/daemon/power.go`, `internal/qemu/power_windows.go`) takes over once it knows the vCPU threads (QMP `query-cpus-fast`, whose `thread-id` is the Windows thread id).
+
+Measured on an i9-12900H (12 performance and 8 efficiency logical processors, read with `GetSystemCpuSetInformation` by efficiency class), with a WHPX Ubuntu 26.04 VM of 8 vCPUs and its 1-vCPU gateway, both idle unless noted:
+
+| What | Result |
+|---|---|
+| stress-ng int64 on 4 vCPUs, bogo ops/s | 2716 untouched (Windows throttles QEMU), 3200-3390 under EcoQoS, 3728-3856 on the efficiency cores, 4614-4819 on the performance cores or anywhere without throttling |
+| Idle QEMU, share of one core | 20-38%, for the VM and the gateway alike; the same on the efficiency or the performance cores, and with 6 of the 8 vCPUs offline: the cost is QEMU's own threads, not guest work (the vCPU threads used about 3%) |
+| Idle QEMU with `PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION` | 5-11%. QEMU calls `timeBeginPeriod(1)` at start (`os-win32.c`); ignoring it makes guest timers wake about 10 ms late (a 10 ms sleep: p50 1.3 ms late honoured, 10.4 ms ignored) |
+| ssh echo, 10 keystrokes a second | through the gateway p50 23 ms, p99 62-69; over `pvm.stream` p50 3.1-6.8 ms, p99 6-29 |
+| ssh echo under stress-ng cpu 16, hdd 4, vm 2 x 1 GiB | both paths stalled for 6 to 15 s; the guest itself did (a 10 ms sleep of a root process at nice -5 woke up to 6 s late). Without the balloon's free page reporting: no stall over 0.08 s, and ssh over `pvm.stream` p50 7 ms, p99 43, max 54 |
+
+So the controller runs each VM and gateway in one of three modes:
+
+- **eco** (idle): vCPU threads on the efficiency cores (`SetThreadSelectedCpuSets`), thread power throttling on, and the process ignores its timer resolution.
+- **perf** (busy): vCPU threads on the performance cores when there are at least as many as vCPUs, else anywhere, no throttling, timer resolution honoured.
+- **full** (`power: off`): anywhere, no throttling.
+
+In every mode QEMU runs at `ABOVE_NORMAL_PRIORITY_CLASS` with its vCPU threads at `THREAD_PRIORITY_LOWEST`, which is normal priority: the I/O threads (disk, network, chardevs, and so `pvm ssh` and the Xpra streams) run ahead of the vCPUs and the host's ordinary programs, and the vCPUs run with those programs. The class rises only once the vCPU threads are known and lowered. In one run each under the load above, before page reporting was turned off, that layout took ssh's p99 from 329 to 120 ms through the gateway.
+
+The controller samples the vCPU threads' CPU time every second (`GetThreadTimes`). Busy is at least min(0.5, 0.4 x vCPUs) vCPUs for two samples; eco returns after 60 s below half of that. Holds keep a VM in perf: a start by hand until ready and 60 s more; `pvm app`, `app attach` and `desktop` for 120 s; `pvm exec` for 30 s around the command; and input for 30 s, meaning any client-to-guest byte on an ssh stream after its first 5 s, or 512 bytes in 2 s on an Xpra or noVNC stream (an idle Xpra client sends less). A VM started at login (`pvm autostart`) stays in eco until ready, at most 10 minutes, so that it stays out of the way of the login. The vCPU threads are looked up only while the VM's lock is free, as QEMU's QMP socket serves one client and a start or a RAM-snapshot restore holds the lock while it uses it. Only user VMs out of eco keep the host awake; the gateway and idle VMs no longer do, so a laptop can sleep with VMs started at login.
+
+**Free page reporting.** The balloon device has run with `free-page-reporting=on` everywhere, so that a guest hands back pages it frees. QEMU on Windows cannot discard them (`ram_block_discard_shared_range: MADVISE not available`, logged for each report), and while guest memory churned the reports froze the whole guest for seconds (the table above). On Windows the device now runs with reporting off unless the build declares `ram_discard` in `pvmqemu.json`, which a build that discards with `DiscardVirtualMemory` will. The balloon itself has not been driven on Windows (`watchBalloon` skips it there); without reporting the device keeps only `deflate-on-oom`.
 
 ## Phases and exit criteria
 

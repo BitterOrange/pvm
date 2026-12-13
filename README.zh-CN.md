@@ -177,6 +177,14 @@ pvm workspace pull web
 
 每个改动都通过运行 `pvm.exe` 完成，所以应用做不了命令行做不了的事。它需要 Microsoft Edge WebView2 Runtime，Windows 10 和 11 通常自带。从安装包安装后的完整流程还没有测试过。详见 [docs/design/gui.md](docs/design/gui.md)。
 
+### 按负载调度与登录时启动
+
+在 Windows 上，daemon 按负载调度每台运行中的虚拟机和网关。空闲时运行在**能效**模式：vCPU 放到混合架构 CPU 的能效核上，启用 Windows 节能，并忽略 QEMU 的 1 ms 定时器请求，空闲虚拟机的 QEMU 占用因此从约四分之一个核降到十分之一以下。繁忙、刚打开过应用、桌面或命令，或者你正在通过 `pvm ssh` 或它的窗口输入的虚拟机，运行在**性能**模式：vCPU 放到性能核上全速运行；空闲一分钟后回到能效模式。`pvm ls` 的 POWER 列显示当前模式，只有不在能效模式的虚拟机会阻止宿主机睡眠。`pvm power off`（或在 `~/.pvm/config.yaml` 中设置 `power: off`）让所有虚拟机全速运行。
+
+两种模式下，QEMU 自己的线程（负责磁盘、网络以及 `pvm ssh` 和 `pvm app` 的数据流）都排在 vCPU 之前，所以繁忙的虚拟机也能及时响应。`pvm ssh` 改经虚拟机的 `pvm.stream` 通道连接，不再经过网关：按键回显从约 23 ms 降到约 3 ms。在 Windows 上，balloon 不再上报空闲内存页，因为那里的 QEMU 无法把它们还给 Windows：这些上报曾在客户机内存频繁变动时让整台客户机卡住数秒。
+
+`pvm autostart dev1 on` 让虚拟机在 daemon 随登录启动时一起启动，就绪前以能效模式运行；`pvm autostart` 列出这些虚拟机。由 `pvm daemon install` 安装的登录服务负责启动它们；在 Windows 上，daemon 会自动更新旧版本留下的登录任务。
+
 ### 架构
 
 宿主机上的 `pvm` 二进制既是命令行也是 daemon，还可以在 VPS 上作为出口 agent 运行。虚拟机里运行单独的小型 guest agent。由 pvm 管理的网关虚拟机负责 DNS、路由、WireGuard 隧道和 kill switch。
@@ -273,7 +281,7 @@ ufw route allow in on pvmexit1 out on eth0
 - `pvm desktop --modern`（桌面作为宿主机窗口）成为默认（1.6.x）
 - WSL2 上的 `pvm app`
 - WHPX 上的 PerfVM：在 AMD 主机上做长时间测试
-- pvm Desktop 里的 virgl 开关
+- PVM Desktop 里的 virgl 开关
 
 细节和候选项见 [docs/roadmap.md](docs/roadmap.md)。
 
