@@ -376,7 +376,9 @@ func (s *Server) prepareMountSlots(spec *vm.Spec) error {
 		change := update{path: s.P.MountSlot(spec.Name, slot), target: target}
 		fi, err := os.Lstat(change.path)
 		if err == nil {
-			if fi.Mode()&os.ModeSymlink == 0 {
+			// on Windows without Developer Mode the slot is a junction,
+			// which Go reports as irregular, not as a symlink
+			if !isMountSlotLink(fi) {
 				return fmt.Errorf("mount slot %s is not a daemon-managed symlink", change.path)
 			}
 			change.previous, err = os.Readlink(change.path)
