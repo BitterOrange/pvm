@@ -122,7 +122,7 @@ A VM's name in the list opens its page. The head has the state, the start stages
 - **Port maps**: from `/v1/maps`. Add runs `pvm map <vm> <host>:<guest> [--udp]`; Remove runs `pvm map rm <host> [--udp]`.
 - **Mounts**: from `/v1/vms/<vm>/mounts`. Mount asks for a host folder with the folder picker, a guest path and read-only, then runs `pvm mount <vm> [--read-only] <host>:<guest>`; Unmount runs `pvm mount rm <vm> <guest>`. The workspaces of the VM are listed below with a link to their screen. When the VM's QEMU build has no virtio-9p, as no QEMU for Windows has, Mount is off with a note pointing to sync and copy workspaces.
 - **Apps**: the installed catalog programs; window programs open from here, and Install opens the catalog.
-- **Advanced**: QEMU build, resources, default VM and delete, each with the dialog of the list.
+- **Advanced**: qemu build, start at sign-in, resources, default VM and delete, each with the dialog of the list. **Start at sign-in** runs `pvm autostart <vm> on|off`, with a note when the daemon does not start at sign-in or its task predates autostart.
 
 ### Diagnostics
 
@@ -173,6 +173,7 @@ Actions on a VM:
   - Window scale is `--scale 1|1.25|1.5|2`: how much the host enlarges the VM's windows, which the VM then draws at fewer pixels. It is a slider with a stop for each scale, named under the track, with the chosen one lit; a click on a name picks it too. Its value column is as wide as the renderer slider's number and "/ 4", so the two tracks end together. The dialog says that open windows are attached again to apply it and keep their size on the host.
 - **Install programs** runs `pvm app install <vm> <id>...` with the catalog programs picked, on a VM that is ready.
 - **Set as default** runs `pvm default-vm <vm>`.
+- A running VM shows **Performance** or **Efficiency** in the list and on its page (Scheduling), from `power` in `/v1/vms`, with why on hover (idle, busy, an app opened, a command, typing, a start by hand, a start at sign-in). Nothing shows at full speed (`power: off`) or on hosts that do not schedule VMs.
 
 ### Create
 
@@ -242,6 +243,7 @@ The workspace list shows the id, VM, mode, host folder and last transfer.
 
 - **Default VM** runs `pvm default-vm <vm>`, or `pvm default-vm --clear`.
 - **Start the daemon at login** runs `pvm daemon install` or `pvm daemon uninstall`, which manage the existing `pvm-daemon` scheduled task.
+- **Schedule VMs by load** runs `pvm power auto|off`. When the scheduled task predates autostart, a note says to turn **Start the daemon at login** off and on, which rewrites it.
 - **Open PVM Desktop at login** writes or removes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\pvm-desktop`.
 - **Language** shows the window in English or Simplified Chinese, or follows the language of Windows. The choice is the window's own: it is kept in the WebView2 profile, not in `config.yaml`, and runs no command. What pvm prints stays as it is in both: task titles, commands, output, error messages and the hint of a failed VM.
 - **Appearance** is light, dark, or follows Windows; kept in the WebView2 profile.

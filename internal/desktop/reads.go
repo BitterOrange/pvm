@@ -44,8 +44,14 @@ type vmInfo struct {
 		// QEMUBuild is the build the VM is pinned to; empty follows the
 		// default build.
 		QEMUBuild string `json:"qemu_build"`
+		Autostart bool   `json:"autostart"`
 	} `json:"spec"`
 	Running bool `json:"running"`
+	Power   *struct {
+		Mode   string    `json:"mode"`
+		Since  time.Time `json:"since"`
+		Reason string    `json:"reason"`
+	} `json:"power"`
 	// Uptime is a Go duration, for a running VM.
 	Uptime string `json:"uptime"`
 	Ready  bool   `json:"ready"`
@@ -151,6 +157,15 @@ type VM struct {
 	// TZ and Locale are the region the VM's exit gave it.
 	TZ     string `json:"tz"`
 	Locale string `json:"locale"`
+	// Autostart: the VM starts when the daemon starts at login.
+	Autostart bool `json:"autostart"`
+	// Power is how a running VM is scheduled: perf, eco or full (power:
+	// off), "" when not running or not known yet; PowerReason why (idle,
+	// busy, app, exec, input, start, login, off) and PowerSince since when
+	// (RFC 3339).
+	Power       string `json:"power"`
+	PowerReason string `json:"power_reason"`
+	PowerSince  string `json:"power_since"`
 }
 
 // VMs lists the user VMs; gateways are hidden.
@@ -190,6 +205,10 @@ func (a *App) VMs() ([]VM, error) {
 			Default: in.Spec.Name == cfg.DefaultVM,
 			QEMU:    in.Spec.QEMUBuild,
 			User:    in.Spec.User, IP: in.Spec.IP, TZ: in.Spec.TZ, Locale: in.Spec.Locale,
+			Autostart: in.Spec.Autostart,
+		}
+		if p := in.Power; p != nil && in.Running && p.Mode != "" {
+			v.Power, v.PowerReason, v.PowerSince = p.Mode, p.Reason, p.Since.UTC().Format(time.RFC3339)
 		}
 		if d, err := time.ParseDuration(in.Uptime); err == nil && in.Running {
 			v.UptimeS = int64(d / time.Second)
@@ -539,9 +558,14 @@ func (a *App) Workspaces() ([]Workspace, error) {
 // Settings is the state of the Settings screen.
 type Settings struct {
 	DefaultVM string `json:"default_vm"`
-	// DaemonAtLogin is whether the pvm-daemon scheduled task exists.
-	DaemonAtLogin bool `json:"daemon_at_login"`
-	AppAtLogin    bool `json:"app_at_login"`
+	// DaemonAtLogin is whether the pvm-daemon scheduled task exists, and
+	// DaemonAtLoginOld whether it predates autostart (it starts no VMs).
+	DaemonAtLogin    bool `json:"daemon_at_login"`
+	DaemonAtLoginOld bool `json:"daemon_at_login_old"`
+	AppAtLogin       bool `json:"app_at_login"`
+	// Power is config.yaml's power: auto schedules VMs by load, off runs
+	// them at full speed.
+	Power string `json:"power"`
 }
 
 func (a *App) Settings() (Settings, error) {
@@ -552,10 +576,14 @@ func (a *App) Settings() (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
-	s := Settings{DefaultVM: cfg.DefaultVM}
+	s := Settings{DefaultVM: cfg.DefaultVM, Power: "auto"}
+	if !cfg.PowerAuto() {
+		s.Power = "off"
+	}
 	if s.DaemonAtLogin, err = a.sys.daemonAtLogin(); err != nil {
 		return Settings{}, err
 	}
+	s.DaemonAtLoginOld = s.DaemonAtLogin && a.sys.daemonTaskOld()
 	if s.AppAtLogin, err = a.sys.appAtLogin(); err != nil {
 		return Settings{}, err
 	}

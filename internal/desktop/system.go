@@ -36,4 +36,7 @@ type system struct {
 	setAppAtLogin func(on bool) error
 	// daemonAtLogin is whether `pvm daemon install` registered its task.
 	daemonAtLogin func() (bool, error)
+	// daemonTaskOld is whether that task predates autostart, and so
+	// starts no VMs at login.
+	daemonTaskOld func() bool
 }

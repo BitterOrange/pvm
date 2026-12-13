@@ -21,11 +21,25 @@ func TestWindowsTaskIsPerUser(t *testing.T) {
 	for _, want := range []string{
 		`<LogonTrigger><Enabled>true</Enabled><UserId>HOST\dev &amp; co</UserId></LogonTrigger>`,
 		`<LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel>`,
-		`<Command>C:\Program Files\pvm\pvm.exe</Command><Arguments>daemon start</Arguments>`,
+		`<Command>C:\Program Files\pvm\pvm.exe</Command><Arguments>daemon start --at-login</Arguments>`,
 		`<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>`,
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("task definition lacks %s:\n%s", want, text)
 		}
+	}
+}
+
+func TestTaskCommandKeepsTheInstalledProgram(t *testing.T) {
+	def := decodeUTF16(windowsTask(`HOST\dev`, `C:\Program Files\pvm\pvm.exe`))
+	if got := taskCommand(def); got != `C:\Program Files\pvm\pvm.exe` {
+		t.Fatalf("command = %q", got)
+	}
+	if serviceState(def) != ServiceCurrent {
+		t.Fatal("a task with --at-login is current")
+	}
+	old := strings.Replace(def, "daemon start --at-login", "daemon start", 1)
+	if serviceState(old) != ServiceOld || taskCommand(old) == "" {
+		t.Fatal("a task without --at-login is old")
 	}
 }

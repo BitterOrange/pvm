@@ -1077,6 +1077,7 @@ func (s *Server) handleAppStart(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	s.powerHold(spec.Name, holdApp, reasonApp)
 	var req appStartRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, fmt.Errorf("bad request: %v", err))
@@ -1410,6 +1411,7 @@ func (s *Server) handleAppAttach(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	s.powerHold(spec.Name, holdApp, reasonApp)
 	lock := s.appLock(spec.Name)
 	lock.Lock()
 	defer lock.Unlock()

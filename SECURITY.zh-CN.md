@@ -40,12 +40,14 @@ PVM Desktop（`pvm-desktop.exe`，Windows）是同一个 daemon 和命令行的�
 - 来自虚拟机和 daemon API 的文本都按文本显示，从不当作 HTML 解析。
 - 应用图标来自虚拟机。daemon 只接受开头字节与类型相符、不超过 256 KiB 的 PNG 和 SVG 文件，窗口只把它们当作图片显示，此时 SVG 不运行脚本，也不加载任何内容；窗口的内容策略只对图片允许 `data:` URL。
 - “登录时打开应用”是应用按需写入的当前用户 `Run` 注册表值，卸载程序会删除它。
+- daemon 的登录任务（`pvm daemon install`）是当前用户的计划任务，以最低权限运行 `pvm daemon start --at-login`，负责启动用 `pvm autostart` 设置的虚拟机。daemon 发现旧版本留下的任务时，会用同一程序和同一用户重写它，但不立即运行；daemon 为其他 `PVM_HOME` 运行时不碰它。在 Windows 上，daemon 还会把 QEMU 提到高于正常的优先级、其中的 vCPU 线程设为最低，并在 CPU 集和节能状态之间移动 vCPU 线程；这些只改变它自己启动的进程的调度。
 
 ### 客户机二进制和通道
 
 - Linux 客户机使用单独的二进制，只有 `agent`、`map` 和 `skill`。它没有宿主机的生命周期、路由、挂载、出口或 `security` 命令。
 - 客户机内的每个本地用户都能使用 `map`；请求不带虚拟机名。daemon 根据该客户机的 virtio-serial 通道确定虚拟机身份，列出、添加和删除都只限于这台虚拟机自己的映射。这些映射仍会在宿主机回环地址上创建通往当前虚拟机的监听。
 - 每台虚拟机都有一个 `pvm.stream` virtio-serial 端口，用于显示、测量和 TCP 端口映射的数据流。只有宿主机 daemon 能在上面打开数据流，且只能指定客户机 agent 固定白名单里的目标（`novnc`、`xpra:<uid>`、剪贴板目标、指向客户机回环的 `tcp:<port>`）。客户机无法打开数据流、无法借它连接宿主机地址或访问网络，因此虚拟机的出网路径和 kill-switch 不受影响。经 `pvm.stream` 承载的 TCP 端口映射只能到达该虚拟机内的 `127.0.0.1:<port>`，不占用网关的 slirp socket。daemon 只通过自己的认证 API 暴露这些数据流。
+- `pvm ssh`、工作区传输和 `pvm ssh-config` 通过 `pvm __ssh-stream <vm>` 连接用户虚拟机的 sshd：daemon 经自己带认证的 API，在该虚拟机的 `pvm.stream` 端口上打开 `tcp:22` 数据流，ssh 仍然用这台虚拟机的 pvm 密钥认证虚拟机用户。网关虚拟机不再位于这条路径上；没有该端口的虚拟机回退到经网关的跳转。
 - 精简的命令集并不是操作系统层面的权限沙箱。客户机 agent 服务以 root 运行并接受来自宿主机的执行请求，所以宿主机对客户机保有完全控制。`pvm security` 是宿主机命令，有意不放进客户机二进制。
 
 ### 状态页

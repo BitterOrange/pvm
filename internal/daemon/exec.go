@@ -100,6 +100,10 @@ func (s *Server) exec(w http.ResponseWriter, r *http.Request, req execRequest, s
 		return
 	}
 	spec, err := s.getSpec(name)
+	if err == nil {
+		s.powerHold(spec.Name, holdExec, reasonExec)
+		defer s.powerHold(spec.Name, holdExec, reasonExec)
+	}
 	if err != nil {
 		writeErr(w, 404, err)
 		return

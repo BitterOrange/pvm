@@ -38,6 +38,7 @@ type vmInfoView struct {
 		DiskGB        int    `json:"disk_gb"`
 		IdentityReset bool   `json:"identity_reset,omitempty"`
 		SSHKeyName    string `json:"ssh_key_name,omitempty"`
+		Autostart     bool   `json:"autostart,omitempty"`
 	} `json:"spec"`
 	Running           bool   `json:"running"`
 	PID               int    `json:"pid"`
@@ -55,6 +56,28 @@ type vmInfoView struct {
 		Stage  string `json:"stage"`
 		Detail string `json:"detail"`
 	} `json:"stages"`
+	// Power is how the daemon schedules a running VM (Windows).
+	Power *struct {
+		Mode   string  `json:"mode"`
+		Reason string  `json:"reason"`
+		Load   float64 `json:"load"`
+		Error  string  `json:"error"`
+	} `json:"power"`
+}
+
+// powerText is a VM's POWER column: eco, or perf with why it is there.
+func powerText(in vmInfoView) string {
+	p := in.Power
+	if p == nil {
+		return "-"
+	}
+	switch {
+	case p.Mode == "eco", p.Mode == "full":
+		return p.Mode
+	case p.Reason == "busy" || p.Reason == "":
+		return p.Mode
+	}
+	return p.Mode + " (" + p.Reason + ")"
 }
 
 type imageBuildOptions struct {
@@ -451,7 +474,16 @@ func CmdList(args []string) int {
 		return failErr(writeJSONOut(map[string]any{"status": "completed", "data": infos}))
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tIMAGE\tROLE\tSTATUS\tIP\tCPU\tMEM\tUSER\tUPTIME")
+	// the daemon reports power where it schedules VMs by load (Windows)
+	withPower := false
+	for _, in := range infos {
+		withPower = withPower || in.Power != nil
+	}
+	header := "NAME\tIMAGE\tROLE\tSTATUS\tIP\tCPU\tMEM\tUSER\tUPTIME"
+	if withPower {
+		header += "\tPOWER"
+	}
+	fmt.Fprintln(tw, header)
 	var failed, slow []string
 	now := time.Now()
 	for _, in := range infos {
@@ -474,8 +506,12 @@ func CmdList(args []string) int {
 		if in.Spec.MemMB >= 1024 && in.Spec.MemMB%1024 == 0 {
 			mem = fmt.Sprintf("%dG", in.Spec.MemMB/1024)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n",
+		line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s",
 			in.Spec.Name, in.Spec.Image, role, status, ip, in.Spec.CPUs, mem, in.Spec.User, in.Uptime)
+		if withPower {
+			line += "\t" + powerText(in)
+		}
+		fmt.Fprintln(tw, line)
 	}
 	tw.Flush()
 	for _, line := range append(failed, slow...) {
@@ -897,12 +933,9 @@ func vmSSHArgs(p *paths.Paths, info *vmInfoView) ([]string, string) {
 		sshArgs = append(sshArgs, "-p", strconv.Itoa(info.Spec.SSHPort))
 		target = fmt.Sprintf("%s@127.0.0.1", info.Spec.User)
 	} else {
-		// user VMs live behind the cluster gateway. -J would spawn the
-		// hop ssh WITHOUT our flags (default known_hosts, no key), so
-		// build the ProxyCommand by hand.
-		proxy := fmt.Sprintf("ssh -F /dev/null -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -i %s -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=10 -o ConnectionAttempts=1 -W %%h:%%p -p %d %s@127.0.0.1",
-			vm.ProxyCommandQuote((&vm.Spec{SSHKeyName: info.GatewaySSHKeyName}).SSHKeyPath(p)), info.GatewaySSH, info.GatewayUser)
-		sshArgs = append(sshArgs, "-o", "ProxyCommand="+proxy)
+		// user VMs are reached over their pvm.stream channel, or through
+		// the cluster gateway when they have none (sshProxy)
+		sshArgs = append(sshArgs, "-o", "ProxyCommand="+sshProxy(info.Spec.Name))
 		target = fmt.Sprintf("%s@%s", info.Spec.User, info.Spec.IP)
 	}
 	return sshArgs, target

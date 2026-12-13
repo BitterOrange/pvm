@@ -39,6 +39,7 @@ import {
   openFiles,
   openTerminal,
   perfMark,
+  powerMark,
   resizeDialog,
   settingRows,
   stageBars,
@@ -318,6 +319,8 @@ function overview(vm: VM): Child[] {
         address !== "" && h("dd", { lang: "en" }, address),
         vm.ip !== "" && h("dt", null, t.vm.vmIP),
         vm.ip !== "" && h("dd", null, h("code", null, vm.ip)),
+        vm.power !== "" && h("dt", null, t.vm.powerTitle),
+        vm.power !== "" && h("dd", null, powerMark(vm) ?? t.vm.powerFull, " ", h("span", { class: "hint" }, t.vms.powerWhy[vm.power_reason as keyof typeof t.vms.powerWhy] ?? "")),
         h("dt", null, t.vm.tzLocale),
         h("dd", { lang: "en" }, [tz, locale].filter(Boolean).join(" · ") || "-"),
         h("dt", { lang: "en" }, "QEMU"),
@@ -729,6 +732,15 @@ function advancedTab(vm: VM): Child[] {
             )
           : button(t.vms.setDefault, () => run(["vm:" + vm.name], () => backend().SetDefaultVM(vm.name)), { size: "sm", disabled: working, key: "vmpage:default" }),
       ),
+      row(
+        t.vm.autostartTitle,
+        [
+          t.vm.autostartHint,
+          vm.autostart && data.settings && !data.settings.daemon_at_login && h("span", { class: "hint--warn" }, t.vm.autostartNoDaemon),
+          vm.autostart && data.settings?.daemon_at_login_old && h("span", { class: "hint--warn" }, t.vm.autostartOldTask),
+        ],
+        autostartSwitch(vm, working),
+      ),
       row(t.vm.resourcesTitle, [t.vms.specs(vm.cpus, memory(vm.mem_mb), vm.disk_gb)], button(t.vm.resizeButton, () => resizeDialog(vm), { size: "sm", disabled: waiting, key: "vmpage:resize" })),
       row(
         h("span", { class: "danger-text" }, t.vm.deleteTitle),
@@ -737,6 +749,20 @@ function advancedTab(vm: VM): Child[] {
       ),
     ),
   ];
+}
+
+function autostartSwitch(vm: VM, working: boolean): HTMLElement {
+  const box = h("input", {
+    type: "checkbox",
+    class: "switch",
+    role: "switch",
+    "aria-label": t.vm.autostartTitle,
+    disabled: working,
+    "data-key": "vmpage:autostart",
+    onchange: () => run(["vm:" + vm.name], () => backend().SetVMAutostart(vm.name, box.checked)),
+  });
+  box.checked = vm.autostart;
+  return box;
 }
 
 const panels: Record<Tab, (vm: VM) => Child[]> = {

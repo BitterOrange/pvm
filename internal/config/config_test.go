@@ -22,6 +22,9 @@ func TestLoadDefaultsAndValidation(t *testing.T) {
 		{"documents", "defaults: {}\n---\nupdate_check: true\n", 0, false, true},
 		{"default vm", "default_vm: dev1\n", native.DefaultMemMB(), false, false},
 		{"bad default vm", "default_vm: a/b\n", 0, false, true},
+		{"power off", "power: off\n", native.DefaultMemMB(), false, false},
+		{"power auto", "power: auto\n", native.DefaultMemMB(), false, false},
+		{"bad power", "power: eco\n", 0, false, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.yaml")
@@ -108,5 +111,30 @@ func TestSetDefaultVM(t *testing.T) {
 				t.Fatalf("file rewritten: %q", got)
 			}
 		})
+	}
+}
+
+func TestSetPower(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("# mine\ndefault_vm: dev1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetPower(path, "off"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "# mine\ndefault_vm: dev1\npower: off\n" {
+		t.Fatalf("file = %q", got)
+	}
+	if cfg, err := Load(path); err != nil || cfg.PowerAuto() || cfg.DefaultVM != "dev1" {
+		t.Fatalf("load = %+v, %v", cfg, err)
+	}
+	if err := SetPower(path, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "# mine\ndefault_vm: dev1\n" {
+		t.Fatalf("file = %q", got)
+	}
+	if err := SetPower(path, "eco"); err == nil {
+		t.Fatal("power eco accepted")
 	}
 }

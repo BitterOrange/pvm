@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
+	"github.com/huangzheng2016/pvm/internal/daemon"
 	"github.com/huangzheng2016/pvm/internal/fsutil"
 )
 
@@ -30,6 +31,10 @@ func hostSystem() system {
 		appAtLogin:    appAtLogin,
 		setAppAtLogin: setAppAtLogin,
 		daemonAtLogin: daemonAtLogin,
+		daemonTaskOld: func() bool {
+			st, err := daemon.ServiceAtLogin(nil)
+			return err == nil && st == daemon.ServiceOld
+		},
 	}
 }
 

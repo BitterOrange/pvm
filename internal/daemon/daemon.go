@@ -44,7 +44,11 @@ type Server struct {
 	// and each use resolves the selected QEMU build through qsel.
 	TC    *qemu.Toolchain
 	Accel qemu.Accel
-	qsel  qemuSelect
+	// AtLogin: the login service started the daemon (daemon run
+	// --at-login), so it starts the VMs set to autostart once the
+	// clusters are back.
+	AtLogin bool
+	qsel    qemuSelect
 
 	blockedMu sync.Mutex
 	blocked   map[int]string // cluster id -> why it waits for a usable QEMU
@@ -62,6 +66,7 @@ type Server struct {
 	desktopForwards     map[string]*streamForward
 	desktopXpraForwards map[string]*streamForward
 	apps                appHost
+	power               powerHost
 
 	agentDialLocks sync.Map   // name -> chan struct{}
 	agentMu        sync.Mutex // guards agents
@@ -145,6 +150,9 @@ type vmInfo struct {
 	LastError         string       `json:"last_error,omitempty"`
 	JobID             string       `json:"job_id,omitempty"`
 	Stages            []StageEvent `json:"stages,omitempty"`
+	// Power is how a running VM is scheduled on the host, where pvm
+	// schedules VMs by load (Windows).
+	Power *powerView `json:"power,omitempty"`
 }
 
 type lastStage struct {
@@ -348,6 +356,8 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/vms/{name}", s.handleGet)
 	mux.HandleFunc("DELETE /v1/vms/{name}", s.handleDelete)
 	mux.HandleFunc("POST /v1/vms/{name}/start", s.handleStart)
+	mux.HandleFunc("POST /v1/vms/{name}/autostart", s.handleAutostartSet)
+	mux.HandleFunc("POST /v1/autostart", s.handleAutostartRun)
 	mux.HandleFunc("POST /v1/vms/{name}/stop", s.handleStop)
 	mux.HandleFunc("POST /v1/vms/{name}/clone", s.handleClone)
 	mux.HandleFunc("POST /v1/vms/{name}/resize", s.handleResize)
@@ -533,6 +543,7 @@ func (s *Server) buildVMInfo(sp *vm.Spec) (vmInfo, error) {
 		info.Running = true
 		info.PID = st.PID
 		info.Uptime = time.Since(st.Started).Round(time.Second).String()
+		info.Power = s.powerInfo(sp.Name)
 	}
 	events := s.stages(sp.Name)
 	info.Ready = info.Running && !sp.IdentityReset && stagesReady(events)
@@ -951,6 +962,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.resetStages(spec.Name)
+	s.powerStartHold(spec.Name)
 	task := s.beginAgentInstall(spec.Name)
 	defer s.finishAgentInstall(spec.Name, task)
 	inst, man, err := s.startVM(task.ctx, spec)
@@ -1219,7 +1231,13 @@ func (s *Server) StopAllVMs() {
 	s.updateKeepAwake()
 }
 
+// updateKeepAwake keeps the host awake while a VM runs. Where the power
+// controller runs, it decides instead: only VMs out of eco keep the host
+// awake (setKeepAwake).
 func (s *Server) updateKeepAwake() {
+	if qemu.PowerSupported() {
+		return
+	}
 	s.keepAwakeOnce.Do(func() { s.keepAwake = keepawake.NewManager() })
 	active := false
 	if specs, err := vm.ListAll(s.P); err == nil {
@@ -1230,6 +1248,11 @@ func (s *Server) updateKeepAwake() {
 			}
 		}
 	}
+	s.keepAwake.SetActive(active)
+}
+
+func (s *Server) setKeepAwake(active bool) {
+	s.keepAwakeOnce.Do(func() { s.keepAwake = keepawake.NewManager() })
 	s.keepAwake.SetActive(active)
 }
 
@@ -1497,10 +1520,25 @@ func Run(p *paths.Paths, srv *Server) error {
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- httpSrv.Serve(ln) }()
-	go srv.recoverClusters(serveCtx)
+	go func() {
+		srv.recoverClusters(serveCtx)
+		if srv.AtLogin && serveCtx.Err() == nil {
+			srv.autostartVMs()
+		}
+	}()
 	go srv.watchQEMU(serveCtx.Done())
 	go srv.runAdmissionLoop(serveCtx)
 	go srv.runMihomoUpdates(serveCtx)
+	go srv.runPower(serveCtx)
+	go func() {
+		// an upgrade keeps the login task it had; one from before
+		// autostart starts no VMs
+		if done, err := RefreshLoginService(p); err != nil {
+			log.Printf("login service: %v", err)
+		} else if done {
+			log.Printf("login service updated to start the autostart VMs")
+		}
+	}()
 	wsMountsDone := make(chan struct{})
 	go func() {
 		srv.workspaceMounts().run(serveCtx, 5*time.Second)

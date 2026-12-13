@@ -233,6 +233,19 @@ export const zh: Messages = {
   },
 
   vms: {
+    powerPerf: "性能",
+    powerEco: "能效",
+    powerWhy: {
+      idle: "空闲：在能效核上运行，并启用 Windows 节能",
+      busy: "繁忙：在性能核上运行",
+      app: "刚打开了应用或桌面",
+      exec: "刚在其中运行了命令",
+      input: "你正在输入或操作它的窗口",
+      start: "手动启动：就绪前以及就绪后一分钟内",
+      login: "登录时启动：就绪前保持能效",
+      off: "config.yaml 设置了 power: off",
+      pending: "正在启动",
+    },
     details: (name) => "打开 " + name + " 的详情页",
     detailsItem: "打开详情",
     runItem: "用命令打开程序…",
@@ -754,6 +767,9 @@ export const zh: Messages = {
     daemonAtLoginHint: "虚拟机、出口和工作区都由它管理。",
     appAtLogin: "登录时打开 PVM Desktop",
     appAtLoginHint: "登录 Windows 后打开这个窗口。",
+    daemonTaskOld: "守护进程的登录任务早于“登录时启动虚拟机”功能。把“登录时启动守护进程”关掉再打开即可更新。",
+    power: "按负载调度虚拟机",
+    powerHint: "空闲的虚拟机在能效核上运行并启用 Windows 节能；繁忙或正在使用的虚拟机在性能核上运行。关闭后所有虚拟机全速运行。",
     advanced: "高级",
     slow: "慢",
     open: "打开",
@@ -916,6 +932,12 @@ export const zh: Messages = {
   },
 
   vm: {
+    powerTitle: "调度",
+    powerFull: "全速",
+    autostartTitle: "登录时启动",
+    autostartHint: "守护进程在登录时启动后启动这台虚拟机，就绪前以能效模式运行。",
+    autostartNoDaemon: "守护进程不会在登录时启动；请在设置里打开。",
+    autostartOldTask: "守护进程的登录任务早于这项功能；请在设置里把“登录时启动守护进程”关掉再打开。",
     tabs: { overview: "概览", snapshot: "快照", ports: "端口映射", mounts: "挂载", apps: "应用", advanced: "高级" },
     state: "状态",
     cpuMemory: "CPU · 内存",

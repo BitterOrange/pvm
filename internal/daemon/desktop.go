@@ -108,6 +108,7 @@ func (s *Server) handleDesktop(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, err)
 		return
 	}
+	s.powerHold(spec.Name, holdApp, reasonApp)
 	if spec.Role == "gateway" || spec.ClusterID == 0 {
 		writeErr(w, 400, fmt.Errorf("vm %s is not a cluster vm", name))
 		return

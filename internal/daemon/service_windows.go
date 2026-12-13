@@ -19,7 +19,8 @@ import (
 
 const windowsTaskName = "pvm-daemon"
 
-// windowsTask is the task definition: run `pvm daemon start` when this
+// windowsTask is the task definition: run `pvm daemon start --at-login`,
+// which also starts the VMs set to autostart, when this
 // user logs on. `schtasks /SC ONLOGON` means any user's logon, which
 // needs an administrator; a logon trigger and principal limited to the
 // current user do not. The task starts the daemon hidden and detached
@@ -46,7 +47,7 @@ func windowsTask(userID, exe string) []byte {
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
   </Settings>
   <Actions Context="Author">
-    <Exec><Command>` + esc(exe) + `</Command><Arguments>daemon start</Arguments></Exec>
+    <Exec><Command>` + esc(exe) + `</Command><Arguments>daemon start --at-login</Arguments></Exec>
   </Actions>
 </Task>
 `
@@ -71,6 +72,60 @@ func ServiceInstall(p *paths.Paths) error {
 		return err
 	}
 	exe, _ = filepath.EvalSymlinks(exe)
+	if err := createTask(exe); err != nil {
+		return err
+	}
+	runCmd := exec.Command("schtasks", "/Run", "/TN", windowsTaskName)
+	fsutil.ConfigureHiddenCmd(runCmd)
+	_ = runCmd.Run()
+	return nil
+}
+
+// RefreshLoginService rewrites a login task that predates autostart, so
+// that it starts the autostart VMs from the next login, without running
+// it now. It keeps the task's program, which is the installed pvm and
+// not necessarily this one, and leaves the task alone for a daemon of
+// another pvm home (PVM_HOME), which the task does not start. A
+// missing task stays missing.
+func RefreshLoginService(p *paths.Paths) (bool, error) {
+	if os.Getenv("PVM_HOME") != "" {
+		return false, nil
+	}
+	cmd := exec.Command("schtasks", "/Query", "/TN", windowsTaskName, "/XML")
+	fsutil.ConfigureHiddenCmd(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return false, nil
+	}
+	def := decodeUTF16(out)
+	if serviceState(def) != ServiceOld {
+		return false, nil
+	}
+	exe := taskCommand(def)
+	if exe == "" {
+		return false, fmt.Errorf("the login task %s names no program; run `pvm daemon install`", windowsTaskName)
+	}
+	return true, createTask(exe)
+}
+
+// taskCommand is the program a task definition runs.
+func taskCommand(def string) string {
+	var t struct {
+		Actions struct {
+			Exec struct {
+				Command string `xml:"Command"`
+			} `xml:"Exec"`
+		} `xml:"Actions"`
+	}
+	// the definition declares UTF-16, which it no longer is once decoded
+	def = strings.Replace(def, `encoding="UTF-16"`, `encoding="UTF-8"`, 1)
+	if err := xml.Unmarshal([]byte(def), &t); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(t.Actions.Exec.Command)
+}
+
+func createTask(exe string) error {
 	u, err := user.Current()
 	if err != nil {
 		return err
@@ -93,10 +148,33 @@ func ServiceInstall(p *paths.Paths) error {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return schtasksErr("create", err, out)
 	}
-	runCmd := exec.Command("schtasks", "/Run", "/TN", windowsTaskName)
-	fsutil.ConfigureHiddenCmd(runCmd)
-	_ = runCmd.Run()
 	return nil
+}
+
+// ServiceAtLogin reports the login task: ServiceNone when there is none,
+// ServiceOld when it predates autostart, else ServiceCurrent.
+func ServiceAtLogin(p *paths.Paths) (ServiceState, error) {
+	cmd := exec.Command("schtasks", "/Query", "/TN", windowsTaskName, "/XML")
+	fsutil.ConfigureHiddenCmd(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		// schtasks fails the same way for a missing task and others
+		return ServiceNone, nil
+	}
+	return serviceState(decodeUTF16(out)), nil
+}
+
+func decodeUTF16(b []byte) string {
+	if len(b) >= 2 && b[0] == 0xFF && b[1] == 0xFE {
+		b = b[2:]
+		u := make([]uint16, len(b)/2)
+		for i := range u {
+			u[i] = uint16(b[2*i]) | uint16(b[2*i+1])<<8
+		}
+		return string(utf16.Decode(u))
+	}
+	// UTF-16 without a byte order mark
+	return strings.ReplaceAll(string(b), "\x00", "")
 }
 
 func ServiceUninstall(p *paths.Paths) error {

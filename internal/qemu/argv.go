@@ -271,7 +271,7 @@ func BuildArgs(t *Toolchain, c *VMConfig) ([]string, error) {
 		// The daemon samples guest memory every few seconds; a sudden
 		// allocation outruns it, so the guest may take pages back from
 		// the balloon before its OOM killer runs.
-		args = append(args, "-device", "virtio-balloon-pci,free-page-reporting=on,deflate-on-oom=on")
+		args = append(args, "-device", balloonDevice(t, runtime.GOOS))
 	}
 	if c.Incoming != "" {
 		args = append(args, "-incoming", c.Incoming)
@@ -399,4 +399,18 @@ func netArgs(n Network) []string {
 			"-device", "virtio-net-pci,netdev=net0",
 		}
 	}
+}
+
+// balloonDevice is the balloon's -device on goos. Free page reporting
+// hands the guest's free pages back to the host. qemu on Windows cannot
+// discard them unless the build declares ram_discard, and the reports
+// then froze the whole guest for seconds while its memory churned
+// (measured under WHPX: a 10 ms sleep woke up to 6 s late during
+// stress-ng --vm, and 0.08 s without reporting), so it is off there.
+func balloonDevice(t *Toolchain, goos string) string {
+	reporting := "on"
+	if goos == "windows" && (t == nil || !t.Declares[DeclareRAMDiscard]) {
+		reporting = "off"
+	}
+	return "virtio-balloon-pci,free-page-reporting=" + reporting + ",deflate-on-oom=on"
 }

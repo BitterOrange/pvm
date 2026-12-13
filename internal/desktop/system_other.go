@@ -13,5 +13,6 @@ func hostSystem() system {
 		appAtLogin:    func() (bool, error) { return false, errWindowsOnly },
 		setAppAtLogin: func(bool) error { return errWindowsOnly },
 		daemonAtLogin: func() (bool, error) { return false, errWindowsOnly },
+		daemonTaskOld: func() bool { return false },
 	}
 }
