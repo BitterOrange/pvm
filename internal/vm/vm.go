@@ -408,8 +408,20 @@ func Create(p *paths.Paths, tc *qemu.Toolchain, spec *Spec) error {
 }
 
 // Delete removes the VM directory. Caller must stop the VM first.
+// Delete removes the VM's folder. On Windows a process that looks up one
+// of the VM's socket endpoints while the folder is being removed writes
+// its .tcp file back (paths.SocketEndpoint), and the folder is then not
+// empty; that can only happen while the folder exists, so another pass
+// clears it.
 func Delete(p *paths.Paths, name string) error {
-	return os.RemoveAll(p.VMDir(name))
+	var err error
+	for i := 0; i < 5; i++ {
+		if err = os.RemoveAll(p.VMDir(name)); err == nil {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return err
 }
 
 func UsedSSHPorts(p *paths.Paths) (map[int]bool, error) {

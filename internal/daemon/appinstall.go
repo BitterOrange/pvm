@@ -15,6 +15,7 @@ import (
 
 	"github.com/huangzheng2016/pvm/internal/agent"
 	"github.com/huangzheng2016/pvm/internal/apps"
+	"github.com/huangzheng2016/pvm/internal/image"
 	"github.com/huangzheng2016/pvm/internal/vm"
 )
 
@@ -176,7 +177,7 @@ func (s *Server) installCatalogApp(ctx context.Context, spec *vm.Spec, ac *agent
 	stdout, stderr := lineWriter(out), lineWriter(out)
 	// The guest's own limit only backs up the daemon's, which reports the
 	// timeout. spec.User is a validated name and travels as one argument.
-	res, err := ac.ExecStreamContext(sctx, []string{"env", "PVM_USER=" + spec.User, "bash", "-s"}, strings.NewReader(a.Script), int(appInstallTimeout/time.Second)+60, func(f *agent.Frame) {
+	res, err := ac.ExecStreamContext(sctx, []string{"env", "PVM_USER=" + spec.User, "bash", "-s"}, strings.NewReader(image.SnapContentFunc+a.Script), int(appInstallTimeout/time.Second)+60, func(f *agent.Frame) {
 		data, derr := base64.StdEncoding.DecodeString(f.DataB64)
 		if derr != nil {
 			return

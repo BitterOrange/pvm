@@ -23,11 +23,14 @@ if [ ! -x "/usr/bin/firefox" ]; then
   fi
 fi
 if [ "$ID" = ubuntu ]; then
-  # snapd installs the content snaps Firefox needs along with it, but does
-  # not retry one whose download failed
-  for p in $(sed -n 's/^ *default-provider: *\([a-z0-9-]*\).*/\1/p' /snap/firefox/current/meta/snap.yaml | sort -u); do
-    snap list "$p" >/dev/null 2>&1 || snap install "$p"
-  done
+  # the content snaps Firefox needs, which snapd does not retry
+  snap_content firefox
+  # /usr/bin/firefox calls xdg-settings; without it Firefox still starts,
+  # after a "not found" line
+  if ! command -v xdg-settings >/dev/null; then
+    { $apt update && $apt install -y xdg-utils; } ||
+      echo "warning: could not install xdg-utils; Firefox works without it, but prints xdg-settings: not found" >&2
+  fi
   # On its first start the snap copies the profiles in ~/.mozilla/firefox,
   # but Mozilla's deb keeps newer ones in ~/.config/mozilla/firefox: copy
   # those the same way, into a snap that has no profiles yet
