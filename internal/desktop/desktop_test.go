@@ -1282,7 +1282,7 @@ func TestSecretsStayInTheBackend(t *testing.T) {
 // on App is reachable from JavaScript; add it here on purpose.
 var boundMethods = []string{
 	"AddExit", "AddMount", "AddShortcut", "AddWarpExit", "AppIcons", "AppSettings", "AuditVM", "Catalog", "CheckForUpgrade", "CheckQEMUAgain", "CheckVM",
-	"CleanQEMU", "ClearDefaultVM", "CloneWorkspace", "ConfigureApps", "CreateDefaults", "CreateExitInvite", "CreateVM", "CreateWorkspace", "DefaultExit", "DeleteVM", "DeployExit", "Disk", "Doctor",
+	"CleanQEMU", "ClearDefaultVM", "CloneWorkspace", "ConfigureApps", "CreateDefaults", "CreateExitInvite", "CreateVM", "CreateWorkspace", "DefaultExit", "DeleteVM", "DeployExit", "Disk", "Doctor", "EnableVirgl",
 	"EndLaunchCard", "Exits", "ExplainRoute", "ExportClientConfig", "ExportDiag", "Images", "ImportMihomoExit", "ImportMihomoSubscription", "InstallApps", "InstallQEMU", "InstallQEMUBuild",
 	"InstallQEMUFromFile", "InstalledApps", "LaunchCard", "MapPort", "MihomoNodeHealth", "MihomoNodes", "Mounts", "OpenDataFolder", "OpenFiles", "OpenTerminal", "OpenWorkspaceFiles",
 	"OpenWorkspaceFolder", "OpenWorkspaceTerminal", "PickFolder", "PickMihomoFile", "PickQEMUArchive", "PickSaveFile", "Ports",

@@ -400,16 +400,16 @@ func TestAppConfigRoutes(t *testing.T) {
 		}
 		return strings.TrimSpace(rr.Body.String())
 	}
-	if got, want := call("GET", ""), `{"audio":"out","audio_silence":"skip","clipboard":"off","drop":false,"gpu":"off","keyring":"off","motion":"default","motion_mode":"system","render_cpus":2,"scale":1}`; got != want {
+	if got, want := call("GET", ""), `{"audio":"out","audio_silence":"skip","clipboard":"off","drop":false,"gpu":"off","keyring":"off","motion":"default","motion_mode":"system","render_cpus":2,"scale":1,"virgl":false,"virgl_next":false}`; got != want {
 		t.Errorf("a vm without app state: %s, want %s", got, want)
 	}
 	// PUT also says whether a client, or pvm desktop's, is attached, to
 	// attach it again; with none, a new scale moves no window
 	set := call("PUT", `{"clipboard":"both","drop":true,"audio":"off","audio_silence":"send","render_cpus":0,"scale":1.25,"keyring":"host","gpu":"gl"}`)
-	if got := call("GET", ""); set != `{"attached":false,"audio":"off","audio_silence":"send","clipboard":"both","desktop_attached":false,"drop":true,"gpu":"gl","keyring":"host","motion":"default","motion_mode":"system","render_cpus":0,"scale":1.25}` || got != `{"audio":"off","audio_silence":"send","clipboard":"both","drop":true,"gpu":"gl","keyring":"host","motion":"default","motion_mode":"system","render_cpus":0,"scale":1.25}` {
+	if got := call("GET", ""); set != `{"attached":false,"audio":"off","audio_silence":"send","clipboard":"both","desktop_attached":false,"drop":true,"gpu":"gl","keyring":"host","motion":"default","motion_mode":"system","render_cpus":0,"scale":1.25,"virgl":false,"virgl_next":false}` || got != `{"audio":"off","audio_silence":"send","clipboard":"both","drop":true,"gpu":"gl","keyring":"host","motion":"default","motion_mode":"system","render_cpus":0,"scale":1.25,"virgl":false,"virgl_next":false}` {
 		t.Errorf("after the change: GET %s, PUT answered %s", got, set)
 	}
-	if got := call("PUT", `{"render_cpus":4}`); got != `{"attached":false,"audio":"off","audio_silence":"send","clipboard":"both","desktop_attached":false,"drop":true,"gpu":"gl","keyring":"host","motion":"default","motion_mode":"system","render_cpus":4,"scale":1.25}` {
+	if got := call("PUT", `{"render_cpus":4}`); got != `{"attached":false,"audio":"off","audio_silence":"send","clipboard":"both","desktop_attached":false,"drop":true,"gpu":"gl","keyring":"host","motion":"default","motion_mode":"system","render_cpus":4,"scale":1.25,"virgl":false,"virgl_next":false}` {
 		t.Errorf("render cpus 4: %s", got)
 	}
 	if got := call("PUT", `{"motion":"reduce"}`); !strings.Contains(got, `"motion":"reduce","motion_mode":"reduce"`) {
@@ -419,13 +419,13 @@ func TestAppConfigRoutes(t *testing.T) {
 		t.Errorf("motion default: %s", got)
 	}
 	// the defaults are not stored
-	if got := call("PUT", `{"audio_silence":"skip","scale":1,"gpu":"off"}`); !strings.Contains(got, `"audio_silence":"skip"`) || !strings.Contains(got, `"scale":1}`) || !strings.Contains(got, `"gpu":"off"`) {
+	if got := call("PUT", `{"audio_silence":"skip","scale":1,"gpu":"off"}`); !strings.Contains(got, `"audio_silence":"skip"`) || !strings.Contains(got, `"scale":1,`) || !strings.Contains(got, `"gpu":"off"`) {
 		t.Errorf("audio silence skip, scale 1, gpu off: %s", got)
 	}
 	if st, err := s.loadAppState("dev1"); err != nil || st.AudioSilence != "" || st.Scale != 0 || st.GPU != "" {
 		t.Errorf("stored audio silence %q, scale %v, gpu %q, %v; want the defaults left out", st.AudioSilence, st.Scale, st.GPU, err)
 	}
-	if got := call("PUT", `{"scale":2}`); !strings.Contains(got, `"scale":2}`) {
+	if got := call("PUT", `{"scale":2}`); !strings.Contains(got, `"scale":2,`) {
 		t.Errorf("scale 2: %s", got)
 	}
 	// off is kept, unlike the other defaults: an undecided VM may still be
@@ -562,14 +562,15 @@ func TestAppLaunchChromiumGPU(t *testing.T) {
 		prog, gpu string
 		virgl     bool
 		argv, env []string
-		fail      bool
+		software  bool // prints appGPUSoftware
 	}{
 		{"plain", "gl", true, []string{"plain", "a"}, nil, false},
 		{"plain", "gl", false, []string{"plain", "a"}, nil, false},
 		{"electron", "off", false, []string{"electron", "--disable-gpu", "a"}, nil, false},
 		{"electron", "off", true, []string{"electron", "--disable-gpu", "a"}, nil, false},
 		{"electron", "gl", true, []string{"electron", "--use-gl=angle", "--use-angle=gl", "a"}, []string{"MESA_GL_VERSION_OVERRIDE=3.3COMPAT", "MESA_GLSL_VERSION_OVERRIDE=330"}, false},
-		{"electron", "gl", false, nil, nil, true},
+		// without the virgl GPU, gl draws in software and says so
+		{"electron", "gl", false, []string{"electron", "--disable-gpu", "a"}, nil, true},
 	} {
 		name := tc.prog + "/" + tc.gpu
 		os.Remove(argv)
@@ -578,17 +579,11 @@ func TestAppLaunchChromiumGPU(t *testing.T) {
 		c := exec.Command("sh", "-c", script)
 		c.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin")
 		out, err := c.CombinedOutput()
-		if tc.fail {
-			if err == nil || !hasLine(string(out), appNeedsVirgl) {
-				t.Errorf("%s without virgl: err %v, out %q, want %s", name, err, out, appNeedsVirgl)
-			}
-			if _, err := os.Stat(argv); err == nil {
-				t.Errorf("%s without virgl started the app", name)
-			}
-			continue
-		}
 		if err != nil {
 			t.Fatalf("%s: %v: %s", name, err, out)
+		}
+		if hasLine(string(out), appGPUSoftware) != tc.software {
+			t.Errorf("%s virgl %v: output %q, want %s %v", name, tc.virgl, out, appGPUSoftware, tc.software)
 		}
 		raw, err := os.ReadFile(argv)
 		if err != nil {

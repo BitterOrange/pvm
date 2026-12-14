@@ -83,6 +83,13 @@ export const en = {
     gpuOff: "In software",
     gpuHint:
       "How Chromium and Electron programs, such as Chrome and Claude Desktop, draw. In software their windows reach this computer at more frames a second. On the VM's virgl GPU they take less CPU, but each frame must be read back from the GPU, so scrolling and animations are less smooth; without the virgl GPU these programs do not start. Applies to programs started afterwards.",
+    virglTitle: (vm: string) => "Give " + vm + " the virgl GPU?",
+    virglAsk: (vm: string) =>
+      "Drawing on the VM's GPU needs the virgl GPU, which " + vm + " does not have. pvm gives it one from its next start; until then those programs draw in software. A VM with a virgl GPU has no RAM snapshots.",
+    virglNone: (vm: string) =>
+      vm + "'s qemu build has no virgl GPU, so these programs keep drawing in software. A build with one shows VIRGL in pvm qemu ls.",
+    virglYes: "Give it the GPU and save",
+    virglSaveAnyway: "Save anyway",
     motion: "Animations",
     motionDefault: "Default",
     motionSystem: "Follow Windows",

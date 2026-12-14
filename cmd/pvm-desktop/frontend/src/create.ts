@@ -1,4 +1,4 @@
-import { backend, errorText, type CatalogApp, type CreateRequest, type Image, type Task } from "./api";
+import { backend, type CatalogApp, type CreateRequest, errorText, type Image, type QEMUBuild, type Task } from "./api";
 import { banner, button, callout, command, field, focusKey, fold, h, input, mono, redraw, select, type Child } from "./dom";
 import { onLanguage, t } from "./i18n";
 import { icon } from "./icons";
@@ -235,6 +235,7 @@ function commands(r: CreateRequest): string[] {
   const list = [
     ["pvm create --name", r.name || "...", "--image", r.image, "--user", r.user, "--cpus", r.cpus, "--mem", r.mem_mb, "--disk", r.disk_gb, "--no-start"]
       .concat(r.qemu !== "" ? ["--qemu", r.qemu] : [])
+      .concat(r.virgl ? ["--virgl"] : [])
       .join(" "),
   ];
   if (r.exit !== "" && r.exit !== "default") {
@@ -294,12 +295,24 @@ function request(): CreateRequest {
       gpu: changed("gpu"),
       motion: changed("motion"),
       motion_mode: "",
+      virgl: false,
+      virgl_next: false,
+      virgl_ok: false,
       render_cpus: !renderCpus.touched() || renderCpus.value() === newAppConfig.render_cpus ? "" : renderCpus.value(),
       scale: changed("scale"),
     },
     apps: programBoxes.filter((b) => b.checked).map((b) => b.value),
     qemu: qemu.build.value === "default" ? "" : qemu.build.value,
+    // GPU drawing on the VM's GPU needs the virgl GPU: a new VM gets one
+    // when its build has it, and draws in software otherwise
+    virgl: changed("gpu") === "gl" && chosenBuild()?.virgl === true,
   };
+}
+
+// chosenBuild is the build the new VM will run on.
+function chosenBuild(): QEMUBuild | undefined {
+  const id = qemu.build.value;
+  return (data.qemuBuilds ?? []).find((b) => (id === "default" ? b.default : b.id === id));
 }
 
 const head = h("header", { class: "page-head" });

@@ -55,6 +55,7 @@ export interface QEMUBuild {
   virtio_9p: boolean;
   withdrawn: string;
   perfvm: boolean; // validated for PerfVM under WHPX
+  virgl: boolean; // a VM on it can have a virgl GPU
   size_mb: number; // project builds only
   installed_at: string; // RFC 3339, project builds only
 }
@@ -230,6 +231,11 @@ export interface AppConfig {
   gpu: string; // off or gl: how Chromium and Electron apps draw
   motion: string; // default, system, reduce or full: whether apps animate
   motion_mode: string; // what default is for this VM; read only
+  // read only: whether the VM has the virgl GPU gpu gl draws on, gets it at
+  // its next start, and whether its build has one
+  virgl: boolean;
+  virgl_next: boolean;
+  virgl_ok: boolean;
 }
 
 export interface CreateRequest {
@@ -243,6 +249,7 @@ export interface CreateRequest {
   app_config: AppConfig;
   apps: string[];
   qemu: string;
+  virgl: boolean; // a virgl GPU, which GPU drawing on the VM's GPU needs
 }
 
 export interface Resources {
@@ -414,6 +421,7 @@ export interface Backend {
   SetDaemonAtLogin(on: boolean): Promise<Task>;
   SetVMAutostart(name: string, on: boolean): Promise<Task>;
   SetPower(mode: string): Promise<Task>;
+  EnableVirgl(name: string): Promise<Task>;
   InstallQEMU(): Promise<Task>;
   InstallQEMUFromFile(path: string): Promise<Task>;
   UseOfficialQEMU(): Promise<Task>;

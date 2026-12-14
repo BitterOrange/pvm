@@ -57,6 +57,10 @@ type Spec struct {
 	// Virgl gives the VM a virgl GPU, which needs a build that declares
 	// virgl; see qemu.VMConfig.Virgl.
 	Virgl bool `json:"virgl,omitempty"`
+	// VirglNext asks for the virgl GPU from the VM's next cold start: set
+	// while it ran (pvm qemu use --vm --virgl, or pvm Desktop when an
+	// app setting needs it), as a GPU can only be added to a stopped VM.
+	VirglNext bool `json:"virgl_next,omitempty"`
 
 	// cluster membership (user VMs)
 	ClusterID int    `json:"cluster_id,omitempty"`

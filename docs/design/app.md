@@ -197,7 +197,7 @@ Measured in a 1-vCPU WHPX VM on a host at 125%: gedit at 1450x849 in the VM, thr
 
 ## GPU drawing for Chromium apps
 
-The launch script recognizes a Chromium program by `v8_context_snapshot.bin` next to the binary and passes it what `pvm app config <vm> --gpu off|gl` asks for. `off`, the default and stored as no value, draws in software; `gl` draws on the virgl GPU, and in a VM without virgl makes the script fail with `NEEDS_VIRGL`, and `pvm app` says how to turn the GPU on or switch to `off`.
+The launch script recognizes a Chromium program by `v8_context_snapshot.bin` next to the binary and passes it what `pvm app config <vm> --gpu off|gl` asks for. `off`, the default and stored as no value, draws in software; `gl` draws on the virgl GPU; in a VM without virgl the script draws in software instead and prints `GPU_SOFTWARE`, and `pvm app` says so in its note, with the way to give the VM the GPU from its next start.
 
 What a virgl guest offers Chromium, in Ubuntu 26.04 on Xtigervnc: desktop OpenGL 2.1 (compatibility profile) and OpenGL ES 3.1, with the renderer string `virgl (ANGLE (NVIDIA, ...))`, as the host draws through ANGLE too. Chrome without flags gets no usable GPU process and falls back to software.
 

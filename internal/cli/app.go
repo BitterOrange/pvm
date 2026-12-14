@@ -274,6 +274,9 @@ func CmdApp(args []string) int {
 			GPU          string  `json:"gpu"`
 			Motion       string  `json:"motion"`
 			MotionMode   string  `json:"motion_mode"`
+			Virgl        bool    `json:"virgl"`
+			VirglNext    bool    `json:"virgl_next"`
+			VirglOK      bool    `json:"virgl_ok"`
 			// Attached is a client connected to the vm; RescaleError says
 			// why its windows were not sized for a new scale.
 			Attached     bool   `json:"attached"`
@@ -312,8 +315,10 @@ func CmdApp(args []string) int {
 		}
 		if _, ok := body["gpu"]; ok {
 			fmt.Println("the gpu setting applies to Chromium and Electron apps started from now on")
-			if out.GPU == "gl" {
-				fmt.Printf("it needs the virgl GPU: without it those apps do not start (turn it on with `pvm qemu use --vm %s --virgl`)\n", vmName)
+			if out.GPU == "gl" && !out.Virgl {
+				if code := offerVirgl(p, vmName, out.VirglNext, out.VirglOK); code != 0 {
+					return code
+				}
 			}
 			delete(body, "gpu")
 		}
@@ -968,4 +973,27 @@ func prepareApp(c *daemon.Client, vm string) error {
 			return nil
 		}
 	}
+}
+
+// offerVirgl handles --gpu gl on a VM without the virgl GPU: those apps
+// draw in software until it has one. At a terminal it asks to give the VM
+// the GPU from its next start, which also ends its RAM snapshots;
+// elsewhere it names the command.
+func offerVirgl(p *paths.Paths, vm string, next, ok bool) int {
+	switch {
+	case next:
+		fmt.Printf("%s gets the virgl GPU at its next start; until then those apps draw in software\n", vm)
+		return 0
+	case !ok:
+		fmt.Printf("%s's qemu build has no virgl GPU, so those apps draw in software; a build with one is in pvm qemu ls (VIRGL)\n", vm)
+		return 0
+	case !stdinIsTTY():
+		fmt.Printf("%s has no virgl GPU, so those apps draw in software; give it one from its next start with `pvm qemu use --vm %s --virgl`\n", vm, vm)
+		return 0
+	}
+	if !confirmAction(os.Stdin, os.Stdout, vm+" has no virgl GPU, so those apps draw in software. Give it one from its next start? A VM with a virgl GPU has no RAM snapshots") {
+		fmt.Println("those apps draw in software")
+		return 0
+	}
+	return qemuUseVM(p, vm, "", true, false)
 }
