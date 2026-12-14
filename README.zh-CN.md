@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-单个二进制的个人 QEMU 开发虚拟机：一条命令创建隔离的 Linux 开发机，并让它的全部流量经由你自己的 VPS 出网。
+pvm（Proxied Virtual Machine，代理虚拟机）运行隔离的 QEMU 虚拟机：它们的流量只从你选定的出口出去，出口断开时虚拟机随之断网，不会改走宿主机的网络。单个二进制，一条命令创建 Linux 开发机，并让它的全部流量经由你自己的 VPS 出网。
 
 ## 亮点
 
@@ -279,13 +279,18 @@ ufw route allow in on pvmexit1 out on eth0
 - **v1.4.0**：`pvm qemu`，使用固定的 pvm-qemu 构建或本平台官方 QEMU；M1 Mac 上网关可以启动。
 - **v1.3.x**：PVM Desktop、应用目录、密钥环设置、`pvm app` 的窗口缩放和输入法。
 
+高优先级：
+
+- `pvm app`：窗口更快（在客户机里缩放而不是在客户端缩放、共享内存、合成滚动）
+- 耗时操作（烘焙镜像、创建虚拟机、安装应用或 pvm-qemu 构建）显示每一步、每步自己的进度和剩余时间；创建失败后可以在 PVM Desktop 里重试
+
 接下来：
 
+- 镜像管理：`pvm image rm` 和 `prune`、标出过时的镜像，以及 PVM Desktop 里的镜像页面
 - PVM Desktop：从安装包完整测试、自行更新、托盘图标、应用的桌面快捷方式，以及卸载目录应用
 - `pvm desktop --modern`（桌面作为宿主机窗口）成为默认（1.6.x）
 - WSL2 上的 `pvm app`
 - WHPX 上的 PerfVM：在 AMD 主机上做长时间测试
-- PVM Desktop 里的 virgl 开关
 
 细节和候选项见 [docs/roadmap.md](docs/roadmap.md)。
 

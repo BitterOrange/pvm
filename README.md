@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Personal QEMU dev VMs in a single binary: create an isolated Linux development machine with one command and route all of its traffic through your own VPS.
+pvm (Proxied Virtual Machine) runs isolated QEMU VMs whose traffic leaves only through the exit you choose, and that go offline when that exit is down. One binary creates a Linux development machine with one command and routes all of its traffic through your own VPS.
 
 ## Highlights
 
@@ -279,13 +279,18 @@ Recent releases (all versions are in [docs/release-notes](docs/release-notes), e
 - **v1.4.0**: `pvm qemu`, with pinned pvm-qemu builds or the platform's official QEMU; the gateway boots on M1 Macs.
 - **v1.3.x**: PVM Desktop, the app catalog, the keyring setting, window scale and input methods in `pvm app`.
 
+High priority:
+
+- `pvm app`: faster windows (scaling in the guest instead of the client, shared memory, composited scrolling)
+- Long operations (baking an image, creating a VM, installing an app or a pvm-qemu build) show every step, its own progress and the time left; a failed create can be retried from PVM Desktop
+
 Next:
 
+- image management: `pvm image rm` and `prune`, outdated images flagged, and an Images page in PVM Desktop
 - PVM Desktop: tested from the installers, updating itself, a tray icon, desktop shortcuts for apps, and uninstalling catalog apps
 - `pvm desktop --modern`, the desktop as a host window, by default (1.6.x)
 - `pvm app` on WSL2
 - PerfVM on WHPX: a long soak on an AMD host
-- a virgl switch in PVM Desktop
 
 Details and candidates are in [docs/roadmap.md](docs/roadmap.md).
 

@@ -2,9 +2,92 @@
 
 Planned work for the next release of this fork. Items move to the release notes once they ship; the Roadmap sections of README.md and README.zh-CN.md list the next few in one line each and are updated in the same release.
 
-## Planned
+## High priority
 
-- **The name: Proxied Virtual Machine (PVM).** The command and the project stay `pvm`; the abbreviation gets a meaning that says what sets it apart: a VM whose traffic leaves only through the exit you choose. Proposed form: "Proxied Virtual Machine (PVM)", without "The"; to be agreed with the upstream owner. Once agreed, the first sentence names it and states the fail-closed exit, so it does not read as a VM with an HTTP proxy set, for example "PVM (Proxied Virtual Machine) runs isolated VMs whose traffic leaves only through the exit you choose, and stops when that exit is down." It goes in README.md and README.zh-CN.md, SKILL.md and `pvm skill` together, the first line of `pvm --help`, and the installers' product description, with PVM Desktop's About text optional. Nothing is renamed: not the binaries, the module path, `~/.pvm` or the paths inside guests.
+Next in line, each written to be picked up on its own. The Xpra work starts first.
+
+- **`pvm app`: Xpra speed, starting now.** Measured on WHPX with Xpra 6.5.6 and the Windows client, the time goes to the number of pixels and to the app's own drawing. Xpra encodes at most 36 to 45 Mpx/s whatever the encoding; sending text losslessly (v1.5.2, v1.5.6) took text scrolling from about 11 to 19-24 fps. Three proposals, measured and adopted one at a time:
+  1. *Scale in the guest instead of the client.* `pvm app config --scale` has the Xpra client enlarge the windows (`--desktop-scaling`), which is the slow part. gedit drag-select at 1450x849, all rgb24, measured as the client's ack latency (`Xpra_cmd info` on the host):
+     - client scale 1.25: 113 ms;
+     - scale 1: 14 ms;
+     - the app itself drawing at 1.25 (`GDK_DPI_SCALE`, window 1812x1061, the same visible size): 15 ms.
+
+     For a host display scaled above 100%, set the scale in the guest instead and keep the client at 1:
+     - GTK: `GDK_SCALE` or `GDK_DPI_SCALE`;
+     - X resources: `Xft.dpi`;
+     - Qt: `QT_SCALE_FACTOR`;
+     - Chromium and Electron: `--force-device-scale-factor`.
+
+     `--scale` stays the opt-in that trades sharp text for fewer pixels. The guest draws more pixels than with `--scale`, so measure scroll fps both ways before choosing the default.
+  2. *mmap over ivshmem.* Pixels go through shared memory instead of the `pvm.stream` channel. A prototype on WSL2/KVM:
+     - Firefox at 1800x1100 scrolled at 11 fps instead of 9, with 172 ms latency instead of 232;
+     - the Xpra server used 55% instead of 77%, and the guest agent 8% instead of 21%.
+
+     It needs pvm-qemu support on Windows, where builds have only `memory-backend-ram` and no `ivshmem`:
+     - a shared memory backend that the Windows Xpra client can map as a named section (`mmap.mmap(0, size, name)`), plus `ivshmem-plain`;
+     - a capability in `pvmqemu.json`;
+     - hot-plug onto a free `pcie-root-port`;
+     - the server's `--mmap` on the device's BAR2 resource.
+
+     Scope it with pvm-qemu first.
+  3. *Composited scrolling in Chromium apps.* Try `--enable-prefer-compositing-to-lcd-text`: Chromium may then scroll by moving layers instead of repainting them. The guest's fontconfig sets `rgba=rgb`, which may be what keeps Chromium off that path. Untested; measure scroll fps and text quality in Claude Desktop and Chrome.
+
+  Measure delivered fps as the window's `total_pixels` delta divided by its size (`xpra info`), never Chromium's own frame counter. Check GPU paths with `xpra screenshot`. Done when each proposal is measured on WHPX against master, kept only if it gains, and its numbers are in [docs/design/app.md](design/app.md).
+
+- **Progress for long operations: every step, its own progress, and the time left.** These operations show a few stage lines today (`[5/5] provision`), and a bake shows raw apt output for many minutes:
+  - baking an image;
+  - creating a VM;
+  - `pvm app install`;
+  - installing a pvm-qemu build (`pvm qemu install`).
+
+  Wanted, in the CLI and in PVM Desktop alike:
+  - The named steps of the operation, with the current one marked, and inside a step its own progress wherever it can be measured:
+    - *Bake:*
+      - base image download (bytes);
+      - first boot and cloud-init;
+      - package prefetch (packages and MiB of the parallel download, as in `[provision] 615 packages, 620 MiB`);
+      - apt upgrade and install (packages set up out of the total);
+      - the Firefox snap and its content snaps (download progress of snapd's change);
+      - system configuration;
+      - shutdown;
+      - flattening the disk (qemu-img percent);
+      - publishing.
+    - *Create:*
+      - the image: cached, downloaded or baked, with the bake's steps nested;
+      - the disk;
+      - boot and cloud-init;
+      - the guest agent;
+      - the gateway and route;
+      - ready.
+    - *App install:* per app, its script's steps (repository, download, install), and the Xpra app support that a window app gets first.
+    - *pvm-qemu build:*
+      - download (bytes);
+      - attestation and checksum checks;
+      - unpacking;
+      - capability probe and test start.
+  - Time left. Where there is a byte count, it comes from the measured rate. Otherwise it comes from how long the same step took on this host before, recorded under `~/.pvm`. Until either exists it shows as unknown, never as a guess.
+  - One machine-readable event stream (the daemon's job events and `--json`), which both the CLI and PVM Desktop render, so that the app parses no human output.
+  - A failure names the step it failed in and keeps the finished steps on screen.
+
+  Where to start:
+  - daemon stages: `internal/daemon/progress.go`;
+  - CLI rendering: `internal/cli/progress.go`;
+  - the bake: `internal/image/bake.go` and `provision.go`;
+  - catalog installs: `internal/daemon/appinstall.go`;
+  - pvm-qemu downloads: `internal/qemu/fetch.go`;
+  - PVM Desktop tasks: `internal/desktop/task.go`.
+
+- **Retry a failed create.** When Create fails before the VM exists, PVM Desktop's task offers Retry, which runs the same create with the form's values; the form stays filled. Such failures include:
+  - the image download or bake failed;
+  - a check refused the request.
+
+  A bake that failed keeps its build VM, so Retry resumes the bake instead of starting over.
+
+  When the VM exists and a later step failed (boot, provision), Retry is not a second create. The VM's page offers what fits its state: start again, or delete and create again.
+
+  The CLI prints the command to run again in both cases. Decide from the daemon's answer, which says whether the VM was created, not from the error text.
+
+## Planned
 
 - **`pvm app` beyond native Windows, and input method text in programs without ibus.** WSL2 support, and the clipboard bridge on Linux hosts, which carries text only, sends guest text back to the guest and ignores password managers' markers (the macOS bridge was run end to end and fixed in v1.5.1; see [docs/design/app.md](design/app.md#clipboard)), and `pvm app` windows on Windows again since the upstream merge. Input method text now goes in through an ibus engine in the Xpra server. The `xdotool` fallback, for programs without ibus and for text sent before the engine is registered, could lose a character from the first word and once showed stray characters; the cause was not found. Install the MSI end to end. See [docs/design/app.md](design/app.md#input-methods).
 - **`pvm app`: input method candidates beyond Windows.** Since v1.3.4 the candidates of a host input method open at the app's text cursor on Windows hosts. Left: the macOS and Linux clients, which need their own way to place the input method's window, and a Chromium app's cursor moved without a click or a key, as by scrolling. See [docs/design/app.md](design/app.md#input-methods).
@@ -33,6 +116,26 @@ Planned work for the next release of this fork. Items move to the release notes 
   - macOS and Linux builds.
 
 - **PVM Desktop updates itself.** PVM Desktop is the client and the pvm daemon the server, so they update separately. Desktop checks for a newer release, downloads the installer that matches how it was installed (the `_setup.exe` or the `_setup.msi`), verifies it the way pvm verifies its own releases (attestation and `SHA256SUMS`), and runs it. It can also run `pvm upgrade` for the local pvm, and later for a remote one (WSL2, another host). Until then `pvm upgrade` updates only `pvm.exe`, and the installer updates the app.
+
+- **Image management, part 1: the CLI.** A golden image is 4 to 5 GB, and every bake adds a version (v1, v2, ...) that is never removed. VMs' disks use one exact version as their backing file, so removing the files by hand breaks VMs. Add:
+  - `pvm image rm <distro:version> [vN]`, which refuses while a VM's disk is backed by that version and names those VMs;
+  - `pvm image prune`, which removes every version that no VM uses and that is not the newest, after showing the space it frees and asking;
+  - a recipe version recorded in each golden image, raised whenever the bake gains a fix (such as Firefox's content snaps in v1.5.11). `pvm image list` and `pvm create` then name images baked from an older recipe and suggest a rebake.
+
+  Show in `pvm image list`, also with `--json`, for each image:
+  - size;
+  - when it was baked;
+  - the QEMU build that baked it;
+  - which VMs use it;
+  - whether it is the default.
+
+- **Image management, part 2: an Images page in PVM Desktop.** On top of part 1, since the app only runs `pvm.exe`. The page lists base and golden images with the same fields, and offers:
+  - bake and rebake, with the step progress above;
+  - set as the default;
+  - remove an unused image;
+  - clean up old versions.
+
+  The Create form marks an image from an older recipe and offers the rebake.
 
 ## Candidates
 
