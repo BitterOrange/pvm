@@ -18,6 +18,6 @@ func keepFullSpeed(int) {}
 
 func HostCPUs() (HostCores, error) { return HostCores{}, errPowerUnsupported }
 
-func ApplyPower(int, []int, PowerMode, HostCores) error { return errPowerUnsupported }
+func ApplyPower(int, string, []int, PowerMode, HostCores) error { return errPowerUnsupported }
 
 func ThreadsCPUTime([]int) (time.Duration, error) { return 0, errPowerUnsupported }

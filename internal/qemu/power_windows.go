@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
 	"time"
 	"unsafe"
 
@@ -21,6 +22,7 @@ var (
 	procSetThreadPriority          = kernel32.NewProc("SetThreadPriority")
 	procSetPriorityClass           = kernel32.NewProc("SetPriorityClass")
 	procGetThreadTimes             = kernel32.NewProc("GetThreadTimes")
+	procGetProcessIdOfThread       = kernel32.NewProc("GetProcessIdOfThread")
 )
 
 const (
@@ -119,21 +121,37 @@ func HostCPUs() (HostCores, error) {
 // qemu's 1 ms timer resolution is ignored; perf moves them to the
 // performance cores; full leaves them anywhere. tids may be empty while
 // the vCPU threads are not known yet.
-func ApplyPower(pid int, tids []int, mode PowerMode, cores HostCores) error {
+func ApplyPower(pid int, started string, tids []int, mode PowerMode, cores HostCores) error {
+	// One handle, opened only if the process is the qemu that was
+	// recorded (its creation time), and held while pvm changes it, so
+	// that a PID Windows handed to another process is never touched.
+	h, err := windows.OpenProcess(processSetInformation|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(h)
+	var creation, exit, kernel, user windows.Filetime
+	if err := windows.GetProcessTimes(h, &creation, &exit, &kernel, &user); err != nil {
+		return err
+	}
+	if strconv.FormatInt(creation.Nanoseconds(), 10) != started {
+		return fmt.Errorf("process %d is no longer the qemu that was started", pid)
+	}
 	var errs []error
 	// the class rises only with the vCPUs lowered in it, or they would
 	// run above the host's programs
 	if len(tids) > 0 {
-		if err := setPriorityClass(pid); err != nil {
-			errs = append(errs, err)
+		if r, _, err := procSetPriorityClass.Call(uintptr(h), aboveNormalPriority); r == 0 {
+			errs = append(errs, fmt.Errorf("SetPriorityClass: %w", err))
 		}
 	}
 	timer := uint32(0)
 	if mode == PowerEco {
 		timer = throttleIgnoreTimerRes
 	}
-	if err := setProcessThrottling(pid, throttleExecutionSpeed|throttleIgnoreTimerRes, timer); err != nil {
-		errs = append(errs, err)
+	s := throttlingState{1, throttleExecutionSpeed | throttleIgnoreTimerRes, timer}
+	if r, _, err := procSetProcessInformation.Call(uintptr(h), processPowerThrottling, uintptr(unsafe.Pointer(&s)), unsafe.Sizeof(s)); r == 0 {
+		errs = append(errs, fmt.Errorf("SetProcessInformation: %w", err))
 	}
 	sets := cores.cpuSetsFor(mode, len(tids))
 	eco := uint32(0)
@@ -141,31 +159,22 @@ func ApplyPower(pid int, tids []int, mode PowerMode, cores HostCores) error {
 		eco = throttleExecutionSpeed
 	}
 	for _, tid := range tids {
-		if err := setVCPUThread(tid, sets, eco); err != nil {
+		if err := setVCPUThread(pid, tid, sets, eco); err != nil {
 			errs = append(errs, fmt.Errorf("vCPU thread %d: %w", tid, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func setPriorityClass(pid int) error {
-	h, err := windows.OpenProcess(processSetInformation, false, uint32(pid))
-	if err != nil {
-		return err
-	}
-	defer windows.CloseHandle(h)
-	if r, _, err := procSetPriorityClass.Call(uintptr(h), aboveNormalPriority); r == 0 {
-		return fmt.Errorf("SetPriorityClass: %w", err)
-	}
-	return nil
-}
-
-func setVCPUThread(tid int, sets []uint32, eco uint32) error {
+func setVCPUThread(pid, tid int, sets []uint32, eco uint32) error {
 	h, err := windows.OpenThread(threadSetInformation|threadSetLimitedInfo|threadQueryLimitedInfo, false, uint32(tid))
 	if err != nil {
 		return err
 	}
 	defer windows.CloseHandle(h)
+	if owner, _, _ := procGetProcessIdOfThread.Call(uintptr(h)); int(owner) != pid {
+		return fmt.Errorf("thread %d is no longer one of qemu's", tid)
+	}
 	var p uintptr
 	if len(sets) > 0 {
 		p = uintptr(unsafe.Pointer(&sets[0]))
