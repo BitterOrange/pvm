@@ -264,6 +264,7 @@ ufw route allow in on pvmexit1 out on eth0
 
 近期版本（全部版本见 [docs/release-notes](docs/release-notes)，每个版本的中文版为 `vX.Y.Z.zh-CN.md`）：
 
+- **v1.5.9**：`pvm app config --motion` 设置虚拟机里的程序是否播放动画（在 Windows 的兼容 CPU 上默认减少），PVM Desktop 也有自己的“动画”设置；从程序快捷方式启动时 PVM Desktop 保持自己的任务栏图标；运行中的虚拟机显示它实际运行的 qemu 构建，而不是之后更改的默认构建；虚拟机列表和虚拟机页面的应用设置保持同步。
 - **v1.5.8**：Windows 重启后，若旧进程 PID 被分配给受保护进程，虚拟机或网关不再卡在 `login:`；未开启开发者模式的 Windows 上虚拟机可以再次启动（目录联接形式的挂载槽位）；pvm-qemu `11.1.3-pvm3` 成为 Windows 上推荐的构建，在它上面空闲的虚拟机会把释放的内存还给 Windows。
 - **v1.5.7**：在 Windows 上，空闲的虚拟机和网关在能效核上节能运行，繁忙或正在使用时在性能核上运行（`pvm power`，`pvm ls` 的 POWER 列），只有繁忙的虚拟机阻止宿主机睡眠；`pvm autostart` 让虚拟机随登录启动；Windows 上繁忙的虚拟机不再卡住数秒，因为那里关闭了 balloon 的空闲页上报；`pvm ssh` 改经 `pvm.stream`，回显约 3 ms，原来约 23 ms。
 - **v1.5.6**：`pvm exit invite` 经 SSH 在出口的 VPS 上生成一次性邀请串，PVM Desktop 的“生成邀请”可以用了；`pvm app config --gpu gl` 让 Chromium 和 Electron 应用在 virgl GPU 上绘制；`pvm app` 里滚动文字改为无损发送，帧率约提高一倍；Ubuntu 的 Firefox 等 snap 应用有了声音，在 pvm 桌面里会说明为何无法启动；Windows 上的 QEMU 不再被当作后台任务限流。
