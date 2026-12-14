@@ -3,7 +3,7 @@ import { badge, banner, button, callout, command, fold, h, loading, mono, select
 import { choice, choose, t, type Choice } from "./i18n";
 import { icon } from "./icons";
 import { act, busy, data, nav, toast } from "./store";
-import { chooseTheme, chooseWhenStopped, theme, whenStopped, type Theme, type WhenStopped } from "./theme";
+import { chooseMotion, chooseTheme, chooseWhenStopped, motion, theme, whenStopped, type Motion, type Theme, type WhenStopped } from "./theme";
 
 // A section is a titled group of rows, as on the VM's Advanced tab.
 const section = (title: string, ...rows: Child[]): HTMLElement =>
@@ -112,7 +112,16 @@ function general(): HTMLElement {
     theme(),
     { id: "settings-theme", "data-key": "settings:theme", onchange: () => chooseTheme(look.value as Theme) },
   );
-  return section(t.settings.general, row(t.settings.language, t.settings.languageHint, lang), row(t.settings.themeLabel, "", look));
+  const anim = select(
+    [
+      { value: "system", label: t.settings.followSystem },
+      { value: "reduce", label: t.settings.motionReduce },
+      { value: "full", label: t.settings.motionFull },
+    ],
+    motion(),
+    { id: "settings-motion", "data-key": "settings:motion", onchange: () => chooseMotion(anim.value as Motion) },
+  );
+  return section(t.settings.general, row(t.settings.language, t.settings.languageHint, lang), row(t.settings.themeLabel, "", look), row(t.settings.motion, t.settings.motionHint, anim));
 }
 
 function appsPanel(): HTMLElement {

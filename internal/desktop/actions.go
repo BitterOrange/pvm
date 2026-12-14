@@ -293,6 +293,10 @@ type AppConfig struct {
 	Keyring string `json:"keyring"`
 	// GPU is how Chromium and Electron apps draw: off or gl.
 	GPU string `json:"gpu"`
+	// Motion is whether apps animate: default, system (follow Windows),
+	// reduce or full; MotionMode is what default is for the VM, read only.
+	Motion     string `json:"motion"`
+	MotionMode string `json:"motion_mode"`
 }
 
 // maxRenderCPUs is the daemon's bound on --render-cpus.
@@ -311,6 +315,7 @@ func (c AppConfig) args() ([]string, error) {
 		{"--scale", c.Scale, []string{"1", "1.25", "1.5", "2"}},
 		{"--keyring", c.Keyring, []string{"off", "host"}},
 		{"--gpu", c.GPU, []string{"off", "gl"}},
+		{"--motion", c.Motion, []string{"default", "system", "reduce", "full"}},
 	} {
 		if f.value == "" {
 			continue

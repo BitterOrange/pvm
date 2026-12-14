@@ -49,6 +49,8 @@ func main() {
 }
 
 func run() error {
+	// before any window: the taskbar groups by it (aumid.go)
+	_ = setAppID()
 	p, err := paths.Default()
 	if err == nil {
 		err = p.Ensure()
@@ -128,6 +130,9 @@ func run() error {
 		OnStartup: func(ctx context.Context) {
 			window.Store(&ctx)
 			desktop.RemoveTokenFiles(p)
+			if exe, err := os.Executable(); err == nil {
+				go stampShortcuts(exe)
+			}
 		},
 		// Closing ends the app with the command of the current step still
 		// running and the steps after it never run, so the user decides.

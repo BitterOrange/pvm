@@ -30,6 +30,36 @@ export function chooseTheme(next: Theme): void {
 
 apply();
 
+// Motion: whether the window animates. system follows Windows' Animation
+// effects (prefers-reduced-motion); reduce and full set it here, through
+// data-motion on the page, which style.css reads.
+export type Motion = "system" | "reduce" | "full";
+
+function storedMotion(): Motion {
+  const value = prefs.load("motion");
+  return value === "reduce" || value === "full" ? value : "system";
+}
+
+let motionChosen = storedMotion();
+
+export const motion = (): Motion => motionChosen;
+
+function applyMotion(): void {
+  if (motionChosen === "system") {
+    delete document.documentElement.dataset.motion;
+  } else {
+    document.documentElement.dataset.motion = motionChosen;
+  }
+}
+
+export function chooseMotion(next: Motion): void {
+  motionChosen = next;
+  prefs.save("motion", next === "system" ? null : next);
+  applyMotion();
+}
+
+applyMotion();
+
 // What a click on an app of a stopped VM does: start the VM and open the
 // app, or ask first.
 export type WhenStopped = "start" | "ask";

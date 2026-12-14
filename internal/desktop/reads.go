@@ -47,7 +47,11 @@ type vmInfo struct {
 		Autostart bool   `json:"autostart"`
 	} `json:"spec"`
 	Running bool `json:"running"`
-	Power   *struct {
+	// RunningQEMU is the build a running VM was started with.
+	RunningQEMU *struct {
+		ID string `json:"id"`
+	} `json:"running_qemu"`
+	Power *struct {
 		Mode   string    `json:"mode"`
 		Since  time.Time `json:"since"`
 		Reason string    `json:"reason"`
@@ -143,6 +147,9 @@ type VM struct {
 	Default bool `json:"default"`
 	// QEMU is the build the VM is pinned to; empty follows the default.
 	QEMU string `json:"qemu"`
+	// QEMURunning is the build a running VM was started with, which it
+	// keeps until it restarts; "" when stopped.
+	QEMURunning string `json:"qemu_running"`
 	// QEMUMissing: the build it is pinned to is not installed.
 	QEMUMissing bool `json:"qemu_missing"`
 	// PerfVM: under WHPX the VM gets the PerfVM CPU profile at its next
@@ -206,6 +213,9 @@ func (a *App) VMs() ([]VM, error) {
 			QEMU:    in.Spec.QEMUBuild,
 			User:    in.Spec.User, IP: in.Spec.IP, TZ: in.Spec.TZ, Locale: in.Spec.Locale,
 			Autostart: in.Spec.Autostart,
+		}
+		if in.Running && in.RunningQEMU != nil {
+			v.QEMURunning = in.RunningQEMU.ID
 		}
 		if p := in.Power; p != nil && in.Running && p.Mode != "" {
 			v.Power, v.PowerReason, v.PowerSince = p.Mode, p.Reason, p.Since.UTC().Format(time.RFC3339)
@@ -339,11 +349,13 @@ func (a *App) AppSettings(vm string) (AppConfig, error) {
 		Scale        float64 `json:"scale"`
 		Keyring      string  `json:"keyring"`
 		GPU          string  `json:"gpu"`
+		Motion       string  `json:"motion"`
+		MotionMode   string  `json:"motion_mode"`
 	}
 	if err := a.daemon.Get("/v1/vms/"+url.PathEscape(vm)+"/apps/config", &resp); err != nil {
 		return AppConfig{}, err
 	}
-	c := AppConfig{Clipboard: resp.Clipboard, Drop: "off", Audio: resp.Audio, AudioSilence: resp.AudioSilence, RenderCPUs: strconv.Itoa(resp.RenderCPUs), Scale: strconv.FormatFloat(resp.Scale, 'f', -1, 64), Keyring: resp.Keyring, GPU: resp.GPU}
+	c := AppConfig{Clipboard: resp.Clipboard, Drop: "off", Audio: resp.Audio, AudioSilence: resp.AudioSilence, RenderCPUs: strconv.Itoa(resp.RenderCPUs), Scale: strconv.FormatFloat(resp.Scale, 'f', -1, 64), Keyring: resp.Keyring, GPU: resp.GPU, Motion: resp.Motion, MotionMode: resp.MotionMode}
 	if resp.Drop {
 		c.Drop = "on"
 	}

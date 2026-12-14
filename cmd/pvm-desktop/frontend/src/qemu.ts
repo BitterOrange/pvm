@@ -261,7 +261,7 @@ function readPinned(): void {
 // users are the VMs that run on a build: pinned to it, or following the
 // default when it is the default.
 function users(id: string, isDefault: boolean): string[] {
-  return (data.vms ?? []).filter((vm) => vm.qemu === id || (isDefault && vm.qemu === "")).map((vm) => vm.name);
+  return (data.vms ?? []).filter((vm) => vm.qemu === id || (isDefault && vm.qemu === "") || vm.qemu_running === id).map((vm) => vm.name);
 }
 
 function ago(iso: string): string {

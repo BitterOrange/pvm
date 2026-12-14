@@ -150,6 +150,9 @@ type vmInfo struct {
 	LastError         string       `json:"last_error,omitempty"`
 	JobID             string       `json:"job_id,omitempty"`
 	Stages            []StageEvent `json:"stages,omitempty"`
+	// RunningQEMU is the build a running VM's qemu was started with; it
+	// keeps it until the VM restarts, whatever the default is now.
+	RunningQEMU *qemu.BuildIdentity `json:"running_qemu,omitempty"`
 	// Power is how a running VM is scheduled on the host, where pvm
 	// schedules VMs by load (Windows).
 	Power *powerView `json:"power,omitempty"`
@@ -544,6 +547,7 @@ func (s *Server) buildVMInfo(sp *vm.Spec) (vmInfo, error) {
 		info.PID = st.PID
 		info.Uptime = time.Since(st.Started).Round(time.Second).String()
 		info.Power = s.powerInfo(sp.Name)
+		info.RunningQEMU = st.QEMUBuild
 	}
 	events := s.stages(sp.Name)
 	info.Ready = info.Running && !sp.IdentityReset && stagesReady(events)

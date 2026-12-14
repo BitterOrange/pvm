@@ -76,6 +76,13 @@ export const zh: Messages = {
     gpuOff: "软件绘制",
     gpuHint:
       "Chrome、Claude Desktop 等 Chromium 和 Electron 程序的绘制方式。软件绘制时，窗口传到本机的帧率更高。用虚拟机的 virgl GPU 绘制更省 CPU，但每一帧都要从 GPU 读回，滚动和动画没那么流畅；虚拟机没有 virgl GPU 时这些程序无法启动。对之后启动的程序生效。",
+    motion: "动画",
+    motionDefault: "默认",
+    motionSystem: "跟随 Windows",
+    motionReduce: "减少",
+    motionFull: "完整",
+    motionHint:
+      "虚拟机里的程序是否播放动画。减少会去掉滑动和缩放效果，让较慢的虚拟机用起来更利索。跟随 Windows 使用“设置 > 辅助功能 > 视觉效果 > 动画效果”。默认：兼容 CPU 上减少，PerfVM 上跟随 Windows。对之后启动的程序生效。",
     keyring: "密钥环",
     keyringOff: "交给虚拟机",
     keyringHost: "密码保存在本机",
@@ -233,6 +240,7 @@ export const zh: Messages = {
   },
 
   vms: {
+    nextBuildTip: "下次启动时使用的构建；重启前仍使用当前运行的构建",
     powerPerf: "性能",
     powerEco: "能效",
     powerWhy: {
@@ -743,6 +751,10 @@ export const zh: Messages = {
   settings: {
     general: "常规",
     themeLabel: "外观",
+    motion: "动画",
+    motionHint: "跟随系统时使用 Windows 的“动画效果”设置。减少会保留淡入淡出，去掉滑动和缩放。",
+    motionReduce: "减少",
+    motionFull: "完整",
     light: "浅色",
     dark: "深色",
     apps: "应用",
@@ -879,6 +891,8 @@ export const zh: Messages = {
     starting: "启动中",
     stopped: "未运行",
     stoppedSay: "虚拟机未运行，会先启动",
+    vmStarting: "虚拟机启动中",
+    vmStartingSay: "它所在的虚拟机正在启动",
     failed: "启动失败",
     open: "打开",
     openNamed: (name, vm) => "打开 " + name + "（" + vm + "）",
@@ -932,6 +946,7 @@ export const zh: Messages = {
   },
 
   vm: {
+    nextBuild: (id) => "下次启动起使用 " + id,
     powerTitle: "调度",
     powerFull: "全速",
     autostartTitle: "登录时启动",

@@ -40,6 +40,7 @@ PVM Desktop（`pvm-desktop.exe`，Windows）是同一个 daemon 和命令行的�
 - 来自虚拟机和 daemon API 的文本都按文本显示，从不当作 HTML 解析。
 - 应用图标来自虚拟机。daemon 只接受开头字节与类型相符、不超过 256 KiB 的 PNG 和 SVG 文件，窗口只把它们当作图片显示，此时 SVG 不运行脚本，也不加载任何内容；窗口的内容策略只对图片允许 `data:` URL。
 - “登录时打开应用”是应用按需写入的当前用户 `Run` 注册表值，卸载程序会删除它。
+- pvm Desktop 每次启动时，会把自己的 AppUserModelID（`System.AppUserModel.ID`）写入用户开始菜单和任务栏固定项里指向自身 `pvm-desktop.exe` 且不带参数的普通快捷方式；不改动其他属性，也不碰其他快捷方式。
 - daemon 的登录任务（`pvm daemon install`）是当前用户的计划任务，以最低权限运行 `pvm daemon start --at-login`，负责启动用 `pvm autostart` 设置的虚拟机。daemon 发现旧版本留下的任务时，会用同一程序和同一用户重写它，但不立即运行；daemon 为其他 `PVM_HOME` 运行时不碰它。在 Windows 上，daemon 还会把 QEMU 提到高于正常的优先级、其中的 vCPU 线程设为最低，并在 CPU 集和节能状态之间移动 vCPU 线程；这些只改变它自己启动的进程的调度。
 
 ### 客户机二进制和通道

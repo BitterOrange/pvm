@@ -26,28 +26,29 @@ import {
 import { t } from "./i18n";
 import { icon, type IconName } from "./icons";
 import { appIcon, appMenu, entryOf, launch, readIcons, iconsOf } from "./apps";
-import { act, actStart, busy, data, memory, nav } from "./store";
+import { act, actStart, appSettingsSaved, appSettingsVersion, busy, data, memory, nav } from "./store";
 import {
   appSettingsForm,
   compatMark,
   configFlags,
   cpuNote,
   deleteDialog,
-  qemuName,
   exitDialog,
   installDialog,
   openFiles,
   openTerminal,
   perfMark,
   powerMark,
+  qemuName,
   resizeDialog,
   settingRows,
   stageBars,
   stateKind,
   status,
   strong,
-  vmMenu,
   type AppSettingsForm,
+  vmBuild,
+  vmMenu,
 } from "./vms";
 
 type Tab = "overview" | "snapshot" | "ports" | "mounts" | "apps" | "advanced";
@@ -128,6 +129,11 @@ export function enter(): void {
   if (detail.vm !== nav.vm) {
     detail = { vm: nav.vm, errors: {} };
     tab = "overview";
+  }
+  // a VM page opened again reads its App settings again: the CLI may
+  // have changed them
+  if (appSet?.vm === nav.vm) {
+    appSet.version = -1;
   }
   if (tabs.some((x) => x.id === nav.tab)) {
     tab = nav.tab as Tab;
@@ -278,7 +284,7 @@ function overview(vm: VM): Child[] {
   const address = exitAddress(vm);
   const tz = vm.tz || exit?.tz || exit?.tz_auto || "";
   const locale = vm.locale || exit?.locale || "";
-  const build = vm.qemu !== "" ? vm.qemu : (data.state?.qemu.default ?? "");
+  const { now: build, next } = vmBuild(vm);
   return [
     vm.state === "failed" && vm.hint !== "" && callout("danger", "alert", h("span", { lang: "en" }, vm.hint)),
     h(
@@ -331,6 +337,7 @@ function overview(vm: VM): Child[] {
           badge(vm.qemu === "" ? t.vm.followsBuild : t.vm.pinned),
           vm.qemu_missing && badge(t.vms.qemuMissing, "danger"),
           data.state?.accel === "whpx" && (vm.perfvm ? perfMark() : compatMark()),
+          next !== "" && h("span", { class: "hint--warn" }, t.vm.nextBuild(next)),
           h("button", { type: "button", class: "linkbtn", "data-key": "vmpage:to-adv", onclick: () => ((tab = "advanced"), draw()) }, t.vm.changeUnder),
         ),
       ),
@@ -514,7 +521,8 @@ function mountsTab(vm: VM): Child[] {
   const mounts = detail.mounts;
   const spaces = (data.workspaces ?? []).filter((w) => w.vm === vm.name);
   // `pvm mount` needs virtio-9p, which no QEMU for Windows has
-  const build = data.qemuBuilds?.find((b) => (vm.qemu !== "" ? b.id === vm.qemu : b.default));
+  const running = vmBuild(vm).now;
+  const build = data.qemuBuilds?.find((b) => b.id === running);
   const no9p = build !== undefined && !build.virtio_9p;
   return [
     h("div", { class: "block-head" }, h("p", { class: "hint" }, t.vm.mountsText), button(t.vm.mountFolder, () => mountDialog(vm), { size: "sm", icon: "plus", disabled: working || no9p, key: "vmpage:mount" })),
@@ -578,10 +586,13 @@ interface AppSet {
   save: HTMLButtonElement;
   loaded: boolean;
   lang: string;
+  // version is appSettingsVersion when the form was read
+  version: number;
 }
 let appSet: AppSet | null = null;
 
 function loadAppSet(s: AppSet): void {
+  s.version = appSettingsVersion(s.vm);
   backend()
     .AppSettings(s.vm)
     .then(
@@ -612,6 +623,7 @@ function appSettings(vm: VM): HTMLElement {
       fields,
       preview,
       loaded: false,
+      version: 0,
       lang: t.vm.tabs.overview,
       save: button(
         t.vm.saveSettings,
@@ -619,7 +631,10 @@ function appSettings(vm: VM): HTMLElement {
           const bad = form.render.bad();
           setFieldError(form.render.num, bad ? t.appConfig.renderCpusRange(vm.cpus) : "");
           if (!bad) {
-            void act(["vm:" + vm.name], () => backend().ConfigureApps(vm.name, form.change())).then(() => loadAppSet(s));
+            void act(["vm:" + vm.name], () => backend().ConfigureApps(vm.name, form.change())).then(() => {
+              loadAppSet(s);
+              appSettingsSaved(vm.name);
+            });
           }
         },
         { kind: "primary", key: "vmpage:appset-save" },
@@ -630,6 +645,11 @@ function appSettings(vm: VM): HTMLElement {
     s.box.addEventListener("input", () => syncAppSet(s));
     appSet = s;
     loadAppSet(s);
+  }
+  // saved elsewhere (the VM list's dialog), or the page was opened again:
+  // read them again, unless the user is changing them here
+  if (appSet.loaded && appSet.version !== appSettingsVersion(vm.name) && appSet.form.changes() === 0) {
+    loadAppSet(appSet);
   }
   // the renderer slider ends at the VM's vCPUs, which a resize changes
   appSet.form.render.setMost(vm.cpus);

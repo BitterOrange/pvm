@@ -132,7 +132,7 @@ pvm app stop dev1 --all
 - **剪贴板和拖放**默认关闭，需按虚拟机开启。宿主机内容只在该虚拟机的窗口位于前台时进入虚拟机，被密码管理器标记为排除的内容永远不会发送。
 - **输入法**：宿主机输入法（比如微软拼音或表情面板）输入的文字能到达应用。
 - **声音**在宿主机播放；`--audio both` 还会把麦克风借给虚拟机。
-- **速度**：`--render-cpus N` 限制 Chromium 和 Electron 应用的渲染进程（默认 2 个），`--gpu gl` 让它们用虚拟机的 virgl GPU 绘制，更省 CPU，但传到宿主机的帧数更少（默认 `off` 为软件绘制），`--scale 1.25|1.5|2` 让虚拟机少画像素。
+- **速度**：`--render-cpus N` 限制 Chromium 和 Electron 应用的渲染进程（默认 2 个），`--gpu gl` 让它们用虚拟机的 virgl GPU 绘制，更省 CPU，但传到宿主机的帧数更少（默认 `off` 为软件绘制），`--scale 1.25|1.5|2` 让虚拟机少画像素。`--motion reduce|full|system` 设置应用是否播放动画：reduce 去掉滑动和缩放，system 跟随宿主机自己的设置；默认值在 Windows 较慢的兼容 CPU 上为减少，在 PerfVM 上跟随宿主机。
 - **密钥环**：`--keyring host` 用保存在宿主机上的密码加密虚拟机的 login 密钥环，Claude Desktop 等应用因此保持登录。默认的 `off` 交给虚拟机自己管理。
 - **应用目录**：`pvm app catalog` 列出 Claude Code、Codex CLI、Claude Desktop 和 Firefox。`pvm app install` 在虚拟机里运行内置脚本，下载经虚拟机的出口进行。
 

@@ -43,6 +43,7 @@ PVM Desktop (`pvm-desktop.exe`, Windows) is another client of the same daemon an
 - Text from VMs and the daemon API is shown as text and never interpreted as HTML.
 - App icons come from the VMs. The daemon accepts only PNG and SVG files of at most 256 KiB whose first bytes match their type, and the window shows them only as images, where an SVG runs no script and loads nothing; its content policy allows `data:` URLs for images and nothing else.
 - Opening the app at login is a per-user `Run` registry value that the app writes on request and the uninstaller removes.
+- At each start pvm Desktop writes its AppUserModelID (`System.AppUserModel.ID`) into its own plain shortcuts in the user's Start menu and taskbar pins, those whose target is its own `pvm-desktop.exe` with no arguments; it changes no other property and no other shortcut.
 - The daemon's login task (`pvm daemon install`) is a per-user scheduled task that runs `pvm daemon start --at-login` with least privilege; it starts the VMs set with `pvm autostart`. When the daemon finds a task from an earlier version it rewrites it with the same program and user, without running it, unless the daemon runs for another `PVM_HOME`. On Windows the daemon also raises QEMU to above-normal priority with its vCPU threads lowest within it, and moves vCPU threads between CPU sets and power throttling states; these change only scheduling of the processes it started.
 
 ### The guest binary and channels

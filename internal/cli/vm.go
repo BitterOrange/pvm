@@ -56,6 +56,12 @@ type vmInfoView struct {
 		Stage  string `json:"stage"`
 		Detail string `json:"detail"`
 	} `json:"stages"`
+	// RunningQEMU is the build a running VM was started with.
+	RunningQEMU *struct {
+		ID      string `json:"id"`
+		Source  string `json:"source"`
+		Version string `json:"version"`
+	} `json:"running_qemu,omitempty"`
 	// Power is how the daemon schedules a running VM (Windows).
 	Power *struct {
 		Mode   string  `json:"mode"`

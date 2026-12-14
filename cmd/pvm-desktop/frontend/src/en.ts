@@ -83,6 +83,13 @@ export const en = {
     gpuOff: "In software",
     gpuHint:
       "How Chromium and Electron programs, such as Chrome and Claude Desktop, draw. In software their windows reach this computer at more frames a second. On the VM's virgl GPU they take less CPU, but each frame must be read back from the GPU, so scrolling and animations are less smooth; without the virgl GPU these programs do not start. Applies to programs started afterwards.",
+    motion: "Animations",
+    motionDefault: "Default",
+    motionSystem: "Follow Windows",
+    motionReduce: "Reduce",
+    motionFull: "Full",
+    motionHint:
+      "Whether programs in the VM animate. Reduce stops sliding and zooming effects, which makes them feel quicker in a slower VM. Follow Windows uses Settings > Accessibility > Visual effects > Animation effects. Default reduces on the compatible CPU and follows Windows on a PerfVM. Applies to programs started afterwards.",
     keyring: "Keyring",
     keyringOff: "Left to the VM",
     keyringHost: "Password kept on this computer",
@@ -250,6 +257,7 @@ export const en = {
   },
 
   vms: {
+    nextBuildTip: "The build it gets at its next start; it keeps the one it runs until it restarts",
     powerPerf: "Performance",
     powerEco: "Efficiency",
     powerWhy: {
@@ -775,6 +783,10 @@ export const en = {
   settings: {
     general: "General",
     themeLabel: "Appearance",
+    motion: "Animations",
+    motionHint: "Follow system uses Windows' Animation effects. Reduce keeps fades but drops sliding and zooming.",
+    motionReduce: "Reduce",
+    motionFull: "Full",
     light: "Light",
     dark: "Dark",
     apps: "Apps",
@@ -913,6 +925,8 @@ export const en = {
     starting: "Starting",
     stopped: "Not running",
     stoppedSay: "its VM is stopped and starts first",
+    vmStarting: "VM starting",
+    vmStartingSay: "its VM is starting",
     failed: "Failed",
     open: "Open",
     openNamed: (name: string, vm: string) => "Open " + name + " (" + vm + ")",
@@ -965,6 +979,7 @@ export const en = {
   },
 
   vm: {
+    nextBuild: (id: string) => "Runs " + id + " from its next start",
     powerTitle: "Scheduling",
     powerFull: "Full speed",
     autostartTitle: "Start at sign-in",

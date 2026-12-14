@@ -515,7 +515,9 @@ function state(e: AppEntry): { line: Child; say: string; busy: boolean } {
     case "failed":
       return { line: h("span", { class: "tile-state tile-state--danger" }, icon("alert", "sm"), t.apps.failed), say: t.apps.failed, busy: false };
     case "starting":
-      return { line: h("span", { class: "tile-state" }, launches.startBar(vm.stage)), say: t.apps.starting, busy: false };
+      // the VM starts, not this program: a quiet mark, as for stopped;
+      // a bar is for a program that opens (launches.active above)
+      return { line: h("span", { class: "tile-state" }, h("span", { class: "dot dot--info dot--pulse" }), t.apps.vmStarting), say: t.apps.vmStartingSay, busy: false };
     case "stopped":
       return { line: h("span", { class: "tile-state" }, h("span", { class: "dot" }), t.apps.stopped), say: t.apps.stoppedSay, busy: false };
   }

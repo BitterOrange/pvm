@@ -132,7 +132,7 @@ pvm app stop dev1 --all
 - **Clipboard and drops** are off until enabled per VM. Host content enters the VM only while one of its windows is in front, and never content that password managers mark as excluded.
 - **Input methods**: text from a host input method, such as Microsoft Pinyin or the emoji panel, reaches the app.
 - **Sound** plays on the host; `--audio both` also lends the VM the microphone.
-- **Speed**: `--render-cpus N` limits the renderers of Chromium and Electron apps (2 by default), `--gpu gl` has them draw on the VM's virgl GPU, with less CPU but fewer frames reaching the host (the default, `off`, draws in software), and `--scale 1.25|1.5|2` draws fewer pixels in the VM.
+- **Speed**: `--render-cpus N` limits the renderers of Chromium and Electron apps (2 by default), `--gpu gl` has them draw on the VM's virgl GPU, with less CPU but fewer frames reaching the host (the default, `off`, draws in software), and `--scale 1.25|1.5|2` draws fewer pixels in the VM. `--motion reduce|full|system` sets whether apps animate: reduce drops sliding and zooming, system follows the host's own setting, and the default reduces on the slower compatible CPU of Windows and follows the host on a PerfVM.
 - **Keyring**: `--keyring host` encrypts the VM's login keyring with a password kept on the host, so apps such as Claude Desktop stay signed in. The default, `off`, leaves it to the VM.
 - **Catalog**: `pvm app catalog` lists Claude Code, Codex CLI, Claude Desktop and Firefox. `pvm app install` runs a built-in script in the VM; downloads leave through the VM's exit.
 
