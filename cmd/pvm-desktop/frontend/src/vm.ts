@@ -1,7 +1,7 @@
 // One VM's page: its state at a glance and, in tabs, its snapshot, port
 // maps, mounts, programs and the settings that need a stop.
 
-import { backend, errorText, type CatalogApp, type Disk, type Mount, type PortMap, type QEMUBuild, type Snapshot, type Task, type VM } from "./api";
+import { backend, errorText, type AppConfig, type CatalogApp, type Disk, type Mount, type PortMap, type QEMUBuild, type Snapshot, type Task, type VM } from "./api";
 import {
   badge,
   banner,
@@ -26,7 +26,7 @@ import {
 import { t } from "./i18n";
 import { icon, type IconName } from "./icons";
 import { appIcon, appMenu, entryOf, launch, readIcons, iconsOf } from "./apps";
-import { act, actStart, appSettingsSaved, appSettingsVersion, busy, data, memory, nav } from "./store";
+import { act, actStart, appSettingsVersion, busy, data, memory, nav } from "./store";
 import {
   appSettingsForm,
   compatMark,
@@ -41,6 +41,7 @@ import {
   powerMark,
   qemuName,
   resizeDialog,
+  saveAppSettings,
   settingRows,
   stageBars,
   stateKind,
@@ -588,6 +589,8 @@ interface AppSet {
   lang: string;
   // version is appSettingsVersion when the form was read
   version: number;
+  // config is what was read
+  config: AppConfig | null;
 }
 let appSet: AppSet | null = null;
 
@@ -598,6 +601,7 @@ function loadAppSet(s: AppSet): void {
     .then(
       (config) => {
         s.form.load(config);
+        s.config = config;
         s.loaded = true;
         s.fields.replaceChildren(settingRows(s.form, "vmset"));
         syncAppSet(s);
@@ -624,6 +628,7 @@ function appSettings(vm: VM): HTMLElement {
       preview,
       loaded: false,
       version: 0,
+      config: null,
       lang: t.vm.tabs.overview,
       save: button(
         t.vm.saveSettings,
@@ -631,10 +636,7 @@ function appSettings(vm: VM): HTMLElement {
           const bad = form.render.bad();
           setFieldError(form.render.num, bad ? t.appConfig.renderCpusRange(vm.cpus) : "");
           if (!bad) {
-            void act(["vm:" + vm.name], () => backend().ConfigureApps(vm.name, form.change())).then(() => {
-              loadAppSet(s);
-              appSettingsSaved(vm.name);
-            });
+            void saveAppSettings(vm.name, s.config, form.change()).then(() => loadAppSet(s));
           }
         },
         { kind: "primary", key: "vmpage:appset-save" },

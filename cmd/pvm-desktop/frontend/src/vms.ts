@@ -216,7 +216,9 @@ export function qemuDialog(vm: VM): void {
 
 // The settings chosen from a list; render_cpus is a number and scale a
 // slider of its own.
-type ChoiceSetting = Exclude<keyof AppConfig, "render_cpus" | "scale" | "motion_mode">;
+type ChoiceSetting = Exclude<keyof AppConfig, "render_cpus" | "scale" | ReadOnly>;
+// what AppSettings reports but `pvm app config` does not set
+type ReadOnly = "motion_mode" | "virgl" | "virgl_next" | "virgl_ok";
 
 // appConfigChoices are the values `pvm app config` takes.
 export function appConfigChoices(): Record<ChoiceSetting, { value: string; label: string }[]> {
@@ -239,9 +241,9 @@ export function appConfigChoices(): Record<ChoiceSetting, { value: string; label
 
 // What the Create form starts from: the app settings of a VM that
 // `pvm app config` has not been run for.
-export const newAppConfig: AppConfig = { clipboard: "off", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off", gpu: "off", motion: "default", motion_mode: "" };
+export const newAppConfig: AppConfig = { clipboard: "off", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off", gpu: "off", motion: "default", motion_mode: "", virgl: false, virgl_next: false, virgl_ok: false };
 
-type Setting = Exclude<keyof AppConfig, "motion_mode">;
+type Setting = Exclude<keyof AppConfig, ReadOnly>;
 
 // When a change takes effect: at once, for programs started afterwards,
 // or at the next start of an app.
@@ -739,6 +741,7 @@ export function settingsDialog(vm: VM): void {
   form.render.setMost(vm.cpus);
   const fields = h("div", { class: "slot" }, loading());
   let loaded = false;
+  let current: AppConfig | null = null;
   const d = dialog({
     title: t.vms.settingsTitle(mono(vm.name)),
     text: [t.vms.settingsText],
@@ -755,13 +758,14 @@ export function settingsDialog(vm: VM): void {
       setFieldError(form.render.num, bad ? t.appConfig.renderCpusRange(vm.cpus) : "");
       return !bad;
     },
-    onSubmit: () => void act(["vm:" + vm.name], () => backend().ConfigureApps(vm.name, form.change())).then(() => appSettingsSaved(vm.name)),
+    onSubmit: () => void saveAppSettings(vm.name, current, form.change()),
   });
   backend()
     .AppSettings(vm.name)
     .then(
       (config) => {
         form.load(config);
+        current = config;
         loaded = true;
         fields.replaceChildren(settingRows(form, "settings"));
         form.focus();
@@ -1064,4 +1068,27 @@ export function render(): HTMLElement {
     row,
   );
   return page;
+}
+
+// saveAppSettings saves change for vm. GPU drawing on the VM's GPU needs
+// the virgl GPU: without one, it first asks to give the VM one from its
+// next start (Chromium apps draw in software until then), or says that
+// its build has none. now is what AppSettings read.
+export function saveAppSettings(vm: string, now: AppConfig | null, change: AppConfig): Promise<void> {
+  const save = (): Promise<void> => act(["vm:" + vm], () => backend().ConfigureApps(vm, change)).then(() => appSettingsSaved(vm));
+  if (change.gpu !== "gl" || !now || now.virgl || now.virgl_next) {
+    return save();
+  }
+  return new Promise((done) => {
+    dialog({
+      title: [t.appConfig.virglTitle(vm)],
+      content: now.virgl_ok ? [h("p", null, t.appConfig.virglAsk(vm))] : [callout("warn", "alert", t.appConfig.virglNone(vm))],
+      submit: now.virgl_ok ? t.appConfig.virglYes : t.appConfig.virglSaveAnyway,
+      narrow: true,
+      onSubmit: () => {
+        const first = now.virgl_ok ? act(["vm:" + vm], () => backend().EnableVirgl(vm)) : Promise.resolve();
+        void first.then(save).then(done);
+      },
+    });
+  });
 }

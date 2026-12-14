@@ -76,6 +76,13 @@ export const zh: Messages = {
     gpuOff: "软件绘制",
     gpuHint:
       "Chrome、Claude Desktop 等 Chromium 和 Electron 程序的绘制方式。软件绘制时，窗口传到本机的帧率更高。用虚拟机的 virgl GPU 绘制更省 CPU，但每一帧都要从 GPU 读回，滚动和动画没那么流畅；虚拟机没有 virgl GPU 时这些程序无法启动。对之后启动的程序生效。",
+    virglTitle: (vm) => "给 " + vm + " 打开 virgl GPU？",
+    virglAsk: (vm) =>
+      "用虚拟机的 GPU 绘制需要 virgl GPU，而 " + vm + " 没有。pvm 会在它下次启动时打开；在那之前这些程序用软件绘制。带 virgl GPU 的虚拟机不能做 RAM 快照。",
+    virglNone: (vm) =>
+      vm + " 使用的 qemu 构建没有 virgl GPU，所以这些程序仍用软件绘制。带 virgl 的构建在 pvm qemu ls 的 VIRGL 列里标出。",
+    virglYes: "打开 GPU 并保存",
+    virglSaveAnyway: "仍然保存",
     motion: "动画",
     motionDefault: "默认",
     motionSystem: "跟随 Windows",

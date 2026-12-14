@@ -64,7 +64,7 @@ interface Machine {
 }
 
 // The app settings of each VM; one without an entry has pvm's defaults.
-const appSettings: Record<string, AppConfig> = { apptest: { clipboard: "both", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "host", gpu: "off", motion: "default", motion_mode: "system" } };
+const appSettings: Record<string, AppConfig> = { apptest: { clipboard: "both", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "host", gpu: "off", motion: "default", motion_mode: "system", virgl: false, virgl_next: false, virgl_ok: true } };
 
 const brokenHint = "provisioning stopped: the vm could not reach its exit my-warp; test the exit, then start broken again";
 
@@ -182,6 +182,7 @@ const projectBuild = (): QEMUBuild => ({
   virtio_9p: false,
   withdrawn: "",
   perfvm: true,
+  virgl: true,
   size_mb: 148,
   installed_at: new Date(Date.now() - 15 * 86400e3).toISOString(),
 });
@@ -428,8 +429,8 @@ function configFlags(c: AppConfig): string[] {
 
 const configure = (name: string, c: AppConfig): Step =>
   said("pvm app config " + name + " " + configFlags(c).join(" "), ["app settings saved"], () => {
-    const now = (appSettings[name] ??= { clipboard: "off", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off", gpu: "off", motion: "default", motion_mode: "system" });
-    appSettings[name] = { clipboard: c.clipboard || now.clipboard, drop: c.drop || now.drop, audio: c.audio || now.audio, audio_silence: c.audio_silence || now.audio_silence, render_cpus: c.render_cpus || now.render_cpus, scale: c.scale || now.scale, keyring: c.keyring || now.keyring, gpu: c.gpu || now.gpu, motion: c.motion || now.motion, motion_mode: now.motion_mode };
+    const now = (appSettings[name] ??= { clipboard: "off", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off", gpu: "off", motion: "default", motion_mode: "system", virgl: false, virgl_next: false, virgl_ok: true });
+    appSettings[name] = { clipboard: c.clipboard || now.clipboard, drop: c.drop || now.drop, audio: c.audio || now.audio, audio_silence: c.audio_silence || now.audio_silence, render_cpus: c.render_cpus || now.render_cpus, scale: c.scale || now.scale, keyring: c.keyring || now.keyring, gpu: c.gpu || now.gpu, motion: c.motion || now.motion, motion_mode: now.motion_mode, virgl: now.virgl, virgl_next: now.virgl_next, virgl_ok: now.virgl_ok };
   });
 
 // resizeSteps passes `pvm resize` only what differs, around a stop and a
@@ -570,7 +571,7 @@ const backend: Backend = {
   AppSettings: async (vm) => {
     await sleep(250);
     machine(vm);
-    return { ...(appSettings[vm] ?? { clipboard: "off", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off", gpu: "off", motion: "default", motion_mode: "system" }) };
+    return { ...(appSettings[vm] ?? { clipboard: "off", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off", gpu: "off", motion: "default", motion_mode: "system", virgl: false, virgl_next: false, virgl_ok: true }) };
   },
   Catalog: async () => catalog,
   Exits: async () =>
@@ -629,7 +630,7 @@ const backend: Backend = {
     if (!o.found) {
       return refuse(o.problem);
     }
-    const b: QEMUBuild = { id: "official", label: "QEMU from MSYS2 UCRT64, QEMU 11.1.0", source: "official", version: "11.1.0", path: o.path, default: true, virtio_9p: false, withdrawn: "", perfvm: false, size_mb: 0, installed_at: "" };
+    const b: QEMUBuild = { id: "official", label: "QEMU from MSYS2 UCRT64, QEMU 11.1.0", source: "official", version: "11.1.0", path: o.path, default: true, virtio_9p: false, withdrawn: "", perfvm: false, virgl: false, size_mb: 0, installed_at: "" };
     return one("Use the official QEMU", "PVM_BACKEND=native pvm qemu use official", ["using " + b.label + " (" + o.path + ")"], () => setDefault(b));
   },
   UseQEMU: (id) => {
@@ -828,6 +829,13 @@ const backend: Backend = {
     ]),
   RemoveWorkspace: (id, confirmed) =>
     confirmed ? one("Remove workspace " + id, "pvm workspace rm " + id + " -y", ["removed " + id], () => (workspaces = workspaces.filter((w) => w.id !== id))) : refuse("removing workspace " + id + " was not confirmed"),
+  EnableVirgl: (name) =>
+    one("Give " + name + " the virgl GPU", "pvm qemu use --vm " + name + " --virgl", [name + ": it runs, so it gets the virgl GPU at its next cold start"], () => {
+      const c = appSettings[name];
+      if (c) {
+        c.virgl_next = true;
+      }
+    }),
   SetVMAutostart: (name, on) =>
     one(on ? "Start " + name + " at sign-in" : "Do not start " + name + " at sign-in", "pvm autostart " + name + (on ? " on" : " off"), [], () => {
       const m = machines.find((x) => x.name === name);

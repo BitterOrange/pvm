@@ -140,3 +140,39 @@ func TestPerfVMProfile(t *testing.T) {
 		}
 	}
 }
+
+// A virgl GPU asked for while the VM ran is added at its next cold start,
+// and waits while a RAM snapshot is to be restored.
+func TestApplyVirglNext(t *testing.T) {
+	s, spec := newPinTestServer(t, qemu.AccelWHPX, map[string]bool{qemu.DeclareVirgl: true})
+	s.TC.Caps.Virgl = true
+	spec.VirglNext = true
+	if err := spec.Save(s.P); err != nil {
+		t.Fatal(err)
+	}
+	snap := qemu.SnapPaths(s.P.VMDir(spec.Name)).Manifest
+	if err := os.MkdirAll(filepath.Dir(snap), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(snap, []byte(`{"name":"dev1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.applyVirglNext(spec); err != nil || spec.Virgl || !spec.VirglNext {
+		t.Fatalf("with a snapshot to restore: virgl %v, next %v, %v", spec.Virgl, spec.VirglNext, err)
+	}
+	if err := os.Remove(snap); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.applyVirglNext(spec); err != nil || !spec.Virgl || spec.VirglNext {
+		t.Fatalf("cold start: virgl %v, next %v, %v", spec.Virgl, spec.VirglNext, err)
+	}
+	if saved, err := vm.Load(s.P, spec.Name); err != nil || !saved.Virgl || saved.VirglNext {
+		t.Fatalf("saved spec: %+v, %v", saved, err)
+	}
+	// a build without virgl refuses the start, naming the way out
+	spec.Virgl, spec.VirglNext = false, true
+	s.TC.Caps.Virgl = false
+	if err := s.applyVirglNext(spec); err == nil || !strings.Contains(err.Error(), "--no-virgl") {
+		t.Fatalf("build without virgl: %v", err)
+	}
+}

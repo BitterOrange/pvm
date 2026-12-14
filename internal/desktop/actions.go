@@ -297,6 +297,12 @@ type AppConfig struct {
 	// reduce or full; MotionMode is what default is for the VM, read only.
 	Motion     string `json:"motion"`
 	MotionMode string `json:"motion_mode"`
+	// Virgl, VirglNext and VirglOK are read only: whether the VM has the
+	// virgl GPU that gpu gl draws on, gets it at its next start, and
+	// whether its build has one.
+	Virgl     bool `json:"virgl"`
+	VirglNext bool `json:"virgl_next"`
+	VirglOK   bool `json:"virgl_ok"`
 }
 
 // maxRenderCPUs is the daemon's bound on --render-cpus.
@@ -486,6 +492,9 @@ type CreateRequest struct {
 	Apps []string `json:"apps"`
 	// QEMU pins the VM to a build; empty follows the default build.
 	QEMU string `json:"qemu"`
+	// Virgl gives the VM a virgl GPU, which GPU drawing on the VM's GPU
+	// needs; its build must have one.
+	Virgl bool `json:"virgl"`
 }
 
 // checkBuild accepts a build a VM can be pinned to: a pvm-qemu tag or
@@ -625,6 +634,9 @@ func (a *App) CreateVM(r CreateRequest) (Task, error) {
 		"--cpus", strconv.Itoa(r.CPUs), "--mem", strconv.Itoa(r.MemMB), "--disk", strconv.Itoa(r.DiskGB), "--no-start"}
 	if r.QEMU != "" {
 		create = append(create, "--qemu", r.QEMU)
+	}
+	if r.Virgl {
+		create = append(create, "--virgl")
 	}
 	steps := one(create...)
 	if route {
@@ -1102,4 +1114,16 @@ func (a *App) SetPower(mode string) (Task, error) {
 		return Task{}, fmt.Errorf("invalid power %q (want auto or off)", mode)
 	}
 	return a.runTask("Power: "+mode, one("power", mode)), nil
+}
+
+// EnableVirgl gives a VM the virgl GPU: at once when it is stopped, else
+// from its next start.
+func (a *App) EnableVirgl(name string) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if err := checkVM(name); err != nil {
+		return Task{}, err
+	}
+	return a.runTask("Give "+name+" the virgl GPU", one("qemu", "use", "--vm", name, "--virgl")), nil
 }

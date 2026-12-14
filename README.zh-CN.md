@@ -208,7 +208,7 @@ pvm qemu use official       # 使用 Homebrew、发行版或 MSYS2 的 QEMU
 pvm qemu check --default    # 退出码 0 正常，3 未配置，1 不合格
 pvm qemu gc -y              # 清理旧版本留下的目录
 pvm qemu use official --vm dev1   # 固定一台已停止的虚拟机；用 default 恢复跟随默认构建
-pvm qemu use --vm dev1 --virgl    # Windows：给一台已停止的虚拟机加 virgl GPU；--no-virgl 去掉
+pvm qemu use --vm dev1 --virgl    # Windows：给一台虚拟机加 virgl GPU，运行中的从下次启动起生效；--no-virgl 去掉
 ```
 
 每个构建在首次使用前和二进制变化后，都必须通过版本、加速器、设备、试启动和固件检查；文件被改动的项目构建会被拒绝。RAM 快照只能恢复到写入它的同一构建。没有 QEMU 时 daemon 照常运行，装好新构建后无需重启即可使用。
@@ -217,7 +217,7 @@ pvm qemu use --vm dev1 --virgl    # Windows：给一台已停止的虚拟机加 
 
 在 Windows（WHPX）上，运行在本 pvm 验证过的构建上（见 `pvm qemu ls` 的 PERFVM 列，即 pvm-qemu 构建）的虚拟机都是 **PerfVM**：它使用宿主机的 CPU 特性，包括 AVX。pvm 会设置客户机内核参数，重启一次检查参数，再以 PerfVM 重启虚拟机。在其他构建（例如官方构建）上，虚拟机使用不带 AVX 的兼容 CPU。没有单台虚拟机的开关：由虚拟机的构建决定，所以用 `pvm qemu use <tag>|official --vm dev1` 切换。如果 PerfVM 在你的主机上出问题，在 `~/.pvm/config.yaml` 里设置 `perfvm: off`，所有虚拟机下次启动时都改用兼容 CPU。RAM 快照只能恢复到拍摄时的 CPU 配置：虚拟机有快照时 pvm 拒绝把它换到另一个构建；设置 `perfvm: off` 后，快照会恢复失败，需要先删除（`pvm snapshot rm dev1`）。
 
-在 Windows 上，虚拟机可以带 virgl GPU（默认不带）：`pvm create --virgl`，或对已停止的虚拟机执行 `pvm qemu use --vm dev1 --virgl`。客户机的 OpenGL 随后通过 QEMU 里的 virglrenderer 和 ANGLE（Direct3D 11）在宿主机 GPU 上运行，前提是构建带有它（见 `pvm qemu ls` 的 VIRGL 列；Windows 上为 `11.1.3-pvm2` 及之后的构建）。随后用 `pvm app` 启动的应用和 `pvm desktop` 的桌面运行在一个通过 DRI3 在这个 GPU 上渲染 OpenGL 的 X 服务器上（TigerVNC 的 Xtigervnc，需要虚拟机里有 TigerVNC 1.14 或更新版本：Ubuntu 26.04 和 Debian 13 都有；版本更旧时应用会拒绝启动，并说明如何关闭 GPU），因此所有 X 客户端都会用到它，snap 也不例外。带 virgl GPU 的虚拟机没有 RAM 快照，因为 QEMU 无法保存它的 GPU 状态。Chrome、VS Code、Claude Desktop 等 Chromium 和 Electron 应用可以用 `pvm app config dev1 --gpu gl` 在它上面绘制，经由 ANGLE 使用客户机的 OpenGL：更省 CPU，但每一帧都要从 GPU 读回，传到宿主机的帧数比默认的软件绘制少。限制：客户机看到的是 OpenGL 2.1，pvm 只对 Chromium 应用把它报成 3.3（Firefox 里 WebGL 1 和 2 可用）。
+在 Windows 上，虚拟机可以带 virgl GPU（默认不带）：`pvm create --virgl`，或执行 `pvm qemu use --vm dev1 --virgl`（运行中的虚拟机从下次启动起生效）。客户机的 OpenGL 随后通过 QEMU 里的 virglrenderer 和 ANGLE（Direct3D 11）在宿主机 GPU 上运行，前提是构建带有它（见 `pvm qemu ls` 的 VIRGL 列；Windows 上为 `11.1.3-pvm2` 及之后的构建）。随后用 `pvm app` 启动的应用和 `pvm desktop` 的桌面运行在一个通过 DRI3 在这个 GPU 上渲染 OpenGL 的 X 服务器上（TigerVNC 的 Xtigervnc，需要虚拟机里有 TigerVNC 1.14 或更新版本：Ubuntu 26.04 和 Debian 13 都有；版本更旧时应用会拒绝启动，并说明如何关闭 GPU），因此所有 X 客户端都会用到它，snap 也不例外。带 virgl GPU 的虚拟机没有 RAM 快照，因为 QEMU 无法保存它的 GPU 状态。Chrome、VS Code、Claude Desktop 等 Chromium 和 Electron 应用可以用 `pvm app config dev1 --gpu gl` 在它上面绘制，经由 ANGLE 使用客户机的 OpenGL：更省 CPU，但每一帧都要从 GPU 读回，传到宿主机的帧数比默认的软件绘制少。限制：客户机看到的是 OpenGL 2.1，pvm 只对 Chromium 应用把它报成 3.3（Firefox 里 WebGL 1 和 2 可用）。
 
 ## 支持的镜像和宿主机
 

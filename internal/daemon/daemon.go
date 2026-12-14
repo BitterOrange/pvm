@@ -889,6 +889,9 @@ func (s *Server) startVM(ctx context.Context, spec *vm.Spec) (*qemu.Instance, *q
 	if err := s.prepareClusterStart(ctx, spec); err != nil {
 		return nil, nil, err
 	}
+	if err := s.applyVirglNext(spec); err != nil {
+		return nil, nil, err
+	}
 	inst := s.instance(spec)
 	man, err := inst.PrepareRestore(s.P.VMDir(spec.Name))
 	if err != nil {

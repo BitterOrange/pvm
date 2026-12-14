@@ -51,10 +51,15 @@ func (s *Server) handleVMQEMU(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
-	if st, err := s.instance(spec).Running(); err != nil {
+	st, err := s.instance(spec).Running()
+	if err != nil {
 		writeErr(w, 500, err)
 		return
-	} else if st != nil {
+	}
+	running := st != nil
+	// a running VM takes the virgl GPU from its next start; a build
+	// changes only while it is stopped
+	if running && (req.Build != "" || req.Virgl == nil || !*req.Virgl) {
 		writeErr(w, 409, fmt.Errorf("vm %s is running; stop it first (`pvm stop %s`)", spec.Name, spec.Name))
 		return
 	}
@@ -68,6 +73,7 @@ func (s *Server) handleVMQEMU(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Virgl != nil {
 		next.Virgl = *req.Virgl
+		next.VirglNext = false
 	}
 	if next.Virgl && next.Role == "gateway" {
 		writeErr(w, 409, fmt.Errorf("gateway %s has no display; it only forwards traffic", spec.Name))
@@ -93,6 +99,11 @@ func (s *Server) handleVMQEMU(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, 500, err)
 		return
+	}
+	if running {
+		// the running qemu has no GPU device: it is added at the next
+		// cold start
+		next.Virgl, next.VirglNext = spec.Virgl, !spec.Virgl
 	}
 	if err := qemu.LockState(s.P, func() error {
 		if next.QEMUBuild != "" {
@@ -121,6 +132,7 @@ func (s *Server) handleVMQEMU(w http.ResponseWriter, r *http.Request) {
 		"qemu_build":       next.QEMUBuild,
 		"build":            buildString(tc),
 		"virgl":            next.Virgl,
+		"virgl_next":       next.VirglNext,
 		"perfvm":           prof.PerfVM,
 		"no_perfvm":        noPerfVMReason(&next, tc, accel, prof),
 		"kernel_args":      next.KernelArgs,
@@ -178,4 +190,32 @@ func noPerfVMReason(spec *vm.Spec, tc *qemu.Toolchain, accel qemu.Accel, prof qe
 	default:
 		return "config.yaml sets perfvm: off"
 	}
+}
+
+// applyVirglNext gives a VM the virgl GPU it asked for while it ran, at
+// a cold start. A RAM snapshot taken since restores without one, so the
+// request then waits for the start after it. The caller holds the VM's
+// lock.
+func (s *Server) applyVirglNext(spec *vm.Spec) error {
+	if !spec.VirglNext {
+		return nil
+	}
+	if m, err := qemu.LoadManifest(s.P.VMDir(spec.Name)); err == nil && !m.Consumed {
+		log.Printf("vm %s: restoring its RAM snapshot; the virgl GPU waits for the next cold start", spec.Name)
+		return nil
+	}
+	tc, _, err := s.qemuFor(spec)
+	if err != nil {
+		return err
+	}
+	if err := checkVirglRequest(true, tc); err != nil {
+		return fmt.Errorf("%s asked for the virgl GPU: %w", spec.Name, err)
+	}
+	spec.Virgl, spec.VirglNext = true, false
+	if err := spec.Save(s.P); err != nil {
+		return err
+	}
+	s.cacheSpec(spec)
+	log.Printf("vm %s: virgl GPU on from this start", spec.Name)
+	return nil
 }

@@ -411,6 +411,7 @@ func qemuUseVM(p *paths.Paths, name, build string, virgl, noVirgl bool) int {
 		PerfVM         bool   `json:"perfvm"`
 		NoPerfVM       string `json:"no_perfvm,omitempty"`
 		Virgl          bool   `json:"virgl"`
+		VirglNext      bool   `json:"virgl_next"`
 		KernelArgs     string `json:"kernel_args"`
 		WantKernelArgs string `json:"want_kernel_args"`
 	}
@@ -429,7 +430,9 @@ func qemuUseVM(p *paths.Paths, name, build string, virgl, noVirgl bool) int {
 		fmt.Printf("%s: compatible CPU, without AVX, from its next start: %s\n", name, resp.NoPerfVM)
 	}
 	if virgl || noVirgl {
-		if resp.Virgl {
+		if resp.VirglNext {
+			fmt.Printf("%s: it runs, so it gets the virgl GPU at its next cold start (pvm stop %s && pvm start %s); a VM with a virgl GPU has no RAM snapshots\n", name, name, name)
+		} else if resp.Virgl {
 			fmt.Printf("%s: virgl GPU on from its next start; apps started with pvm app or shown by pvm desktop render OpenGL on the host's GPU (needs TigerVNC 1.14 or newer in the vm, as in Ubuntu 26.04 and Debian 13)\n", name)
 		} else {
 			fmt.Printf("%s: virgl GPU off from its next start\n", name)

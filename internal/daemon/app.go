@@ -719,13 +719,13 @@ done
 // app alone, as Firefox broke with that claim. ANGLE on the GPU's OpenGL
 // ES 3.1 drew windows that reached the X server black.
 //
-// Without the virgl GPU, gl prints appNeedsVirgl and fails. A launcher
-// script that execs Chromium is not recognized.
+// Without the virgl GPU, gl draws in software instead and prints
+// appGPUSoftware, so that the app starts and pvm says why it draws in
+// software. A launcher script that execs Chromium is not recognized.
 func appChromium(gpu string, virgl bool) string {
 	need := ""
 	if gpu != "off" && !virgl {
-		need = `  echo "` + appNeedsVirgl + `"
-  exit 5
+		gpu, need = "off", `  echo "`+appGPUSoftware+`"
 `
 	}
 	opts := map[string]string{
@@ -741,9 +741,9 @@ fi
 `
 }
 
-// appNeedsVirgl is the line the launch script prints when a Chromium app
-// is to draw on the virgl GPU of a VM without one.
-const appNeedsVirgl = "NEEDS_VIRGL"
+// appGPUSoftware is the line the launch script prints when a Chromium app
+// set to draw on the virgl GPU draws in software, as the VM has none.
+const appGPUSoftware = "GPU_SOFTWARE"
 
 // appRenderUnpinned is the line the launch script prints when it was to
 // limit a Chromium app's renderers and found none.
@@ -1152,10 +1152,6 @@ func (s *Server) handleAppStart(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, fmt.Errorf("%s is not in %s", req.CwdRoot, spec.Name))
 			return
 		}
-		if hasLine(out, appNeedsVirgl) {
-			writeErr(w, 400, fmt.Errorf("%s draws on the virgl GPU (app gpu %s), which %s does not have; turn the GPU on with `pvm qemu use --vm %s --virgl`, or draw in software with `pvm app config %s --gpu off`", rec.Argv[0], st.gpu(), spec.Name, spec.Name, spec.Name))
-			return
-		}
 		if strings.Contains(out, "NOT_INSTALLED") {
 			prog := rec.Argv
 			if kind == "url" {
@@ -1207,6 +1203,18 @@ func (s *Server) handleAppStart(w http.ResponseWriter, r *http.Request) {
 	note := ""
 	if hasLine(out, appCwdFallback) {
 		note = fmt.Sprintf("%s is not in the vm; starting in %s", req.Cwd, req.CwdRoot)
+	}
+	if hasLine(out, appGPUSoftware) {
+		gpuNote := fmt.Sprintf("%s draws in software: %s has no virgl GPU", rec.Argv[0], spec.Name)
+		if spec.VirglNext {
+			gpuNote += " until its next start"
+		} else {
+			gpuNote += fmt.Sprintf("; give it one from its next start with `pvm qemu use --vm %s --virgl`", spec.Name)
+		}
+		if note != "" {
+			note += "; "
+		}
+		note += gpuNote
 	}
 	if hasLine(out, appRenderUnpinned) {
 		log.Printf("app %s/%s: no Chromium renderer found to limit to %d vCPUs", spec.Name, id, st.renderCPUs())
@@ -1595,6 +1603,9 @@ func (s *Server) handleAppConfig(w http.ResponseWriter, r *http.Request) {
 	for k, v := range s.motionView(spec, st) {
 		out[k] = v
 	}
+	for k, v := range s.virglView(spec) {
+		out[k] = v
+	}
 	// the CLI attaches a connected client again, which takes the new
 	// settings; before that, the windows are sized for the new scale
 	attached := s.appAttached(name)
@@ -1628,6 +1639,9 @@ func (s *Server) handleAppConfigGet(w http.ResponseWriter, r *http.Request) {
 	out := st.policy()
 	spec, _ := s.getSpec(name)
 	for k, v := range s.motionView(spec, st) {
+		out[k] = v
+	}
+	for k, v := range s.virglView(spec) {
 		out[k] = v
 	}
 	writeJSON(w, 200, out)
@@ -1770,4 +1784,15 @@ func (lw *lineWriterT) Close() error {
 	}
 	lw.buf = nil
 	return nil
+}
+
+// virglView is what --gpu gl needs: whether the VM has the virgl GPU or
+// gets it at its next start, and whether its build has one (left out
+// when the build cannot be resolved).
+func (s *Server) virglView(spec *vm.Spec) map[string]any {
+	out := map[string]any{"virgl": spec.Virgl, "virgl_next": spec.VirglNext}
+	if tc, _, err := s.qemuFor(spec); err == nil {
+		out["virgl_ok"] = checkVirglRequest(true, tc) == nil
+	}
+	return out
 }
