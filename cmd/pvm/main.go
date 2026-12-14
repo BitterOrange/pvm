@@ -8,7 +8,7 @@ import (
 	"github.com/huangzheng2016/pvm/internal/cli"
 )
 
-const usage = `pvm %s — personal virtual machines
+const usage = `pvm %s — Proxied Virtual Machine: isolated VMs that reach the network only through the exit you choose
 
 usage: pvm <command> [args]
 
