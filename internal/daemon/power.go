@@ -233,11 +233,12 @@ func (s *Server) runPower(ctx context.Context) {
 func (s *Server) powerStep(now time.Time) {
 	specs, _ := vm.ListAll(s.P)
 	type change struct {
-		name  string
-		pid   int
-		tids  []int
-		mode  qemu.PowerMode
-		cores qemu.HostCores
+		name    string
+		pid     int
+		started string
+		tids    []int
+		mode    qemu.PowerMode
+		cores   qemu.HostCores
 	}
 	var changes []change
 	awake := false
@@ -286,7 +287,7 @@ func (s *Server) powerStep(now time.Time) {
 		}
 		v.reason = why
 		if v.applied != mode || (tids != nil && len(tids) > 0) {
-			changes = append(changes, change{sp.Name, v.pid, v.tids, mode, s.power.cores})
+			changes = append(changes, change{sp.Name, v.pid, st.Ident.Started, v.tids, mode, s.power.cores})
 			v.applied = mode
 		}
 		if sp.Role != "gateway" && mode != qemu.PowerEco {
@@ -303,7 +304,7 @@ func (s *Server) powerStep(now time.Time) {
 	}
 	s.power.mu.Unlock()
 	for _, c := range changes {
-		err := qemu.ApplyPower(c.pid, c.tids, c.mode, c.cores)
+		err := qemu.ApplyPower(c.pid, c.started, c.tids, c.mode, c.cores)
 		s.power.mu.Lock()
 		v := s.power.vm(c.name)
 		if err != nil {
