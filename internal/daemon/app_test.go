@@ -217,6 +217,8 @@ func fakeAppBin(t *testing.T) (bin, opts, argv string) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs a POSIX shell")
 	}
+	// the launch script writes GTK settings under $HOME
+	t.Setenv("HOME", t.TempDir())
 	bin = t.TempDir()
 	opts, argv = filepath.Join(bin, "opts"), filepath.Join(bin, "argv")
 	writeScript(t, filepath.Join(bin, "systemd-run"), `: > "`+opts+`"; while [ "$1" != "--" ]; do printf '%s\n' "$1" >> "`+opts+`"; shift; done; shift; printf '%s\n' "$@" > "`+argv+`"`)

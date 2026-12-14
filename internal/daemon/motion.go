@@ -72,14 +72,16 @@ func appMotion(reduced bool) string {
 for v in 3.0 4.0; do
   f="$HOME/.config/gtk-$v/settings.ini"
   mkdir -p "${f%/*}"
-  [ -f "$f" ] || printf '[Settings]\n' > "$f"
-  if grep -q '^gtk-enable-animations=' "$f"; then
-    sed -i 's/^gtk-enable-animations=.*/gtk-enable-animations=` + value + `/' "$f"
-  elif grep -q '^\[Settings\]' "$f"; then
-    sed -i '/^\[Settings\]/a gtk-enable-animations=` + value + `' "$f"
-  else
-    printf '[Settings]\ngtk-enable-animations=` + value + `\n' >> "$f"
-  fi
+  touch "$f"
+  # the key right under [Settings], any old one dropped; a section when
+  # there is none; written aside and renamed, so a failure leaves the file
+  awk -v line="gtk-enable-animations=` + value + `" '
+    /^gtk-enable-animations=/ { next }
+    { print }
+    /^\[Settings\]/ && !done { print line; done = 1 }
+    END { if (!done) { print "[Settings]"; print line } }
+  ' "$f" > "$f.pvm"
+  mv -f "$f.pvm" "$f"
 done
 `
 }
