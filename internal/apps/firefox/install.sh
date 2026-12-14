@@ -28,6 +28,19 @@ if [ "$ID" = ubuntu ]; then
   for p in $(sed -n 's/^ *default-provider: *\([a-z0-9-]*\).*/\1/p' /snap/firefox/current/meta/snap.yaml | sort -u); do
     snap list "$p" >/dev/null 2>&1 || snap install "$p"
   done
+  # nor does it connect a content plug whose provider came later; Firefox
+  # exits at once without its gpu-2604 plug
+  for plug in $(snap connections firefox | awk '$1 ~ /^content/ && $3 == "-" {print $2}'); do
+    prov=$(python3 -c 'import sys, yaml
+p = (yaml.safe_load(open(sys.argv[1])).get("plugs") or {}).get(sys.argv[2]) or {}
+print(str(p.get("default-provider") or "").split(":")[0] if isinstance(p, dict) else "")' /snap/firefox/current/meta/snap.yaml "${plug#*:}")
+    if [ -z "$prov" ]; then
+      echo "Firefox's $plug is not connected and names no provider" >&2
+      exit 1
+    fi
+    snap connect "$plug" "$prov"
+    echo "connected $plug to $prov"
+  done
   # On its first start the snap copies the profiles in ~/.mozilla/firefox,
   # but Mozilla's deb keeps newer ones in ~/.config/mozilla/firefox: copy
   # those the same way, into a snap that has no profiles yet

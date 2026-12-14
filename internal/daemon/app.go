@@ -668,7 +668,7 @@ for i in $(seq 1 300); do
 done
 rm -f "$before"
 if [ -z "$win" ]; then
-  echo "no firefox window appeared:" >&2
+` + snapPlugCheck("firefox") + `  echo "no firefox window appeared:" >&2
   journalctl --user -u ` + webappUnit + ` -n 30 --no-pager >&2 || true
   exit 1
 fi
@@ -847,7 +847,7 @@ for i in $(seq 1 30); do
   sleep 0.05
 done
 if [ -z "$win" ] && ! systemctl --user is-active --quiet ` + unit + `; then
-  echo "app exited right away:" >&2
+` + snapPlugCheck("${prog##*/}") + `  echo "app exited right away:" >&2
   journalctl --user -u ` + unit + ` -n 30 --no-pager >&2 || true
   exit 1
 fi
@@ -1162,6 +1162,10 @@ func (s *Server) handleAppStart(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			writeErr(w, 400, fmt.Errorf("%s is not installed in %s; install it first, e.g. `pvm exec %s sudo apt-get install -y %s`", prog[0], spec.Name, spec.Name, path.Base(prog[0])))
+			return
+		}
+		if plugs := snapUnconnected(out); len(plugs) > 0 {
+			writeErr(w, 400, snapPlugsError(spec.Name, plugs))
 			return
 		}
 		writeErr(w, 500, fmt.Errorf("start %s: %v%s", id, err, indentOutput(out)))
@@ -1795,4 +1799,60 @@ func (s *Server) virglView(spec *vm.Spec) map[string]any {
 		out["virgl_ok"] = checkVirglRequest(true, tc) == nil
 	}
 	return out
+}
+
+// appSnapUnconnected marks a content plug of the app's snap that is not
+// connected, as "<marker> <snap>:<plug> [<default provider>]". A snap
+// that lacks one, such as Firefox without the Mesa snap behind its
+// gpu-2604 plug, exits at once without a word of its own.
+const appSnapUnconnected = "SNAP_UNCONNECTED"
+
+// snapPlugCheck prints a line for each unconnected content plug of the
+// snap named by the shell word snap, when it is a snap.
+func snapPlugCheck(snap string) string {
+	return `snap=` + snap + `
+if command -v snap >/dev/null 2>&1 && snap list "$snap" >/dev/null 2>&1; then
+  for plug in $(snap connections "$snap" 2>/dev/null | awk -v s="$snap:" '$1 ~ /^content/ && index($2, s) == 1 && $3 == "-" {print $2}'); do
+    prov=$(python3 -c 'import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])) or {}
+p = (d.get("plugs") or {}).get(sys.argv[2]) or {}
+print(str(p.get("default-provider") or "").split(":")[0] if isinstance(p, dict) else "")' "/snap/$snap/current/meta/snap.yaml" "${plug#*:}" 2>/dev/null || true)
+    echo "` + appSnapUnconnected + ` $plug $prov"
+  done
+fi
+`
+}
+
+type snapPlug struct{ plug, provider string }
+
+// snapUnconnected reads the lines of snapPlugCheck.
+func snapUnconnected(out string) []snapPlug {
+	var plugs []snapPlug
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 || f[0] != appSnapUnconnected {
+			continue
+		}
+		p := snapPlug{plug: f[1]}
+		if len(f) > 2 {
+			p.provider = f[2]
+		}
+		plugs = append(plugs, p)
+	}
+	return plugs
+}
+
+// snapPlugsError names the unconnected plugs and the commands that
+// connect them.
+func snapPlugsError(vmName string, plugs []snapPlug) error {
+	var names, cmds []string
+	for _, p := range plugs {
+		names = append(names, p.plug)
+		if p.provider == "" {
+			cmds = append(cmds, "sudo snap connect "+p.plug)
+			continue
+		}
+		cmds = append(cmds, "sudo snap install "+p.provider, "sudo snap connect "+p.plug+" "+p.provider)
+	}
+	return fmt.Errorf("the app exited at once: its snap needs %s, which is not connected; connect it with `pvm ssh %s '%s'`", strings.Join(names, ", "), vmName, strings.Join(cmds, "; "))
 }
