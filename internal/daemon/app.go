@@ -651,7 +651,7 @@ if ! command -v firefox >/dev/null 2>&1; then
   echo "NOT_INSTALLED"
   exit 3
 fi
-export DISPLAY=` + appDisplay + ` XAUTHORITY=` + appXauthority + `
+` + snapPlugsFirst("firefox") + `export DISPLAY=` + appDisplay + ` XAUTHORITY=` + appXauthority + `
 ` + webappProfile(reduced) + webappWindows + `before=$(mktemp)
 webapp_windows > "$before"
 if systemctl --user is-active --quiet ` + webappUnit + `; then
@@ -668,7 +668,7 @@ for i in $(seq 1 300); do
 done
 rm -f "$before"
 if [ -z "$win" ]; then
-` + snapPlugCheck("firefox") + `  echo "no firefox window appeared:" >&2
+  echo "no firefox window appeared:" >&2
   journalctl --user -u ` + webappUnit + ` -n 30 --no-pager >&2 || true
   exit 1
 fi
@@ -832,7 +832,7 @@ if ! command -v "$1" >/dev/null 2>&1; then
 fi
 ` + workDir + appNoCSD + appChromium(gpu, virgl) + appMotion(reduced) + pin + `prog=$1
 shift
-systemctl --user reset-failed ` + unit + ` >/dev/null 2>&1 || true
+` + snapPlugsFirst("${prog##*/}") + `systemctl --user reset-failed ` + unit + ` >/dev/null 2>&1 || true
 before=$(DISPLAY=` + appDisplay + ` wmctrl -l 2>/dev/null | awk '{print $1}')
 systemd-run --user --quiet --collect --unit=` + unit + workDirOpt + ` ` + appXEnv + ` $nocsd $gpuenv -- "$prog" $gpu $motion "$@"
 ` + pinWait + `# up to 2 s for a new window. An app that ends without one failed; one
@@ -847,7 +847,7 @@ for i in $(seq 1 30); do
   sleep 0.05
 done
 if [ -z "$win" ] && ! systemctl --user is-active --quiet ` + unit + `; then
-` + snapPlugCheck("${prog##*/}") + `  echo "app exited right away:" >&2
+  echo "app exited right away:" >&2
   journalctl --user -u ` + unit + ` -n 30 --no-pager >&2 || true
   exit 1
 fi
@@ -1807,6 +1807,19 @@ func (s *Server) virglView(spec *vm.Spec) map[string]any {
 // gpu-2604 plug, exits at once without a word of its own.
 const appSnapUnconnected = "SNAP_UNCONNECTED"
 
+// snapPlugsFirst stops before an app starts when its snap has an
+// unconnected content plug: such a snap may live a few seconds before it
+// exits, past the check for an app that exited right away.
+func snapPlugsFirst(snap string) string {
+	return `plugs=$(
+` + snapPlugCheck(snap) + `)
+if [ -n "$plugs" ]; then
+  echo "$plugs"
+  exit 5
+fi
+`
+}
+
 // snapPlugCheck prints a line for each unconnected content plug of the
 // snap named by the shell word snap, when it is a snap.
 func snapPlugCheck(snap string) string {
@@ -1854,5 +1867,5 @@ func snapPlugsError(vmName string, plugs []snapPlug) error {
 		}
 		cmds = append(cmds, "sudo snap install "+p.provider, "sudo snap connect "+p.plug+" "+p.provider)
 	}
-	return fmt.Errorf("the app exited at once: its snap needs %s, which is not connected; connect it with `pvm ssh %s '%s'`", strings.Join(names, ", "), vmName, strings.Join(cmds, "; "))
+	return fmt.Errorf("the app cannot start: its snap needs %s, which is not connected; connect it with `pvm ssh %s '%s'`", strings.Join(names, ", "), vmName, strings.Join(cmds, "; "))
 }

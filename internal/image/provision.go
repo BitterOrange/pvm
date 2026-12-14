@@ -13,7 +13,7 @@ var GoldenPackages = []string{
 	"build-essential", "git", "curl", "jq", "python3-pip",
 	"htop", "vim", "unzip", "ca-certificates",
 	"fonts-noto-cjk", "fonts-noto-core", "fonts-noto-color-emoji",
-	"sshfs", "gedit",
+	"sshfs", "gedit", "xdg-utils",
 }
 
 // Firefox is each distribution's own: the snap on Ubuntu, firefox-esr on
@@ -122,6 +122,7 @@ snap wait system seed.loaded
 `)
 	proxy.writeSnapProxy(&b)
 	b.WriteString("snap install firefox\n")
+	b.WriteString(SnapContentFunc + "snap_content firefox\n")
 	return b.String()
 }
 
