@@ -94,6 +94,9 @@ type appState struct {
 	// GPU is how Chromium and Electron apps draw: off (the default, in
 	// software) or gl (on the virgl GPU).
 	GPU string `json:"gpu,omitempty"`
+	// Motion is whether apps animate: system, reduce or full; empty is
+	// the default for the VM's CPU (motion.go).
+	Motion string `json:"motion,omitempty"`
 }
 
 var gpuModes = []string{"off", "gl"}
@@ -588,7 +591,17 @@ fi
 // did not find the running one and stopped at "Firefox is already
 // running". With the snap the profile lives in the snap's own directory,
 // and one made before moves there with its logins.
-const webappProfile = `profile="$HOME/.local/share/pvm/webapps/profile"
+func webappProfile(reduced bool) string {
+	motion := "0"
+	if reduced {
+		motion = "1"
+	}
+	return strings.Replace(webappProfileScript, "@MOTION@", motion, 1)
+}
+
+// the snap's Firefox keeps its own GTK settings, so the profile says
+// whether to reduce motion itself
+const webappProfileScript = `profile="$HOME/.local/share/pvm/webapps/profile"
 if [ -e /snap/bin/firefox ]; then
   old=$profile
   profile="$HOME/snap/firefox/common/pvm-webapps"
@@ -611,6 +624,7 @@ user_pref("browser.preonboarding.enabled", false);
 user_pref("termsofuse.bypassNotification", true);
 user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);
 user_pref("browser.link.open_newwindow", 2);
+user_pref("ui.prefersReducedMotion", @MOTION@);
 EOF
 cat > "$profile/chrome/userChrome.css" <<'EOF'
 #TabsToolbar, #PersonalToolbar { visibility: collapse !important; }
@@ -625,7 +639,7 @@ const webappWindows = `webapp_windows() { wmctrl -lx 2>/dev/null | awk '$3 == "N
 
 // webappLaunchScript opens a URL as a new window of the VM's shared
 // Firefox, starting it if needed, and prints the window as WINDOW=<id>.
-func webappLaunchScript(a *appRecord) string {
+func webappLaunchScript(a *appRecord, reduced bool) string {
 	url := shellQuote(a.URL)
 	kiosk := ""
 	if a.Kiosk {
@@ -638,7 +652,7 @@ if ! command -v firefox >/dev/null 2>&1; then
   exit 3
 fi
 export DISPLAY=` + appDisplay + ` XAUTHORITY=` + appXauthority + `
-` + webappProfile + webappWindows + `before=$(mktemp)
+` + webappProfile(reduced) + webappWindows + `before=$(mktemp)
 webapp_windows > "$before"
 if systemctl --user is-active --quiet ` + webappUnit + `; then
   firefox --profile "$profile" --new-window ` + url + ` >/dev/null 2>&1
@@ -783,9 +797,9 @@ fi
 // A Chromium app's renderers are limited to renderCPUs vCPUs when the VM
 // has more; 0 is no limit. gpu is how a Chromium app draws (off or gl),
 // and virgl whether the VM has the virgl GPU.
-func appLaunchScript(a *appRecord, cwd, root string, renderCPUs int, gpu string, virgl bool) string {
+func appLaunchScript(a *appRecord, cwd, root string, renderCPUs int, gpu string, virgl, reduced bool) string {
 	if a.Kind == "url" {
-		return webappLaunchScript(a)
+		return webappLaunchScript(a, reduced)
 	}
 	unit := appUnitPrefix + a.ID
 	workDir, workDirOpt := "", ""
@@ -816,11 +830,11 @@ if ! command -v "$1" >/dev/null 2>&1; then
   echo "NOT_INSTALLED"
   exit 3
 fi
-` + workDir + appNoCSD + appChromium(gpu, virgl) + pin + `prog=$1
+` + workDir + appNoCSD + appChromium(gpu, virgl) + appMotion(reduced) + pin + `prog=$1
 shift
 systemctl --user reset-failed ` + unit + ` >/dev/null 2>&1 || true
 before=$(DISPLAY=` + appDisplay + ` wmctrl -l 2>/dev/null | awk '{print $1}')
-systemd-run --user --quiet --collect --unit=` + unit + workDirOpt + ` ` + appXEnv + ` $nocsd $gpuenv -- "$prog" $gpu "$@"
+systemd-run --user --quiet --collect --unit=` + unit + workDirOpt + ` ` + appXEnv + ` $nocsd $gpuenv -- "$prog" $gpu $motion "$@"
 ` + pinWait + `# up to 2 s for a new window. An app that ends without one failed; one
 # that hands its window to a running instance, as Thunar does, ends with
 # one, and a unit that ended is gone (--collect) with its exit status.
@@ -1131,7 +1145,7 @@ func (s *Server) handleAppStart(w http.ResponseWriter, r *http.Request) {
 			log.Printf("app %s/%s: roll back record: %v", spec.Name, id, err)
 		}
 	}
-	out, err := s.guestRunCtx(ctx, spec, appLaunchScript(&rec, req.Cwd, req.CwdRoot, st.renderCPUs(), st.gpu(), spec.Virgl))
+	out, err := s.guestRunCtx(ctx, spec, appLaunchScript(&rec, req.Cwd, req.CwdRoot, st.renderCPUs(), st.gpu(), spec.Virgl, s.reducedMotion(spec, st)))
 	if err != nil {
 		rollback()
 		if hasLine(out, appCwdMissing) {
@@ -1476,6 +1490,7 @@ func (s *Server) handleAppConfig(w http.ResponseWriter, r *http.Request) {
 		Scale        *float64 `json:"scale"`
 		Keyring      string   `json:"keyring"`
 		GPU          string   `json:"gpu"`
+		Motion       string   `json:"motion"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, fmt.Errorf("bad request: %v", err))
@@ -1562,11 +1577,24 @@ func (s *Server) handleAppConfig(w http.ResponseWriter, r *http.Request) {
 			st.GPU = ""
 		}
 	}
+	if req.Motion != "" {
+		if !slices.Contains(motionModes, req.Motion) {
+			writeErr(w, 400, fmt.Errorf("--motion must be one of %s", strings.Join(motionModes, ", ")))
+			return
+		}
+		st.Motion = req.Motion
+		if st.Motion == "default" {
+			st.Motion = ""
+		}
+	}
 	if err := s.saveAppState(name, st); err != nil {
 		writeErr(w, 500, err)
 		return
 	}
 	out := st.policy()
+	for k, v := range s.motionView(spec, st) {
+		out[k] = v
+	}
 	// the CLI attaches a connected client again, which takes the new
 	// settings; before that, the windows are sized for the new scale
 	attached := s.appAttached(name)
@@ -1597,7 +1625,12 @@ func (s *Server) handleAppConfigGet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
-	writeJSON(w, 200, st.policy())
+	out := st.policy()
+	spec, _ := s.getSpec(name)
+	for k, v := range s.motionView(spec, st) {
+		out[k] = v
+	}
+	writeJSON(w, 200, out)
 }
 
 // clipTarget turns the API's clip:<kind> into the guest's

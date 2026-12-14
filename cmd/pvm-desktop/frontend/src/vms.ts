@@ -31,7 +31,7 @@ import { t } from "./i18n";
 import { icon, type IconName } from "./icons";
 import * as prefs from "./prefs";
 import { cpuControl, limits, number, outside, renderControl, scaleControl, type RenderControl } from "./resources";
-import { act, actStart, busy, data, memory, nav, onlyFollowed } from "./store";
+import { act, actStart, appSettingsSaved, busy, data, memory, nav, onlyFollowed } from "./store";
 
 export const stateKind = { stopped: "", starting: "info", ready: "ok", failed: "danger" } as const;
 
@@ -216,7 +216,7 @@ export function qemuDialog(vm: VM): void {
 
 // The settings chosen from a list; render_cpus is a number and scale a
 // slider of its own.
-type ChoiceSetting = Exclude<keyof AppConfig, "render_cpus" | "scale">;
+type ChoiceSetting = Exclude<keyof AppConfig, "render_cpus" | "scale" | "motion_mode">;
 
 // appConfigChoices are the values `pvm app config` takes.
 export function appConfigChoices(): Record<ChoiceSetting, { value: string; label: string }[]> {
@@ -228,14 +228,20 @@ export function appConfigChoices(): Record<ChoiceSetting, { value: string; label
     audio_silence: [{ value: "skip", label: c.silenceSkip }, { value: "send", label: c.silenceSend }],
     keyring: [{ value: "off", label: c.keyringOff }, { value: "host", label: c.keyringHost }],
     gpu: [{ value: "off", label: c.gpuOff }, { value: "gl", label: c.gpuGl }],
+    motion: [
+      { value: "default", label: c.motionDefault },
+      { value: "system", label: c.motionSystem },
+      { value: "reduce", label: c.motionReduce },
+      { value: "full", label: c.motionFull },
+    ],
   };
 }
 
 // What the Create form starts from: the app settings of a VM that
 // `pvm app config` has not been run for.
-export const newAppConfig: AppConfig = { clipboard: "off", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off", gpu: "off" };
+export const newAppConfig: AppConfig = { clipboard: "off", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off", gpu: "off", motion: "default", motion_mode: "" };
 
-type Setting = keyof AppConfig;
+type Setting = Exclude<keyof AppConfig, "motion_mode">;
 
 // When a change takes effect: at once, for programs started afterwards,
 // or at the next start of an app.
@@ -248,7 +254,7 @@ type When = "now" | "later" | "next";
 export type SettingGroup = "interaction" | "performance" | "security";
 const settingGroups: [SettingGroup, Setting[]][] = [
   ["interaction", ["clipboard", "drop", "audio"]],
-  ["performance", ["scale", "gpu", "render_cpus", "audio_silence"]],
+  ["performance", ["scale", "gpu", "motion", "render_cpus", "audio_silence"]],
   ["security", ["keyring"]],
 ];
 
@@ -270,6 +276,7 @@ const settingSpecs: Record<Setting, SettingSpec> = {
   audio_silence: { name: () => t.appConfig.audioSilence, hint: () => t.appConfig.audioSilenceHint, when: "now", effect: () => t.appConfig.effectReconnect },
   keyring: { name: () => t.appConfig.keyring, hint: () => t.appConfig.keyringHint, when: "next", effect: () => t.appConfig.effectNext },
   gpu: { name: () => t.appConfig.gpu, hint: () => t.appConfig.gpuHint, when: "later", effect: () => t.appConfig.effectLater },
+  motion: { name: () => t.appConfig.motion, hint: () => t.appConfig.motionHint, when: "later", effect: () => t.appConfig.effectLater },
 };
 
 const whenText = (when: When): string => (when === "now" ? t.appConfig.whenNow : when === "later" ? t.appConfig.whenLater : t.appConfig.whenNext);
@@ -343,6 +350,7 @@ export function appSettingsForm(prefix: string, opts: { live: boolean; vm?: stri
     audio_silence: choiceControl(prefix, "audio_silence"),
     keyring: choiceControl(prefix, "keyring"),
     gpu: choiceControl(prefix, "gpu"),
+    motion: choiceControl(prefix, "motion"),
     render_cpus: {
       id: render.id,
       body: render.body,
@@ -500,6 +508,7 @@ export function configFlags(c: AppConfig): string[] {
     ["scale", "--scale"],
     ["keyring", "--keyring"],
     ["gpu", "--gpu"],
+    ["motion", "--motion"],
     ["render_cpus", "--render-cpus"],
   ];
   return order.filter(([key]) => c[key] !== "").map(([key, flag]) => flag + " " + c[key]);
@@ -508,7 +517,7 @@ export function configFlags(c: AppConfig): string[] {
 // settingRows lays the App settings out as the prototype does: the common
 // ones in rows, the rest folded under Advanced.
 const common: Setting[] = ["clipboard", "drop", "audio", "scale"];
-const folded: Setting[] = ["gpu", "render_cpus", "audio_silence", "keyring"];
+const folded: Setting[] = ["gpu", "motion", "render_cpus", "audio_silence", "keyring"];
 export function settingRows(form: AppSettingsForm, key: string): HTMLElement {
   return h(
     "div",
@@ -746,7 +755,7 @@ export function settingsDialog(vm: VM): void {
       setFieldError(form.render.num, bad ? t.appConfig.renderCpusRange(vm.cpus) : "");
       return !bad;
     },
-    onSubmit: () => void act(["vm:" + vm.name], () => backend().ConfigureApps(vm.name, form.change())),
+    onSubmit: () => void act(["vm:" + vm.name], () => backend().ConfigureApps(vm.name, form.change())).then(() => appSettingsSaved(vm.name)),
   });
   backend()
     .AppSettings(vm.name)
@@ -883,9 +892,18 @@ export function vmStatus(vm: VM): HTMLElement {
   return h("span", { class: "vm-status" }, h("span", { class: "vm-dot", "aria-hidden": "true" }), t.vms.state.stopped);
 }
 
+// vmBuild is the build a VM runs on now: the one it was started with while
+// it runs, else its pinned build or the default; next is the one it gets
+// at its next start, "" when that is the same.
+export function vmBuild(vm: VM): { now: string; next: string } {
+  const next = vm.qemu !== "" ? vm.qemu : (data.state?.qemu.default ?? "");
+  const now = vm.qemu_running !== "" ? vm.qemu_running : next;
+  return { now, next: next !== now ? next : "" };
+}
+
 // vmMeta is a VM's image, size, exit and QEMU build on one wrapping line.
 function vmMeta(vm: VM): HTMLElement {
-  const build = vm.qemu !== "" ? vm.qemu : (data.state?.qemu.default ?? "");
+  const { now: build, next } = vmBuild(vm);
   return h(
     "div",
     { class: "vm-meta" },
@@ -897,6 +915,7 @@ function vmMeta(vm: VM): HTMLElement {
       null,
       icon("bolt", "sm"),
       h("span", { lang: "en" }, "QEMU " + (build || "-")),
+      next !== "" && h("span", { class: "hint", title: t.vms.nextBuildTip }, " → " + next),
       vm.qemu_missing && badge(t.vms.qemuMissing, "danger"),
       data.state?.accel === "whpx" && vm.perfvm && h("span", null, " · ", h("span", { class: "perf-text", lang: "en", title: t.vms.perfTip }, "PerfVM")),
     ),

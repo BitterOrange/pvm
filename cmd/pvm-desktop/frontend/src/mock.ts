@@ -64,7 +64,7 @@ interface Machine {
 }
 
 // The app settings of each VM; one without an entry has pvm's defaults.
-const appSettings: Record<string, AppConfig> = { apptest: { clipboard: "both", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "host", gpu: "off" } };
+const appSettings: Record<string, AppConfig> = { apptest: { clipboard: "both", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "host", gpu: "off", motion: "default", motion_mode: "system" } };
 
 const brokenHint = "provisioning stopped: the vm could not reach its exit my-warp; test the exit, then start broken again";
 
@@ -428,8 +428,8 @@ function configFlags(c: AppConfig): string[] {
 
 const configure = (name: string, c: AppConfig): Step =>
   said("pvm app config " + name + " " + configFlags(c).join(" "), ["app settings saved"], () => {
-    const now = (appSettings[name] ??= { clipboard: "off", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off", gpu: "off" });
-    appSettings[name] = { clipboard: c.clipboard || now.clipboard, drop: c.drop || now.drop, audio: c.audio || now.audio, audio_silence: c.audio_silence || now.audio_silence, render_cpus: c.render_cpus || now.render_cpus, scale: c.scale || now.scale, keyring: c.keyring || now.keyring, gpu: c.gpu || now.gpu };
+    const now = (appSettings[name] ??= { clipboard: "off", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off", gpu: "off", motion: "default", motion_mode: "system" });
+    appSettings[name] = { clipboard: c.clipboard || now.clipboard, drop: c.drop || now.drop, audio: c.audio || now.audio, audio_silence: c.audio_silence || now.audio_silence, render_cpus: c.render_cpus || now.render_cpus, scale: c.scale || now.scale, keyring: c.keyring || now.keyring, gpu: c.gpu || now.gpu, motion: c.motion || now.motion, motion_mode: now.motion_mode };
   });
 
 // resizeSteps passes `pvm resize` only what differs, around a stop and a
@@ -523,6 +523,7 @@ const backend: Backend = {
         default: m.name === settings.default_vm,
         qemu: m.qemu ?? "",
         qemu_missing: m.qemu !== undefined && !qemuBuilds.some((b) => b.id === m.qemu),
+        qemu_running: m.state === "stopped" ? "" : m.qemu || (qemuBuilds.find((b) => b.default)?.id ?? ""),
         perfvm: (m.qemu === undefined || m.qemu === "" ? qemuBuilds.find((b) => b.default) : qemuBuilds.find((b) => b.id === m.qemu))?.perfvm ?? false,
         user: m.user ?? "pvm",
         ip: "100.99.1." + (11 + machines.indexOf(m)),
@@ -569,7 +570,7 @@ const backend: Backend = {
   AppSettings: async (vm) => {
     await sleep(250);
     machine(vm);
-    return { ...(appSettings[vm] ?? { clipboard: "off", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off", gpu: "off" }) };
+    return { ...(appSettings[vm] ?? { clipboard: "off", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off", gpu: "off", motion: "default", motion_mode: "system" }) };
   },
   Catalog: async () => catalog,
   Exits: async () =>

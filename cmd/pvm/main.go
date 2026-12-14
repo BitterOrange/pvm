@@ -31,7 +31,7 @@ vm:
                 (--legacy, the default: a noVNC page; --modern: an xpra window with the vm's app settings)
   app           show one vm app as a host window (xpra): pvm app [dev1] -- gedit | pvm app [dev1] https://example.com
                 [--name ID] [--kiosk] [--no-attach] [--yes]; pvm app ls [vm] | stop [dev1] <id>|--all | attach [dev1]
-                pvm app config [dev1] [--clipboard off|to-guest|to-host|both] [--drop on|off] [--audio off|out|both]
+                pvm app config [dev1] [--clipboard off|to-guest|to-host|both] [--drop on|off] [--audio off|out|both] [--motion default|system|reduce|full]
                 inside a workspace a command starts in the matching directory
                 pvm app catalog | pvm app install [dev1] <id>... [--yes]: install built-in catalog apps in the vm
   default-vm    print, set or clear the default vm: pvm default-vm [dev1|--clear]

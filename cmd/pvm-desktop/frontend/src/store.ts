@@ -68,6 +68,15 @@ export function touched(): void {
   changed();
 }
 
+// appSettingsVersion counts the saves of a VM's App settings, from the VM
+// list's dialog or the VM page, so that the other one reads them again.
+const appSettingsSaves = new Map<string, number>();
+export const appSettingsVersion = (vm: string): number => appSettingsSaves.get(vm) ?? 0;
+export function appSettingsSaved(vm: string): void {
+  appSettingsSaves.set(vm, appSettingsVersion(vm) + 1);
+  touched();
+}
+
 // ready is false while the screens cannot work: under WSL2, without a
 // daemon, or before a QEMU is set up, which the daemon does not need.
 export const ready = (): boolean => data.state?.backend === "native" && data.state.daemon_healthy && data.state.qemu.ready;

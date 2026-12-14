@@ -227,7 +227,7 @@ export function enter(): void {
   );
 }
 
-const changed = (key: "clipboard" | "drop" | "audio" | "audio_silence" | "keyring" | "gpu" | "scale"): string =>
+const changed = (key: "clipboard" | "drop" | "audio" | "audio_silence" | "keyring" | "gpu" | "motion" | "scale"): string =>
   settings.value(key) === newAppConfig[key] ? "" : settings.value(key);
 
 // commands are the steps CreateVM runs for r, as the task shows them.
@@ -292,6 +292,8 @@ function request(): CreateRequest {
       audio_silence: changed("audio_silence"),
       keyring: changed("keyring"),
       gpu: changed("gpu"),
+      motion: changed("motion"),
+      motion_mode: "",
       render_cpus: !renderCpus.touched() || renderCpus.value() === newAppConfig.render_cpus ? "" : renderCpus.value(),
       scale: changed("scale"),
     },

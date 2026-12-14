@@ -3055,49 +3055,92 @@ details.fold--flat > .fold-body {
   }
 }
 
-/* Reduced motion: no movement or scaling. Fades and colour changes stay. */
+/* Reduced motion: no movement or scaling. Fades and colour changes stay.
+   It follows Windows (Animation effects) unless Settings > Motion says
+   reduce (data-motion="reduce") or full (data-motion="full"). */
 @media (prefers-reduced-motion: reduce) {
-  .item[data-enter="true"],
-  .task,
-  .empty,
-  .menu,
-  .dialog[open],
-  .toast {
+  :root:not([data-motion="full"]) .item[data-enter="true"],
+  :root:not([data-motion="full"]) .task,
+  :root:not([data-motion="full"]) .empty,
+  :root:not([data-motion="full"]) .menu,
+  :root:not([data-motion="full"]) .dialog[open],
+  :root:not([data-motion="full"]) .toast {
     animation-name: pvm-fade;
   }
-  .btn:active,
-  .icon-btn:active {
+  :root:not([data-motion="full"]) .btn:active,
+  :root:not([data-motion="full"]) .icon-btn:active {
     transform: none;
   }
-  .nav,
-  .nav-indicator,
-  .switch::before {
+  :root:not([data-motion="full"]) .nav,
+  :root:not([data-motion="full"]) .nav-indicator,
+  :root:not([data-motion="full"]) .switch::before {
     transition: none;
   }
-  .spinner {
+  :root:not([data-motion="full"]) .spinner {
     animation: pvm-pulse 1.4s var(--ease-in-out) infinite;
   }
-  .busybar::after,
-  .run-seg[data-state="running"]::after {
+  :root:not([data-motion="full"]) .busybar::after,
+  :root:not([data-motion="full"]) .run-seg[data-state="running"]::after {
     width: 100%;
     transform: none;
     animation: pvm-pulse 1.4s var(--ease-in-out) infinite;
   }
-  .stage[data-state="active"] {
+  :root:not([data-motion="full"]) .stage[data-state="active"] {
     background: var(--info);
     animation: pvm-pulse 1.4s var(--ease-in-out) infinite;
   }
-  .stages--labeled .stage[data-state="active"] {
+  :root:not([data-motion="full"]) .stages--labeled .stage[data-state="active"] {
     background: none;
     animation: none;
   }
-  .stages--labeled .stage[data-state="active"]::before {
+  :root:not([data-motion="full"]) .stages--labeled .stage[data-state="active"]::before {
     background: var(--term-accent);
     animation: pvm-pulse 1.4s var(--ease-in-out) infinite;
   }
-  .loader i {
+  :root:not([data-motion="full"]) .loader i {
     animation: pvm-pulse 1.4s var(--ease-in-out) infinite;
   }
+}
+:root[data-motion="reduce"] .item[data-enter="true"],
+:root[data-motion="reduce"] .task,
+:root[data-motion="reduce"] .empty,
+:root[data-motion="reduce"] .menu,
+:root[data-motion="reduce"] .dialog[open],
+:root[data-motion="reduce"] .toast {
+  animation-name: pvm-fade;
+}
+:root[data-motion="reduce"] .btn:active,
+:root[data-motion="reduce"] .icon-btn:active {
+  transform: none;
+}
+:root[data-motion="reduce"] .nav,
+:root[data-motion="reduce"] .nav-indicator,
+:root[data-motion="reduce"] .switch::before {
+  transition: none;
+}
+:root[data-motion="reduce"] .spinner {
+  animation: pvm-pulse 1.4s var(--ease-in-out) infinite;
+}
+:root[data-motion="reduce"] .busybar::after,
+:root[data-motion="reduce"] .run-seg[data-state="running"]::after {
+  width: 100%;
+  transform: none;
+  animation: pvm-pulse 1.4s var(--ease-in-out) infinite;
+}
+:root[data-motion="reduce"] .stage[data-state="active"] {
+  background: var(--info);
+  animation: pvm-pulse 1.4s var(--ease-in-out) infinite;
+}
+:root[data-motion="reduce"] .stages--labeled .stage[data-state="active"] {
+  background: none;
+  animation: none;
+}
+:root[data-motion="reduce"] .stages--labeled .stage[data-state="active"]::before {
+  background: var(--term-accent);
+  animation: pvm-pulse 1.4s var(--ease-in-out) infinite;
+}
+:root[data-motion="reduce"] .loader i {
+  animation: pvm-pulse 1.4s var(--ease-in-out) infinite;
 }
 
 /* A slider with a number to type, as the renderer vCPUs. The number and

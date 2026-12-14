@@ -128,14 +128,6 @@ export function bar(l: Launching, kind = ""): HTMLElement {
   return h("div", { class: "progress" + (kind ? " progress--" + kind : ""), role: "progressbar", "aria-label": t.launch.progress(l.name), "data-launch": l.key }, fill);
 }
 
-// startBar is the bar of a VM that starts without a launch of its own.
-export function startBar(stage: string): HTMLElement {
-  const at = stageNames.indexOf(stage);
-  const fill = h("i");
-  fill.style.width = Math.round((at < 0 ? 0.04 : (at + 0.5) / stageNames.length) * 100) + "%";
-  return h("div", { class: "progress", "aria-hidden": "true" }, fill);
-}
-
 let ticking = 0;
 function tick(): void {
   const running = [...launches.values()].filter((l) => l.phase === "start" || l.phase === "open");

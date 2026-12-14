@@ -87,6 +87,7 @@ export interface VM {
   exit_own: boolean;
   default: boolean;
   qemu: string; // the build the VM is pinned to; "" follows the default
+  qemu_running: string; // the build a running VM was started with; "" when stopped
   qemu_missing: boolean; // the pinned build is not installed
   perfvm: boolean; // under WHPX: a PerfVM from its next start
   user: string;
@@ -227,6 +228,8 @@ export interface AppConfig {
   scale: string; // 1, 1.25, 1.5 or 2: how much the host enlarges the windows
   keyring: string; // off or host
   gpu: string; // off or gl: how Chromium and Electron apps draw
+  motion: string; // default, system, reduce or full: whether apps animate
+  motion_mode: string; // what default is for this VM; read only
 }
 
 export interface CreateRequest {
