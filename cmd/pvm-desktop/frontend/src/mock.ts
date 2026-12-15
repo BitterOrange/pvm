@@ -10,6 +10,17 @@
 // (as noqemu, with a slow download), blocked (the default build failed
 // its check) and kept (a node of my-sub's chain left the subscription).
 // &planned=off greys out what pvm has no command for yet, as the app does.
+//
+// The long commands report their steps as pvm does: a create that has to
+// prepare its image first (ubuntu:24.04 is not prepared), a start, an
+// install of programs or of QEMU. The mock's clock runs eight times as
+// fast as a real one, so the times it reports pass that much faster.
+// Three names go wrong on purpose. broken never gets past provisioning.
+// A VM whose name starts with retry prepares its image again, whichever
+// it is, and fails there the first time, before the VM exists. One whose
+// name starts with stuck is created and then fails its first start in a
+// way a restart does not repair, as the VM named stuck has; it works
+// once it is deleted and created again.
 
 import {
   connect,
@@ -24,6 +35,7 @@ import {
   type Mount,
   type Planned,
   type PortMap,
+  type ProgressStep,
   type RouteRule,
   type Snapshot,
   type Subscription,
@@ -61,12 +73,28 @@ interface Machine {
   // started is when a running VM started
   started?: number;
   autostart?: boolean;
+  // fix is what the daemon says fits after a start that failed
+  fix?: "restart" | "recreate";
 }
 
 // The app settings of each VM; one without an entry has pvm's defaults.
-const appSettings: Record<string, AppConfig> = { apptest: { clipboard: "both", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "host", gpu: "off", motion: "default", motion_mode: "system", virgl: false, virgl_next: false, virgl_ok: true } };
+const appSettings: Record<string, AppConfig> = {
+  apptest: { clipboard: "both", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "host", gpu: "off", motion: "default", motion_mode: "system", virgl: false, virgl_next: false, virgl_ok: true },
+  stuck: { clipboard: "to-guest", drop: "on", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1.25", keyring: "off", gpu: "off", motion: "default", motion_mode: "system", virgl: false, virgl_next: false, virgl_ok: true },
+};
 
 const brokenHint = "provisioning stopped: the vm could not reach its exit my-warp; test the exit, then start broken again";
+// what the daemon says of a VM whose cloud-init failed
+const stuckHint = (name: string): string =>
+  "agent installation failed: cloud-init finished with status: error\nrebooting will not rerun failed cloud-init steps; inspect with `pvm ssh " + name + "` (see /var/log/cloud-init-output.log) or recreate the VM";
+
+// The names whose first try went wrong: the second works.
+const failedOnce = new Set<string>(["stuck"]);
+// The images whose build VM a failed bake left: the next bake resumes it.
+const keptBuilds = new Set<string>();
+// The programs each create asked for. A VM that failed before they were
+// installed still has them to create it again with.
+const wanted: Record<string, string[]> = { stuck: ["claude-code", "firefox"] };
 
 let machines: Machine[] = empty
   ? []
@@ -74,7 +102,8 @@ let machines: Machine[] = empty
       { name: "dev1", image: "ubuntu:26.04", cpus: 4, mem_mb: 4096, disk_gb: 20, state: "ready", stage: "", hint: "", route: "", user: "dev", started: Date.now() - 8040_000 },
       { name: "dev2", image: "debian:13", cpus: 2, mem_mb: 2048, disk_gb: 20, state: "stopped", stage: "", hint: "", route: "my-warp", qemu: "11.1.3-pvm1" },
       { name: "apptest", image: "ubuntu:24.04", cpus: 4, mem_mb: 8192, disk_gb: 40, state: "starting", stage: "ssh", hint: "", route: "my-exit" },
-      { name: "broken", image: "debian:12", cpus: 2, mem_mb: 4096, disk_gb: 20, state: "failed", stage: "", hint: brokenHint, route: "my-warp", qemu: "11.0.2-pvm1" },
+      { name: "broken", image: "debian:12", cpus: 2, mem_mb: 4096, disk_gb: 20, state: "failed", stage: "", hint: brokenHint, route: "my-warp", qemu: "11.0.2-pvm1", fix: "restart" },
+      { name: "stuck", image: "ubuntu:26.04", cpus: 2, mem_mb: 4096, disk_gb: 30, state: "failed", stage: "", hint: stuckHint("stuck"), route: "my-exit", user: "dev", fix: "recreate" },
     ];
 
 interface ExitNode {
@@ -226,14 +255,39 @@ function setDefault(b: QEMUBuild): void {
   state.qemu.official.registered = qemuBuilds.some((x) => x.id === "official");
 }
 
+// installQEMU reports as pvm qemu install does. This host has set up no
+// QEMU before, so only the download, by its rate, has a time left.
 function installQEMU(command: string, download: boolean): Promise<Task> {
-  const lines = [
-    ...(download ? ["downloading pvm-qemu-" + tag + "-windows-amd64.tar.gz", ...[10, 30, 50, 70, 90, 100].map((p) => "  " + p + "%")] : []),
-    "verifying pvm-qemu-" + tag + "-windows-amd64.tar.gz",
-    "checking " + tag,
-    "installed " + tag + " (QEMU 11.1.3) and made it the default",
-  ];
-  return runTask("Install QEMU", [said("PVM_BACKEND=native " + command, lines, () => setDefault(projectBuild()), scene === "installing" ? 2500 : 400)]);
+  const asset = "pvm-qemu-" + tag + "-windows-amd64.tar.gz";
+  return runTask("Install QEMU", [
+    {
+      command: "PVM_BACKEND=native " + command,
+      async play(say, report) {
+        const p = track([
+          { id: "download", label: "Download" },
+          { id: "verify", label: "Attestation and checksum checks" },
+          { id: "unpack", label: "Unpacking" },
+          { id: "probe", label: "Capability probe and test start" },
+        ]);
+        if (download) {
+          say("downloading " + asset);
+          await transfer(p, report, "download", 72 * MiB, scene === "installing" ? [0, 0, 0.42, 0.55, 0.61, 0.48, 0.52] : [0, 5.8, 7.4, 8.1, 6.6], () => asset);
+          p.done("download", asset);
+        } else {
+          p.skip("download", asset);
+        }
+        say("verifying " + asset);
+        await spend(p, report, "verify", 6);
+        await transfer(p, report, "unpack", 148 * MiB, [0, 14.5, 17.2, 15.8], () => asset);
+        p.done("unpack", "verifying file checksums");
+        say("checking " + tag);
+        await spend(p, report, "probe", 9);
+        say("installed " + tag + " (QEMU 11.1.3) and made it the default");
+        setDefault(projectBuild());
+        report(p);
+      },
+    },
+  ]);
 }
 
 const images: Image[] = [
@@ -258,22 +312,210 @@ const outputListeners: ((output: TaskOutput) => void)[] = [];
 let ids = 0;
 
 type Say = (line: string) => void;
+// Report passes on what a command says of its steps, as a progress
+// event of pvm does.
+type Report = (progress: Progress) => void;
 
 // A step plays its output and its effect; throwing fails it.
 interface Step {
   command: string;
-  play(say: Say): Promise<void>;
+  play(say: Say, report: Report): Promise<void>;
+}
+
+// Failure is a failed command that names the step it failed in.
+class Failure extends Error {
+  constructor(
+    message: string,
+    readonly step: string,
+  ) {
+    super(message);
+  }
+}
+
+// The mock's clock: SPEED seconds of pvm's work pass in one.
+const SPEED = 8;
+const TICK = 400;
+const MiB = 1 << 20;
+
+interface Spec {
+  id: string;
+  label: string;
+  // usual is what the step took on this host before, in seconds
+  usual?: number;
+  parts?: Spec[];
+}
+
+interface Tracked {
+  step: ProgressStep;
+  usual: number | null;
+  began: number;
+  parts: Tracked[];
+}
+
+// What a command says of its steps while it runs. A step is named by its
+// path: the ids from the top, joined by "/".
+interface Progress {
+  start(path: string, detail?: string): void;
+  detail(path: string, text: string): void;
+  bytes(path: string, done: number, total: number, rate: number, detail?: string): void;
+  count(path: string, unit: "packages" | "percent", done: number, total: number, detail: string): void;
+  done(path: string, detail?: string): void;
+  skip(path: string, detail: string): void;
+  fail(path: string, message: string): void;
+  // at is the step at work
+  at(): string;
+  read(): { steps: ProgressStep[]; eta: number | null };
+}
+
+const sub = (id: string, label: string, state: ProgressStep["state"], more: Partial<ProgressStep> = {}): ProgressStep => ({ id, label, state, detail: "", done: 0, total: 0, unit: "", rate_bps: 0, eta_sec: null, elapsed_ms: 0, steps: [], ...more });
+
+// track follows the steps of one command by the rules of pvm's tracker.
+// The time left of a step comes from a measured byte rate, or from what
+// the step took on this host before, and is unknown without either. A
+// step with steps of its own adds theirs up, and has none while one of
+// them has none.
+function track(specs: Spec[]): Progress {
+  const all = new Map<string, Tracked>();
+  const above = new Map<Tracked, Tracked>();
+  const build = (s: Spec, prefix: string): Tracked => {
+    const node: Tracked = { step: sub(s.id, s.label, "pending"), usual: s.usual ?? null, began: 0, parts: (s.parts ?? []).map((p) => build(p, prefix + s.id + "/")) };
+    node.parts.forEach((p) => above.set(p, node));
+    all.set(prefix + s.id, node);
+    return node;
+  };
+  const top = specs.map((s) => build(s, ""));
+  let at = "";
+  const get = (path: string): Tracked => {
+    const node = all.get(path);
+    if (!node) {
+      throw new Error("the mock has no step " + path);
+    }
+    return node;
+  };
+  const elapsed = (n: Tracked): number => Math.round((performance.now() - n.began) * SPEED);
+  const end = (n: Tracked, state: "done" | "failed"): void => {
+    if (n.step.state === "running") {
+      n.step.elapsed_ms = elapsed(n);
+    }
+    n.step.state = state;
+  };
+  // sum is the time the steps still take; null when one of them has none
+  const sum = (nodes: Tracked[]): { eta: number | null; some: boolean } => {
+    let total = 0;
+    let known = true;
+    let some = false;
+    for (const n of nodes) {
+      const s = n.step;
+      if (s.state === "running") {
+        s.elapsed_ms = elapsed(n);
+      }
+      let remains = s.state === "running" || s.state === "pending";
+      if (n.parts.length > 0) {
+        const inner = sum(n.parts);
+        s.eta_sec = inner.eta;
+        remains = inner.some;
+      } else if (!remains) {
+        s.eta_sec = null;
+      } else if (s.state === "running" && s.unit === "bytes" && s.total > 0) {
+        s.eta_sec = s.rate_bps > 0 ? Math.ceil(Math.max(0, s.total - s.done) / s.rate_bps) : null;
+      } else if (n.usual === null) {
+        s.eta_sec = null;
+      } else {
+        s.eta_sec = s.state === "running" ? Math.max(0, Math.ceil(n.usual - s.elapsed_ms / 1000)) : n.usual;
+      }
+      if (remains) {
+        some = true;
+        known &&= s.eta_sec !== null;
+        total += s.eta_sec ?? 0;
+      }
+    }
+    return { eta: some && known ? total : null, some };
+  };
+  const shape = (n: Tracked): ProgressStep => ({ ...n.step, steps: n.parts.map(shape) });
+  return {
+    start(path, detail = "") {
+      const n = get(path);
+      const parent = above.get(n);
+      if (parent && parent.step.state === "pending") {
+        parent.step.state = "running";
+        parent.began = performance.now();
+      }
+      n.step.state = "running";
+      n.began = performance.now();
+      n.step.detail = detail || n.step.detail;
+      at = path;
+    },
+    detail: (path, text) => void (get(path).step.detail = text),
+    bytes(path, done, total, rate, detail) {
+      Object.assign(get(path).step, { unit: "bytes", done, total, rate_bps: Math.round(rate) }, detail === undefined ? {} : { detail });
+    },
+    count(path, unit, done, total, detail) {
+      Object.assign(get(path).step, { unit, done, total, detail });
+    },
+    done(path, detail = "") {
+      const n = get(path);
+      end(n, "done");
+      n.step.detail = detail || n.step.detail;
+      if (n.step.unit === "percent") {
+        n.step.done = n.step.total;
+      }
+    },
+    skip(path, detail) {
+      Object.assign(get(path).step, { state: "skipped", detail });
+    },
+    fail(path, message) {
+      const n = get(path);
+      end(n, "failed");
+      n.step.detail = message;
+      const parent = above.get(n);
+      if (parent) {
+        end(parent, "failed");
+      }
+    },
+    at: () => at,
+    read: () => ({ eta: sum(top).eta, steps: top.map(shape) }),
+  };
+}
+
+// spend runs a step for so many of the mock's seconds, reporting as it
+// goes.
+async function spend(p: Progress, report: Report, path: string, seconds: number, detail = ""): Promise<void> {
+  p.start(path, detail);
+  for (let left = (seconds * 1000) / SPEED; left > 0; left -= TICK) {
+    report(p);
+    await sleep(Math.min(TICK, left));
+  }
+  p.done(path);
+}
+
+// transfer moves bytes at the given rates, in MiB a second, one for each
+// tick; the last holds to the end. A rate of 0 is the moment before one
+// is measured. A total of 0 is a transfer whose size the sender does not
+// say: it ends when the rates do.
+async function transfer(p: Progress, report: Report, path: string, total: number, rates: number[], detail?: (done: number) => string): Promise<void> {
+  p.start(path);
+  let done = 0;
+  for (let i = 0; total > 0 ? done < total : i < rates.length; i++) {
+    const rate = rates[Math.min(i, rates.length - 1)] * MiB;
+    p.bytes(path, done, total, rate, detail?.(done));
+    report(p);
+    await sleep(TICK);
+    done += (Math.max(rate, MiB) * TICK * SPEED) / 1000;
+    done = Math.round(total > 0 ? Math.min(total, done) : done);
+  }
+  p.bytes(path, done, total, rates[rates.length - 1] * MiB, detail?.(done));
 }
 
 const publish = (task: Task): void => taskListeners.forEach((f) => f(structuredClone(task)));
 
 // runTask runs the steps in order and stops at the first that fails, as
-// runTask in internal/desktop does.
+// runTask in internal/desktop does. create is the name of the VM a create
+// makes: such a task says whether the VM exists once it failed.
 // The tasks asked to stop after the step at work.
 const stopping = new Set<number>();
 const runningIds = new Set<number>();
 
-async function runTask(title: string, steps: Step[]): Promise<Task> {
+async function runTask(title: string, steps: Step[], create = ""): Promise<Task> {
   const task: Task = {
     id: ++ids,
     title,
@@ -289,37 +531,63 @@ async function runTask(title: string, steps: Step[]): Promise<Task> {
   };
   runningIds.add(task.id);
   try {
-    return await playTask(task, steps);
+    return await playTask(task, steps, create);
   } finally {
     runningIds.delete(task.id);
     stopping.delete(task.id);
   }
 }
 
-async function playTask(task: Task, steps: Step[]): Promise<Task> {
+async function playTask(task: Task, steps: Step[], create: string): Promise<Task> {
   for (const [i, step] of steps.entries()) {
     if (stopping.has(task.id)) {
       task.done = true;
       task.error = "stopped before this step; the steps from here on did not run";
+      task.eta_sec = null;
+      task.vm_created ||= create !== "" && i > 0;
       task.remaining = steps.slice(i).map((s) => s.command);
       publish(task);
       return structuredClone(task);
     }
-    task.steps[i].state = "running";
+    const now = task.steps[i];
+    now.state = "running";
     publish(task);
+    const began = performance.now();
     try {
-      await step.play((line) => outputListeners.forEach((f) => f({ id: task.id, step: i, line })));
+      await step.play(
+        (line) => outputListeners.forEach((f) => f({ id: task.id, step: i, line })),
+        (progress) => {
+          const said = progress.read();
+          now.substeps = said.steps;
+          now.step_id = progress.at() || now.step_id;
+          now.elapsed_ms = Math.round((performance.now() - began) * SPEED);
+          now.eta_sec = task.eta_sec = said.eta;
+          publish(task);
+        },
+      );
     } catch (e) {
-      task.steps[i].state = "failed";
+      now.state = "failed";
+      now.eta_sec = task.eta_sec = null;
       task.done = true;
       task.error = e instanceof Error ? e.message : String(e);
+      if (e instanceof Failure) {
+        now.failed_step = task.failed_step = e.step;
+      }
+      if (create !== "") {
+        // past its first command the VM exists
+        task.vm_created = i > 0 || machines.some((m) => m.name === create);
+        task.can_retry_create = !task.vm_created;
+      }
       task.remaining = steps.slice(i + 1).map((s) => s.command);
       publish(task);
       return structuredClone(task);
     }
-    task.steps[i].state = "done";
+    now.state = "done";
+    now.eta_sec = null;
+    task.vm_created ||= create !== "" && i === 0;
   }
   task.done = task.ok = true;
+  task.eta_sec = null;
   publish(task);
   return structuredClone(task);
 }
@@ -347,59 +615,109 @@ const machine = (name: string): Machine => {
   return m;
 };
 
+// The steps of a start, and what each took on this host before.
+const startSpecs = (): Spec[] => [
+  { id: "gateway", label: "Gateway and route", usual: 3 },
+  { id: "boot", label: "Boot and cloud-init", usual: 34 },
+  { id: "agent", label: "Guest agent", usual: 9 },
+  { id: "ready", label: "Ready", usual: 1 },
+];
+// What the daemon says of each stage.
+const stageSays: Record<string, string> = { boot: "qemu pid up (1.4s)", provision: "waiting for ssh (cloud-init running)", ssh: "SSH and cloud-init ready", agent: "installing the guest agent" };
+const stageStep = (stage: string): string => (stage === "agent" ? "agent" : "boot");
+
 // startStep starts a VM and follows its stages, as the app's own wait
-// does. broken never gets past provisioning.
+// does. broken never gets past provisioning. Neither does a VM whose
+// cloud-init failed: a restart does not run it again.
 function startStep(name: string, pace = 1300): Step {
   return {
     command: "pvm start " + name,
-    async play(say) {
+    async play(say, report) {
       const m = machine(name);
+      const fix = name === "broken" ? "restart" : m.fix === "recreate" || (name.startsWith("stuck") && !failedOnce.has(name)) ? "recreate" : undefined;
       m.hint = "";
+      m.fix = undefined;
+      const p = track(startSpecs());
+      m.state = "starting";
+      m.stage = "boot";
+      await spend(p, report, "gateway", 2);
       for (const stage of ["boot", "provision", "ssh", "agent"]) {
         m.state = "starting";
         m.stage = stage;
-        say(name + ": starting (" + stage + ")");
-        await sleep(pace);
-        if (machine(name).state !== "starting") {
-          throw new Error(name + " stopped before it was ready; see `pvm logs " + name + "`");
+        if (stage === "agent") {
+          p.done("boot");
         }
-        if (name === "broken" && stage === "provision") {
+        if (stage === "boot" || stage === "agent") {
+          p.start(stageStep(stage), stageSays[stage]);
+        } else {
+          p.detail("boot", stageSays[stage]);
+        }
+        say(name + ": starting (" + stage + ")");
+        for (let left = pace; left > 0; left -= TICK) {
+          report(p);
+          await sleep(Math.min(TICK, left));
+        }
+        // the wait ends without one more word of the steps, as the app's does
+        if (machine(name).state !== "starting") {
+          throw new Failure(name + " stopped before it was ready; see `pvm logs " + name + "`", "boot");
+        }
+        if (fix && stage === "provision") {
+          failedOnce.add(name);
           m.state = "failed";
           m.stage = "";
-          m.hint = brokenHint;
-          throw new Error(name + " failed: " + brokenHint);
+          m.fix = fix;
+          m.hint = fix === "recreate" ? stuckHint(name) : brokenHint;
+          p.fail("boot", m.hint);
+          report(p);
+          throw new Failure(name + " failed: " + m.hint, "boot");
         }
       }
+      p.done("agent");
+      p.start("ready");
+      p.done("ready");
       m.state = "ready";
       m.started = Date.now();
       m.stage = "";
       say(name + ": ready");
+      report(p);
     },
   };
 }
 
 // waitStep follows a VM that is starting already, as the step that only
-// waits does in internal/desktop.
+// waits does in internal/desktop. It knows the stages and no times.
 function waitStep(name: string): Step {
   return {
     command: "pvm start " + name,
-    async play(say) {
+    async play(say, report) {
+      const p = track(startSpecs().map(({ id, label }) => ({ id, label })));
+      p.start("gateway");
+      p.done("gateway");
       let shown = "";
       for (;;) {
         const m = machine(name);
         if (m.state === "ready") {
+          ["boot", "agent", "ready"].forEach((id) => p.done(id));
           say(name + ": ready");
+          report(p);
           return;
         }
         if (m.state === "failed") {
-          throw new Error(name + " failed: " + m.hint);
+          p.fail(p.at() || "boot", m.hint);
+          report(p);
+          throw new Failure(name + " failed: " + m.hint, "boot");
         }
         if (m.state === "stopped") {
-          throw new Error(name + " stopped before it was ready; see `pvm logs " + name + "`");
+          throw new Failure(name + " stopped before it was ready; see `pvm logs " + name + "`", "boot");
         }
         if (m.stage !== "" && m.stage !== shown) {
           shown = m.stage;
+          if (m.stage === "agent") {
+            p.done("boot");
+          }
+          p.start(stageStep(m.stage), stageSays[m.stage]);
           say(name + ": starting (" + m.stage + ")");
+          report(p);
         }
         await sleep(300);
       }
@@ -467,21 +785,161 @@ function resizeSteps(m: Machine, r: Resources): Step[] {
   return [stop, resize, startStep(m.name)];
 }
 
+// The steps of each program's install, and what they took on this host
+// before. Codex was never installed here, so its steps have no time to
+// expect.
+const appSteps: Record<string, Spec[]> = {
+  "claude-code": [
+    { id: "repository", label: "APT repository", usual: 4 },
+    { id: "download", label: "Download packages", usual: 12 },
+    { id: "install", label: "Install Claude Code", usual: 9 },
+  ],
+  "claude-desktop": [
+    { id: "repository", label: "APT repository", usual: 4 },
+    { id: "download", label: "Download packages", usual: 21 },
+    { id: "install", label: "Install Claude Desktop", usual: 14 },
+  ],
+  codex: [
+    { id: "download", label: "Download installer" },
+    { id: "install", label: "Install Codex CLI" },
+  ],
+  firefox: [
+    { id: "repository", label: "Package repository", usual: 5 },
+    { id: "download", label: "Download Firefox", usual: 18 },
+    { id: "install", label: "Install and connect plugs", usual: 16 },
+  ],
+};
+
 function installStep(name: string, apps: string[]): Step {
-  const lines = apps.flatMap((id) => [id + ": downloading", id + ": installing", "installed " + id]);
-  return said("pvm app install " + name + " " + apps.join(" "), lines, () => (installed[name] = [...new Set([...(installed[name] ?? []), ...apps])]), 600);
+  return {
+    command: "pvm app install " + name + " " + apps.join(" "),
+    async play(say, report) {
+      const chosen = catalog.filter((a) => apps.includes(a.id));
+      const has = (id: string): boolean => (installed[name] ?? []).includes(id);
+      const windows = chosen.some((a) => a.window);
+      const p = track([...(windows ? [{ id: "xpra", label: "Xpra app support", usual: 14 }] : []), ...chosen.map((a) => ({ id: a.id, label: a.name, parts: appSteps[a.id] ?? [] }))]);
+      if (windows && catalog.some((a) => a.window && has(a.id))) {
+        p.skip("xpra", "already installed");
+      } else if (windows) {
+        await spend(p, report, "xpra", 14);
+      }
+      for (const a of chosen) {
+        for (const s of appSteps[a.id] ?? []) {
+          if (has(a.id)) {
+            p.skip(a.id + "/" + s.id, "already installed");
+            continue;
+          }
+          say(a.id + ": " + s.label);
+          await spend(p, report, a.id + "/" + s.id, s.usual ?? 13);
+        }
+        p.done(a.id);
+        say("installed " + a.id);
+        report(p);
+      }
+      installed[name] = [...new Set([...(installed[name] ?? []), ...apps])];
+    },
+  };
 }
 
+// bake plays the preparing of an image inside a create. A build VM that
+// an earlier failure left is resumed: its base image is on disk and its
+// packages are fetched.
+async function bake(image: string, p: Progress, say: Say, report: Report, fails: boolean): Promise<void> {
+  const [distro, version] = image.split(":");
+  const file = distro === "ubuntu" ? "ubuntu-" + version + "-server-cloudimg-amd64.img" : "debian-" + version + "-genericcloud-amd64.qcow2";
+  const at = (id: string): string => "bake/bake." + id;
+  if (keptBuilds.has(image)) {
+    say("resuming the build vm of " + image + " (reusing cached packages)");
+    p.start(at("download"));
+    p.done(at("download"), "cached (620 MiB)");
+    p.skip(at("prefetch"), "fetched by the build VM that was kept");
+  } else {
+    say("downloading " + file);
+    await transfer(p, report, at("download"), 620 * MiB, [0, 0, 0, 14.2, 18.4, 21.7, 19.3, 16.8, 22.4, 20.6], () => file);
+    p.done(at("download"), file);
+    say("fetching 340 packages");
+    await transfer(p, report, at("prefetch"), 412 * MiB, [0, 7.2, 9.6, 8.1, 10.4, 6.9, 9.2], (done) => Math.round((done / (412 * MiB)) * 340) + " / 340 packages (" + (done >> 20) + " / 412 MiB)");
+    p.done(at("prefetch"));
+  }
+  say("upgrading and installing 615 packages");
+  p.start(at("packages"));
+  const most = fails ? 412 : 615;
+  for (let done = 0, i = 0; ; done = Math.min(most, done + 17 + ((i++ * 7) % 11))) {
+    p.count(at("packages"), "packages", done, 615, done + " / 615 packages");
+    report(p);
+    if (done === most) {
+      break;
+    }
+    await sleep(TICK);
+  }
+  if (fails) {
+    keptBuilds.add(image);
+    const why = "provision: apt-get install exited with status 100: unable to fetch some archives";
+    say("E: Unable to fetch some archives, maybe run apt-get update or try with --fix-missing?");
+    say("build vm kept for resume; rerun to continue with cached packages, or pass --fresh to start over");
+    p.fail(at("packages"), why);
+    report(p);
+    throw new Failure(why, "bake.packages");
+  }
+  p.done(at("packages"));
+  say("installing the Firefox snap");
+  // the snap store does not say how much there is to come
+  await transfer(p, report, at("firefox"), 0, [0, 3.8, 5.2, 4.4, 6.1, 5.6, 4.9, 5.8, 5.1], () => "firefox and its content snaps");
+  p.done(at("firefox"));
+  say("flattening the disk");
+  p.start(at("flatten"), "converting disk image");
+  for (let percent = 0; percent < 100; percent += 9) {
+    p.count(at("flatten"), "percent", percent, 100, percent + "%");
+    report(p);
+    await sleep(TICK);
+  }
+  p.done(at("flatten"), "100%");
+  p.done("bake");
+  keptBuilds.delete(image);
+  const made = images.find((i) => i.spec === image);
+  if (made) {
+    made.golden = true;
+  }
+  say("prepared " + image);
+}
+
+// What the steps of a bake took when this host prepared an image before.
+// The download has no such time: its rate tells.
+const bakeSteps = (): Spec[] => [
+  { id: "bake.download", label: "Download base image" },
+  { id: "bake.prefetch", label: "Prefetch packages", usual: 44 },
+  { id: "bake.packages", label: "Upgrade and install packages", usual: 92 },
+  { id: "bake.firefox", label: "Install Firefox snap", usual: 26 },
+  { id: "bake.flatten", label: "Flatten image", usual: 38 },
+];
+
 function createSteps(r: CreateRequest): Step[] {
-  const golden = images.find((i) => i.spec === r.image)?.golden ?? true;
   const flags = configFlags(r.app_config);
+  const again = r.name.startsWith("retry");
   return [
-    said(
-      "pvm create --name " + r.name + " --image " + r.image + " --user " + r.user + " --cpus " + r.cpus + " --mem " + r.mem_mb + " --disk " + r.disk_gb + " --no-start" + (r.qemu === "" ? "" : " --qemu " + r.qemu),
-      [...(golden ? [] : ["no prepared image for " + r.image + " yet", "downloading the base image", "baking the prepared image", "prepared " + r.image]), "created " + r.name],
-      () => machines.push({ name: r.name, image: r.image, cpus: r.cpus, mem_mb: r.mem_mb, disk_gb: r.disk_gb, state: "stopped", stage: "", hint: "", route: "", qemu: r.qemu }),
-      golden ? 500 : 900,
-    ),
+    {
+      command: "pvm create --name " + r.name + " --image " + r.image + " --user " + r.user + " --cpus " + r.cpus + " --mem " + r.mem_mb + " --disk " + r.disk_gb + " --no-start" + (r.qemu === "" ? "" : " --qemu " + r.qemu),
+      async play(say, report) {
+        const bakes = again || !(images.find((i) => i.spec === r.image)?.golden ?? true);
+        const p = track([
+          { id: "bake", label: "Prepare golden image", parts: bakes ? bakeSteps() : [] },
+          { id: "disk", label: "Create disk", usual: 3 },
+        ]);
+        if (bakes) {
+          const fails = again && !failedOnce.has(r.name);
+          if (fails) {
+            failedOnce.add(r.name);
+          }
+          await bake(r.image, p, say, report, fails);
+        } else {
+          p.skip("bake", r.image + " is prepared");
+        }
+        await spend(p, report, "disk", 3, r.disk_gb + " GB");
+        machines.push({ name: r.name, image: r.image, cpus: r.cpus, mem_mb: r.mem_mb, disk_gb: r.disk_gb, state: "stopped", stage: "", hint: "", route: "", qemu: r.qemu || undefined, user: r.user });
+        say("created " + r.name);
+        report(p);
+      },
+    },
     ...(r.exit === "" || r.exit === "default" ? [] : [said("pvm route " + r.name + " --via " + r.exit, [r.name + " -> " + r.exit], () => (machine(r.name).route = r.exit))]),
     ...(flags.length === 0 ? [] : [configure(r.name, r.app_config)]),
     startStep(r.name),
@@ -547,7 +1005,8 @@ const backend: Backend = {
         power: m.state === "stopped" ? ("" as const) : settings.power === "off" ? ("full" as const) : m.name === "dev1" ? ("perf" as const) : ("eco" as const),
         power_reason: settings.power === "off" ? "off" : m.name === "dev1" ? "app" : "idle",
         power_since: new Date(Date.now() - 95_000).toISOString(),
-        recovery: m.state === "failed" ? ("restart" as const) : ("" as const),
+        // as the daemon: a stopped VM is started, unless only a new one helps
+        recovery: m.fix === undefined ? ("" as const) : m.state === "failed" ? m.fix : m.state !== "stopped" ? ("" as const) : m.fix === "recreate" ? ("recreate" as const) : ("start" as const),
       }))
       .sort((a, b) => a.name.localeCompare(b.name)),
   InstalledApps: async (vm) => {
@@ -694,6 +1153,7 @@ const backend: Backend = {
   },
   CreateTemplate: async (name) => {
     const m = machine(name);
+    const config: AppConfig = { ...(appSettings[name] ?? { clipboard: "off", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off", gpu: "off", motion: "default", motion_mode: "system", virgl: false, virgl_next: false, virgl_ok: true }) };
     return {
       name: m.name,
       image: m.image,
@@ -702,10 +1162,10 @@ const backend: Backend = {
       mem_mb: m.mem_mb,
       disk_gb: m.disk_gb,
       exit: m.route || "default",
-      app_config: { ...(appSettings[name] ?? { clipboard: "off", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off", gpu: "off", motion: "default", motion_mode: "system", virgl: false, virgl_next: false, virgl_ok: true }) },
-      apps: [...(installed[name] ?? [])],
+      app_config: config,
+      apps: [...(wanted[name] ?? installed[name] ?? [])],
       qemu: m.qemu ?? "",
-      virgl: false,
+      virgl: config.virgl || config.virgl_next,
     };
   },
   StopVM: (name) =>
@@ -715,7 +1175,13 @@ const backend: Backend = {
       m.stage = m.hint = "";
     }),
   DeleteVM: (name, confirmed) =>
-    confirmed ? one("Delete " + name, "pvm rm " + name + " -y", ["deleted " + name], () => (machines = machines.filter((m) => m.name !== name))) : refuse("deleting " + name + " was not confirmed"),
+    confirmed
+      ? one("Delete " + name, "pvm rm " + name + " -y", ["deleted " + name], () => {
+          machines = machines.filter((m) => m.name !== name);
+          // a VM created under this name later starts from nothing
+          [installed, appSettings, wanted, details].forEach((kept) => delete kept[name]);
+        })
+      : refuse("deleting " + name + " was not confirmed"),
   RunApp: (name, target, start) => runTask("Open an app in " + name, [...startFirst(name, start), appStep(name, appArgs(target))]),
   RunCatalogApp: (name, id, start) => {
     const app = catalog.find((a) => a.id === id);
@@ -778,7 +1244,13 @@ const backend: Backend = {
     via === "" || via === "default"
       ? refuse("the default exit must be an exit, direct or noexit")
       : one("Default exit: " + via, "pvm route default --via " + via, ["default -> " + via], () => (defaultExit = via)),
-  CreateVM: (r) => (machines.some((m) => m.name === r.name) ? refuse("vm " + r.name + " already exists") : runTask("Create " + r.name, createSteps(r))),
+  CreateVM: (r) => {
+    if (machines.some((m) => m.name === r.name)) {
+      return refuse("vm " + r.name + " already exists");
+    }
+    wanted[r.name] = [...r.apps];
+    return runTask("Create " + r.name, createSteps(r), r.name);
+  },
   AddExit: (r) => {
     const tr = r.transport === "" || r.transport === "auto" ? "" : " --transport " + r.transport;
     const added = (): number => nodes.push({ name: r.name, kind: "agent", endpoint: "203.0.113.40:51820", tz: "", tz_auto: "Asia/Tokyo", locale: "", transport: tr ? r.transport : "udp", ip_mode: "static", ip_scope: "country", anchor: "Osaka, JP" });
@@ -1057,20 +1529,30 @@ const backend: Backend = {
   CheckForUpgrade: () => one("Check for updates", "pvm upgrade --check", ["pvm is up to date"]),
 };
 
-// past shows a task that ended before the page opened.
-function past(title: string, steps: { command: string; state: "done" | "failed" | "pending"; lines?: string[] }[], error = ""): void {
+interface Past {
+  command: string;
+  state: "done" | "failed" | "pending";
+  lines?: string[];
+  substeps?: ProgressStep[];
+  // took is how long the command ran, in milliseconds
+  took?: number;
+}
+
+// past shows a task that ended before the page opened. created says a
+// failed create left its VM, and failedStep where its command failed.
+function past(title: string, steps: Past[], error = "", failedStep = "", created = false): void {
   const id = ++ids;
   const failed = steps.findIndex((s) => s.state === "failed");
   publish({
     id,
     title,
-    steps: steps.map((s) => ({ command: s.command, state: s.state, step_id: "", failed_step: "", eta_sec: null, elapsed_ms: 0, substeps: [] })),
+    steps: steps.map((s) => ({ command: s.command, state: s.state, step_id: "", failed_step: s.state === "failed" ? failedStep : "", eta_sec: null, elapsed_ms: s.took ?? 0, substeps: s.substeps ?? [] })),
     done: true,
     ok: failed < 0,
     error,
-    failed_step: "",
+    failed_step: failedStep,
     eta_sec: null,
-    vm_created: false,
+    vm_created: created,
     can_retry_create: false,
     remaining: failed < 0 ? [] : steps.slice(failed + 1).map((s) => s.command),
   });
@@ -1083,42 +1565,90 @@ function seed(): void {
   if (empty || !state.daemon_healthy || state.backend !== "native" || scene === "loading" || scene === "error") {
     return;
   }
+  const [gateway, boot, agent, ready] = startSpecs();
   past(
     "Create broken",
     [
-      { command: "pvm create --name broken --image debian:12 --user pvm --cpus 2 --mem 4096 --disk 20 --no-start", state: "done", lines: ["created broken"] },
+      {
+        command: "pvm create --name broken --image debian:12 --user pvm --cpus 2 --mem 4096 --disk 20 --no-start",
+        state: "done",
+        lines: ["created broken"],
+        took: 2600,
+        substeps: [sub("bake", "Prepare golden image", "skipped", { detail: "debian:12 is prepared" }), sub("disk", "Create disk", "done", { detail: "20 GB", elapsed_ms: 2600 })],
+      },
       { command: "pvm route broken --via my-warp", state: "done", lines: ["broken -> my-warp"] },
-      { command: "pvm start broken", state: "failed", lines: ["broken: starting (boot)", "broken: starting (provision)"] },
+      {
+        command: "pvm start broken",
+        state: "failed",
+        lines: ["broken: starting (boot)", "broken: starting (provision)"],
+        took: 21400,
+        substeps: [
+          sub(gateway.id, gateway.label, "done", { elapsed_ms: 2400 }),
+          sub(boot.id, boot.label, "failed", { detail: brokenHint, elapsed_ms: 19000 }),
+          sub(agent.id, agent.label, "pending", { eta_sec: agent.usual }),
+          sub(ready.id, ready.label, "pending", { eta_sec: ready.usual }),
+        ],
+      },
       { command: "pvm app install broken claude-code codex", state: "pending" },
     ],
     "broken failed: " + brokenHint,
+    "boot",
+    true,
   );
-  past("Start dev1", [{ command: "pvm start dev1", state: "done", lines: ["dev1: starting (boot)", "dev1: starting (provision)", "dev1: starting (ssh)", "dev1: starting (agent)", "dev1: ready"] }]);
-  void runTask("Create apptest", [
-    said("pvm create --name apptest --image ubuntu:24.04 --user pvm --cpus 4 --mem 8192 --disk 40 --no-start", ["created apptest"], undefined, 0),
-    said("pvm route apptest --via my-exit", ["apptest -> my-exit"], undefined, 0),
-    said("pvm app config apptest --clipboard both --audio out", ["app settings saved"], undefined, 0),
+  past("Start dev1", [
     {
-      command: "pvm start apptest",
-      async play(say) {
-        ["apptest: starting (boot)", "apptest: starting (provision)", "apptest: starting (ssh)"].forEach(say);
-        const m = machine("apptest");
-        // long enough to look at the page while it waits
-        await sleep(45000);
-        if (m.state !== "starting") {
-          throw new Error("apptest stopped before it was ready; see `pvm logs apptest`");
-        }
-        m.stage = "agent";
-        say("apptest: starting (agent)");
-        await sleep(4000);
-        m.state = "ready";
-        m.started = Date.now();
-        m.stage = "";
-        say("apptest: ready");
-      },
+      command: "pvm start dev1",
+      state: "done",
+      lines: ["dev1: starting (boot)", "dev1: starting (provision)", "dev1: starting (ssh)", "dev1: starting (agent)", "dev1: ready"],
+      took: 42300,
+      substeps: [
+        sub(gateway.id, gateway.label, "done", { elapsed_ms: 2100 }),
+        sub(boot.id, boot.label, "done", { detail: stageSays.ssh, elapsed_ms: 31400 }),
+        sub(agent.id, agent.label, "done", { detail: "guest agent installed", elapsed_ms: 8400 }),
+        sub(ready.id, ready.label, "done", { elapsed_ms: 400 }),
+      ],
     },
-    installStep("apptest", ["claude-code"]),
   ]);
+  void runTask(
+    "Create apptest",
+    [
+      said("pvm create --name apptest --image ubuntu:24.04 --user pvm --cpus 4 --mem 8192 --disk 40 --no-start", ["created apptest"], undefined, 0),
+      said("pvm route apptest --via my-exit", ["apptest -> my-exit"], undefined, 0),
+      said("pvm app config apptest --clipboard both --audio out", ["app settings saved"], undefined, 0),
+      {
+        command: "pvm start apptest",
+        async play(say, report) {
+          ["apptest: starting (boot)", "apptest: starting (provision)", "apptest: starting (ssh)"].forEach(say);
+          const m = machine("apptest");
+          // the app found it starting and follows its stages, which have no times
+          const p = track(startSpecs().map(({ id, label }) => ({ id, label })));
+          p.start("gateway");
+          p.done("gateway");
+          p.start("boot", stageSays.ssh);
+          report(p);
+          // long enough to look at the page while it waits
+          await sleep(45000);
+          if (m.state !== "starting") {
+            throw new Failure("apptest stopped before it was ready; see `pvm logs apptest`", "boot");
+          }
+          m.stage = "agent";
+          say("apptest: starting (agent)");
+          p.done("boot");
+          p.start("agent", stageSays.agent);
+          report(p);
+          await sleep(4000);
+          ["agent", "ready"].forEach((id) => p.done(id));
+          m.state = "ready";
+          m.started = Date.now();
+          m.stage = "";
+          say("apptest: ready");
+          report(p);
+        },
+      },
+      installStep("apptest", ["claude-code"]),
+    ],
+    "apptest",
+  );
 }
 
 export function install(): void {

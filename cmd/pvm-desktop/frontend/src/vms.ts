@@ -1,4 +1,4 @@
-import { backend, errorText, type AppConfig, type CatalogApp, type Exit, type QEMUBuild, type Task, type VM } from "./api";
+import { backend, errorText, type AppConfig, type CatalogApp, type CreateRequest, type Exit, type QEMUBuild, type Task, type VM } from "./api";
 import {
   badge,
   banner,
@@ -31,7 +31,7 @@ import { t } from "./i18n";
 import { icon, type IconName } from "./icons";
 import * as prefs from "./prefs";
 import { cpuControl, limits, number, outside, renderControl, scaleControl, type RenderControl } from "./resources";
-import { act, actStart, appSettingsSaved, busy, data, memory, nav, onlyFollowed } from "./store";
+import { act, actStart, appSettingsSaved, busy, createForm, data, memory, nav, onlyFollowed, type Outcome } from "./store";
 
 export const stateKind = { stopped: "", starting: "info", ready: "ok", failed: "danger" } as const;
 
@@ -843,6 +843,60 @@ export function deleteDialog(vm: VM): void {
   });
 }
 
+// recoveryOf is what fits a VM that did not finish starting, as the
+// daemon says: starting it again, or deleting it and creating it again.
+// It is "" for a VM that needs neither, and while one starts.
+export function recoveryOf(vm: VM): "" | "again" | "recreate" {
+  if (vm.state !== "failed" && vm.state !== "stopped") {
+    return "";
+  }
+  return vm.recovery === "recreate" ? "recreate" : vm.recovery === "" ? "" : "again";
+}
+
+// startAgain starts a VM that did not finish starting: a stopped one is
+// started, one that still runs is stopped first.
+export function startAgain(vm: VM): Promise<Outcome> {
+  const b = backend();
+  return actStart(vm.name, () => (vm.state === "stopped" || vm.recovery === "start" ? b.StartVM(vm.name) : b.RestartVM(vm.name)));
+}
+
+// recreateDialog deletes a VM and opens Create filled in with its
+// settings. They are read before it asks: once the VM is gone, nothing
+// holds them.
+export function recreateDialog(vm: VM): void {
+  const key = ["vm:" + vm.name];
+  let request: CreateRequest | undefined;
+  void act(key, async () => {
+    request = await backend().CreateTemplate(vm.name);
+  }).then(() => {
+    const kept = request;
+    if (!kept) {
+      return;
+    }
+    dialog({
+      title: t.vms.recreateTitle(mono(vm.name)),
+      content: [
+        h("p", null, ...t.vms.recreateText(strong(vm.name))),
+        h("p", { class: "hint" }, t.vms.recreateKeeps(kept.image + " · " + t.vms.specs(kept.cpus, memory(kept.mem_mb), kept.disk_gb))),
+      ],
+      submit: t.vms.deleteSubmit(vm.name),
+      submitIcon: "trash",
+      danger: true,
+      narrow: true,
+      // the dialog stays until the VM is gone, and says why it is not
+      onSubmit: async () => {
+        const { task, error } = await act(key, () => backend().DeleteVM(vm.name, true), true);
+        if (!task?.ok) {
+          return error || task?.error || t.common.notRun;
+        }
+        createForm.prefill(kept);
+        nav.go("create");
+        return "";
+      },
+    });
+  });
+}
+
 // status is what decides how a VM's row looks, besides the VM itself.
 export function status(vm: VM): { working: boolean; waiting: boolean } {
   const working = busy.has("vm:" + vm.name);
@@ -962,7 +1016,18 @@ function row(vm: VM): HTMLElement {
     !cards && button(t.common.files, () => openFiles(vm), { size: "sm", icon: "files", label: t.vms.filesOf(vm.name), disabled: working, key: k("files") }),
     moreButton(t.common.moreFor(vm.name), vmMenu(vm, "list"), { disabled: locked, key: k("more") }),
   );
-  const note = vm.state === "failed" && vm.hint !== "" && h("div", { class: "vm-note", role: "status" }, icon("alert", "sm"), h("span", { lang: "en" }, vm.hint));
+  // What a VM that did not finish starting says, and the one thing to do
+  // about it. A stopped one that only needs a start has its Start button.
+  const recovery = recoveryOf(vm);
+  const fix =
+    recovery === "recreate"
+      ? button(t.vms.recreate, () => recreateDialog(vm), { size: "sm", disabled: locked, label: t.vms.recreateOf(vm.name), key: k("recover") })
+      : recovery === "again" && vm.state === "failed"
+        ? button(t.vms.startAgain, () => void startAgain(vm), { size: "sm", icon: "refresh", disabled: locked, label: t.vms.startAgainOf(vm.name), key: k("recover") })
+        : null;
+  // the first line says what failed; the VM's page has the rest
+  const said = vm.state === "failed" ? h("span", { lang: "en" }, vm.hint.split("\n")[0]) : recovery === "recreate" ? h("span", null, t.vms.needsRecreate) : null;
+  const note = (fix || (said && said.textContent !== "")) && h("div", { class: "vm-note", role: "status" }, icon("alert", "sm"), said, fix);
   const el = h(
     "article",
     { class: cards ? "vm-card" : "vm-row", "data-busy": locked ? "true" : undefined, "data-state": vm.state },

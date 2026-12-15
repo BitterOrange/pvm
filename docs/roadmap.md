@@ -77,7 +77,7 @@ Next in line, each written to be picked up on its own. The Xpra work starts firs
   - pvm-qemu downloads: `internal/qemu/fetch.go`;
   - PVM Desktop tasks: `internal/desktop/task.go`.
 
-  Status: implemented in the shared progress engine (`internal/progress`, `~/.pvm/step-times.json`), image fetch/bake (`internal/image`), QEMU install (`internal/qemu`), app install (`internal/apps`, `internal/daemon`), daemon job event stream (`GET /v1/jobs/{id}/events`), CLI renderer and `--json` NDJSON streams (`image fetch`, `image build`, `create`, `start`, `app install`, `qemu install`, `job --follow`), and the PVM Desktop Go backend + `api.ts` contract (`ProgressStep`, `Step`, `Task`). Left: PVM Desktop frontend UI screens rendering the step trees and ETAs.
+  Status: implemented in the shared progress engine (`internal/progress`, `~/.pvm/step-times.json`), image fetch/bake (`internal/image`), QEMU install (`internal/qemu`), app install (`internal/apps`, `internal/daemon`), daemon job event stream (`GET /v1/jobs/{id}/events`), CLI renderer and `--json` NDJSON streams (`image fetch`, `image build`, `create`, `start`, `app install`, `qemu install`, `job --follow`), the PVM Desktop Go backend + `api.ts` contract (`ProgressStep`, `Step`, `Task`), and PVM Desktop's task drawer and Create page, which draw the step trees, what a step measured and the times pvm sends ([docs/design/gui.md](design/gui.md#screens)). Left: a run of these screens in WebView2 against a real daemon; they were run in Chromium with the made-up backend only.
 
 - **Retry a failed create.** When Create fails before the VM exists, PVM Desktop's task offers Retry, which runs the same create with the form's values; the form stays filled. Such failures include:
   - the image download or bake failed;
@@ -89,7 +89,7 @@ Next in line, each written to be picked up on its own. The Xpra work starts firs
 
   The CLI prints the command to run again in both cases. Decide from the daemon's answer, which says whether the VM was created, not from the error text.
 
-  Status: implemented in image bake resume (including sealed build VMs), daemon create/stage metadata (`vm_created`, `failed_step`, `recovery`), CLI retry/recovery hints, and PVM Desktop backend + `api.ts` (`Task.vm_created`, `Task.can_retry_create`, `VM.recovery`, `RestartVM`, `CreateTemplate`). Left: PVM Desktop frontend UI screens for the Retry button on failed creates and VM page recovery actions.
+  Status: implemented in image bake resume (including sealed build VMs), daemon create/stage metadata (`vm_created`, `failed_step`, `recovery`), CLI retry/recovery hints, and PVM Desktop backend + `api.ts` (`Task.vm_created`, `Task.can_retry_create`, `VM.recovery`, `RestartVM`, `CreateTemplate`). PVM Desktop's screens have Retry on a failed create, in the task drawer and on the Create page, and "Start again" and "Delete and create again" on the VM's page and in the list ([docs/design/gui.md](design/gui.md#create)). Left: a run of these in WebView2 against a real daemon; they were run in Chromium with the made-up backend only.
 
 ## Planned
 

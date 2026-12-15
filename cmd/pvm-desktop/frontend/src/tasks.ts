@@ -1,13 +1,15 @@
 // Tasks are the commands the app runs. The backend sends a snapshot on
-// every step change and each output line as it is printed; this module
-// keeps them and draws them in the task drawer. Create watches its own
-// task through watch.
+// every change, of a step or of the steps a command reports inside it,
+// and each output line as it is printed; this module keeps them and
+// draws them in the task drawer. Create watches its own task through
+// watch.
 
 import { backend, errorText, onTask, onTaskOutput, type Step, type Task } from "./api";
 import { badge, button, callout, command, dot, h, iconButton, spinner } from "./dom";
 import { toast } from "./store";
 import { onLanguage, t } from "./i18n";
 import { icon } from "./icons";
+import { atWork, locate, reached, stepTree, timeLeft, type Tree } from "./progress";
 
 const keptTasks = 30;
 export const keptLines = 2000;
@@ -35,6 +37,51 @@ export function statusBadge(task: Task): HTMLElement {
     return badge(t.tasks.running, "accent", dot(true));
   }
   return task.ok ? badge(t.tasks.done, "ok", dot()) : badge(t.tasks.failed, "danger", dot());
+}
+
+// CreateOffer is what a failed create can still do. The backend says
+// whether the VM exists by then: without it the same request can run
+// again, with it the VM's page takes over.
+export interface CreateOffer {
+  vm: string;
+  // retry runs the same create again, while its request is kept.
+  retry?: () => void;
+  // resumes is true when the retry goes on in the build VM that was kept.
+  resumes: boolean;
+  // open shows the VM the create left.
+  open?: () => void;
+}
+
+// The Create screen keeps the requests, so it makes the offer: it sets
+// this. This module cannot import it, as store.ts imports this one.
+export const failedCreate = { offer: (_task: Task): CreateOffer | null => null };
+
+// stepState is a step's state in words, with the time pvm expects it to
+// take from now or the time it took.
+export function stepState(step: Step): string {
+  const time = step.state === "running" ? timeLeft(step.eta_sec) : step.state === "done" && step.elapsed_ms > 0 ? t.progress.elapsed(step.elapsed_ms) : "";
+  return t.common.stepState[step.state] + (time === "" ? "" : " · " + time);
+}
+
+// showTime writes the time left of a running task into el. The time is
+// the backend's. It is unknown, in words, only for a command that reports
+// its steps; any other task says nothing.
+export function showTime(el: HTMLElement, task: Task | null): void {
+  const now = task && !task.done ? task.steps.find((s) => s.state === "running") : undefined;
+  const left = now ? timeLeft(task?.eta_sec ?? null) : "";
+  const unknown = left === "" && now !== undefined && task?.eta_sec === null && now.substeps.length > 0;
+  el.textContent = left || (unknown ? t.progress.unknown : "");
+  el.hidden = el.textContent === "";
+  el.toggleAttribute("data-unknown", unknown);
+}
+
+// failedStep names the step a failed command stopped in, as pvm labels
+// it; "" when it did not say.
+export function failedStep(task: Task): string {
+  const step = task.steps.find((s) => s.state === "failed");
+  const id = step?.failed_step || task.failed_step;
+  const found = step && locate(step.substeps, id);
+  return found ? found.step.label || found.step.id : id;
 }
 
 // stepMark is the round sign in front of a step.
@@ -78,16 +125,20 @@ interface Row {
   item: HTMLElement;
   mark: HTMLElement;
   state: HTMLElement;
+  // tree shows the steps the command reports inside it.
+  tree: Tree;
   toggle: HTMLButtonElement;
   log: HTMLElement;
   is: Step["state"] | "";
+  // reports is true once the command reported steps of its own.
+  reports: boolean;
   lines: number;
   // chosen is what the user asked for with the toggle, when they did.
   chosen: boolean | undefined;
 }
 
-// A task is a line with its state, a bar while it runs, and its steps
-// with their output under it once opened.
+// A task is a line with its state, a bar and the time left while it
+// runs, and its steps with their output under it once opened.
 function panelView(entry: Entry): PanelView {
   const mark = h("span", { class: "task-mark", "aria-hidden": "true" });
   const status = h("span", { class: "task-status" });
@@ -100,7 +151,10 @@ function panelView(entry: Entry): PanelView {
     time,
   );
   const fill = h("i");
-  const bar = h("div", { class: "meter task-bar", "aria-hidden": "true" }, fill);
+  const eta = h("span", { class: "task-eta", hidden: true });
+  const bar = h("div", { class: "task-progress" }, h("div", { class: "meter task-bar", "aria-hidden": "true" }, fill), eta);
+  // the bar does not go back when a command reports more steps
+  let most = 0;
   const steps = h("ol", { class: "steps" });
   const result = h("div", { class: "task-result" });
   let asked = false;
@@ -129,9 +183,10 @@ function panelView(entry: Entry): PanelView {
     detail.hidden = !on;
   }
 
-  // the step at work and a failed one show their output
+  // The step at work and a failed one show their output. A command that
+  // reports its steps shows those while it runs, and its output on request.
   function draw(row: Row): void {
-    const shown = row.lines > 0 && (row.chosen ?? (row.is === "running" || row.is === "failed"));
+    const shown = row.lines > 0 && (row.chosen ?? (row.is === "failed" || (row.is === "running" && !row.reports)));
     const wasHidden = row.log.hidden === true;
     row.log.hidden = !shown;
     if (shown && wasHidden) {
@@ -155,13 +210,14 @@ function panelView(entry: Entry): PanelView {
       },
     });
     const state = h("span", { class: "step-state" });
+    const tree = stepTree();
     const item = h(
       "li",
       { class: "step" },
       h("span"),
-      h("div", { class: "step-body" }, h("div", { class: "step-line" }, h("code", { class: "step-cmd", lang: "en" }, step.command), state), toggle, log),
+      h("div", { class: "step-body" }, h("div", { class: "step-line" }, h("code", { class: "step-cmd", lang: "en" }, step.command), state), tree.el, toggle, log),
     );
-    const row: Row = { item, mark: item.firstElementChild as HTMLElement, state, toggle, log, is: "", lines: 0, chosen: undefined };
+    const row: Row = { item, mark: item.firstElementChild as HTMLElement, state, tree, toggle, log, is: "", reports: false, lines: 0, chosen: undefined };
     return row;
   }
 
@@ -188,28 +244,42 @@ function panelView(entry: Entry): PanelView {
         steps.append(rows[i].item);
       }
       const row = rows[i];
-      if (row.is !== step.state) {
+      const reports = step.substeps.length > 0;
+      if (row.is !== step.state || row.reports !== reports) {
+        if (row.is !== step.state) {
+          const sign = stepMark(step.state);
+          row.mark.replaceWith(sign);
+          row.mark = sign;
+        }
         row.is = step.state;
+        row.reports = reports;
         row.item.dataset.state = step.state;
-        row.state.textContent = t.common.stepState[step.state];
-        const sign = stepMark(step.state);
-        row.mark.replaceWith(sign);
-        row.mark = sign;
         draw(row);
       }
+      row.state.textContent = stepState(step);
+      row.tree.update(step, task);
     });
     const at = task.steps.findIndex((s) => s.state === "running");
     const done = task.steps.filter((s) => s.state === "done").length;
-    el.dataset.state = !task.done ? "running" : task.ok ? "done" : "failed";
-    mark.replaceChildren(!task.done ? spinner(true) : icon(task.ok ? "check" : "cross", "sm"));
+    const now = at >= 0 ? task.steps[at] : undefined;
+    const inner = now && atWork(now.substeps);
+    if (el.dataset.state !== (!task.done ? "running" : task.ok ? "done" : "failed")) {
+      el.dataset.state = !task.done ? "running" : task.ok ? "done" : "failed";
+      mark.replaceChildren(!task.done ? spinner(true) : icon(task.ok ? "check" : "cross", "sm"));
+    }
     status.classList.toggle("err-text", task.done && !task.ok);
+    // the step at work by the name pvm gives it, else by its command
     status.textContent = !task.done
-      ? t.tasks.stepOf(Math.max(at, done) + 1, task.steps.length) + (at >= 0 ? " · " + task.steps[at].command : "")
+      ? t.tasks.stepOf(Math.max(at, done) + 1, task.steps.length) + (now ? " · " + (inner ? inner.label || inner.id : now.command) : "")
       : task.ok
         ? t.tasks.done
         : t.tasks.failedWith(task.error.split("\n")[0]);
     bar.hidden = task.done;
-    fill.style.width = Math.round(((done + (at >= 0 ? 0.5 : 0)) / task.steps.length) * 100) + "%";
+    // The bar counts steps: a command that reports its own counts by
+    // them, any other as half done while it runs.
+    most = Math.max(most, (done + (now ? (now.substeps.length > 0 ? reached(now.substeps) : 0.5) : 0)) / task.steps.length);
+    fill.style.width = Math.round(most * 100) + "%";
+    showTime(eta, task);
     // only steps that have not started can still be skipped
     stopRow.hidden = task.done || task.steps.length - done - (at >= 0 ? 1 : 0) === 0;
     if (!asked) {
@@ -219,9 +289,36 @@ function panelView(entry: Entry): PanelView {
     tick();
     result.replaceChildren();
     if (task.done && !task.ok) {
-      result.append(callout("danger", "alert", h("span", { lang: "en" }, task.error)));
+      const where = failedStep(task);
+      result.append(
+        callout(
+          "danger",
+          "alert",
+          h(
+            "div",
+            { class: "note-stack" },
+            where !== "" && h("p", null, ...t.progress.failedIn(h("strong", { lang: "en" }, where))),
+            h("span", { lang: "en" }, task.error),
+          ),
+        ),
+      );
+      const offer = failedCreate.offer(task);
+      if (offer?.retry) {
+        result.append(
+          h("p", { class: "hint" }, ...t.create.retryNote(h("strong", { lang: "en" }, offer.vm)), offer.resumes && t.common.gap + t.create.retryResumes),
+          h("div", { class: "row-gap" }, button(t.common.retry, offer.retry, { kind: "primary", size: "sm", icon: "refresh", label: t.create.retryOf(offer.vm) })),
+        );
+      } else if (offer?.open) {
+        result.append(
+          h("p", { class: "hint" }, ...t.create.existsNote(h("strong", { lang: "en" }, offer.vm))),
+          h("div", { class: "row-gap" }, button(t.create.openVM(offer.vm), offer.open, { kind: "primary", size: "sm", icon: "server" })),
+        );
+      }
       if (task.remaining.length > 0) {
-        result.append(h("p", { class: "hint" }, t.common.notRunSteps), h("div", { class: "cmd-list" }, ...task.remaining.map(command)));
+        // Steps a retry runs, or steps of a VM that was never made, are
+        // not for the user to run by hand.
+        const lead = offer?.retry ? t.create.retrySteps : task.can_retry_create ? t.common.notRunList : t.common.notRunSteps;
+        result.append(h("p", { class: "hint" }, lead), h("div", { class: "cmd-list" }, ...task.remaining.map(command)));
       }
     }
   }
@@ -391,6 +488,21 @@ export function record(task: Task): void {
   }
   entry.observers.forEach((o) => o.update(task));
   summarise();
+}
+
+// offersChanged draws the ended tasks again: what a failed create can
+// still do changes when its request is used again or dropped.
+export function offersChanged(): void {
+  const inside = panel.contains(document.activeElement);
+  for (const [id, entry] of entries) {
+    if (entry.task.done && !entry.task.ok) {
+      views.get(id)?.update(entry.task);
+    }
+  }
+  // the button that had the focus may be gone
+  if (inside && !panel.contains(document.activeElement)) {
+    panel.focus();
+  }
 }
 
 // reveal opens the drawer at a task, as when it failed.

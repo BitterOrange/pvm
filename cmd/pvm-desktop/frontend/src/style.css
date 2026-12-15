@@ -1248,10 +1248,22 @@ textarea {
   grid-column: 1 / -1;
   display: flex;
   align-items: flex-start;
+  flex-wrap: wrap;
   gap: 6px;
   color: var(--danger-text);
   font-size: var(--fs-small);
   overflow-wrap: anywhere;
+}
+.vm-note > .ico {
+  margin-top: 1px;
+}
+.vm-note > span {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.vm-note > .btn {
+  flex: none;
+  margin-left: auto;
 }
 .vm-row .busybar,
 .vm-card .busybar {
@@ -2061,6 +2073,11 @@ details.fold--flat > .fold-body {
 .callout .btn {
   margin-top: 8px;
 }
+/* the icon of a button in a notice is the button's, not the notice's */
+.callout .btn .ico {
+  margin-top: 0;
+  color: inherit;
+}
 .callout ul {
   margin-top: 4px;
   padding-left: 16px;
@@ -2424,6 +2441,185 @@ details.fold--flat > .fold-body {
 .step-pick[aria-pressed="true"] {
   background: var(--bg-selected);
 }
+/* The steps inside one command, as a tree under its step. progress.ts
+   keeps a row while its step changes, so a spinner or a bar is not
+   started again by every report. */
+.subs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.subs:empty {
+  display: none;
+}
+.step > .subs {
+  grid-column: 2;
+  margin-top: 6px;
+}
+.sub {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  align-items: start;
+  gap: 3px 8px;
+}
+.sub > * {
+  grid-column: 2;
+}
+.sub > .sub-mark {
+  grid-column: 1;
+}
+/* the steps under a step hang from its mark */
+.sub > .subs {
+  grid-column: 1 / -1;
+  margin: 3px 0 0 6px;
+  padding-left: 15px;
+  border-left: 1px solid var(--border);
+}
+.sub-mark {
+  width: 14px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+}
+.sub-mark .ico {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.5;
+  animation: pvm-fade var(--dur-2) var(--ease-out);
+}
+.sub-mark .spinner {
+  width: 12px;
+  height: 12px;
+  border-width: 1.5px;
+}
+.sub[data-state="pending"] > .sub-mark::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--border-strong);
+}
+.sub[data-state="done"] > .sub-mark {
+  color: var(--ok);
+}
+.sub[data-state="skipped"] > .sub-mark {
+  color: var(--text-disabled);
+}
+.sub[data-state="failed"] > .sub-mark {
+  color: var(--danger);
+}
+.sub-line {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: var(--fs-small);
+  line-height: 18px;
+}
+.sub-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sub-meta {
+  flex: none;
+  color: var(--text-3);
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sub[data-state="pending"] > .sub-line > .sub-name,
+.sub[data-state="skipped"] > .sub-line > .sub-name {
+  color: var(--text-3);
+}
+.sub[data-state="running"] > .sub-line > .sub-name {
+  font-weight: 600;
+}
+.sub[data-state="running"] > .sub-line > .sub-meta {
+  color: var(--text-2);
+}
+.sub[data-state="done"] > .sub-line > .sub-meta {
+  color: var(--ok-text);
+}
+.sub[data-state="failed"] > .sub-line > .sub-name,
+.sub[data-state="failed"] > .sub-line > .sub-meta {
+  color: var(--danger-text);
+}
+/* the step failed_step names */
+.sub[data-failed] {
+  margin: 0 -6px;
+  padding: 4px 6px;
+  border-radius: var(--r-sm);
+  background: var(--danger-soft);
+}
+.sub[data-failed] > .sub-line > .sub-name,
+.sub[data-failed] > .sub-line > .sub-meta {
+  font-weight: 600;
+}
+.sub-figures {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 2px;
+}
+.sub-bar {
+  margin-top: 0;
+}
+.sub-bar > i {
+  background: var(--info);
+  transition: width var(--dur-3) var(--ease-out);
+}
+.sub[data-state="failed"] > .sub-figures .sub-bar > i {
+  background: var(--danger);
+}
+/* bytes without a total: at work, and no share to show */
+.sub-bar[data-unknown] > i {
+  width: 40%;
+  transition: none;
+  animation: pvm-indet 1.3s var(--ease-in-out) infinite;
+}
+.sub-counts {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+}
+.sub-rate {
+  margin-left: auto;
+  color: var(--text-3);
+}
+.sub-detail {
+  color: var(--text-3);
+  font-size: var(--fs-micro);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.sub[data-state="running"] > .sub-detail {
+  color: var(--text-2);
+}
+/* the whole error stands in the notice under the steps */
+.sub[data-state="failed"] > .sub-detail {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  color: var(--danger-text);
+}
+/* Words stacked in a notice, with its buttons under them */
+.note-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.note-stack .btn {
+  margin-top: 2px;
+}
+/* what pvm says keeps its line breaks */
+.note-stack [lang="en"] {
+  white-space: pre-line;
+}
 .spinner {
   width: 20px;
   height: 20px;
@@ -2552,6 +2748,14 @@ details.fold--flat > .fold-body {
   font: var(--fs-mono) / 1 var(--font-mono);
   color: var(--text-2);
   white-space: nowrap;
+}
+.run-eta {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.run-eta[data-unknown] {
+  color: var(--text-3);
 }
 .run-bar {
   display: grid;
@@ -2688,11 +2892,25 @@ details.fold--flat > .fold-body {
   color: var(--text-3);
   white-space: nowrap;
 }
-.task-bar {
+.task-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin: 0 12px 10px;
 }
-.task-bar[hidden] {
-  display: none;
+.task-bar {
+  flex: 1 1 auto;
+  margin-top: 0;
+}
+.task-eta {
+  flex: none;
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.task-eta[data-unknown] {
+  color: var(--text-3);
 }
 .task-bar > i {
   background: var(--info);
@@ -3080,6 +3298,7 @@ details.fold--flat > .fold-body {
     animation: pvm-pulse 1.4s var(--ease-in-out) infinite;
   }
   :root:not([data-motion="full"]) .busybar::after,
+  :root:not([data-motion="full"]) .sub-bar[data-unknown] > i,
   :root:not([data-motion="full"]) .run-seg[data-state="running"]::after {
     width: 100%;
     transform: none;
@@ -3122,6 +3341,7 @@ details.fold--flat > .fold-body {
   animation: pvm-pulse 1.4s var(--ease-in-out) infinite;
 }
 :root[data-motion="reduce"] .busybar::after,
+:root[data-motion="reduce"] .sub-bar[data-unknown] > i,
 :root[data-motion="reduce"] .run-seg[data-state="running"]::after {
   width: 100%;
   transform: none;

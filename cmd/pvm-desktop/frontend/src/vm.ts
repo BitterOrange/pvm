@@ -40,10 +40,13 @@ import {
   perfMark,
   powerMark,
   qemuName,
+  recoveryOf,
+  recreateDialog,
   resizeDialog,
   saveAppSettings,
   settingRows,
   stageBars,
+  startAgain,
   stateKind,
   status,
   strong,
@@ -212,6 +215,41 @@ function head(vm: VM): HTMLElement {
   return el;
 }
 
+// recovery is the notice of a VM that did not finish starting: what the
+// daemon said of it, and what fits by its recovery. A VM that runs is
+// started again or created again; one that cannot be repaired by a
+// start is only created again, and keeps its ordinary Start and Delete.
+function recovery(vm: VM): HTMLElement | null {
+  const fix = recoveryOf(vm);
+  const failed = vm.state === "failed";
+  if (fix === "" && !(failed && vm.hint !== "")) {
+    return null;
+  }
+  const { working, waiting } = status(vm);
+  const locked = working && !waiting;
+  // only a VM to stop and start is said to run
+  const words =
+    fix === "recreate" ? t.vms.recoverRecreate(strong(vm.name)) : failed && vm.recovery !== "start" ? t.vms.recoverRestart(strong(vm.name)) : t.vms.recoverStart(strong(vm.name));
+  return callout(
+    failed ? "danger" : "warn",
+    failed ? "alert" : "note",
+    h(
+      "div",
+      { class: "note-stack" },
+      failed && vm.hint !== "" && h("p", { lang: "en" }, vm.hint),
+      fix !== "" && h("p", null, ...words),
+      fix !== "" &&
+        h(
+          "div",
+          { class: "row-gap" },
+          fix === "again" &&
+            button(t.vms.startAgain, () => void startAgain(vm).then(reload), { kind: "primary", size: "sm", icon: "refresh", disabled: locked, key: "vmpage:again" }),
+          button(t.vms.recreate, () => recreateDialog(vm), { kind: fix === "recreate" ? "primary" : undefined, size: "sm", disabled: locked, key: "vmpage:recreate" }),
+        ),
+    ),
+  );
+}
+
 function tabList(vm: VM): HTMLElement {
   const buttons = tabs.map(({ id }) =>
     h(
@@ -287,7 +325,6 @@ function overview(vm: VM): Child[] {
   const locale = vm.locale || exit?.locale || "";
   const { now: build, next } = vmBuild(vm);
   return [
-    vm.state === "failed" && vm.hint !== "" && callout("danger", "alert", h("span", { lang: "en" }, vm.hint)),
     h(
       "div",
       { class: "stat-grid" },
@@ -826,7 +863,7 @@ function draw(): void {
   redrawn = signature;
   panel.setAttribute("aria-labelledby", "vmtab-" + tab);
   const top = h("div", { class: "vm-top" }, head(vm), tabList(vm));
-  panel.replaceChildren(...(panels[tab](vm).filter(Boolean) as (Node | string)[]));
+  panel.replaceChildren(...([recovery(vm), ...panels[tab](vm)].filter(Boolean) as (Node | string)[]));
   page.replaceChildren(top, panel);
 }
 
