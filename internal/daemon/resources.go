@@ -126,14 +126,18 @@ func decideBalloon(now time.Time, s *balloonState, in balloonSample) uint64 {
 	return s.current
 }
 
+// watchBalloonSupported reports whether the daemon drives a VM's balloon
+// target over QMP. On Windows QEMU's balloon deflate calls
+// qemu_madvise(QEMU_MADV_WILLNEED) for every 4 KiB page, which returns
+// EINVAL and stalls QEMU's main loop writing one warning per page to
+// stderr; builds declaring ram_discard return freed guest pages to
+// Windows through free-page-reporting instead.
+func watchBalloonSupported(goos string, spec *vm.Spec) bool {
+	return spec != nil && spec.Balloon && spec.Role == "user" && goos != "windows"
+}
+
 func (s *Server) watchBalloon(spec *vm.Spec, seq uint64) {
-	if !spec.Balloon || spec.Role != "user" {
-		return
-	}
-	// QEMU on Windows gives guest pages back only on a build that declares
-	// ram_discard, which is also the only one started with free page
-	// reporting on (qemu.balloonDevice)
-	if runtime.GOOS == "windows" && !s.balloonReturnsMemory(spec) {
+	if !watchBalloonSupported(runtime.GOOS, spec) {
 		return
 	}
 	go func() {
@@ -142,15 +146,9 @@ func (s *Server) watchBalloon(spec *vm.Spec, seq uint64) {
 		applied := limit
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
-		tick := 0
 		for range ticker.C {
 			if s.currentWatchSeq(spec.Name) != seq {
 				return
-			}
-			tick++
-			// an idle VM in eco is probed every 30 s, not every 5
-			if p := s.powerInfo(spec.Name); p != nil && p.Mode == qemu.PowerEco && tick%6 != 0 {
-				continue
 			}
 			if running, err := s.instance(spec).Running(); err != nil || running == nil {
 				return
@@ -179,19 +177,4 @@ func (s *Server) watchBalloon(spec *vm.Spec, seq uint64) {
 			applied = target
 		}
 	}()
-}
-
-// balloonReturnsMemory reports whether spec's running QEMU was started with
-// free page reporting, which it is only where it can discard the pages.
-func (s *Server) balloonReturnsMemory(spec *vm.Spec) bool {
-	st, err := s.instance(spec).Running()
-	if err != nil || st == nil {
-		return false
-	}
-	for _, a := range st.Args {
-		if strings.HasPrefix(a, "virtio-balloon-pci,") && strings.Contains(a, "free-page-reporting=on") {
-			return true
-		}
-	}
-	return false
 }
