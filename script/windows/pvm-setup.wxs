@@ -21,9 +21,7 @@
          same-version DLLs are costed as already present (Action Null) and
          then deleted with the old product. Needs stable component GUIDs,
          which pack-setup.sh assigns to the Xpra files. wixl ignores
-         Schedule, so InstallExecuteSequence pins the actions below.
-         v1.4.0 placed QEMU in [PVMHOME]\runtime\qemu\msi-payload; its
-         removal here takes only what pvm has not yet moved into builds. -->
+         Schedule, so InstallExecuteSequence pins the actions below. -->
     <MajorUpgrade DowngradeErrorMessage="A newer version of pvm is already installed."/>
     <Media Id="1" Cabinet="pvm.cab" EmbedCab="yes"/>
     <Property Id="ARPNOMODIFY" Value="1"/>

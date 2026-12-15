@@ -10,4 +10,4 @@ else
   echo "[pvm:skip] download"
   echo "[pvm:skip] install"
 fi
-claude --version
+runuser -u "$PVM_USER" -- claude --version

@@ -13,6 +13,7 @@ pvm（Proxied Virtual Machine，代理虚拟机）运行隔离的 QEMU 虚拟机
 - **虚拟机里的程序作为宿主机窗口。** `pvm app dev1 -- gedit` 把一个程序作为独立窗口显示在桌面上；它的 cookie、指纹和流量都留在虚拟机里。
 - **把项目目录带进虚拟机。** 挂载目录、两边各保留一份同步，或上传一次再下载结果。
 - **适合脚本和 agent。** `--json` 输出、`pvm capabilities`、`pvm job`，以及只读的 `pvm dashboard`。
+- **覆盖 macOS、Linux 与 Windows 的 PVM Desktop。** 在三个桌面平台上都能用原生窗口管理虚拟机、应用、工作区和出口。
 - **Windows 无需管理员权限。** 一个安装包装好 pvm、PVM Desktop 应用和 Xpra 客户端；之后由 PVM Desktop 或 `pvm qemu install` 设置 QEMU。
 
 ## 安装
@@ -142,7 +143,7 @@ pvm app stop dev1 --all
 
 `pvm desktop dev1` 通过 noVNC 在浏览器标签页里打开虚拟机的 XFCE 桌面，地址只在本机回环上。`--public` 监听所有网卡，仍需要 VNC 密码。
 
-`pvm desktop dev1 --modern` 把同一个桌面作为宿主机上的一个窗口打开，和 `pvm app` 一样经由 Xpra，沿用该虚拟机 `pvm app config` 的剪贴板、文件拖放和声音设置，并支持宿主机输入法。调整窗口大小时桌面随之改变。目前需要显式选择；`--legacy` 表示 noVNC 页面，在 1.6.x 把 `--modern` 改为默认之前它仍是默认。`pvm desktop dev1 --stop` 停止任一种。
+`pvm desktop dev1 --modern` 把同一个桌面作为宿主机上的一个窗口打开，和 `pvm app` 一样经由 Xpra，沿用该虚拟机 `pvm app config` 的剪贴板、文件拖放和声音设置，并支持宿主机输入法。调整窗口大小时桌面随之改变。目前需要显式选择；`--legacy` 表示 noVNC 页面，`--modern` 目前仍需显式选择。`pvm desktop dev1 --stop` 停止任一种。
 
 snap 应用（例如 Ubuntu 的 Firefox）在两种桌面里都无法启动；尝试启动时会弹窗说明，并给出改用的 `pvm app` 命令。
 
@@ -163,19 +164,19 @@ pvm workspace pull web
 
 上传会跳过 `.gitignore` 匹配的路径和 `node_modules`，`.pvmignore` 可追加规则。pvm 拒绝共享主目录、文件系统根目录、它自己的数据目录，以及含 `.ssh`、`.aws`、`.env` 等凭据的目录（`pvm mount --allow-sensitive` 可覆盖）。`pvm workspace rm` 从不删除宿主机文件。详见 [docs/design/workspace.md](docs/design/workspace.md)。
 
-**可以省略虚拟机名。** 在工作区目录里，`pvm ssh`、`pvm exec`、`pvm app` 和 `pvm map` 使用该工作区的虚拟机，并从对应目录开始。在别处则使用 `pvm default-vm dev1` 设置的虚拟机，没有设置就用唯一的那台。在终端里，虚拟机没启动时 pvm 会先问你。
+**可以省略虚拟机名。** 在工作区目录里，`pvm ssh`、`pvm exec`、`pvm app` 和 `pvm map` 使用该工作区的虚拟机，其中 `pvm ssh`、`pvm app` 以及非 Windows SFTP 工作区下的 `pvm exec` 会从对应目录开始；macOS 的 `/tmp` 等符号链接也会解析到同一工作区。在别处则使用 `pvm default dev1` 设置的虚拟机，没有设置就用唯一的那台。在终端里，虚拟机没启动时 pvm 会先问你。
 
 ### PVM Desktop
 
-常用操作的图形窗口，用于使用原生后端的 Windows。从开始菜单打开。
+覆盖 **macOS**、**Linux** 和 **Windows**（原生后端）的常用操作图形窗口。可安装 `pvm_desktop_darwin_arm64.dmg`（`PVM Desktop.app`，内含同版本 `pvm` 命令行）、`pvm_desktop_linux_amd64.deb` / `.tar.gz` 或 Windows 安装包。
 
-- **应用**：所有虚拟机的图形程序放在一起，有收藏、最近使用和搜索；虚拟机没开会先启动。窗口顶部的应用菜单在任何页面上都能打开同一个列表。
+- **应用**：所有虚拟机的图形程序放在一起，有收藏、最近使用和搜索；虚拟机没开会先启动。可一键在桌面或应用菜单（开始菜单、`Applications` 或 `~/.local/share/applications`）创建快捷方式直接打开应用或桌面。
 - **虚拟机**：状态和启动阶段；启动、停止、删除、调整大小；打开终端、应用或文件管理器。每台虚拟机有自己的详情页，包括快照、端口映射、挂载、已装程序和 QEMU 构建。
 - **创建**：新建虚拟机，设置大小、出口、应用设置和预装的应用。
 - **出口**：出口和默认出口；每个出口的连接信息、测试、时区和语言、IP 漂移保护，以及给其他设备用的 WireGuard 配置；导入 Clash 或 Mihomo 配置；编辑路由规则，并查看虚拟机访问某个域名时走哪条路。
 - **工作区**、**QEMU**、**诊断**（`pvm doctor`、`pvm check`、`pvm audit` 和去除敏感信息的诊断包）和**设置**（界面语言、浅色或深色、默认虚拟机、登录时启动和更新提示）。
 
-每个改动都通过运行 `pvm.exe` 完成，所以应用做不了命令行做不了的事。它需要 Microsoft Edge WebView2 Runtime，Windows 10 和 11 通常自带。从安装包安装后的完整流程还没有测试过。详见 [docs/design/gui.md](docs/design/gui.md)。
+每个改动都以参数数组运行 `pvm` 命令行，所以应用做不了命令行做不了的事。从访达、程序坞或桌面菜单启动时，它会恢复登录 shell 的 `PATH`，依次在应用同目录、`~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin` 和 `PATH` 中查找 `pvm`（可用 `PVM_BINARY` 指定）。窗口使用系统自带的 WebView：macOS 为 WKWebView，Linux 为 WebKitGTK 4.1/4.0，Windows 为 Microsoft Edge WebView2。详见 [docs/design/gui.md](docs/design/gui.md)。
 
 ### 按负载调度与登录时启动
 
@@ -248,6 +249,8 @@ sudo pvm-exit invite laptop        # 输出：pvm exit add my-exit --invite pvmx
 VPS 防火墙需要放行 TCP 18443（控制面）、UDP 18443（WireGuard over UDP）和 TCP 18444（WireGuard over TCP），并允许转发 `pvmexit0`、`pvmexit1` 设备的流量。ufw 默认的 `deny (routed)` 会拦截这种转发，需要放行（把 `eth0` 换成 VPS 的公网网卡）：
 
 ```bash
+ufw allow in on pvmexit0
+ufw allow in on pvmexit1
 ufw route allow in on pvmexit0 out on eth0
 ufw route allow in on pvmexit1 out on eth0
 ```
@@ -312,7 +315,7 @@ go test ./...
 ```
 
 - Windows 上先安装 Git for Windows、Go 和 garble，然后在 PowerShell 里运行 `.\script\build.ps1`，它会生成 `pvm.exe`。
-- `./script/build-desktop.sh` 构建 `pvm-desktop.exe`，需要 Node.js 24；`go build ./...` 和 `go test ./...` 不需要。
+- `./script/build-desktop.sh` 为当前宿主系统（或 `PVM_DESKTOP_TARGET=darwin|linux|windows`）把 PVM Desktop 构建到 `dist/desktop/`，需要 Node.js 24（Linux 另需 GTK/WebKitGTK 开发包）；`script/desktop/package-darwin.sh` 和 `script/desktop/package-linux.sh` 分别组装 DMG 与 `.deb`。`cmd/pvm-desktop` 由 `desktop` build tag 隔离，普通 `go build ./...` 和 `go test ./...` 不需要 Node.js 或图形开发包。
 - 不要在 Windows 上运行全量 `go test ./...`：测试套件按 Unix 编写，许多测试会因无关原因失败。请只运行相关的定向测试（如 `go test ./internal/qemu -run Accel`），全量测试放在 Linux、macOS 或 WSL2 上。
 - 任何构建都不包含 QEMU。CI 会对照 pvm-qemu 的发布和构建证明核对固定的构建。
 

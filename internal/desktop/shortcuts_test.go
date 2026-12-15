@@ -7,21 +7,54 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
 
-// fakeLinks keeps shortcut files as JSON-free text: the target and the
-// arguments, one per line.
+// fakeLinks keeps shortcut files as text: the target, arguments and icon,
+// one per line.
 type fakeLinks struct{ dir string }
 
+func testLinkExt() string {
+	if runtime.GOOS == "windows" {
+		return ".lnk"
+	}
+	return ".desktop"
+}
+
+func testExeName() string {
+	if runtime.GOOS == "windows" {
+		return "pvm-desktop.exe"
+	}
+	return "pvm-desktop"
+}
+
 func (l fakeLinks) Folder(place string) (string, error) {
+	if place == PlaceStart {
+		return filepath.Join(l.dir, place, "PVM apps"), nil
+	}
 	return filepath.Join(l.dir, place), nil
 }
 
-func (l fakeLinks) Executable() (string, error) {
-	return filepath.Join(l.dir, "app", "pvm-desktop.exe"), nil
+func (l fakeLinks) FileName(_, base, _ string) string { return base + testLinkExt() }
+
+func (l fakeLinks) IconExt() string {
+	if runtime.GOOS == "windows" {
+		return ".ico"
+	}
+	return ".png"
 }
+
+func (l fakeLinks) Executable() (string, error) {
+	return filepath.Join(l.dir, "app", testExeName()), nil
+}
+
+func (l fakeLinks) Owns(_ string, k Link, args string) bool {
+	return strings.EqualFold(filepath.Base(k.Target), testExeName()) && k.Args == args
+}
+
+func (l fakeLinks) Remove(path string) error { return os.Remove(path) }
 
 func (l fakeLinks) Write(path string, k Link) error {
 	return os.WriteFile(path, []byte(k.Target+"\n"+k.Args+"\n"+k.Icon), 0o644)
@@ -36,7 +69,7 @@ func (l fakeLinks) Read(path string) (Link, error) {
 	return Link{Target: f[0], Args: f[1]}, nil
 }
 
-// testPNG is the head of a PNG of w by h pixels, enough for pngICO.
+// testPNG is the head of a PNG of w by h pixels, enough for icon headers.
 func testPNG(w, h uint32) []byte {
 	var b bytes.Buffer
 	b.WriteString("\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR")
@@ -58,9 +91,10 @@ func TestShortcutAddReplaceRemove(t *testing.T) {
 	if err := f.app.AddShortcut("dev1/claude-desktop", "Claude Desktop (dev1)", PlaceStart, icon); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(links.dir, PlaceStart, startFolder, "Claude Desktop (dev1).lnk")
+	startDir, _ := links.Folder(PlaceStart)
+	path := filepath.Join(startDir, "Claude Desktop (dev1)"+testLinkExt())
 	l, err := links.Read(path)
-	if err != nil || l.Args != `--launch "dev1/claude-desktop"` || !strings.HasSuffix(l.Target, "pvm-desktop.exe") {
+	if err != nil || l.Args != launchArgs("dev1/claude-desktop") || !strings.HasSuffix(l.Target, testExeName()) {
 		t.Fatalf("link = %+v, %v", l, err)
 	}
 	got, err := f.app.Shortcuts()
@@ -87,7 +121,7 @@ func TestShortcutAddReplaceRemove(t *testing.T) {
 	if len(first) != 1 {
 		t.Fatalf("icons after a rename = %v", first)
 	}
-	// a new icon gets a new file name, as Explorer caches icons by name
+	// a new icon gets a new file name, as desktops cache icons by name
 	if err := f.app.AddShortcut("dev1/claude-desktop", "Claude (dev1)", PlaceStart, base64.StdEncoding.EncodeToString(testPNG(128, 128))); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +131,7 @@ func TestShortcutAddReplaceRemove(t *testing.T) {
 	if err := f.app.RemoveShortcut("dev1/claude-desktop", PlaceStart); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(links.dir, PlaceStart, startFolder)); !os.IsNotExist(err) {
+	if _, err := os.Stat(startDir); !os.IsNotExist(err) {
 		t.Errorf("the empty Start menu folder is left: %v", err)
 	}
 	if entries, _ := os.ReadDir(filepath.Join(f.app.p.Home, "desktop", "shortcut-icons")); len(entries) != 0 {
@@ -118,7 +152,7 @@ func TestShortcutKeepsOtherFiles(t *testing.T) {
 	if err := os.MkdirAll(desk, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	mine := filepath.Join(desk, "Files (dev1).lnk")
+	mine := filepath.Join(desk, "Files (dev1)"+testLinkExt())
 	if err := os.WriteFile(mine, []byte("the user's own"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -133,8 +167,8 @@ func TestShortcutKeepsOtherFiles(t *testing.T) {
 	if err := f.app.AddShortcut("dev1/files", "Files of dev1", PlaceDesktop, icon); err != nil {
 		t.Fatal(err)
 	}
-	made := filepath.Join(desk, "Files of dev1.lnk")
-	if err := links.Write(made, Link{Target: `C:\Windows\notepad.exe`}); err != nil {
+	made := filepath.Join(desk, "Files of dev1"+testLinkExt())
+	if err := links.Write(made, Link{Target: filepath.Join(links.dir, "other-app")}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.app.RemoveShortcut("dev1/files", PlaceDesktop); err == nil || !strings.Contains(err.Error(), "left in place") {
@@ -151,7 +185,7 @@ func TestShortcutKeepsOtherFiles(t *testing.T) {
 	if err := f.app.AddShortcut("dev1/files", "Files (dev1) 2", PlaceDesktop, icon); err != nil {
 		t.Fatal(err)
 	}
-	os.Remove(filepath.Join(desk, "Files (dev1) 2.lnk"))
+	os.Remove(filepath.Join(desk, "Files (dev1) 2"+testLinkExt()))
 	if got, _ := f.app.Shortcuts(); len(got) != 1 || !got[0].Missing {
 		t.Errorf("shortcuts = %+v", got)
 	}
@@ -168,6 +202,8 @@ func TestShortcutRefusals(t *testing.T) {
 		{"dev1/cmd:a\nb", "x", PlaceDesktop, icon},
 		{"dev1/files", "x", "taskbar", icon},
 		{"dev1/files", `\/:*?"<>|`, PlaceDesktop, icon},
+		{"dev1/files", "CON", PlaceDesktop, icon},
+		{"dev1/files", "nul.txt", PlaceDesktop, icon},
 		{"dev1/files", "x", PlaceDesktop, base64.StdEncoding.EncodeToString([]byte("<svg/>"))},
 		{"dev1/files", "x", PlaceDesktop, base64.StdEncoding.EncodeToString(testPNG(512, 512))},
 	} {
@@ -180,9 +216,25 @@ func TestShortcutRefusals(t *testing.T) {
 	}
 }
 
+func TestLinkName(t *testing.T) {
+	for _, bad := range []string{"", ".", "..", "CON", "con", "PRN", "AUX", "NUL", "COM1", "com9", "LPT1", "lpt9.log", "NUL.", "/"} {
+		if got := linkName(bad); got != "" {
+			t.Errorf("linkName(%q) = %q, want empty", bad, got)
+		}
+	}
+	for _, good := range []string{"COM10", "LPT0", "console", "Claude Desktop (dev1)"} {
+		if got := linkName(good); got == "" {
+			t.Errorf("linkName(%q) was refused", good)
+		}
+	}
+	if got := linkName("a/b\x00c"); got != "abc" {
+		t.Errorf("linkName stripped characters = %q, want abc", got)
+	}
+}
+
 func TestPngICO(t *testing.T) {
 	png := testPNG(256, 256)
-	ico, err := pngICO(png)
+	ico, err := shortcutIcon(".ico", png)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,6 +244,24 @@ func TestPngICO(t *testing.T) {
 	}
 	if size := binary.LittleEndian.Uint32(ico[14:18]); size != uint32(len(png)) {
 		t.Errorf("size = %d", size)
+	}
+}
+
+func TestShortcutIconFormats(t *testing.T) {
+	png := testPNG(256, 256)
+	icns, err := shortcutIcon(".icns", png)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(icns[:4]) != "icns" || string(icns[8:12]) != "ic08" || !bytes.Equal(icns[16:], png) {
+		t.Errorf("icns header = % x", icns[:16])
+	}
+	if total := binary.BigEndian.Uint32(icns[4:8]); total != uint32(len(icns)) {
+		t.Errorf("icns length = %d, want %d", total, len(icns))
+	}
+	raw, err := shortcutIcon(".png", png)
+	if err != nil || !bytes.Equal(raw, png) {
+		t.Errorf("png icon = %v, %v", raw, err)
 	}
 }
 

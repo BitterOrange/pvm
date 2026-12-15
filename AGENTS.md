@@ -23,7 +23,7 @@
 - `cmd/agent`: 独立 guest 入口，仅提供 agent 服务、当前 VM 的 map 操作和 guest skill。
 - `cmd/gateway`: guest 网关入口，由 daemon 推送的 `/etc/pvm/gateway.json` 驱动。
 - `cmd/assetpack`: 构建期压缩 guest 二进制并生成 embed manifest。
-- `cmd/pvm-desktop`: Windows 图形应用 PVM Desktop 的入口（Wails 窗口）和 `frontend/` 前端（TypeScript + Vite）；前端构建产物只在 `production` tag 下 embed，不入库。
+- `cmd/pvm-desktop`: 覆盖 macOS / Linux / Windows 的图形应用 PVM Desktop 入口（Wails v2 窗口，由 `desktop` build tag 隔离，需 `CGO_ENABLED=1`（Windows 为 0））和 `frontend/` 前端（TypeScript + Vite）；前端构建产物只在 `desktop,production` tag 下 embed，不入库。`script/build-desktop.sh` 构建当前平台，`script/desktop/` 负责 DMG / `.deb` 组装。
 - `internal/cli`: CLI 参数解析和 daemon 瘦客户端；所有用户可见行为都要在这里一致处理。
 - `internal/daemon`: 常驻控制面，unix socket 上的 HTTP/JSON，负责 VM/cluster 生命周期和 readiness；daemon 单实例 flock。
 - `internal/qemu`: QEMU 构建登记（`~/.pvm/qemu.json`）、构建身份、门槛、能力探测与冒烟启动、项目构建安装和官方渠道检测，以及进程/QMP、快照和运行状态；`pvmqemu.json` 固定 pvm-qemu 构建。
@@ -33,7 +33,7 @@
 - `internal/gateway`: guest 网关的网桥、DHCP、DNS、NAT、fake-ip 和 fail-closed kill-switch。
 - `internal/gw`: host/guest 共享的 DNS、policy 和 rules 逻辑。
 - `internal/exit`: 出口服务器、peer 注册、分角色 token 和一次性邀请串（`auth.json` 只存哈希）、WireGuard 和 nft/iptables/userspace NAT。
-- `internal/exitsvc`: `pvm-exit` 的命令、`config.yaml`、system/user 两种 systemd unit（非 root 运行）和从 v1.4.x 及更早的 `pvm exit-agent install` 部署的迁移。
+- `internal/exitsvc`: `pvm-exit` 的命令、`config.yaml`、system/user 两种 systemd unit（非 root 运行）和从 v1.3.x 及更早的 `pvm exit-agent install` 部署的迁移。
 - `internal/warp`: Cloudflare WARP 设备注册、删除和出口配置转换。
 - `internal/tunnel`: UDP/TCP 两种传输的 WireGuard device 封装。
 - `internal/agent`: guest 内 exec agent 和并发会话。
@@ -41,7 +41,8 @@
 - `internal/apps`: `pvm app install` 的内置应用目录，每个应用一个目录（`app.yaml` + `install.sh`）。
 - `internal/workspace`: 宿主目录与单个 VM 之间的工作区（mount/sync/copy）及其存储。
 - `internal/config`: `~/.pvm/config.yaml` 的读取和校验，未知键直接报错。
-- `internal/desktop`: PVM Desktop 的后端，不依赖 Wails；读取走 daemon API 和各 store，所有变更都以子进程运行 `pvm.exe`，绑定结构体的导出方法即前端可调用的全部接口。
+- `internal/desktop`: PVM Desktop 的后端，不依赖 Wails；读取走 daemon API 和各 store，所有变更都以参数数组运行 `pvm` CLI，绑定结构体的导出方法即前端可调用的全部接口。
+- `internal/shellenv`: macOS / Linux 图形会话下恢复用户登录 shell 的 `PATH` 等环境变量（带 MARKER 解析与 5s 进程组超时），供 Desktop 定位 `pvm` 与 SSH agent。
 - `internal/assets`: 内嵌资产解包和 SHA256 校验；仅 `-tags embedassets` 编入。
 - `internal/native`: 架构选择的唯一事实来源，镜像、guest 和 QEMU target 由此派生。
 - `internal/paths`: `~/.pvm` 目录布局。
@@ -56,13 +57,13 @@
 - Go 使用 1.27；只构建宿主原生架构（darwin/arm64、linux/amd64、windows/amd64 host，其中 Windows 支持 WSL2 桥接与原生 WHPX/QEMU 双模式）。Linux amd64/arm64 release 二进制用于对应 VPS，不做跨架构 host 模拟。
 - 完整构建使用 Go 1.27.5 和 garble v0.18.0：`go install mvdan.cc/garble@v0.18.0`；CI 固定这两个版本。
 - `./script/build.sh` 从 `./cmd/agent` 构建专用 guest，使用 garble `-tiny`、固定 seed、`-trimpath`、`-buildvcs=false` 和空 build ID，再构建 gateway、assetpack 和带 `embedassets` 的 host 二进制。根目录 `./pvm` 是构建产物，不是源码，验证后必须删除。
-- `./script/build-desktop.sh` 构建 `pvm-desktop.exe`，需要 Node.js 24（npm）：先在 `cmd/pvm-desktop/frontend` 执行 `npm ci && npm run build`，再交叉编译；`go build/vet/test ./...` 不需要先构建前端。根目录 `./pvm-desktop.exe` 同样是构建产物。
+- `./script/build-desktop.sh` 构建当前平台（或通过 `PVM_DESKTOP_TARGET=darwin|linux|windows` 指定目标）的 PVM Desktop 到 `dist/desktop/`，需要 Node.js 24（npm，Linux 上还需 GTK/WebKitGTK 开发头文件）：先在 `cmd/pvm-desktop/frontend` 执行 `npm ci && npm run build`，再编译；`go build/vet/test ./...` 不需要先构建前端或 GUI 头文件。根目录 `./pvm-desktop.exe` 和 `dist/` 同样是构建产物。
 - 常规提交和发布默认通过 `go test ./...`、`go vet ./...`、`sh -n scripts/install.sh` 和必要构建，不把全仓 `go test -race` 作为门槛。
 - 不要在 Windows 宿主上运行全仓 `go test ./...`：测试套件按 Unix 编写（文件权限位、`/tmp` 等路径、symlink、`ip`/`gh`/`bash` 等工具），在 Windows 上大量失败且与改动无关；`internal/cli` 测试还会反复拉起自身进程，留下大量 `cli.test.exe` 拖慢机器。Windows 上只运行与改动相关的定向测试（`go test ./internal/<pkg> -run '<Name>'`），全仓测试以 Linux/macOS（CI 或 WSL2）为准。
 - 修改并发或状态路径时，仍须完成相关包的定向测试和必要行为验证；仅在专项任务或用户明确要求时，对相关包运行 `go test -race`。
 - 功能改动必须验证真实行为：CLI 帮助和参数、伪终端 SSH、create/start/readiness、失败回滚、挂载、端口和出口链路。只做编译或 import 检查不算完成；不能验证的项目要在交付说明中列明。
 - 修改 QEMU 选择、门槛、探测、CPU 参数或快照绑定时，至少用一个项目构建和一个官方构建验证 create、start、readiness、快照创建与恢复，以及隧道断开时 VM 断网。
-- 修改文档示例、CLI 文本或嵌入文档时，同时检查源码、`README.md` 及其中文版 `README.zh-CN.md`（两者内容保持同步）、`SKILL.md`、`SECURITY.md` 及其中文版 `SECURITY.zh-CN.md`（同步；只有英文版 embed） 和构建后 `pvm skill`/`pvm security` 的输出，避免文档与实现漂移。
+- 修改文档示例、CLI 文本或嵌入文档时，同时检查源码、`README.md` 及其中文版 `README.zh-CN.md`（两者内容保持同步）、`SKILL.md`、`SECURITY.md` 及其中文版 `SECURITY.zh-CN.md`（同步；只有英文版 embed）和构建后 `pvm skill`/`pvm security` 的输出，避免文档与实现漂移。
 - 发布说明写在 `docs/release-notes/vX.Y.Z.md`（英文）和 `vX.Y.Z.zh-CN.md`（简体中文），两者内容保持同步，文件第一行分别为 `English | [简体中文](vX.Y.Z.zh-CN.md)` 和 `[English](vX.Y.Z.md) | 简体中文`。打正式版 tag 前两者都要合入；GitHub Release 正文用英文文件，把第一行的中文链接换成指向 master 上该文件的绝对地址。
 
 ## Hard Constraints

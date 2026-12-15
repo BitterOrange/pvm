@@ -12,3 +12,4 @@ else
   echo "[pvm:skip] install"
 fi
 dpkg -s claude-desktop | grep '^Version:'
+echo "tip: run 'pvm app config <vm> --keyring host' on the host to keep Claude Desktop signed in after the VM restarts"

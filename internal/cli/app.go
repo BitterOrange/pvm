@@ -593,14 +593,29 @@ func locateXpraClient() (string, error) {
 			return p, nil
 		}
 	}
-	hint := map[string]string{
-		"windows": "the Windows installers include it; or install the official client from https://xpra.org, or unpack its zip into an xpra folder next to pvm.exe",
-		"darwin":  "install Xpra.app from https://xpra.org",
-	}[runtime.GOOS]
-	if hint == "" {
-		hint = "install the " + image.XpraVersion + ".x client from the xpra.org repository and pin it there, as its newest packages are a later release line (see `pvm skill`)"
+	return "", fmt.Errorf("no Xpra %s.x client found; %s (or set PVM_XPRA to its path)", image.XpraVersion, xpraInstallHint(runtime.GOOS))
+}
+
+func xpraInstallHint(goos string) string {
+	switch goos {
+	case "darwin":
+		return "install the Xpra " + image.XpraVersion + ".x .dmg from https://xpra.org/dists/macos/ as /Applications/Xpra.app; Homebrew's cask may carry a newer release line that does not match the guest"
+	case "windows":
+		return "run the pvm installer again to install the Xpra " + image.XpraVersion + ".x client it carries"
+	default:
+		return "install the " + image.XpraVersion + ".x client from the xpra.org repository and pin it to " + image.XpraVersion + ".x, as its newest packages are a later release line (see `pvm skill`)"
 	}
-	return "", fmt.Errorf("no Xpra %s.x client found; %s (or set PVM_XPRA to its path)", image.XpraVersion, hint)
+}
+
+func xpraVersionHint(goos string) string {
+	switch goos {
+	case "darwin":
+		return "install the Xpra " + image.XpraVersion + ".x .dmg from https://xpra.org/dists/macos/ as /Applications/Xpra.app"
+	case "windows":
+		return "run the pvm installer matching this pvm version to install its Xpra " + image.XpraVersion + ".x client"
+	default:
+		return "pin the xpra packages to " + image.XpraVersion + ".* in /etc/apt/preferences.d; see `pvm skill`"
+	}
 }
 
 // xpraVersionOK requires the client's release line to match the guest's.
@@ -612,6 +627,10 @@ func xpraVersionOK(client string) error {
 			bin = cmd
 		}
 	}
+	return xpraClientVersionOK(bin, client, runtime.GOOS)
+}
+
+func xpraClientVersionOK(bin, client, goos string) error {
 	c := exec.Command(bin, "--version")
 	out, err := c.Output()
 	if err != nil {
@@ -622,7 +641,7 @@ func xpraVersionOK(client string) error {
 		v = v[i+1:]
 	}
 	if !strings.HasPrefix(v, "xpra v"+image.XpraVersion+".") {
-		return fmt.Errorf("%s is %q; pvm app needs Xpra %s.x on host and guest (on Linux, pin the xpra packages to %s.* in /etc/apt/preferences.d; see `pvm skill`)", client, v, image.XpraVersion, image.XpraVersion)
+		return fmt.Errorf("%s is %q, which is incompatible; pvm app needs Xpra %s.x on host and guest (%s)", client, v, image.XpraVersion, xpraVersionHint(goos))
 	}
 	return nil
 }
@@ -655,8 +674,8 @@ const xpraWindowMetadata = "title,icon-title,pid,iconic,size-constraints,class-i
 // while one of the VM's windows is in front, and the bridge also carries
 // files the guest copies.
 // xpraClientEnv is what the Xpra client's environment adds on goos at
-// the window scale.
-func xpraClientEnv(goos string, scale float64) []string {
+// the window scale, with drop enabling file transfer.
+func xpraClientEnv(goos string, scale float64, drop bool) []string {
 	var env []string
 	if goos == "windows" {
 		env = append(env, "XPRA_METADATA_SUPPORTED="+xpraWindowMetadata)
@@ -668,6 +687,11 @@ func xpraClientEnv(goos string, scale float64) []string {
 		// for a dragged selection, and the server paces updates by them.
 		// Bilinear, which other windows get already, took about 30.
 		env = append(env, "XPRA_SCALING_FILTER=bilinear")
+	}
+	if goos == "darwin" && !drop {
+		// without file transfer, the 6.5 macOS menu fails while building
+		// its Server menu on an attribute only file transfer sets
+		env = append(env, "XPRA_SHOW_UPLOAD_MENU=0")
 	}
 	return env
 }
@@ -724,13 +748,8 @@ func startXpraClientAt(vm, client string, att appAttach) error {
 		args = append(args, "--opengl=no")
 	}
 	c := exec.Command(client, args...)
-	if env := xpraClientEnv(runtime.GOOS, att.Scale); len(env) > 0 {
+	if env := xpraClientEnv(runtime.GOOS, att.Scale, att.Drop); len(env) > 0 {
 		c.Env = append(os.Environ(), env...)
-	}
-	if runtime.GOOS == "darwin" && !att.Drop {
-		// without file transfer, the 6.5 macOS menu fails while building
-		// its Server menu on an attribute only file transfer sets
-		c.Env = append(os.Environ(), "XPRA_SHOW_UPLOAD_MENU=0")
 	}
 	logPath := filepath.Join(filepath.Dir(att.PasswordFile), "client.log")
 	if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600); err == nil {

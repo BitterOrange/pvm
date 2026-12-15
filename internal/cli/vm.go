@@ -16,7 +16,6 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/huangzheng2016/pvm/internal/config"
 	"github.com/huangzheng2016/pvm/internal/daemon"
 	"github.com/huangzheng2016/pvm/internal/image"
 	"github.com/huangzheng2016/pvm/internal/native"
@@ -1040,10 +1039,9 @@ func CmdRm(args []string) int {
 		return fatalf("%v", err)
 	}
 	fmt.Printf("removed %s\n", name)
-	if cfg, err := config.Load(p.ConfigFile()); err == nil && cfg.DefaultVM == name {
-		if err := config.SetDefaultVM(p.ConfigFile(), ""); err != nil {
-			return fatalf("%s was the default vm and the setting could not be cleared: %v\nclear it with `pvm default-vm --clear`", name, err)
-		}
+	if cleared, err := ClearDefaultVMIfRemoved(p, name); err != nil {
+		return fatalf("%s was the default vm and the setting could not be cleared: %v\nclear it with `pvm default --clear`", name, err)
+	} else if cleared {
 		fmt.Printf("%s was the default vm; the setting is cleared\n", name)
 	}
 	return 0
@@ -1088,7 +1086,7 @@ func CmdSSH(args []string) int {
 	if ws != nil {
 		root = ws.GuestPath
 	}
-	return runSSH(p, c, name, command, sshOpts{forceTTY: forceTTY, disableTTY: disableTTY, dir: dir, root: root})
+	return runSSH(p, c, name, command, sshOpts{forceTTY: forceTTY, disableTTY: disableTTY, dir: dir, root: root, agentDir: agentWorkspaceDir(ws, rel)})
 }
 
 // splitVMArg takes the leading VM name off args when it names a VM, so
@@ -1131,6 +1129,9 @@ type sshOpts struct {
 	// dir is where the session starts. A login falls back to root when dir
 	// is missing in the VM; a command fails instead of running elsewhere.
 	dir, root string
+	// agentDir is where the agent fallback starts; empty for reverse sshfs
+	// mounts, which root cannot enter.
+	agentDir string
 }
 
 // workspaceCD is the shell prefix that enters o.dir. A login session
@@ -1171,7 +1172,6 @@ func runSSH(p *paths.Paths, c *daemon.Client, name string, command []string, o s
 	case o.dir != "":
 		sshArgs = append(sshArgs, o.workspaceCD(true)+`exec "${SHELL:-/bin/sh}" -l`)
 	}
-	args := append([]string{name}, command...)
 
 	cmd := exec.Command("ssh", sshArgs...)
 	cmd.Stdin = os.Stdin
@@ -1184,18 +1184,21 @@ func runSSH(p *paths.Paths, c *daemon.Client, name string, command []string, o s
 		// failures just propagate their exit code.
 		if isSSHConnFailure(err, errBuf.String()) {
 			fmt.Fprintf(os.Stderr, "ssh unreachable (%s), using agent channel\n", firstLine(errBuf.String()))
-			// The agent runs as root and does not enter the workspace
-			// folder; a reverse sshfs mount is down with ssh anyway.
+			agentCD := sshOpts{dir: o.agentDir, root: o.root}.workspaceCD(login)
 			var execArgs []string
-			if len(args) > 1 {
+			if !login {
 				// The agent channel execs argv directly without a shell;
 				// wrap like ssh does so compound commands keep working.
-				execArgs = []string{"sh", "-c", strings.Join(args[1:], " ")}
+				execArgs = []string{"sh", "-c", agentCD + strings.Join(command, " ")}
 			} else {
 				fmt.Fprintln(os.Stderr, "note: agent channel has no TTY; starting a line-based bash")
-				execArgs = []string{"bash", "-l"}
+				if agentCD != "" {
+					execArgs = []string{"sh", "-c", agentCD + "exec bash -l"}
+				} else {
+					execArgs = []string{"bash", "-l"}
+				}
 			}
-			return runExec(c, args[0], execArgs)
+			return runExec(c, name, execArgs)
 		}
 		if ee, ok := err.(*exec.ExitError); ok {
 			return ee.ExitCode()

@@ -31,17 +31,17 @@ pvm 提供本地 QEMU 开发虚拟机和可配置的网络路由。它不保证�
 
 ### PVM Desktop
 
-PVM Desktop（`pvm-desktop.exe`，Windows）是同一个 daemon 和命令行的另一个客户端，以宿主机用户身份运行，权限与宿主机 `pvm` 二进制相同。它不增加任何权限，也没有自己的命令。
+PVM Desktop（macOS、Linux 和 Windows 上的 `pvm-desktop`）是同一个 daemon 和命令行的另一个客户端，以宿主机用户身份运行，权限与宿主机 `pvm` 二进制相同。它不增加任何权限，也没有自己的命令。
 
 - 它不打开任何网络监听：窗口页面由进程内存提供。
-- 每个改动都以参数数组的形式运行应用目录下的 `pvm.exe`，从不经过 shell，并且名称先通过命令行自己的检查。
+- 每个改动都以参数数组的形式运行 `pvm` 命令行，从不经过 shell，并且名称先通过命令行自己的检查。在 macOS 或 Linux 图形会话中启动时，应用会从用户的登录 shell 读取环境变量（5 秒超时）以恢复 `PATH` 和 `SSH_AUTH_SOCK`；除这次环境探测外，不会执行 shell 启动文件中的其他命令。
 - daemon 的管理 token、出口 token 和私钥只留在应用的 Go 后端，从不发送给窗口。在“添加出口”表单里输入的 token 会写入 pvm run 目录下的私有文件，传给 `pvm exit add --token-file`，之后删除，失败时也会删除；如果应用在命令执行中被杀掉而留下文件，下次启动时会删除它。token 从不出现在命令行上，包含它的输出行会被遮盖。
 - 用“创建”表单建的虚拟机先以停止状态创建，设好出口后才启动，所以不会用别的出口启动；如果设置出口失败，虚拟机保持停止。
 - 来自虚拟机和 daemon API 的文本都按文本显示，从不当作 HTML 解析。
 - 应用图标来自虚拟机。daemon 只接受开头字节与类型相符、不超过 256 KiB 的 PNG 和 SVG 文件，窗口只把它们当作图片显示，此时 SVG 不运行脚本，也不加载任何内容；窗口的内容策略只对图片允许 `data:` URL。
-- “登录时打开应用”是应用按需写入的当前用户 `Run` 注册表值，卸载程序会删除它。
-- pvm Desktop 每次启动时，会把自己的 AppUserModelID（`System.AppUserModel.ID`）写入用户开始菜单和任务栏固定项里指向自身 `pvm-desktop.exe` 且不带参数的普通快捷方式；不改动其他属性，也不碰其他快捷方式。
-- daemon 的登录任务（`pvm daemon install`）是当前用户的计划任务，以最低权限运行 `pvm daemon start --at-login`，负责启动用 `pvm autostart` 设置的虚拟机。daemon 发现旧版本留下的任务时，会用同一程序和同一用户重写它，但不立即运行；daemon 为其他 `PVM_HOME` 运行时不碰它。在 Windows 上，daemon 还会把 QEMU 提到高于正常的优先级、其中的 vCPU 线程设为最低，并在 CPU 集和节能状态之间移动 vCPU 线程；这些只改变它自己启动的进程的调度。
+- “登录时打开应用”只在用户请求时写入当前用户的自启项：Windows 为 `Run` 注册表值（卸载程序会删除），macOS 为 `~/Library/LaunchAgents` 下的 LaunchAgent plist，Linux 为 `~/.config/autostart` 下的 `.desktop` 文件。
+- 在 Windows 上，pvm Desktop 每次启动时，会把自己的 AppUserModelID（`System.AppUserModel.ID`）写入用户开始菜单和任务栏固定项里指向自身 `pvm-desktop.exe` 且不带参数的普通快捷方式；不改动其他属性，也不碰其他快捷方式。
+- daemon 的登录服务（`pvm daemon install`）以当前用户身份在登录时运行（Windows 最低权限计划任务、macOS LaunchAgent 或 Linux systemd user unit），负责启动用 `pvm autostart` 设置的虚拟机。daemon 发现旧版本留下的服务文件时，会为同一程序和同一用户仅重写磁盘上的文件，不重启正在运行的 daemon；属于其他 `PVM_HOME` 的服务不碰。在 Windows 上，daemon 还会把 QEMU 提到高于正常的优先级、其中的 vCPU 线程设为最低，并在 CPU 集和节能状态之间移动 vCPU 线程；这些只改变它自己启动的进程的调度。
 
 ### 客户机二进制和通道
 
@@ -66,7 +66,7 @@ PVM Desktop（`pvm-desktop.exe`，Windows）是同一个 daemon 和命令行的�
 
 - `off`，新虚拟机的默认值：pvm 不碰密钥环。显示环境没有登录过程来解锁它，所以把机密存在那里的应用可能会询问密码；这些机密受什么保护，取决于用户自己怎么设置密钥环。
 - `host`：虚拟机的 `login` 密钥环用 pvm 保存在宿主机上的随机密码加密（`~/.pvm` 下该虚拟机 app 目录中的 `keyring.secret`），在任何应用启动前经 SSH stdin 发送以解锁密钥环。虚拟机里的机密（比如 Claude Desktop 的登录信息）在磁盘上是加密的。能读取宿主机 `~/.pvm` 的人能读到这个密码。密钥环解锁期间，虚拟机用户和虚拟机内的 root 能读取其中的机密。pvm 从不更换这个密码，也从不改动带有非 pvm 设置的密码的密钥环：这种情况下 `pvm app` 会拒绝启动应用。
-- 在有这个设置之前，pvm 会保留一个空密码、未加密的 `login` 密钥环。没有设置且仍有这种密钥环的虚拟机，会在下次启动应用时改用 `host` 密码，原有机密保留。
+- 在已有未加密 `login` 密钥环（空密码，如无密码桌面登录所创建）的虚拟机上显式启用 `host` 时，会用 `host` 密码将它加密，从而保留其中已有的机密。未启用 `--keyring host` 的虚拟机不会被改动。
 
 `pvm app install` 通过客户机 agent 在虚拟机内以 root 运行安装脚本：
 
@@ -122,7 +122,7 @@ Mihomo 出口：
 - Mihomo 出口（`pvm exit import`）作为独立的 GPL-3.0 进程在网关虚拟机内运行，使用受限的 systemd unit（`DynamicUser=yes`、`ProtectSystem=strict`、`NoNewPrivileges=yes`），配置仅 root 可读（`/etc/pvm/mihomo/<name>.yaml`，`0600`），SOCKS5 监听只在回环地址上。
 - 订阅凭据在宿主机上以 `0600` 保存，只推送到网关，从不进入开发虚拟机。
 - 节点测试（对 Mihomo 出口执行 `pvm exit test`，以及 daemon 每 30 分钟的检查）会把带节点凭据的测试配置以 `0600` 权限写到网关的 `/tmp`；`pvm-gateway` 把它移到私有目录，以 `nobody` 身份运行一个临时内核，每个节点一个仅监听本机的 SOCKS 入口，其他流量一律拒绝，测试结束后删除内核的文件。测试请求经各节点发往 `www.gstatic.com` 和 `speed.cloudflare.com`，从不承载虚拟机流量。
-- 订阅链接（`pvm exit import --subscription`）含有服务商的 token：pvm 从标准输入或文件读取，从不放在自己的命令行上，单独保存在 `~/.pvm/exits/sources/<name>.url`（`0600`），输出、错误、日志和 PVM Desktop 中只显示主机名。导入和每次更新时由宿主机直接通过 https 下载，因此服务商会看到宿主机的公网地址；请求中不出现 pvm 字样。更新从不自行切换节点：链路中的节点从订阅中消失后，保留旧的设置，直到用户选择其他节点；下载失败或被网关上的 Mihomo 拒绝的更新会保留之前的配置。
+- 订阅链接（`pvm exit import --subscription`）含有服务商的 token：建议通过标准输入（`-`）或 `--subscription-file` 从文件读取，避免留在 shell 历史和进程参数中；链接单独保存在 `~/.pvm/exits/sources/<name>.url`（`0600`），输出、错误和日志中只显示主机名。导入和每次更新时由宿主机直接通过 https 下载，因此服务商会看到宿主机的公网地址；请求中不出现 pvm 字样。宿主机只连接解析为公网地址的订阅服务器（拒绝回环、内网、链路本地与保留地址，含重定向与 DNS 重绑定场景），节点配置中的私网与保留地址也会在导入时被过滤。更新从不自行切换节点：链路中的节点从订阅中消失后，保留旧的设置，直到用户选择其他节点；下载失败或被网关上的 Mihomo 拒绝的更新会保留之前的配置。
 - 如果 Mihomo 监听不可达，或出口违反了 `--ip-mode` 漂移基线（或解析到中国大陆），`MarkForExit` 会失败即断网，并重置正在进行的中继连接。
 
 DNS 和 IPv6：
@@ -207,7 +207,7 @@ SSH：
 
 - 出口控制面使用 HTTPS、bearer token 和证书指纹固定；数据面使用 WireGuard。请通过可信渠道核对初始指纹：仅靠首次使用时信任，无法认证第一次连接。`pvm-exit invite` 生成的邀请串带有指纹，它能在多大程度上认证服务器，取决于它经过的渠道：`pvm exit deploy` 经 SSH 取回邀请串，而 SSH 已经认证了 VPS；从聊天软件里粘贴的邀请串，可信程度只等于那个聊天软件。
 - `pvm exit deploy` 需要 sudo 密码时，pvm 在宿主机终端上不回显地读取，并经 SSH 连接只发送一次。在 VPS 上它只存在于安装 shell 的一个变量里，通过 stdin 交给 `sudo -S`：不出现在命令行、环境变量和文件中，sudo 执行的命令也拿不到 stdin。密码不会保存在任何地方。
-- `pvm exit invite` 经 SSH 在 VPS 上调用那里的 `pvm-exit invite` 生成邀请串，宿主机不保存 admin token，只在出口条目里记下 SSH 地址和选项。邀请串经这条 SSH 连接传回，打印出来（或显示在 PVM Desktop 里）由用户转交：它是一次性的密钥，只能通过可信渠道发送。sudo 需要密码时直接报错，不会提示输入。
+- `pvm exit invite` 经 SSH 在 VPS 上调用那里的 `pvm-exit invite` 生成邀请串，宿主机不保存 admin token，只在出口条目里记下 SSH 地址和选项。邀请串经这条 SSH 连接传回并打印出来由用户转交：它是一次性的机密，只能通过可信渠道发送。sudo 需要密码时直接报错，不会提示输入。
 - 出口 token 分角色。admin token 文件和 admin token 可以管理服务器；邀请串发放的 enroll token 只能注册 peer，只能看到和删除自己的 peer，并受 peer 数量上限约束（默认 64）。服务器只保存已发放 token 和邀请串的 SHA-256 哈希（`auth.json`，权限 `0600`）。邀请串只能用一次，会过期：默认 15 分钟，最长 24 小时。`pvm-exit token rm` 吊销 token 时一并删除它的 peer，丢失的宿主机也就失去了隧道。`pvm exit rm` 删掉最后一个 peer 后会吊销本机的 enroll token，服务器上不会留下不再使用却仍有效的 token。
 - `pvm-exit` 以无特权的 `pvm-exit` 用户运行，并启用 `NoNewPrivileges`、`ProtectSystem=full` 和 `ProtectHome`。内核 NAT 只授予 `CAP_NET_ADMIN` 和 `CAP_NET_RAW`，但这两项仍能修改 VPS 的网络配置，所以不要让其他程序共用这个用户；用户态 NAT 不授予任何 capability，`pvm-exit init --user` 则完全不需要 root。旧的 `pvm exit-agent install` 服务在用 `pvm-exit init --migrate` 迁移之前仍以 root 运行。
 - 优先用 `--token-file` 指向只有所有者可读的普通文件，避免 bearer token 出现在进程参数和 shell 历史中。升级时保留现有服务 unit 的 token 和指纹；遇到证书指纹不符要先查明原因，不要直接固定新值。
