@@ -8,6 +8,12 @@ export type Part = string | Node;
 
 const plural = (n: number, one: string, many: string): string => n + " " + (n === 1 ? one : many);
 
+const two = (n: number): string => String(n).padStart(2, "0");
+
+// duration writes seconds the way pvm prints them: 45s, 2m 05s, 1h 05m.
+const duration = (s: number): string =>
+  s < 60 ? s + "s" : s < 3600 ? Math.floor(s / 60) + "m " + two(s % 60) + "s" : Math.floor(s / 3600) + "h " + two(Math.floor((s % 3600) / 60)) + "m";
+
 export const en = {
   common: {
     cancel: "Cancel",
@@ -44,7 +50,9 @@ export const en = {
     copyFailed: "Copy failed",
     copyCommand: (line: string) => "Copy the command " + line,
     notRunSteps: "These steps were not run. Fix the problem, then run them by hand:",
-    stepState: { pending: "Pending", running: "Running", done: "Done", failed: "Failed" },
+    notRunList: "These steps were not run:",
+    stepState: { pending: "Pending", running: "Running", done: "Done", failed: "Failed", skipped: "Skipped" },
+    retry: "Retry",
     stage: (at: number, of: number, name: string) => "Stage " + at + " of " + of + ": " + name,
   },
 
@@ -385,6 +393,33 @@ export const en = {
     deleteTitle: (name: Node): Part[] => ["Delete ", name, "?"],
     deleteText: (name: Node): Part[] => ["This deletes the VM ", name, " and its disk. It cannot be undone."],
     deleteSubmit: (name: string) => "Delete " + name,
+
+    // What fits a VM that did not finish starting, as the daemon says.
+    startAgain: "Start again",
+    startAgainOf: (name: string) => "Start " + name + " again",
+    recreate: "Delete and create again",
+    recreateOf: (name: string) => "Delete " + name + " and create it again",
+    recoverRestart: (name: Node): Part[] => [
+      name,
+      " is running but did not finish starting. Start it again, or delete it and create it again with the same settings.",
+    ],
+    recoverStart: (name: Node): Part[] => [
+      name,
+      " did not finish starting the last time. Start it again, or delete it and create it again with the same settings.",
+    ],
+    recoverRecreate: (name: Node): Part[] => [
+      "Starting ",
+      name,
+      " again does not repair it: the setup of its first boot failed and does not run again. Delete it and create it again with the same settings.",
+    ],
+    needsRecreate: "The setup of its first boot failed. Starting it again does not repair it.",
+    recreateTitle: (name: Node): Part[] => ["Delete ", name, " and create it again?"],
+    recreateText: (name: Node): Part[] => [
+      "This deletes the VM ",
+      name,
+      " and its disk, with every file in it. Its settings are kept: the New VM form opens filled in with them, for you to check before it is created again.",
+    ],
+    recreateKeeps: (specs: string) => "Kept: " + specs + ", with its exit, programs and app settings.",
   },
 
   create: {
@@ -462,6 +497,16 @@ export const en = {
     failed: (name: Node): Part[] => ["Creating ", name, " failed"],
     back: "Back to the form",
     notUndone: (name: Node): Part[] => ["Nothing was undone: if ", name, " was created, it is in the VM list."],
+    // A failed create: the backend says whether the VM exists by then.
+    retryOf: (name: string) => "Retry creating " + name,
+    retryNote: (name: Node): Part[] => [name, " was not created, so the same create can run again."],
+    retryResumes: "The retry reuses the build VM that was kept, so it does not start from scratch.",
+    retrySteps: "The retry creates it again, then runs these steps:",
+    existsNote: (name: Node): Part[] => [
+      name,
+      " already exists, so the create cannot run again. Open it to start it, or to delete it and create it again.",
+    ],
+    filledFrom: (name: Node): Part[] => ["Filled in with the settings of ", name, ", which was deleted. Check them, then create it again."],
     steps: "Steps",
     output: "Output",
     live: "Live",
@@ -874,6 +919,19 @@ export const en = {
     justNow: "Just now",
     minutesAgo: (n: number) => n + " min ago",
     hoursAgo: (n: number) => n + " h ago",
+  },
+
+  // The steps inside a command. Their names and details are pvm's own
+  // words, and the times are the ones pvm sends: none is worked out here.
+  progress: {
+    duration,
+    elapsed: (ms: number) => (ms < 1000 ? (ms / 1000).toFixed(1) + "s" : duration(Math.floor(ms / 1000))),
+    left: (time: string) => "~" + time + " left",
+    // about is how long a step that has not started is expected to take
+    about: (time: string) => "~" + time,
+    unknown: "Time left unknown",
+    packages: (done: number, total: number) => done + " / " + total + " packages",
+    failedIn: (step: Node): Part[] => ["Failed in step ", step],
   },
 
   top: {

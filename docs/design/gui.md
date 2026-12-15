@@ -101,6 +101,10 @@ Beside the daemon's state in the sidebar, while it runs, a button stops it with 
 
 The layout follows the prototype in [desktop-prototype](desktop-prototype/README.md). The window has no frame of its own (`Frameless`): the bar at the top is its title bar. While the sidebar is collapsed, its left end shows the mark and the name PVM Desktop, and the sidebar keeps only the button that expands it on top (a window narrower than 860px collapses the sidebar with no way to expand it: the mark stays in the sidebar and the bar shows only the name). No line sets the bar apart from the screen. Screens to read and fill in (Create, Workspaces, QEMU, Diagnostics, Settings, a VM) keep one measure, 924px, and their title's buttons end where it does; the screens of tiles, cards and columns (Apps, VMs, Exits) use the whole width. A screen's buttons stand at the right of its title; in a window narrower than 860px they keep to the title's line and the line under the title goes below both. Every box that scrolls (a screen, a column, the task drawer, an output, a command) fades out at an edge it can scroll past, so there is visibly more. On the right are the Tasks button with the number of running tasks, then minimise, maximise (restore) and close. The empty parts of the bar and the name above the sidebar move the window, and a double click on the bar maximises it. Close goes through Wails' `Quit`, so the question about running tasks below still comes first. Tasks opens the task list as a drawer over the screen: the running tasks with the step they are at and a bar, then the recent ones with how they ended. A task opens to its steps, each with its command and output, and a failed one to its error and the commands that did not run. "Cancel the remaining steps" (`StopTask`) lets the command at work finish and skips the steps after it, which the task then lists to run by hand; a pvm command is never killed halfway. A click outside the drawer, other than in a dialog, a menu or a notice, closes it, and so does "Clear finished". The sidebar groups Apps, VMs, Create, Exits and Workspaces, then QEMU, Diagnostics and Settings; a VM that failed and a QEMU that needs attention put a mark beside their screen, and a newer pvm shows a note at the bottom.
 
+A command that reports its steps shows them under it, in the drawer and on the Create page (`Step.substeps`, a tree of `ProgressStep`): `pvm create` while it prepares the image, the wait of `pvm start`, `pvm app install` and `pvm qemu install`. Each step has pvm's name for it and a sign for its state: done, running, pending, skipped in fainter type, failed in the error colour. A step with steps of its own shows them indented under it. A running step shows what it measured: bytes as `245 / 620 MiB` with a bar, and the rate when there is one; packages as `128 / 615 packages` with a bar; a percentage with a bar. Bytes without a total show the size that has arrived and a bar that only says it is at work, never a share. pvm's detail stands under the step, left out where it only repeats the count. The line of a step ends in the time left while it runs, the time it took once it is done, and the time pvm expects of a step that has not started.
+
+Every time shown is one the backend sent (`eta_sec`); the page works none out and counts none down. `null` shows as "Time left unknown" on the step at work, and a step past its expected time (0) shows none. The task's line in the drawer and the head of the Create page show `Task.eta_sec`, the time left of the command at work, and say unknown only for a command that reports steps. A task's bar counts steps, not time, and never goes back. A failed command keeps its steps on screen: the one `failed_step` names is marked, with what it had measured, and its name stands above the error ("Failed in step ..."). A step still at work in the last report of a command that ended shows as the command ended. The output of a command that reports steps opens on request, and by itself when the command fails.
+
 ### Apps
 
 The first screen. Every graphical program installed in any VM, plus the file manager of each VM, as tiles marked with their VM. A tile shows the program's own icon from its desktop entry in the VM, or a letter or a glyph when there is none. A program can be pinned to favorites; the recently opened ones come next, then all of them, flat or by VM, in an order the user can change by dragging or with Alt and the arrow keys. A search and a VM filter narrow the list. Opening a program whose VM is stopped starts the VM first; Settings chooses whether to ask before. A command typed in "Open a program" is kept as a tile of its own. Favorites, recent programs, commands and the order are the window's own and kept in the WebView2 profile.
@@ -124,6 +128,12 @@ A VM's name in the list opens its page. The head has the state, the start stages
 - **Apps**: the installed catalog programs; window programs open from here, and Install opens the catalog.
 - **Advanced**: qemu build, start at sign-in, resources, default VM and delete, each with the dialog of the list. **Start at sign-in** runs `pvm autostart <vm> on|off`, with a note when the daemon does not start at sign-in or its task predates autostart.
 
+A VM that did not finish starting has a notice above every tab, by `recovery` in `/v1/vms`: the hint of the `failed` stage, what fits, and its buttons, which work as in the list (see VMs).
+
+- `restart`, or `start` for a VM that is stopped: **Start again** is the main button, **Delete and create again** the other.
+- `recreate`, where a start does not run the failed first-boot setup again: **Delete and create again** is the main button, and the page's own Start and Delete stay as they are.
+- A failed VM without a `recovery` shows only its hint.
+
 ### Diagnostics
 
 Read-only checks, each a task whose output shows under its card: `pvm doctor` for this computer, and `pvm check <vm>` (on a ready VM) and `pvm audit <vm> --privacy` for a chosen VM. "Export a diagnostic zip" asks where to save with the save dialog and runs `pvm diag <file> [--offline]`.
@@ -137,7 +147,7 @@ The VM list shows, per VM:
   - Stopped.
   - Starting, with the current stage: `cluster`, `disk+seed`, `boot`, `provision`, `ssh` or `agent`. A running VM with no stage yet, as after a daemon restart, is starting too.
   - Ready.
-  - Failed, with the hint of the `failed` stage.
+  - Failed, with the first line of the hint of the `failed` stage and the button that fits its `recovery`: **Start again**, or **Delete and create again**. A stopped VM that only a recreate repairs says so, with that button; a stopped one that a start repairs has its Start button.
 - CPUs, memory and disk.
 - The exit.
 - Whether it is the default VM.
@@ -149,6 +159,8 @@ Actions on a VM:
 - **Start** runs `pvm start <vm> --no-wait`, then follows the stages until ready or failed. During that wait the VM can still be stopped or deleted and its terminal opened, which ends the wait. Once a stop or delete is sent, the row is locked again until both it and the wait have ended. The wait also ends, with the reason, when the VM list cannot be read for 30 seconds, as when the daemon was stopped.
 - **Stop** runs `pvm stop <vm>`.
 - **Delete** asks first, naming the VM, then runs `pvm rm <vm> -y`.
+- **Start again**, on a VM that did not finish starting, calls `StartVM` for a stopped VM and for `recovery: start`, and `RestartVM` for a failed one that still runs (`recovery: restart`): `pvm stop <vm>`, then the start with its wait.
+- **Delete and create again** first reads the VM's settings as a create request (`CreateTemplate`), since nothing holds them once the VM is gone. It then asks, saying that the VM and its disk are deleted and that the settings are kept for a new create, and names what is kept. On consent it runs `pvm rm <vm> -y`; when that fails the dialog stays and says why. Otherwise Create opens filled in with the request: name, image, user, resources, exit, QEMU build, App settings, programs, and the virgl GPU when the VM had one. A note above the form says where the values come from, and the line that calls the App settings the defaults is left out. The user checks them and creates; nothing is created by itself. An image or exit that the lists no longer have stays without a choice, for the user to make.
 - **Terminal** runs `pvm ssh <vm>` in Windows Terminal (`wt.exe`) when installed, else in a new console window.
 - **App** asks for a command line or a URL and runs `pvm app <vm> -- <cmd...>` or `pvm app <vm> <url>`. The command is split at spaces and a double quote is refused: it would not group words, and no quoting of it makes the copied command safe in both cmd.exe and PowerShell. It lists the VM's installed catalog apps: a window app is a one-click entry that runs `pvm app <vm> -- <start>`. A terminal app is listed but cannot be clicked, as it works on the folder it starts in; the list says to start it from a workspace's terminal, which opens in the matching folder.
 - **Files** runs `pvm app <vm> -- thunar`.
@@ -195,17 +207,21 @@ The form asks for:
 
 Create runs these steps in order, each with its output in the progress panel:
 
-1. `pvm create --name <vm> ... --no-start`. When the golden image is missing, its fetch and bake output shows here; it takes minutes the first time.
+1. `pvm create --name <vm> ... --no-start`. When the golden image is missing, the steps of its fetch and bake show here with what they measured and the time left; it takes minutes the first time.
 2. `pvm route <vm> --via <exit|direct|noexit>`, also when the exit is the default one: the VM keeps the exit that was chosen when the default changes later. Choosing "default exit" instead skips this step, and the VM follows whatever the default becomes.
 3. `pvm app config <vm> --clipboard ... --drop ... --audio ... --audio-silence ... --keyring ...`, with `--scale`, `--render-cpus N` and `--gpu` when they are not the defaults.
-4. `pvm start <vm> --no-wait`; the app then follows the stages until the VM is ready.
+4. `pvm start <vm> --no-wait`; the app then follows the stages until the VM is ready. They show as steps under the command when pvm reports them, else as the bars of the VM list.
 5. `pvm app install <vm> <id>...`, when programs were picked.
 
 The VM is created stopped and boots only in step 4, so its first boot already uses the chosen exit, and a failed route step leaves it stopped. Setting a route pushes the configuration to the gateway VM, and only a user VM's start creates and boots the gateway. For a stopped VM without a running gateway, as for the first VM, the daemon therefore only saves the exit (`switchVMRoute`, `internal/daemon/routes.go`): the start boots the gateway and pushes the configuration before the VM itself boots. The CLI then prints that the route was saved, not that a configuration was pushed. The same holds for `pvm route` on the command line.
 
 The timezone and locale of an exit are set in the guest over SSH, which a stopped VM cannot take. `pvm route` on a stopped VM therefore marks the VM (`region_pending` in its spec), and the start in step 4 sets them once SSH and cloud-init are ready, before the VM counts as ready. When that fails, the start fails with the reason, step 4 fails with it, and the mark stays for the next start.
 
-When a step fails, the app stops there and shows the error. It also shows the remaining steps as commands that can be copied and run by hand. It does not delete the VM by itself.
+When a step fails, the app stops there and shows the error, under the name of the step pvm failed in. It does not delete the VM by itself. What it offers next follows the backend's answer, not the error text:
+
+- **The VM does not exist** (`can_retry_create`): **Retry**, in the failed task in the drawer and on the Create page, runs `CreateVM` again with the same request. The page keeps the last request made under each name until it succeeds or the form is reset, and the form keeps its values, so "Back to the form" changes them instead. When the step that failed is inside the image bake (`failed_step` under `image/`, or `bake.` as the backend's tests name it), a line says that the retry goes on in the build VM that was kept. The commands that did not run are listed as what the retry runs, not as commands to run by hand. A failed task whose request was replaced by a newer create of that name, or dropped by a reset, offers no Retry.
+- **The VM exists** (`vm_created`): no Retry. **Open <vm>** leads to the VM's page, which offers what fits its `recovery`; the button is there while the VM is in the list. The remaining steps show as commands that can be copied and run by hand.
+- When the backend says neither, as for a create stopped before its first command, the page says only that nothing was undone.
 
 Long-running CLI steps (`create`, `app install`, `qemu install`) run with `--json` and stream `progress.Event` NDJSON into `Step.substeps` (`ProgressStep[]`), `Step.eta_sec`, `Task.eta_sec`, and `Task.failed_step`; VM start waits also consume `GET /v1/jobs/{id}/events` when a job id is present. On a failed create task, the backend sets `Task.vm_created` from the daemon's answer (falling back to a VM lookup) and `Task.can_retry_create` (`!vm_created`). When the VM already exists and failed during boot or provisioning, `/v1/vms` exposes `recovery` (`"start"`, `"restart"`, or `"recreate"`), and the backend provides `RestartVM` and `CreateTemplate` (returning a pre-filled `CreateRequest`) for VM page recovery.
 
@@ -342,6 +358,9 @@ These land in the CLI and daemon before the app. Each is its own commit, with te
   - Create stopping at the failed step.
   - That tokens and keys never reach the frontend.
 - **Frontend.** `TestFrontendAPI` and `TestFrontendTypes` keep `api.ts` equal to the backend's methods and types. The screens have no automated tests; they were looked at in Chromium with the made-up backend of `npm run dev`, not in WebView2.
+  - The made-up backend reports steps as pvm does, on a clock eight times as fast: a create from `ubuntu:24.04`, which is not prepared, with the bake's steps (bytes with a changing rate, packages, a download without a total, a percentage, and steps without a time), a start, an install of programs and of QEMU (`?mock=installing`).
+  - Three names go wrong on purpose. A VM named `retry...` fails in the bake the first time, before it exists, and its retry goes on in the kept build VM. One named `stuck...` is created and fails its first start with `recovery: recreate`, as the listed VM `stuck` has. `broken` fails every start with `recovery: restart`.
+  - The step trees, the times, both kinds of failed create, the notices and "Delete and create again" were run this way only; against a real daemon they are still to be run.
 - **Core change tests:**
   - The resolve order with `default_vm`, including a deleted default VM.
   - The app working directory.
