@@ -264,6 +264,7 @@ ufw route allow in on pvmexit1 out on eth0
 
 近期版本（全部版本见 [docs/release-notes](docs/release-notes)，每个版本的中文版为 `vX.Y.Z.zh-CN.md`）：
 
+- **v1.5.11**：`11.1.3-pvm3` 上的 Windows 虚拟机在空闲后再次分配内存时不再卡死（daemon 在 Windows 上不再主动调整 balloon 目标，同时保持 `free-page-reporting=on`）；耗时操作（`image fetch`、`image build`、`create`、`start`、`app install`、`qemu install`、`job --follow`）显示每一步、步内进度与剩余时间，支持 `--json` 事件流，并在创建失败时给出对应的重试或恢复命令；Ubuntu golden 镜像烘焙 Firefox 所需的内容 snap，`pvm app` 在启动前检查 snap 插槽。
 - **v1.5.10**：设置为用虚拟机 GPU 绘制的 Chromium 和 Electron 应用，在虚拟机没有 virgl GPU 时改用软件绘制照常启动，不再拒绝；`pvm qemu use --vm --virgl` 让运行中的虚拟机从下次启动起获得 GPU，PVM Desktop 和 `pvm app config --gpu gl` 会在需要时询问。
 - **v1.5.9**：`pvm app config --motion` 设置虚拟机里的程序是否播放动画（在 Windows 的兼容 CPU 上默认减少），PVM Desktop 也有自己的“动画”设置；从程序快捷方式启动时 PVM Desktop 保持自己的任务栏图标；运行中的虚拟机显示它实际运行的 qemu 构建，而不是之后更改的默认构建；虚拟机列表和虚拟机页面的应用设置保持同步。
 - **v1.5.8**：Windows 重启后，若旧进程 PID 被分配给受保护进程，虚拟机或网关不再卡在 `login:`；未开启开发者模式的 Windows 上虚拟机可以再次启动（目录联接形式的挂载槽位）；pvm-qemu `11.1.3-pvm3` 成为 Windows 上推荐的构建，在它上面空闲的虚拟机会把释放的内存还给 Windows。
