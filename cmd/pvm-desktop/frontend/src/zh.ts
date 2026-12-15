@@ -5,6 +5,15 @@
 
 import type { Messages, Part } from "./en";
 
+// duration writes seconds as 45 秒, 2 分 5 秒 or 1 小时 5 分.
+function duration(s: number): string {
+  const [hours, minutes, seconds] = [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60];
+  if (hours > 0) {
+    return hours + " 小时" + (minutes > 0 ? " " + minutes + " 分" : "");
+  }
+  return minutes > 0 ? minutes + (seconds > 0 ? " 分 " + seconds + " 秒" : " 分钟") : seconds + " 秒";
+}
+
 export const zh: Messages = {
   common: {
     cancel: "取消",
@@ -38,7 +47,9 @@ export const zh: Messages = {
     copyFailed: "复制失败",
     copyCommand: (line) => "复制命令 " + line,
     notRunSteps: "以下步骤没有执行。解决问题后，请手动运行：",
-    stepState: { pending: "等待中", running: "运行中", done: "完成", failed: "失败" },
+    notRunList: "以下步骤没有执行：",
+    stepState: { pending: "等待中", running: "运行中", done: "完成", failed: "失败", skipped: "已跳过" },
+    retry: "重试",
     stage: (at, of, name) => "第 " + at + " / " + of + " 阶段：" + name,
   },
 
@@ -363,6 +374,18 @@ export const zh: Messages = {
     deleteTitle: (name): Part[] => ["删除 ", name, "？"],
     deleteText: (name): Part[] => ["这会删除虚拟机 ", name, " 及其磁盘，无法撤销。"],
     deleteSubmit: (name) => "删除 " + name,
+
+    startAgain: "重新启动",
+    startAgainOf: (name) => "重新启动 " + name,
+    recreate: "删除并重新创建",
+    recreateOf: (name) => "删除并重新创建 " + name,
+    recoverRestart: (name): Part[] => [name, " 在运行，但没有完成启动。可以重新启动，也可以删除后按同样的设置重新创建。"],
+    recoverStart: (name): Part[] => [name, " 上次没有完成启动。可以重新启动，也可以删除后按同样的设置重新创建。"],
+    recoverRecreate: (name): Part[] => ["重新启动修不好 ", name, "：它首次启动时的初始化失败了，不会再次运行。请删除后按同样的设置重新创建。"],
+    needsRecreate: "首次启动时的初始化失败了，重新启动修不好。",
+    recreateTitle: (name): Part[] => ["删除 ", name, " 并重新创建？"],
+    recreateText: (name): Part[] => ["将删除虚拟机 ", name, " 和它的磁盘，里面的文件都会丢失。它的设置会保留：删除后会打开按这些设置填好的新建页面，核对后再创建。"],
+    recreateKeeps: (specs) => "保留：" + specs + "，以及出口、程序和应用设置。",
   },
 
   create: {
@@ -422,7 +445,7 @@ export const zh: Messages = {
     viaNone: "没有外部网络。",
     viaDefault: (exit) => "跟随默认出口，当前为 " + exit + "。",
     another: "再建一台",
-    openVM: (name) => "打开 " + name,
+    openVM: (name) => "查看 " + name,
     toApps: "去“应用”页",
     showOutputs: "查看命令和输出",
     hideOutput: "收起命令和输出",
@@ -434,6 +457,12 @@ export const zh: Messages = {
     failed: (name): Part[] => ["创建 ", name, " 失败"],
     back: "返回修改",
     notUndone: (name): Part[] => ["没有撤销任何操作：如果 ", name, " 已经创建，它会出现在虚拟机列表里。"],
+    retryOf: (name) => "重试创建 " + name,
+    retryNote: (name): Part[] => [name, " 没有创建出来，可以按同样的设置重试。"],
+    retryResumes: "重试会复用保留下来的构建虚拟机，不会从头开始。",
+    retrySteps: "重试会重新创建，再运行以下步骤：",
+    existsNote: (name): Part[] => [name, " 已经创建，不能再执行创建。可以到它的页面重新启动，或删除后重新创建。"],
+    filledFrom: (name): Part[] => ["已按刚删除的 ", name, " 的设置填好。核对后再创建。"],
     steps: "步骤",
     output: "输出",
     live: "实时",
@@ -840,6 +869,16 @@ export const zh: Messages = {
     justNow: "刚刚",
     minutesAgo: (n) => n + " 分钟前",
     hoursAgo: (n) => n + " 小时前",
+  },
+
+  progress: {
+    duration,
+    elapsed: (ms) => (ms < 1000 ? (ms / 1000).toFixed(1) + " 秒" : duration(Math.floor(ms / 1000))),
+    left: (time) => "约剩余 " + time,
+    about: (time) => "约 " + time,
+    unknown: "剩余时间未知",
+    packages: (done, total) => done + " / " + total + " 个软件包",
+    failedIn: (step): Part[] => ["失败的步骤：", step],
   },
 
   top: {

@@ -3,7 +3,8 @@ import { banner, button, callout, command, field, focusKey, fold, h, input, mono
 import { onLanguage, t } from "./i18n";
 import { icon } from "./icons";
 import { cpuControl, sizeControl } from "./resources";
-import { actStart, data, nav, refresh, toast } from "./store";
+import { stepTree, type Tree } from "./progress";
+import { actStart, createForm, data, nav, onChange, refresh, toast } from "./store";
 import * as tasks from "./tasks";
 import { appSettingsForm, configFlags, exitChoices, newAppConfig, qemuControls, settingRows, stageBars } from "./vms";
 
@@ -27,12 +28,31 @@ const qemu = qemuControls();
 const settings = appSettingsForm("create", { live: false });
 settings.load(newAppConfig);
 const renderCpus = settings.render;
-// the renderer slider ends at the vCPUs chosen above; untouched it keeps
-// pvm's default
+// kept holds the last request made under each name until it succeeds or
+// the form is reset: a failed create whose VM does not exist runs again
+// with it. task is the id it ran as, once known.
+const kept = new Map<string, { request: CreateRequest; task: number }>();
+// filled is the request the form was filled in with, from a VM that was
+// deleted to be created again, and fromFilled the last request made of
+// that form: once it succeeds, also as a retry, the form is its own again.
+let filled: CreateRequest | null = null;
+let fromFilled: CreateRequest | null = null;
+// A select the form was filled in for takes that value once its list has
+// it. One the list does not have stays without a choice, for the user to
+// make: another exit or image is not picked for them.
+const asked = new Map<HTMLSelectElement, string>();
+// the programs to tick once the catalog is read
+let askedApps: string[] | null = null;
+const settingKeys = ["clipboard", "drop", "audio", "audio_silence", "render_cpus", "scale", "keyring", "gpu", "motion"] as const;
+
+// the renderer CPUs an untouched slider stands for: pvm's default, or
+// those of the VM the form was filled in from
+const renderBase = (): string => filled?.app_config.render_cpus || newAppConfig.render_cpus;
+// the renderer slider ends at the vCPUs chosen above
 function fitRender(): void {
   renderCpus.setMost(cpus.value());
   if (!renderCpus.touched()) {
-    renderCpus.load(newAppConfig.render_cpus);
+    renderCpus.load(renderBase());
   }
 }
 cpus.range.addEventListener("input", fitRender);
@@ -41,6 +61,7 @@ const imageNote = h("div", { class: "slot" });
 const exitWarning = h("div", { class: "slot" });
 const programs = h("div", { class: "form-grid form-grid--3", role: "group" });
 const problem = h("div", { class: "slot" });
+const filledNote = h("div", { class: "slot" });
 // the commands the form will run, as it is filled in
 const preview = h("div", { class: "cmd-list" });
 // App settings show on request, as their defaults suit most VMs
@@ -55,8 +76,14 @@ let goneExit = "";
 let failure: { what: "imagesError" | "defaultsError" | "catalogError" | ""; detail: string } | null = null;
 // a value the user typed is not replaced by a default read later
 const typed = new Set<HTMLElement>();
-for (const el of [name, user, cpus.range, mem.range, disk.range, exit, image, qemu.build]) {
-  el.addEventListener("input", () => typed.add(el));
+const fields = [name, user, cpus.range, mem.range, disk.range, exit, image, qemu.build];
+for (const el of fields) {
+  el.addEventListener("input", () => {
+    typed.add(el);
+    if (el instanceof HTMLSelectElement) {
+      asked.delete(el);
+    }
+  });
 }
 
 const checks: [HTMLElement, () => string][] = [
@@ -119,6 +146,14 @@ image.addEventListener("change", showImageNote);
 function setOptions(el: HTMLSelectElement, options: { value: string; label: string }[], fallback: string): void {
   const before = el.value;
   el.replaceChildren(...options.map((o) => h("option", { value: o.value }, o.label)));
+  const want = asked.get(el);
+  if (want !== undefined) {
+    el.value = want;
+    if (!options.some((o) => o.value === want)) {
+      el.selectedIndex = -1;
+    }
+    return;
+  }
   const wanted = typed.has(el) && options.some((o) => o.value === before) ? before : fallback;
   el.value = options.some((o) => o.value === wanted) ? wanted : (options[0]?.value ?? "");
 }
@@ -145,7 +180,8 @@ function fillPrograms(): void {
   if (!catalog) {
     return;
   }
-  const checked = programBoxes.filter((b) => b.checked).map((b) => b.value);
+  const checked = askedApps ?? programBoxes.filter((b) => b.checked).map((b) => b.value);
+  askedApps = null;
   // graphical programs first, as the VM's Apps tab lists them
   const boxes = [...catalog].sort((a, b) => Number(b.window) - Number(a.window)).map((app) => {
     const box = h("input", { type: "checkbox", value: app.id });
@@ -161,6 +197,11 @@ function fillPrograms(): void {
 
 function showProblem(): void {
   redraw(problem, failure, () => [failure && banner(failure.what === "" ? "" : t.create[failure.what], failure.detail)]);
+}
+
+function showFilled(): void {
+  redraw(filledNote, filled?.name ?? "", () => [filled && callout("info", "note", ...t.create.filledFrom(h("strong", { lang: "en" }, filled.name)))]);
+  settingsHint.hidden = filled !== null;
 }
 
 function showExitWarning(): void {
@@ -262,9 +303,16 @@ function showPreview(): void {
   resourcesHint.textContent = data.state ? t.create.hostHas(data.state.host_cpus, Math.round(data.state.host_mem_mb / 1024)) : "";
 }
 
-// reset puts every field back to what a new VM gets.
+// reset puts every field back to what a new VM gets, and lets go of the
+// requests kept for a retry.
 function reset(): void {
   typed.clear();
+  asked.clear();
+  askedApps = null;
+  filled = fromFilled = null;
+  showFilled();
+  kept.clear();
+  tasks.offersChanged();
   programBoxes.forEach((b) => (b.checked = false));
   settings.load(newAppConfig);
   renderCpus.load(newAppConfig.render_cpus);
@@ -276,7 +324,43 @@ function reset(): void {
   enter();
 }
 
+// prefill fills the form in with the settings of a VM that was deleted
+// to be created again; the user checks them and submits.
+function prefill(r: CreateRequest): void {
+  if (current) {
+    current.stop();
+    current = null;
+    runBody.replaceChildren();
+    showRun(false);
+  }
+  filled = r;
+  fromFilled = null;
+  name.value = r.name;
+  user.value = r.user;
+  cpus.set(r.cpus);
+  mem.set(Math.max(1, Math.round(r.mem_mb / 1024)), Math.max(1, Math.floor((data.state?.host_mem_mb ?? 0) / 1024)));
+  disk.set(r.disk_gb, diskMost);
+  asked.set(image, r.image);
+  asked.set(exit, r.exit === "" ? "default" : r.exit);
+  setOptions(exit, exitChoices(true), "default");
+  qemu.load(data.qemuBuilds ?? [], r.qemu === "" ? "default" : r.qemu);
+  fields.forEach((el) => typed.add(el));
+  // the VM's settings, with pvm's default where it has none
+  const config = { ...newAppConfig };
+  for (const key of settingKeys) {
+    config[key] = r.app_config[key] || newAppConfig[key];
+  }
+  settings.load(config);
+  fitRender();
+  // a setting that is not the default shows without being asked for
+  showSettings = settingKeys.some((key) => config[key] !== newAppConfig[key]);
+  askedApps = [...r.apps];
+  label();
+}
+
 function request(): CreateRequest {
+  // an untouched slider stands for its base, which a filled-in form has
+  const render = renderCpus.touched() ? renderCpus.value() : renderBase();
   return {
     name: name.value,
     image: image.value,
@@ -298,14 +382,15 @@ function request(): CreateRequest {
       virgl: false,
       virgl_next: false,
       virgl_ok: false,
-      render_cpus: !renderCpus.touched() || renderCpus.value() === newAppConfig.render_cpus ? "" : renderCpus.value(),
+      render_cpus: render === newAppConfig.render_cpus ? "" : render,
       scale: changed("scale"),
     },
     apps: programBoxes.filter((b) => b.checked).map((b) => b.value),
     qemu: qemu.build.value === "default" ? "" : qemu.build.value,
     // GPU drawing on the VM's GPU needs the virgl GPU: a new VM gets one
-    // when its build has it, and draws in software otherwise
-    virgl: changed("gpu") === "gl" && chosenBuild()?.virgl === true,
+    // when its build has it, and draws in software otherwise. A form
+    // filled in from a VM that had one keeps it.
+    virgl: (changed("gpu") === "gl" || filled?.virgl === true) && chosenBuild()?.virgl === true,
   };
 }
 
@@ -318,6 +403,8 @@ function chosenBuild(): QEMUBuild | undefined {
 const head = h("header", { class: "page-head" });
 const submit = h("button", { type: "submit", class: "btn btn--primary", "data-key": "create:submit" });
 const advancedHint = h("span", { class: "hint" });
+// that the settings are the defaults, which those of a filled-in form are not
+const settingsHint = h("p", { class: "hint" });
 const resourcesHint = h("span", { class: "hint" });
 const settingsBody = h("div", { class: "slot" });
 const settingsToggle = button("", () => {
@@ -337,7 +424,9 @@ const form = h("form", {
       form.querySelector<HTMLElement>("[aria-invalid]")?.focus();
       return;
     }
-    void create(request());
+    const r = request();
+    fromFilled = filled ? r : null;
+    void create(r);
   },
 });
 form.addEventListener("input", showPreview);
@@ -360,10 +449,12 @@ function label(): void {
   head.replaceChildren(h("div", null, h("h1", { class: "page-title" }, c.title), h("p", { class: "page-sub" }, c.lede)));
   settingsToggle.textContent = showSettings ? c.hide : c.show;
   settingsToggle.setAttribute("aria-expanded", String(showSettings));
+  settingsHint.textContent = c.settingsHint;
   settingsBody.replaceChildren(...(showSettings ? [settingRows(settings, "create")] : []));
   const advanced = fold("create:qemu", c.advanced, "", [h("div", { class: "form-grid form-grid--2" }, qemu.el)]);
   advanced.querySelector("summary")?.append(advancedHint);
   form.replaceChildren(
+    filledNote,
     block("", "", h("div", { class: "form-grid form-grid--3" }, field(c.name, name), field(c.image, image), field(c.userName, user)), imageNote),
     h("section", { class: "panel panel--pad" }, h("div", { class: "block-head" }, h("h2", { class: "block-title" }, c.resources), resourcesHint), cpus.field, mem.field, disk.field),
     block("", "", exitWarning, field(c.exit, exit, c.exitHint)),
@@ -372,7 +463,7 @@ function label(): void {
       "section",
       { class: "panel panel--pad" },
       h("div", { class: "block-head" }, h("h2", { class: "block-title" }, c.windows), settingsToggle),
-      h("p", { class: "hint" }, c.settingsHint),
+      settingsHint,
       settingsBody,
     ),
     advanced,
@@ -390,6 +481,7 @@ function label(): void {
   exit.value = chosen;
   fillPrograms();
   showProblem();
+  showFilled();
   showExitWarning();
   showPreview();
   // the complaints were written in the other language
@@ -426,6 +518,16 @@ interface Run {
   stop(): void;
 }
 
+// listed is true while the VM list has vm, which may have been deleted
+// since its create failed. Until the list is read it is taken to be there.
+const listed = (vm: string): boolean => data.vms?.some((v) => v.name === vm) ?? true;
+
+// pvm bakes the prepared image in a build VM and keeps it when a step in
+// there fails, so the next create goes on from it. Its steps are under
+// the image step of `pvm create`; the desktop backend's tests name them
+// bake.<step>.
+const inBake = (failed: string): boolean => failed.startsWith("image/") || failed.startsWith("bake.");
+
 // newRun is the view of one create: the steps, the output of the one in
 // view, and how it ended. It follows the task through its observer.
 function newRun(r: CreateRequest, firstUse: boolean): Run {
@@ -443,6 +545,12 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
   // the output of the steps shows on request, and when a step fails
   let outputOpen = false;
   const clock = h("span");
+  // the time pvm expects is left; empty while it does not say
+  const eta = h("span", { class: "run-eta", hidden: true });
+  // The state of each step in words and the steps its command reports
+  // stay as the list around them is drawn again.
+  const states: HTMLElement[] = [];
+  const trees: Tree[] = [];
   const headSlot = h("div", { class: "slot" });
   const bar = h("div", { class: "run-bar", role: "progressbar", "aria-valuemin": 0 });
   const card = h("div", { class: "run-steps" });
@@ -468,6 +576,10 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
   }
   const viewed = () => Math.min(selected ?? current(), steps().length - 1);
   const phase = () => (ended === 0 ? (task ? "running" : "starting") : task?.ok ? "success" : "failed");
+  // What a failed create can do, by what the backend says of the VM: run
+  // again while it does not exist, or go to its page while it is there.
+  const after = (): "retry" | "exists" | "" => (phase() !== "failed" ? "" : task?.can_retry_create ? "retry" : task?.vm_created && listed(r.name) ? "exists" : "");
+  const strong = () => h("strong", { lang: "en" }, r.name);
 
   const showOutput = (on: boolean) => {
     outputOpen = on;
@@ -492,20 +604,49 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
             { class: "hint run-hint" },
             working ? c.leave : p === "success" ? c.took(Math.floor(seconds() / 60), seconds() % 60, via) : "",
             working && h("span", { class: "run-clock", role: "timer" }, icon("clock", "sm"), h("span", { class: "sr-only" }, c.elapsed), clock),
+            working && eta,
           ),
         ),
         working && firstUse && all.length > 0 && h("p", { class: "hint" }, c.firstUse(r.image)),
       ];
     });
-    redraw(actions, [p, outputOpen, task?.error], () => [
-      p === "failed" && callout("danger", "note", h("span", { class: "mono", lang: "en" }, task?.error ?? "")),
+    tasks.showTime(eta, task);
+    const where = p === "failed" && task ? tasks.failedStep(task) : "";
+    const next = after();
+    const rest = task?.remaining ?? [];
+    redraw(actions, [p, outputOpen, task?.error, where, next, task?.failed_step, rest], () => [
+      // why it failed, what that leaves to do, and the commands that did not run
+      p === "failed" &&
+        h(
+          "div",
+          { class: "run-note" },
+          callout(
+            "danger",
+            "note",
+            h(
+              "div",
+              { class: "note-stack" },
+              where !== "" && h("p", null, ...t.progress.failedIn(h("strong", { lang: "en" }, where))),
+              h("span", { class: "mono", lang: "en" }, task?.error ?? ""),
+            ),
+          ),
+          next === "retry" && h("p", { class: "hint" }, ...c.retryNote(strong()), inBake(task?.failed_step ?? "") && t.common.gap + c.retryResumes),
+          next === "exists" && h("p", { class: "hint" }, ...c.existsNote(strong())),
+          // a create that was stopped before pvm said whether the VM exists
+          next === "" && !task?.vm_created && h("p", { class: "hint" }, ...c.notUndone(strong())),
+          // a retry runs them, so they are not for the user to run
+          rest.length > 0 && h("p", { class: "hint" }, next === "retry" ? c.retrySteps : t.common.notRunSteps),
+          rest.length > 0 && h("div", { class: "cmd-list" }, ...rest.map(command)),
+        ),
       h(
         "div",
         { class: "row-gap" },
         p === "success" && button(c.openVM(r.name), () => nav.go("vm", r.name), { kind: "primary" }),
         p === "success" && button(c.toApps, () => nav.go("apps")),
         p === "success" && button(c.another, () => back(true), { kind: "ghost" }),
-        p === "failed" && button(c.back, () => back(false), { kind: "primary" }),
+        next === "retry" && button(t.common.retry, () => void create(r), { kind: "primary", icon: "refresh", label: c.retryOf(r.name), key: "create:retry" }),
+        next === "exists" && button(c.openVM(r.name), () => nav.go("vm", r.name), { kind: "primary", icon: "server", key: "create:open" }),
+        p === "failed" && button(c.back, () => back(false), { kind: next === "" ? "primary" : undefined, key: "create:back" }),
         button(
           outputOpen ? c.hideOutput : c.showOutputs,
           () => {
@@ -528,9 +669,13 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
     bar.setAttribute("aria-valuenow", String(done));
     redraw(bar, all.map((s) => s.state), () => all.map((s) => h("span", { class: "run-seg", "data-state": s.state })));
     card.setAttribute("aria-label", c.steps);
+    all.forEach((_, i) => {
+      states[i] ??= h("span", { class: "step-state" });
+      trees[i] ??= stepTree();
+    });
     // the steps are drawn again around the one that has the focus
     const focused = document.activeElement instanceof HTMLElement && card.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
-    redraw(card, [all, viewed(), phase(), task?.remaining], () => [
+    redraw(card, [all.map((s) => [s.command, s.state]), viewed()], () => [
       h(
         "ol",
         { class: "steps" },
@@ -554,20 +699,19 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
                   draw();
                 },
               },
-              h("span", { class: "step-line" }, h("span", { class: "step-name" }, stepName(s.command)), h("span", { class: "step-state" }, t.common.stepState[s.state])),
+              h("span", { class: "step-line" }, h("span", { class: "step-name" }, stepName(s.command)), states[i]),
             ),
+            trees[i].el,
           ),
         ),
       ),
-      phase() === "failed" &&
-        h(
-          "div",
-          { class: "run-note" },
-          task && task.remaining.length > 0 && h("p", { class: "hint" }, t.common.notRunSteps),
-          task && task.remaining.length > 0 && h("div", { class: "cmd-list" }, ...task.remaining.map(command)),
-          h("p", { class: "hint" }, ...c.notUndone(h("strong", { lang: "en" }, r.name))),
-        ),
     ]);
+    all.forEach((s, i) => {
+      states[i].textContent = tasks.stepState(s);
+      if (task) {
+        trees[i].update(s, task);
+      }
+    });
     if (document.activeElement === document.body) {
       focusKey(focused);
     }
@@ -615,7 +759,8 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
   // output only tells it in words.
   function sync(): void {
     const vm = data.vms?.find((v) => v.name === r.name);
-    const following = ended === 0 && task !== null && viewed() === current();
+    // a start that reports its steps shows them in the list instead
+    const following = ended === 0 && task !== null && viewed() === current() && (steps()[current()]?.substeps.length ?? 0) === 0;
     redraw(stageSlot, [following, vm?.state, vm?.stage], () => {
       const bars = following && vm?.state === "starting" ? stageBars(vm.stage, true) : null;
       return [bars && h("div", { class: "run-stages" }, bars)];
@@ -709,31 +854,97 @@ function back(reset: boolean): void {
   name.focus();
 }
 
-async function create(r: CreateRequest): Promise<void> {
+// create runs r and shows it. reveal opens the task drawer at the new
+// task, as when it was asked for from there.
+async function create(r: CreateRequest, reveal = false): Promise<void> {
+  current?.stop();
+  const mine = { request: r, task: 0 };
+  kept.set(r.name, mine);
+  // an earlier failure of this name cannot be run again beside this one
+  tasks.offersChanged();
   const view = newRun(r, images.some((i) => i.spec === r.image && !i.golden));
   current = view;
   showRun(true);
   // An action learns its task only when it ends; the steps show while
   // they run, from the first snapshot on.
-  const cancel = tasks.whenStarted("Create " + r.name, (id) => (view.unwatch = tasks.watch(id, view.observer)));
+  const cancel = tasks.whenStarted("Create " + r.name, (id) => {
+    mine.task = id;
+    view.unwatch = tasks.watch(id, view.observer);
+    if (reveal) {
+      tasks.reveal(id);
+    }
+  });
 
   const { task, error } = await actStart(r.name, () => backend().CreateVM(r), true);
   cancel();
-  if (current !== view) {
-    return;
+  // the request is done with once the VM is there, or when nothing ran
+  if ((task?.ok || error !== undefined) && kept.get(r.name) === mine) {
+    kept.delete(r.name);
   }
+  if (task?.ok && filled && r === fromFilled) {
+    filled = fromFilled = null;
+    showFilled();
+    // an untouched renderer slider stands for pvm's default again
+    fitRender();
+  }
+  tasks.offersChanged();
+  const shown = current === view && nav.current === "create";
   if (error !== undefined) {
-    // refused before anything ran: back to the form with the reason
-    back(false);
-    failure = { what: "", detail: error };
-    showProblem();
+    if (current === view) {
+      // refused before anything ran: back to the form with the reason
+      back(false);
+      failure = { what: "", detail: error };
+      showProblem();
+    }
+    if (!shown) {
+      toast(t.common.notRun, error);
+    }
     return;
   }
-  view.finish(task);
-  if (!task?.ok && nav.current !== "create") {
+  if (current === view) {
+    view.finish(task);
+  }
+  if (!task?.ok && !shown) {
     toast(t.common.failed("Create " + r.name), task?.error ?? "");
   }
 }
+
+// offer is what the task drawer shows on a failed create.
+function offer(task: Task): tasks.CreateOffer | null {
+  if (!task.done || task.ok || (!task.can_retry_create && !task.vm_created)) {
+    return null;
+  }
+  const mine = [...kept.values()].find((k) => k.task === task.id);
+  // CreateVM titles its task with the name
+  const vm = mine?.request.name ?? (task.title.startsWith("Create ") ? task.title.slice("Create ".length) : "");
+  if (vm === "") {
+    return null;
+  }
+  return {
+    vm,
+    retry: task.can_retry_create && mine ? () => void create(mine.request, true) : undefined,
+    resumes: inBake(task.failed_step),
+    open: task.vm_created && listed(vm)
+      ? () => {
+          tasks.setOpen(false);
+          nav.go("vm", vm);
+        }
+      : undefined,
+  };
+}
+tasks.failedCreate.offer = offer;
+createForm.prefill = prefill;
+
+// A failed create leads to its VM only while the VM is there.
+let names = "";
+onChange(() => {
+  const now = (data.vms ?? []).map((v) => v.name).join(" ");
+  if (now !== names) {
+    names = now;
+    tasks.offersChanged();
+    current?.draw();
+  }
+});
 
 onLanguage(() => {
   label();

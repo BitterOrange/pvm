@@ -1,6 +1,6 @@
 // What the screens show, and the one way they change anything.
 
-import { backend, errorText, type Exit, type QEMUBuild, type Settings, type State, type Task, type VM, type Workspace } from "./api";
+import { backend, errorText, type CreateRequest, type Exit, type QEMUBuild, type Settings, type State, type Task, type VM, type Workspace } from "./api";
 import { button, h } from "./dom";
 import { onLanguage, t } from "./i18n";
 import { icon } from "./icons";
@@ -197,6 +197,10 @@ export async function actStart(name: string, call: () => Promise<Task>, quiet = 
 // as the last one when another screen shows.
 // tab is the tab a VM's page opens on, "" for its first.
 export const nav = { current: "apps", vm: "", tab: "", go: (_screen: string, _vm?: string, _tab?: string): void => {} };
+
+// createForm is how the VM screens fill in the Create form: create.ts
+// sets it. They cannot import create.ts, which imports them.
+export const createForm = { prefill: (_request: CreateRequest): void => {} };
 
 export function memory(mb: number): string {
   return mb >= 1024 ? Number((mb / 1024).toFixed(1)) + " GB" : mb + " MB";
