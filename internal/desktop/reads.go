@@ -57,9 +57,11 @@ type vmInfo struct {
 		Reason string    `json:"reason"`
 	} `json:"power"`
 	// Uptime is a Go duration, for a running VM.
-	Uptime string `json:"uptime"`
-	Ready  bool   `json:"ready"`
-	Stage  struct {
+	Uptime   string `json:"uptime"`
+	Ready    bool   `json:"ready"`
+	Recovery string `json:"recovery"`
+	JobID    string `json:"job_id"`
+	Stage    struct {
 		Stage  string `json:"stage"`
 		Detail string `json:"detail"`
 	} `json:"stage"`
@@ -173,6 +175,8 @@ type VM struct {
 	Power       string `json:"power"`
 	PowerReason string `json:"power_reason"`
 	PowerSince  string `json:"power_since"`
+	// Recovery says what fits a failed or stopped VM: "", "start", "restart", or "recreate".
+	Recovery string `json:"recovery"`
 }
 
 // VMs lists the user VMs; gateways are hidden.
@@ -227,6 +231,7 @@ func (a *App) VMs() ([]VM, error) {
 		v.PerfVM = cfg.PerfVMAllowed() && perfVMBuild(builds, pins, v.QEMU)
 		v.State, v.Stage, v.Hint = vmState(in)
 		v.Exit, v.ExitOwn = rt.exitOf(v.Name)
+		v.Recovery = in.Recovery
 		list = append(list, v)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })

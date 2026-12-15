@@ -3,6 +3,7 @@
 # Ubuntu's package on Ubuntu; unattended-upgrades put Ubuntu's back and the
 # next apt upgrade Mozilla's, so the pin goes and Ubuntu's package stays.
 . /etc/os-release
+echo "[pvm:step] repository"
 if [ "$ID" = ubuntu ]; then
   if grep -qs packages.mozilla.org /etc/apt/preferences.d/mozilla; then
     rm -f /etc/apt/preferences.d/mozilla /etc/apt/sources.list.d/mozilla.sources \
@@ -16,12 +17,18 @@ if [ "$ID" = ubuntu ]; then
   esac
 fi
 if [ ! -x "/usr/bin/firefox" ]; then
+  echo "[pvm:step] download"
   if [ "$ID" = ubuntu ]; then
     $apt install -y firefox
   else
+    $apt install -y --download-only firefox-esr
+    echo "[pvm:step] install"
     $apt install -y firefox-esr
   fi
+else
+  echo "[pvm:skip] download"
 fi
+echo "[pvm:step] install"
 if [ "$ID" = ubuntu ]; then
   # the content snaps Firefox needs, which snapd does not retry
   snap_content firefox

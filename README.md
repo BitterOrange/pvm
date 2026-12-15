@@ -282,7 +282,7 @@ Recent releases (all versions are in [docs/release-notes](docs/release-notes), e
 High priority:
 
 - `pvm app`: faster windows (scaling in the guest instead of the client, shared memory, composited scrolling)
-- Long operations (baking an image, creating a VM, installing an app or a pvm-qemu build) show every step, its own progress and the time left; a failed create can be retried from PVM Desktop
+- PVM Desktop UI for step-by-step long-operation progress, time left, and retrying or recovering a failed create (CLI, daemon event stream, and Desktop backend are implemented)
 
 Next:
 

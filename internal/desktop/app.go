@@ -27,6 +27,7 @@ import (
 	"github.com/huangzheng2016/pvm/internal/daemon"
 	"github.com/huangzheng2016/pvm/internal/native"
 	"github.com/huangzheng2016/pvm/internal/paths"
+	"github.com/huangzheng2016/pvm/internal/progress"
 	"github.com/huangzheng2016/pvm/internal/qemu"
 )
 
@@ -46,6 +47,8 @@ type daemonReader interface {
 	// Exec runs argv in a running VM over its agent channel and returns
 	// what it wrote to stdout; a non-zero exit is an error.
 	Exec(vm string, argv []string) (string, error)
+	// JobEvents streams progress.Event frames from GET /v1/jobs/{id}/events.
+	JobEvents(ctx context.Context, id string, fn func(progress.Event)) error
 }
 
 // clientReader bounds every read: daemon.Client alone waits 20 minutes.
@@ -57,6 +60,24 @@ func (r clientReader) Get(path string, out any) error {
 	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
 	defer cancel()
 	return r.c.GetContext(ctx, path, out)
+}
+
+func (r clientReader) JobEvents(ctx context.Context, id string, fn func(progress.Event)) error {
+	resp, err := r.c.GetStreamContext(ctx, "/v1/jobs/"+url.PathEscape(id)+"/events")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	dec := json.NewDecoder(resp.Body)
+	for {
+		var ev progress.Event
+		if err := dec.Decode(&ev); errors.Is(err, io.EOF) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		fn(ev)
+	}
 }
 
 func (r clientReader) Exec(vm string, argv []string) (string, error) {
@@ -143,11 +164,13 @@ type App struct {
 	// stopping are the running tasks asked to stop after their step
 	stopping map[int64]bool
 
-	links      LinkSystem
-	card       CardWindow
-	shortcutMu sync.Mutex // guards shortcuts.json
-	launchMu   sync.Mutex
-	launches   []Launch // what shortcuts asked for, not yet taken by the page
+	links        LinkSystem
+	card         CardWindow
+	shortcutMu   sync.Mutex // guards shortcuts.json
+	launchMu     sync.Mutex
+	launches     []Launch // what shortcuts asked for, not yet taken by the page
+	createAppsMu sync.Mutex
+	createApps   map[string][]string // remembers requested catalog apps for CreateTemplate
 }
 
 func New(p *paths.Paths, o Options) *App {
@@ -169,6 +192,7 @@ func New(p *paths.Paths, o Options) *App {
 		lostTimeout:    lostTimeout,
 		running:        map[int64]string{},
 		stopping:       map[int64]bool{},
+		createApps:     map[string][]string{},
 	}
 }
 

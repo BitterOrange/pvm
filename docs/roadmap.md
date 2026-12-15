@@ -77,6 +77,8 @@ Next in line, each written to be picked up on its own. The Xpra work starts firs
   - pvm-qemu downloads: `internal/qemu/fetch.go`;
   - PVM Desktop tasks: `internal/desktop/task.go`.
 
+  Status: implemented in the shared progress engine (`internal/progress`, `~/.pvm/step-times.json`), image fetch/bake (`internal/image`), QEMU install (`internal/qemu`), app install (`internal/apps`, `internal/daemon`), daemon job event stream (`GET /v1/jobs/{id}/events`), CLI renderer and `--json` NDJSON streams (`image fetch`, `image build`, `create`, `start`, `app install`, `qemu install`, `job --follow`), and the PVM Desktop Go backend + `api.ts` contract (`ProgressStep`, `Step`, `Task`). Left: PVM Desktop frontend UI screens rendering the step trees and ETAs.
+
 - **Retry a failed create.** When Create fails before the VM exists, PVM Desktop's task offers Retry, which runs the same create with the form's values; the form stays filled. Such failures include:
   - the image download or bake failed;
   - a check refused the request.
@@ -86,6 +88,8 @@ Next in line, each written to be picked up on its own. The Xpra work starts firs
   When the VM exists and a later step failed (boot, provision), Retry is not a second create. The VM's page offers what fits its state: start again, or delete and create again.
 
   The CLI prints the command to run again in both cases. Decide from the daemon's answer, which says whether the VM was created, not from the error text.
+
+  Status: implemented in image bake resume (including sealed build VMs), daemon create/stage metadata (`vm_created`, `failed_step`, `recovery`), CLI retry/recovery hints, and PVM Desktop backend + `api.ts` (`Task.vm_created`, `Task.can_retry_create`, `VM.recovery`, `RestartVM`, `CreateTemplate`). Left: PVM Desktop frontend UI screens for the Retry button on failed creates and VM page recovery actions.
 
 ## Planned
 

@@ -17,6 +17,7 @@ type command struct {
 	argv []string
 	dir  string
 	env  []string // added to the app's environment
+	json bool     // pass --json to receive structured progress.Event lines
 }
 
 // runner runs pvm and reports each output line. The error is for a
@@ -52,7 +53,11 @@ func (r pvmRunner) run(c command, line func(string)) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	cmd := exec.Command(path, c.argv...)
+	argv := c.argv
+	if c.json {
+		argv = append(append([]string(nil), c.argv...), "--json")
+	}
+	cmd := exec.Command(path, argv...)
 	cmd.Dir = c.dir
 	if len(c.env) > 0 {
 		cmd.Env = append(os.Environ(), c.env...)

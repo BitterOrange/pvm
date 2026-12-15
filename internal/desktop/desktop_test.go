@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,15 +20,17 @@ import (
 	"github.com/huangzheng2016/pvm/internal/exit"
 	"github.com/huangzheng2016/pvm/internal/netcheck"
 	"github.com/huangzheng2016/pvm/internal/paths"
+	"github.com/huangzheng2016/pvm/internal/progress"
 	"github.com/huangzheng2016/pvm/internal/qemu"
 	"github.com/huangzheng2016/pvm/internal/workspace"
 )
 
 // fakeDaemon answers reads from JSON kept per path.
 type fakeDaemon struct {
-	mu      sync.Mutex
-	healthy bool
-	routes  map[string]string
+	mu        sync.Mutex
+	healthy   bool
+	routes    map[string]string
+	jobEvents map[string][]progress.Event
 	// onGet runs before each read, to change the answers between polls.
 	onGet func(path string)
 }
@@ -62,6 +65,19 @@ func (d *fakeDaemon) Exec(vm string, argv []string) (string, error) {
 		return "", fmt.Errorf("no exec route for %s", vm)
 	}
 	return body, nil
+}
+
+func (d *fakeDaemon) JobEvents(_ context.Context, id string, onEvent func(progress.Event)) error {
+	d.mu.Lock()
+	evs, ok := d.jobEvents[id]
+	d.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("no job events for %s", id)
+	}
+	for _, ev := range evs {
+		onEvent(ev)
+	}
+	return nil
 }
 
 // fakeRunner records every pvm command and fails those picked by fail.
@@ -907,13 +923,14 @@ func TestCreateStopsAtTheFailedStep(t *testing.T) {
 	}
 	want := Task{
 		ID: tk.ID, Title: "Create dev9", Done: true,
-		Error: "pvm: it broke (exit status 1)",
+		Error:     "pvm: it broke (exit status 1)",
+		VMCreated: true,
 		Steps: []Step{
-			{"pvm create --name dev9 --image ubuntu:24.04 --user dev --cpus 4 --mem 4096 --disk 40 --no-start", stepDone},
-			{"pvm route dev9 --via my-exit", stepFailed},
-			{"pvm app config dev9 --clipboard both --drop on --audio out", stepPending},
-			{"pvm start dev9", stepPending},
-			{"pvm app install dev9 codex", stepPending},
+			{Command: "pvm create --name dev9 --image ubuntu:24.04 --user dev --cpus 4 --mem 4096 --disk 40 --no-start", State: stepDone, Substeps: []ProgressStep{}},
+			{Command: "pvm route dev9 --via my-exit", State: stepFailed, Substeps: []ProgressStep{}},
+			{Command: "pvm app config dev9 --clipboard both --drop on --audio out", State: stepPending, Substeps: []ProgressStep{}},
+			{Command: "pvm start dev9", State: stepPending, Substeps: []ProgressStep{}},
+			{Command: "pvm app install dev9 codex", State: stepPending, Substeps: []ProgressStep{}},
 		},
 		Remaining: []string{
 			"pvm app config dev9 --clipboard both --drop on --audio out",
@@ -1282,11 +1299,11 @@ func TestSecretsStayInTheBackend(t *testing.T) {
 // on App is reachable from JavaScript; add it here on purpose.
 var boundMethods = []string{
 	"AddExit", "AddMount", "AddShortcut", "AddWarpExit", "AppIcons", "AppSettings", "AuditVM", "Catalog", "CheckForUpgrade", "CheckQEMUAgain", "CheckVM",
-	"CleanQEMU", "ClearDefaultVM", "CloneWorkspace", "ConfigureApps", "CreateDefaults", "CreateExitInvite", "CreateVM", "CreateWorkspace", "DefaultExit", "DeleteVM", "DeployExit", "Disk", "Doctor", "EnableVirgl",
+	"CleanQEMU", "ClearDefaultVM", "CloneWorkspace", "ConfigureApps", "CreateDefaults", "CreateExitInvite", "CreateTemplate", "CreateVM", "CreateWorkspace", "DefaultExit", "DeleteVM", "DeployExit", "Disk", "Doctor", "EnableVirgl",
 	"EndLaunchCard", "Exits", "ExplainRoute", "ExportClientConfig", "ExportDiag", "Images", "ImportMihomoExit", "ImportMihomoSubscription", "InstallApps", "InstallQEMU", "InstallQEMUBuild",
 	"InstallQEMUFromFile", "InstalledApps", "LaunchCard", "MapPort", "MihomoNodeHealth", "MihomoNodes", "Mounts", "OpenDataFolder", "OpenFiles", "OpenTerminal", "OpenWorkspaceFiles",
 	"OpenWorkspaceFolder", "OpenWorkspaceTerminal", "PickFolder", "PickMihomoFile", "PickQEMUArchive", "PickSaveFile", "Ports",
-	"QEMUBuilds", "QEMULeftovers", "QEMUPinned", "ReadMihomoNodes", "RemoveExit", "RemoveMount", "RemoveQEMU", "RemoveShortcut", "RemoveSnapshot", "RemoveWorkspace", "ResizeVM", "RouteRules",
+	"QEMUBuilds", "QEMULeftovers", "QEMUPinned", "ReadMihomoNodes", "RemoveExit", "RemoveMount", "RemoveQEMU", "RemoveShortcut", "RemoveSnapshot", "RemoveWorkspace", "ResizeVM", "RestartVM", "RouteRules",
 	"RunApp", "RunCatalogApp", "RunWorkspaceApp", "SaveRouteRules", "SaveSnapshot", "SetAppAtLogin", "SetDaemonAtLogin",
 	"SetDefaultExit", "SetDefaultVM", "SetExitOptions", "SetMihomoChain", "SetMihomoUpdateEvery", "SetPower", "SetVMAutostart", "SetVMExit", "SetVMQEMU", "Settings", "Shortcuts", "Snapshot", "StartDaemon", "StartVM",
 	"State", "StopDaemon", "StopTask", "StopVM", "SyncWorkspace", "TakeLaunches", "TestExit", "UnmapPort", "UpdateMihomoExit", "Upgrade", "UseOfficialQEMU", "UseQEMU", "VMs",
@@ -1659,5 +1676,61 @@ func TestMihomoSubscriptionLink(t *testing.T) {
 	}
 	if _, err := f.app.ReadMihomoNodes(MihomoSource{Name: "my-new", Link: link}); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Errorf("ReadMihomoNodes error = %v", err)
+	}
+}
+
+func TestCreateProgressEventsAndRetryClassification(t *testing.T) {
+	f := newFixture(t)
+	f.runner.during = func(c command, line func(string)) {
+		if !c.json {
+			t.Errorf("expected create step to set json=true, got %+v", c)
+		}
+		line(`{"type":"progress","op":"create","step_id":"bake.packages","eta_sec":42,"elapsed_ms":1200,"steps":[{"id":"bake","label":"Prepare golden image","state":"running","steps":[{"id":"bake.packages","label":"Install packages","state":"running","done":5,"total":10,"unit":"packages"}]}]}`)
+		line(`{"type":"error","op":"create","elapsed_ms":2000,"steps":[{"id":"bake","label":"Prepare golden image","state":"failed","steps":[{"id":"bake.packages","label":"Install packages","state":"failed"}]}],"error":{"code":"internal","message":"apt failed","failed_step":"bake.packages","vm_created":false}}`)
+	}
+	f.runner.fail = func(c command) bool { return c.argv[0] == "create" }
+
+	r := CreateRequest{Name: "dev9", Image: "ubuntu:24.04", User: "dev", CPUs: 2, MemMB: 2048, DiskGB: 20}
+	tk, err := f.app.CreateVM(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tk.OK || tk.VMCreated || !tk.CanRetryCreate {
+		t.Fatalf("expected retryable create failure with vm_created=false: %+v", tk)
+	}
+	if tk.FailedStep != "bake.packages" || tk.Error != "apt failed" {
+		t.Fatalf("failed_step=%q error=%q", tk.FailedStep, tk.Error)
+	}
+	if len(tk.Steps[0].Substeps) != 1 || tk.Steps[0].Substeps[0].ID != "bake" {
+		t.Fatalf("substeps = %+v", tk.Steps[0].Substeps)
+	}
+}
+
+func TestRestartVMAndCreateTemplate(t *testing.T) {
+	f := newFixture(t)
+	f.saveExit(t, &exit.Entry{Name: "my-exit"})
+	f.daemon.set("/v1/vms", `[{"spec":{"name":"dev1","image":"ubuntu:24.04","user":"dev","role":"user","cpus":4,"mem_mb":4096,"disk_gb":40},"running":false,"ready":false,"stage":{"stage":"failed","recovery":"restart"}}]`)
+	f.daemon.set("/v1/clusters", `[{"id":1,"vm_exits":{"dev1":"my-exit"}}]`)
+	f.daemon.set("/v1/vms/dev1/apps/config", `{"clipboard":"both","drop":true,"audio":"out"}`)
+	f.daemon.set("/v1/vms/dev1/apps", `{"apps":[],"installed":{"dev1":["codex"]}}`)
+
+	tpl, err := f.app.CreateTemplate("dev1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tpl.Name != "dev1" || tpl.Image != "ubuntu:24.04" || tpl.User != "dev" || tpl.CPUs != 4 || tpl.MemMB != 4096 || tpl.DiskGB != 40 || tpl.Exit != "my-exit" {
+		t.Fatalf("unexpected template: %+v", tpl)
+	}
+	if !slices.Equal(tpl.Apps, []string{"codex"}) || tpl.AppConfig.Clipboard != "both" {
+		t.Fatalf("unexpected template apps/config: %+v", tpl)
+	}
+
+	f.daemon.set("/v1/vms", `[{"spec":{"name":"dev1","image":"ubuntu:24.04","role":"user","cpus":2,"mem_mb":2048,"disk_gb":20},"running":true,"ready":true,"stage":{"stage":"ready"}}]`)
+	tk, err := f.app.RestartVM("dev1")
+	if err != nil || !tk.OK {
+		t.Fatalf("RestartVM: %+v, %v", tk, err)
+	}
+	if got := f.runner.argvs(); !slices.Equal(got, []string{"stop dev1", "start dev1 --no-wait"}) {
+		t.Fatalf("RestartVM ran %q", got)
 	}
 }

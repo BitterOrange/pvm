@@ -212,7 +212,8 @@ func (a *App) QEMULeftovers() ([]QEMULeftover, error) {
 // qemuTask runs a pvm qemu command and lets the backend be resolved
 // again afterwards: with a default set, auto picks native.
 func (a *App) qemuTask(title string, argv ...string) Task {
-	t := a.runTask(title, []step{{argv: argv, display: "PVM_BACKEND=native " + commandLine(argv...), env: qemuEnv}})
+	jsonStream := len(argv) >= 2 && argv[0] == "qemu" && argv[1] == "install"
+	t := a.runTask(title, []step{{argv: argv, display: "PVM_BACKEND=native " + commandLine(argv...), env: qemuEnv, json: jsonStream}})
 	a.backendMu.Lock()
 	a.backendName = ""
 	a.backendMu.Unlock()
