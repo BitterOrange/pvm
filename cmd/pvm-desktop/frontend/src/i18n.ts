@@ -1,5 +1,5 @@
 // The language of the interface. The choice is the window's own: it is
-// kept by prefs, and "system" follows the language Windows shows.
+// kept by prefs, and "system" follows the host's language.
 
 import { en, type Messages } from "./en";
 import * as prefs from "./prefs";

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"runtime"
 	"text/tabwriter"
@@ -30,14 +31,18 @@ func CmdAutostart(args []string) int {
 		var out struct {
 			Autostart bool `json:"autostart"`
 		}
-		if err := c.Post("/v1/vms/"+args[0]+"/autostart", map[string]any{"on": args[1] == "on"}, &out); err != nil {
+		if err := c.Post("/v1/vms/"+url.PathEscape(args[0])+"/autostart", map[string]any{"on": args[1] == "on"}, &out); err != nil {
 			return fatalf("%v", err)
 		}
 		if !out.Autostart {
 			fmt.Printf("%s no longer starts at login\n", args[0])
 			return 0
 		}
-		fmt.Printf("%s starts when the daemon starts at login, in eco until it is ready\n", args[0])
+		msg := fmt.Sprintf("%s starts when the daemon starts at login", args[0])
+		if qemu.PowerSupported() {
+			msg += ", in eco until it is ready"
+		}
+		fmt.Println(msg)
 		warnLoginService(p)
 		return 0
 	}
@@ -91,6 +96,10 @@ func CmdPower(args []string) int {
 		return fatalf("%v", err)
 	}
 	if len(args) == 1 {
+		if !qemu.PowerSupported() {
+			fmt.Println("power: only native Windows schedules VMs by load; this host always runs VMs at full speed (config.yaml unchanged)")
+			return 0
+		}
 		mode := args[0]
 		if mode == "auto" {
 			// auto is the default: drop the key

@@ -1,4 +1,4 @@
-//go:build windows
+//go:build desktop && windows
 
 package main
 
@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 
 	ole "github.com/go-ole/go-ole"
 	"github.com/go-ole/go-ole/oleutil"
@@ -26,12 +28,26 @@ func (links) Folder(place string) (string, error) {
 	case desktop.PlaceDesktop:
 		return syswin.KnownFolderPath(syswin.FOLDERID_Desktop, 0)
 	case desktop.PlaceStart:
-		return syswin.KnownFolderPath(syswin.FOLDERID_Programs, 0)
+		dir, err := syswin.KnownFolderPath(syswin.FOLDERID_Programs, 0)
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(dir, "PVM apps"), nil
 	}
 	return "", fmt.Errorf("invalid place %q", place)
 }
 
+func (links) FileName(_, base, _ string) string { return base + ".lnk" }
+
+func (links) IconExt() string { return ".ico" }
+
 func (links) Executable() (string, error) { return os.Executable() }
+
+func (links) Owns(_ string, l desktop.Link, args string) bool {
+	return strings.EqualFold(filepath.Base(l.Target), "pvm-desktop.exe") && l.Args == args
+}
+
+func (links) Remove(path string) error { return os.Remove(path) }
 
 func (links) Write(path string, l desktop.Link) error {
 	return withShortcut(path, func(sc *ole.IDispatch) error {

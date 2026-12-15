@@ -5,14 +5,17 @@ import subprocess
 import sys
 from pathlib import Path
 
-LICENSE_NAMES = ("LICENSE", "LICENSE.txt", "LICENSE.md", "COPYING", "COPYING.txt", "NOTICE")
+LICENSE_NAMES = (
+    "LICENSE", "LICENSE.txt", "LICENSE.md", "LICENSE-MIT", "LICENSE-APACHE", "LICENSE.BSD",
+    "LICENCE", "LICENCE.txt", "LICENCE.md", "COPYING", "COPYING.txt", "COPYING.md", "NOTICE",
+)
 
 BUNDLED = [
     (
         "QEMU project builds from pvm-qemu (QEMU, SeaBIOS, EDK2/OVMF, iPXE, libslirp and the libraries they bundle)",
         "GPL-2.0 / LGPL-2.1 / BSD",
         "https://gitlab.com/qemu-project/qemu/-/blob/master/COPYING",
-        "Independent executables and firmware, never linked into pvm. pvm installs pinned pvm-qemu release archives into ~/.pvm/runtime/qemu/builds; each pvm-qemu release publishes the complete corresponding source, and v1.4.x pvm releases attach it next to the archives they carry.",
+        "Independent executables and firmware, never linked into pvm. pvm installs pinned pvm-qemu release archives into ~/.pvm/runtime/qemu/builds; each pvm-qemu release publishes the complete corresponding source, and v2.0.x pvm releases attach it next to the archives they carry.",
     ),
     (
         "Xpra client and server",

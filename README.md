@@ -13,6 +13,7 @@ pvm (Proxied Virtual Machine) runs isolated QEMU VMs whose traffic leaves only t
 - **VM programs as host windows.** `pvm app dev1 -- gedit` opens one program as its own window on your desktop; its cookies, fingerprint and traffic stay in the VM.
 - **Your project folders in the VM.** Mount a folder, keep two synced copies, or upload once and download the result.
 - **Made for scripts and agents.** `--json` output, `pvm capabilities`, `pvm job` and a read-only `pvm dashboard`.
+- **PVM Desktop on macOS, Linux and Windows.** Manage VMs, apps, workspaces and exits from a native window on all three desktop platforms.
 - **Windows without administrator rights.** One installer brings pvm, the PVM Desktop app and the Xpra client; PVM Desktop or `pvm qemu install` then sets up QEMU.
 
 ## Installation
@@ -142,7 +143,7 @@ Changes made with `pvm app config` apply to open windows at once. See [docs/desi
 
 `pvm desktop dev1` opens the VM's XFCE desktop in a browser tab through noVNC, on a loopback URL. `--public` listens on all interfaces and still requires the VNC password.
 
-`pvm desktop dev1 --modern` opens the same desktop in one window on the host, through Xpra like `pvm app`, with the VM's `pvm app config` settings for the clipboard, file drops and sound, and the host input method. Resizing the window resizes the desktop. It is opt-in for now; `--legacy` names the noVNC page, which is the default until 1.6.x makes `--modern` the default. `pvm desktop dev1 --stop` stops either.
+`pvm desktop dev1 --modern` opens the same desktop in one window on the host, through Xpra like `pvm app`, with the VM's `pvm app config` settings for the clipboard, file drops and sound, and the host input method. Resizing the window resizes the desktop. It is opt-in for now; `--legacy` names the noVNC page, which is the default while `--modern` remains opt-in. `pvm desktop dev1 --stop` stops either.
 
 Snap apps, such as Ubuntu's Firefox, cannot start in either desktop; trying shows a dialog that names the `pvm app` command to use instead.
 
@@ -163,19 +164,19 @@ pvm workspace pull web
 
 Uploads skip `.gitignore` matches and `node_modules`; `.pvmignore` adds rules. pvm refuses to share your home folder, a file system root, its own data folder, or folders with credentials such as `.ssh`, `.aws` or `.env` (`pvm mount --allow-sensitive` overrides this). `pvm workspace rm` never deletes host files. See [docs/design/workspace.md](docs/design/workspace.md).
 
-**The VM name can be left out.** Inside a workspace folder, `pvm ssh`, `pvm exec`, `pvm app` and `pvm map` use the workspace's VM and start in the matching folder. Elsewhere they use the VM set with `pvm default-vm dev1`, else the only VM. At a terminal, pvm asks before starting a stopped VM.
+**The VM name can be left out.** Inside a workspace folder, `pvm ssh`, `pvm exec`, `pvm app` and `pvm map` use the workspace's VM, and `pvm ssh`, `pvm app` and (outside Windows SFTP workspaces) `pvm exec` start in the matching folder. Symbolic links such as `/tmp` on macOS resolve to the same workspace. Elsewhere they use the VM set with `pvm default dev1`, else the only VM. At a terminal, pvm asks before starting a stopped VM.
 
 ### PVM Desktop
 
-A window for the common tasks, on Windows with the native backend. Open it from the Start menu.
+A native desktop window for the common tasks on **macOS**, **Linux** and **Windows** (native backend). Install it from `pvm_desktop_darwin_arm64.dmg` (`PVM Desktop.app`, which also bundles the matching `pvm` CLI), `pvm_desktop_linux_amd64.deb` / `.tar.gz`, or the Windows installers.
 
-- **Apps**: the graphical programs of every VM in one grid, with favorites, recently used and a search; a stopped VM starts first. The app menu at the top of the window opens the same list over any screen.
+- **Apps**: the graphical programs of every VM in one grid, with favorites, recently used and a search; a stopped VM starts first. One-click shortcuts on the Desktop or in the app menu (`Start menu`, `Applications` or `~/.local/share/applications`) launch an app or desktop directly.
 - **VMs**: state and startup stage; start, stop, delete, resize; open a terminal, an app or the file manager. Each VM has its own page with a snapshot, port maps, mounts, installed apps and the QEMU build.
 - **Create**: a new VM with its size, exit, app settings and apps to preinstall.
 - **Exits**: the exits and the default exit; per exit its connection, a test, time zone and locale, IP drift protection and a WireGuard config for another device; import a Clash or Mihomo config; edit the routing rules and see where a VM's traffic to a domain goes.
 - **Workspaces**, **QEMU**, **Diagnostics** (`pvm doctor`, `pvm check`, `pvm audit` and a redacted diagnostic zip) and **Settings** (language, light or dark, default VM, start at login, and the update notice).
 
-Every change runs `pvm.exe`, so the app can do nothing the CLI cannot. It needs the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 normally have. It has not yet been tested end to end from the installers. See [docs/design/gui.md](docs/design/gui.md).
+Every change runs the `pvm` CLI with an argument array, so the app can do nothing the CLI cannot. When launched from the Finder, Dock or a desktop menu it recovers your login shell's `PATH`, then finds `pvm` next to the app bundle, in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` or on `PATH` (`PVM_BINARY` overrides). It uses the system's webview: WKWebView on macOS, WebKitGTK 4.1/4.0 on Linux, and Microsoft Edge WebView2 on Windows. See [docs/design/gui.md](docs/design/gui.md).
 
 ### Power and starting at sign-in
 
@@ -248,6 +249,8 @@ An invite works once and expires after 15 minutes. It gives the host its own tok
 The VPS firewall must accept TCP 18443 (control), UDP 18443 (WireGuard over UDP) and TCP 18444 (WireGuard over TCP), and must forward traffic from the `pvmexit0` and `pvmexit1` devices. ufw's default `deny (routed)` blocks that forwarding; allow it, with `eth0` replaced by the internet-facing interface:
 
 ```bash
+ufw allow in on pvmexit0
+ufw allow in on pvmexit1
 ufw route allow in on pvmexit0 out on eth0
 ufw route allow in on pvmexit1 out on eth0
 ```
@@ -312,7 +315,7 @@ go test ./...
 ```
 
 - On Windows, install Git for Windows, Go and garble, then run `.\script\build.ps1` from PowerShell; it writes `pvm.exe`.
-- `./script/build-desktop.sh` builds `pvm-desktop.exe` and needs Node.js 24. `go build ./...` and `go test ./...` do not.
+- `./script/build-desktop.sh` builds PVM Desktop for the host OS (or `PVM_DESKTOP_TARGET=darwin|linux|windows`) into `dist/desktop/`, and needs Node.js 24 (plus GTK/WebKitGTK headers on Linux). `script/desktop/package-darwin.sh` and `script/desktop/package-linux.sh` assemble the DMG and `.deb`. `cmd/pvm-desktop` sits behind the `desktop` build tag, so plain `go build ./...` and `go test ./...` need neither Node.js nor GUI headers.
 - Do not run the full `go test ./...` on Windows: the suite is written for Unix and many tests fail there for unrelated reasons. Run targeted tests, such as `go test ./internal/qemu -run Accel`, and the full suite on Linux, macOS or WSL2.
 - No build includes QEMU. CI checks the pinned pvm-qemu builds against their releases and attestations.
 

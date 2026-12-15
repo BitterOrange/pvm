@@ -10,6 +10,9 @@ on:
   pull_request:
     paths:
       - scripts/install.sh
+      - scripts/install-exit.sh
+      - script/desktop/**
+      - script/package-exit-deb.sh
       - script/windows/**
       - script/ci/windows-installers.ps1
       - .github/workflows/installers.yml

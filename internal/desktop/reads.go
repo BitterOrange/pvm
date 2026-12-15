@@ -2,8 +2,10 @@ package desktop
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -213,7 +215,7 @@ func (a *App) VMs() ([]VM, error) {
 		v := VM{
 			Name: in.Spec.Name, Image: in.Spec.Image,
 			CPUs: in.Spec.CPUs, MemMB: in.Spec.MemMB, DiskGB: in.Spec.DiskGB,
-			Default: in.Spec.Name == cfg.DefaultVM,
+			Default: in.Spec.Name == a.defaultVM(cfg),
 			QEMU:    in.Spec.QEMUBuild,
 			User:    in.Spec.User, IP: in.Spec.IP, TZ: in.Spec.TZ, Locale: in.Spec.Locale,
 			Autostart: in.Spec.Autostart,
@@ -579,7 +581,7 @@ func (a *App) Workspaces() ([]Workspace, error) {
 // Settings is the state of the Settings screen.
 type Settings struct {
 	DefaultVM string `json:"default_vm"`
-	// DaemonAtLogin is whether the pvm-daemon scheduled task exists, and
+	// DaemonAtLogin is whether the daemon's login service is installed, and
 	// DaemonAtLoginOld whether it predates autostart (it starts no VMs).
 	DaemonAtLogin    bool `json:"daemon_at_login"`
 	DaemonAtLoginOld bool `json:"daemon_at_login_old"`
@@ -597,7 +599,7 @@ func (a *App) Settings() (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
-	s := Settings{DefaultVM: cfg.DefaultVM, Power: "auto"}
+	s := Settings{DefaultVM: a.defaultVM(cfg), Power: "auto"}
 	if !cfg.PowerAuto() {
 		s.Power = "off"
 	}
@@ -687,4 +689,21 @@ func perfVMBuild(builds *qemu.State, pins *qemu.Pins, pinned string) bool {
 	}
 	b := builds.Find(id)
 	return b != nil && pins.DeclaresFor(b.BuildIdentity)[qemu.DeclareWHPXAVX]
+}
+
+// defaultVM returns the VM `pvm default` keeps in defaults.json, falling back
+// to legacy default_vm in config.yaml so existing v1.5.x hosts keep working.
+func (a *App) defaultVM(cfg *config.Config) string {
+	var st struct {
+		DefaultVM string `json:"default_vm"`
+	}
+	if raw, err := os.ReadFile(filepath.Join(a.p.Home, "defaults.json")); err == nil {
+		if err := json.Unmarshal(raw, &st); err == nil && st.DefaultVM != "" {
+			return st.DefaultVM
+		}
+	}
+	if cfg != nil {
+		return cfg.DefaultVM
+	}
+	return ""
 }

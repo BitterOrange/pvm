@@ -9,6 +9,7 @@ import { t } from "./i18n";
 import { icon, iconSVG } from "./icons";
 import * as launches from "./launch";
 import * as prefs from "./prefs";
+import { desktopCommand, menuPlace } from "./shell";
 import { act, data, nav, ready, toast, touched } from "./store";
 import { whenStopped } from "./theme";
 import { appDialog, installDialog, openTerminal, readiness, runIn, settingsDialog, startDialog, strong } from "./vms";
@@ -113,17 +114,19 @@ const hasShortcut = (e: AppEntry, place: "desktop" | "start"): boolean => shortc
 // shortcutName names a shortcut after the program and its VM.
 const shortcutName = (e: AppEntry): string => e.name + " (" + e.vm + ")";
 
-// shortcutDialog adds a shortcut to the desktop, the Start menu or both,
-// under a name, with the program's icon and a pvm badge.
+// shortcutDialog adds a shortcut to the desktop, the host's app menu or
+// both, under a name, with the program's icon and a pvm badge.
 function shortcutDialog(e: AppEntry, place: "desktop" | "start"): void {
   const name = input({ value: shortcutName(e) });
   const shown = h("span", { class: "sc-name" }, name.value);
   const art = h("img", { class: "sc-icon", alt: "" });
-  void drawIcon(e).then((png) => (art.src = "data:image/png;base64," + png));
+  void drawIcon(e)
+    .then((png) => (art.src = "data:image/png;base64," + png))
+    .catch(() => art.replaceWith(appIcon(e)));
   name.addEventListener("input", () => (shown.textContent = name.value));
   const places = (["desktop", "start"] as const).map((p) => {
     const has = hasShortcut(e, p);
-    const { box: control, el: box } = checkbox([p === "desktop" ? t.apps.scDesktop : t.apps.scStart, has && h("span", { class: "hint" }, t.common.gap + t.apps.scHas)], p === place || has);
+    const { box: control, el: box } = checkbox([p === "desktop" ? t.apps.scDesktop : t.apps.scStart(menuPlace()), has && h("span", { class: "hint" }, t.common.gap + t.apps.scHas)], p === place || has);
     control.disabled = has;
     return { p, has, control, box };
   });
@@ -135,7 +138,7 @@ function shortcutDialog(e: AppEntry, place: "desktop" | "start"): void {
       h("div", { class: "sc-preview", "aria-hidden": "true" }, h("div", { class: "sc-tile" }, art, shown), h("p", { class: "hint" }, t.apps.scBadge)),
       field(t.apps.scName, name),
       h("fieldset", { class: "sc-places" }, h("legend", { class: "label" }, t.apps.scPlaces), ...places.map((x) => x.box), none),
-      h("div", { class: "field" }, h("span", { class: "label" }, t.apps.scTarget), command("pvm-desktop.exe --launch " + e.key), h("p", { class: "hint" }, t.apps.scTargetHint)),
+      h("div", { class: "field" }, h("span", { class: "label" }, t.apps.scTarget), command(desktopCommand() + " --launch " + e.key), h("p", { class: "hint" }, t.apps.scTargetHint)),
     ],
     submit: t.apps.scSubmit,
     submitState: () => ({ disabled: name.value.trim() === "" || chosen().length === 0 }),
@@ -154,7 +157,7 @@ function shortcutDialog(e: AppEntry, place: "desktop" | "start"): void {
         return errorText(err);
       }
       const where = chosen();
-      toast(where.length === 2 ? t.apps.scAddedBoth(label) : where[0] === "desktop" ? t.apps.scAddedDesktop(label) : t.apps.scAddedStart(label));
+      toast(where.length === 2 ? t.apps.scAddedBoth(label, menuPlace()) : where[0] === "desktop" ? t.apps.scAddedDesktop(label) : t.apps.scAddedStart(label, menuPlace()));
       await readShortcuts();
       touched();
       return "";
@@ -219,20 +222,27 @@ async function drawIcon(e: AppEntry): Promise<string> {
   const art = 216;
   const at = { x: 0, y: 0 };
   const src = icons.get(e.vm)?.[e.program];
+  let drawn = false;
   if (src) {
-    const img = await loadImage(src);
-    const w = img.naturalWidth || size;
-    const h = img.naturalHeight || size;
-    const scale = art / Math.max(w, h);
-    g.drawImage(img, at.x + (art - w * scale) / 2, at.y + (art - h * scale) / 2, w * scale, h * scale);
-  } else {
+    try {
+      const img = await loadImage(src);
+      const w = img.naturalWidth || size;
+      const h = img.naturalHeight || size;
+      const scale = art / Math.max(w, h);
+      g.drawImage(img, at.x + (art - w * scale) / 2, at.y + (art - h * scale) / 2, w * scale, h * scale);
+      drawn = true;
+    } catch {
+      // an SVG without intrinsic dimensions cannot be decoded: fall back to the tile
+    }
+  }
+  if (!drawn) {
     g.fillStyle = colourOf(e);
     g.beginPath();
     g.roundRect(at.x + 8, at.y + 8, art - 16, art - 16, 48);
     g.fill();
     if (e.kind === "catalog") {
       g.fillStyle = "#fff";
-      g.font = '600 112px "Segoe UI", sans-serif';
+      g.font = '600 112px "Segoe UI", -apple-system, sans-serif';
       g.textAlign = "center";
       g.textBaseline = "middle";
       g.fillText(e.name.slice(0, 1).toUpperCase(), at.x + art / 2, at.y + art / 2 + 8);
@@ -430,6 +440,9 @@ function call(e: AppEntry, start: boolean): Promise<Task> {
 // place of the dialog and shows what went wrong.
 export function launch(e: AppEntry, fromShortcut = false): void {
   toggleLauncher(false);
+  if (!launches.ensureXpra()) {
+    return;
+  }
   const go = (): void => {
     bumpRecent(e.key);
     // asked again: a retry finds the VM as it is now
@@ -535,8 +548,8 @@ export function appMenu(e: AppEntry, from: "tile" | "vm" = "tile"): MenuItem[] {
       ? { label: t.apps.unshortcutDesktop, icon: "monitor", action: () => void removeShortcuts(e.key, ["desktop"]) }
       : { label: t.apps.shortcutDesktop, icon: "monitor", action: () => shortcutDialog(e, "desktop") },
     hasShortcut(e, "start")
-      ? { label: t.apps.unshortcutStart, icon: "grid", action: () => void removeShortcuts(e.key, ["start"]) }
-      : { label: t.apps.shortcutStart, icon: "grid", action: () => shortcutDialog(e, "start") },
+      ? { label: t.apps.unshortcutStart(menuPlace()), icon: "grid", action: () => void removeShortcuts(e.key, ["start"]) }
+      : { label: t.apps.shortcutStart(menuPlace()), icon: "grid", action: () => shortcutDialog(e, "start") },
     vm && { label: t.apps.settingsOf(e.vm), icon: "sliders", action: () => settingsDialog(vm), divided: true },
     vm && {
       label: t.apps.terminalOf(e.vm),

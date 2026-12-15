@@ -156,6 +156,8 @@ func newFixture(t *testing.T) *fixture {
 	})
 	f.app.daemon = f.daemon
 	f.app.run = f.runner
+	f.app.locateCLI = func() (string, bool, error) { return "", false, errors.New("no pvm in tests") }
+	f.app.xpraAvailable = func() bool { return false }
 	f.app.backend = func() (string, error) { return "native", nil }
 	f.app.pollInterval = time.Millisecond
 	f.app.followTimeout = 2 * time.Second
@@ -406,8 +408,8 @@ func TestActionArgv(t *testing.T) {
 		{"app settings, keyring", task(func() (Task, error) { return app.ConfigureApps("dev1", AppConfig{Keyring: "host"}) }), []string{"app config dev1 --keyring host"}, ""},
 		{"app settings, gpu", task(func() (Task, error) { return app.ConfigureApps("dev1", AppConfig{GPU: "gl"}) }), []string{"app config dev1 --gpu gl"}, ""},
 		{"install", task(func() (Task, error) { return app.InstallApps("dev1", []string{"codex", "claude-desktop"}) }), []string{"app install dev1 codex claude-desktop"}, ""},
-		{"default vm", task(func() (Task, error) { return app.SetDefaultVM("dev1") }), []string{"default-vm dev1"}, ""},
-		{"clear default vm", task(app.ClearDefaultVM), []string{"default-vm --clear"}, ""},
+		{"default vm", task(func() (Task, error) { return app.SetDefaultVM("dev1") }), []string{"default dev1"}, ""},
+		{"clear default vm", task(app.ClearDefaultVM), []string{"default --clear"}, ""},
 		{"resize a running vm", task(func() (Task, error) {
 			return app.ResizeVM("dev1", Resources{CPUs: 4, MemMB: 2048, DiskGB: 40}, true)
 		}), []string{"stop dev1", "resize dev1 40 --cpus 4", "start dev1 --no-wait"}, ""},
@@ -1070,23 +1072,6 @@ func TestRemoveTokenFiles(t *testing.T) {
 	}
 }
 
-func TestExplorerLine(t *testing.T) {
-	if got, want := explorerLine(`C:\Windows\explorer.exe`, `C:\work\a,b`), `"C:\Windows\explorer.exe" "C:\work\a,b"`; got != want {
-		t.Fatalf("got %s, want %s", got, want)
-	}
-}
-
-func TestTerminalArgv(t *testing.T) {
-	got := terminalArgv(`C:\wt.exe`, `C:\src\a;calc`, []string{`C:\pvm\pvm.exe`, "ssh", "dev1", "echo a;b"})
-	want := []string{`C:\wt.exe`, "-d", `C:\src\a\;calc`, `C:\pvm\pvm.exe`, "ssh", "dev1", `echo a\;b`}
-	if !slices.Equal(got, want) {
-		t.Fatalf("got %q, want %q", got, want)
-	}
-	if got := terminalArgv("wt.exe", "", []string{"pvm", "ssh"}); !slices.Equal(got, []string{"wt.exe", "pvm", "ssh"}) {
-		t.Fatalf("got %q", got)
-	}
-}
-
 func TestStartFollowsTheStages(t *testing.T) {
 	stopped := `[{"spec":{"name":"dev1","role":"user"}}]`
 	running := func(rest string) string {
@@ -1414,25 +1399,6 @@ func TestLineWriter(t *testing.T) {
 	}
 }
 
-func TestCommandLine(t *testing.T) {
-	if got, want := commandLine("app", "dev1", "--", "say", `a "b" c`, ""), `pvm app dev1 -- say "a \"b\" c" ""`; got != want {
-		t.Fatalf("got %s, want %s", got, want)
-	}
-	if got, want := commandLine("app", "dev1", "https://example.com/?a=1&b=2"), `pvm app dev1 "https://example.com/?a=1&b=2"`; got != want {
-		t.Fatalf("got %s, want %s", got, want)
-	}
-	if got, want := commandLine("workspace", "create", "proj", "dev1", "--path", `C:\R&D\proj`), `pvm workspace create proj dev1 --path "C:\R&D\proj"`; got != want {
-		t.Fatalf("got %s, want %s", got, want)
-	}
-	// a backslash before the closing quote would make it a literal one
-	if got, want := commandLine("workspace", "create", "w", "dev1", "--path", `C:\my dir\`, "-y"), `pvm workspace create w dev1 --path "C:\my dir\\" -y`; got != want {
-		t.Fatalf("got %s, want %s", got, want)
-	}
-	if got, want := commandLine("x", `a\\"b c\`, `C:\dir\`), `pvm x "a\\\\\"b c\\" C:\dir\`; got != want {
-		t.Fatalf("got %s, want %s", got, want)
-	}
-}
-
 // TestQEMUSetupUnderWSL: the QEMU page runs pvm qemu with the native
 // backend forced, and the backend is resolved again afterwards.
 func TestQEMUSetupUnderWSL(t *testing.T) {
@@ -1452,7 +1418,11 @@ func TestQEMUSetupUnderWSL(t *testing.T) {
 		t.Fatalf("calls = %+v", f.runner.calls)
 	}
 	c := f.runner.calls[0]
-	if !slices.Equal(c.argv, []string{"qemu", "install", "--use", "-y"}) || !slices.Equal(c.env, []string{"PVM_BACKEND=native"}) {
+	var wantEnv []string
+	if runtime.GOOS == "windows" {
+		wantEnv = []string{"PVM_BACKEND=native"}
+	}
+	if !slices.Equal(c.argv, []string{"qemu", "install", "--use", "-y"}) || !slices.Equal(c.env, wantEnv) {
 		t.Errorf("call = %+v", c)
 	}
 	f.app.State()

@@ -8,34 +8,53 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
-	"github.com/huangzheng2016/pvm/internal/daemon"
-	"github.com/huangzheng2016/pvm/internal/fsutil"
+	"github.com/huangzheng2016/pvm/internal/paths"
 )
 
 const (
 	runKey      = `Software\Microsoft\Windows\CurrentVersion\Run`
 	runValue    = "pvm-desktop"
-	daemonTask  = "pvm-daemon" // the task `pvm daemon install` creates
 	windowsTerm = "wt.exe"
 )
 
-func hostSystem() system {
+func hostSystem(p *paths.Paths) system {
 	return system{
 		openTerminal:  openTerminal,
 		openFolder:    openFolder,
 		appAtLogin:    appAtLogin,
 		setAppAtLogin: setAppAtLogin,
-		daemonAtLogin: daemonAtLogin,
-		daemonTaskOld: func() bool {
-			st, err := daemon.ServiceAtLogin(nil)
-			return err == nil && st == daemon.ServiceOld
-		},
+		daemonAtLogin: func() (bool, error) { return daemonServiceAtLogin(p) },
+		daemonTaskOld: func() bool { return daemonServiceOld(p) },
 	}
+}
+
+// terminalArgv is the Windows Terminal command line that runs argv in
+// dir, when it is set. Windows Terminal splits its arguments at every
+// ";" without a backslash before it, also inside a quoted one, so a
+// folder or an argument with a ";" would start another command.
+func terminalArgv(terminal, dir string, argv []string) []string {
+	wt := []string{terminal}
+	if dir != "" {
+		wt = append(wt, "-d", dir)
+	}
+	wt = append(wt, argv...)
+	for i := 1; i < len(wt); i++ {
+		wt[i] = strings.ReplaceAll(wt[i], ";", `\;`)
+	}
+	return wt
+}
+
+// explorerLine is the command line that opens path in Explorer. Explorer
+// splits its own command line at "," and "=", as in /select,path, unless
+// the path is quoted; a Windows path holds no double quote.
+func explorerLine(explorer, path string) string {
+	return `"` + explorer + `" "` + path + `"`
 }
 
 // spawn starts a process that outlives the app. It calls CreateProcess
@@ -48,6 +67,15 @@ func spawn(dir string, argv []string, flags uint32) error {
 
 // spawnLine takes the command line as the program will read it.
 func spawnLine(dir, commandLine string, flags uint32) error {
+	if err := createProcess(dir, commandLine, flags|windows.CREATE_BREAKAWAY_FROM_JOB); err == nil {
+		return nil
+	}
+	// The job the app runs in may not allow breakaway; without it, closing
+	// the GUI would let the job kill the daemon or terminal it started.
+	return createProcess(dir, commandLine, flags)
+}
+
+func createProcess(dir, commandLine string, flags uint32) error {
 	line, err := windows.UTF16PtrFromString(commandLine)
 	if err != nil {
 		return err
@@ -133,15 +161,4 @@ func setAppAtLogin(on bool) error {
 		return err
 	}
 	return k.SetStringValue(runValue, `"`+exe+`"`)
-}
-
-func daemonAtLogin() (bool, error) {
-	cmd := exec.Command("schtasks", "/Query", "/TN", daemonTask)
-	fsutil.ConfigureHiddenCmd(cmd)
-	err := cmd.Run()
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		return false, nil
-	}
-	return err == nil, err
 }

@@ -32,9 +32,10 @@ vm:
   app           show one vm app as a host window (xpra): pvm app [dev1] -- gedit | pvm app [dev1] https://example.com
                 [--name ID] [--kiosk] [--no-attach] [--yes]; pvm app ls [vm] | stop [dev1] <id>|--all | attach [dev1]
                 pvm app config [dev1] [--clipboard off|to-guest|to-host|both] [--drop on|off] [--audio off|out|both] [--motion default|system|reduce|full]
+                [--gpu off|gl] [--scale 1|1.25|1.5|2] [--keyring off|host] [--audio-silence skip|send] [--render-cpus N]
                 inside a workspace a command starts in the matching directory
                 pvm app catalog | pvm app install [dev1] <id>... [--yes]: install built-in catalog apps in the vm
-  default-vm    print, set or clear the default vm: pvm default-vm [dev1|--clear]
+  default       show or set the default vm: pvm default [<vm>|--clear]; pvm image default [<distro:version>|--clear]
   autostart     vms that start when the daemon starts at login: pvm autostart [<vm> on|off]
   power         schedule vms by load (windows): pvm power [auto|off]; idle vms run in eco on efficiency
                 cores, busy ones in perf on performance cores (POWER in pvm ls)
@@ -50,7 +51,7 @@ vm:
 default vm:
   commands shown with [dev1] may leave the vm out. pvm then uses the vm of the
   workspace that contains the current directory, else the one set with
-  pvm default-vm, else the only user vm, and prints which one on stderr. a
+  pvm default, else the only user vm, and prints which one on stderr. a
   default vm that was deleted is an error until it is changed or cleared;
   pvm rm clears it. stop, rm, compact, resize, snapshot, clone and route
   always need the name. at a terminal pvm asks before starting the
@@ -252,8 +253,8 @@ func main() {
 		code = cli.CmdAutostart(args)
 	case "power":
 		code = cli.CmdPower(args)
-	case "default-vm":
-		code = cli.CmdDefaultVM(args)
+	case "default", "default-vm":
+		code = cli.CmdDefault(args)
 	case "doctor":
 		code = cli.CmdDoctor(args)
 	case "diag":

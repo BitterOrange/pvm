@@ -1,6 +1,6 @@
-//go:build windows
+//go:build desktop
 
-// pvm-desktop is the graphical app: a WebView2 window over
+// pvm-desktop is the graphical app: a native webview window over
 // internal/desktop.
 package main
 
@@ -8,7 +8,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 
@@ -16,12 +15,11 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/logger"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
-	"github.com/wailsapp/wails/v2/pkg/options/windows"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
-	syswin "golang.org/x/sys/windows"
 
 	"github.com/huangzheng2016/pvm/internal/desktop"
 	"github.com/huangzheng2016/pvm/internal/paths"
+	"github.com/huangzheng2016/pvm/internal/shellenv"
 )
 
 // quiet drops the toolkit's log. On a failed call Wails logs the whole
@@ -38,19 +36,24 @@ func (quiet) Fatal(string)   { os.Exit(1) }
 
 var _ logger.Logger = quiet{}
 
+// the window's context exists only once it has started
+var window atomic.Pointer[context.Context]
+
+// the window's smallest size, which a launch card goes below
+const (
+	minWidth  = 500
+	minHeight = 540
+)
+
 func main() {
 	if err := run(); err != nil {
-		// a windowed program has no console to print to
-		text, _ := syswin.UTF16PtrFromString(err.Error())
-		title, _ := syswin.UTF16PtrFromString("PVM Desktop")
-		syswin.MessageBox(0, text, title, syswin.MB_ICONERROR)
-		os.Exit(1)
+		fatal(err)
 	}
 }
 
 func run() error {
-	// before any window: the taskbar groups by it (aumid.go)
-	_ = setAppID()
+	platformInit()
+	shellenv.Warm()
 	p, err := paths.Default()
 	if err == nil {
 		err = p.Ensure()
@@ -59,10 +62,6 @@ func run() error {
 		return fmt.Errorf("pvm data folder: %w", err)
 	}
 
-	// the window's context exists only once it has started
-	var window atomic.Pointer[context.Context]
-	// the window's smallest size, which a launch card goes below
-	const minWidth, minHeight = 500, 540
 	app := desktop.New(p, desktop.Options{
 		Emit: func(event string, data any) {
 			if ctx := window.Load(); ctx != nil {
@@ -90,39 +89,23 @@ func run() error {
 			}
 			return runtime.SaveFileDialog(*ctx, runtime.SaveDialogOptions{DefaultFilename: name})
 		},
-		Links: links{},
-		Card: &card{
-			width:  minWidth,
-			height: minHeight,
-			minSize: func(w, h int) {
-				if ctx := window.Load(); ctx != nil {
-					runtime.WindowSetMinSize(*ctx, w, h)
-				}
-			},
-		},
+		Links: newLinks(),
+		Card:  newCard(),
 	})
 	// a shortcut that started the app opens its program; the window
 	// stays out of the way unless there is something to ask
-	start := options.Normal
+	launch := false
 	if key, ok := desktop.LaunchArg(os.Args[1:]); ok {
 		desktop.QueueLaunch(app, key)
-		start = options.Minimised
+		launch = true
 	}
 
-	messages := windows.DefaultMessages()
-	messages.DownloadPage = "PVM Desktop needs the Microsoft Edge WebView2 Runtime, which is not installed. Press OK to open Microsoft's download page. Minimum version: "
-	// what wails.Run returns after that dialog; main shows it
-	messages.FailedToInstall = "Install the WebView2 Runtime, then open PVM Desktop again."
-	return wails.Run(&options.App{
-		Title:            "PVM Desktop",
-		Width:            1100,
-		Height:           720,
-		MinWidth:         minWidth,
-		MinHeight:        minHeight,
-		WindowStartState: start,
-		// the page draws the title bar: the app menu, the tasks and the
-		// window buttons in one row, as the design has it
-		Frameless:   true,
+	opts := &options.App{
+		Title:       "PVM Desktop",
+		Width:       1100,
+		Height:      720,
+		MinWidth:    minWidth,
+		MinHeight:   minHeight,
 		AssetServer: &assetserver.Options{Assets: assets},
 		Logger:      quiet{},
 		// the single-instance lock is held by now, so no other app is
@@ -131,7 +114,7 @@ func run() error {
 			window.Store(&ctx)
 			desktop.RemoveTokenFiles(p)
 			if exe, err := os.Executable(); err == nil {
-				go stampShortcuts(exe)
+				platformOnStartup(exe)
 			}
 		},
 		// Closing ends the app with the command of the current step still
@@ -150,10 +133,10 @@ func run() error {
 			})
 			return err == nil && answer != "Yes"
 		},
-		OnShutdown: func(context.Context) { desktop.RemoveTokenFiles(p) },
+		OnShutdown: func(context.Context) { desktop.CleanupTokenFiles(app) },
 		Bind:       []any{app},
 		SingleInstanceLock: &options.SingleInstanceLock{
-			UniqueId: "pvm-desktop",
+			UniqueId: "com.huangzheng2016.pvm.desktop",
 			OnSecondInstanceLaunch: func(second options.SecondInstanceData) {
 				if key, ok := desktop.LaunchArg(second.Args); ok {
 					desktop.QueueLaunch(app, key)
@@ -165,9 +148,7 @@ func run() error {
 				}
 			},
 		},
-		Windows: &windows.Options{
-			Messages:            messages,
-			WebviewUserDataPath: filepath.Join(p.Home, "desktop", "webview"),
-		},
-	})
+	}
+	configureWindow(opts, launch, p)
+	return wails.Run(opts)
 }

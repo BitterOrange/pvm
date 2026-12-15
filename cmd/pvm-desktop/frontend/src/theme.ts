@@ -1,5 +1,5 @@
 // The window's own look, kept by prefs like the language: light, dark, or
-// "system", which follows Windows.
+// "system", which follows the host.
 
 import * as prefs from "./prefs";
 
@@ -30,9 +30,9 @@ export function chooseTheme(next: Theme): void {
 
 apply();
 
-// Motion: whether the window animates. system follows Windows' Animation
-// effects (prefers-reduced-motion); reduce and full set it here, through
-// data-motion on the page, which style.css reads.
+// Motion: whether the window animates. system follows the host's reduced
+// motion setting (prefers-reduced-motion); reduce and full set it here,
+// through data-motion on the page, which style.css reads.
 export type Motion = "system" | "reduce" | "full";
 
 function storedMotion(): Motion {

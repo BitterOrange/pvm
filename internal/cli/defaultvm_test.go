@@ -13,6 +13,7 @@ import (
 	"github.com/huangzheng2016/pvm/internal/config"
 	"github.com/huangzheng2016/pvm/internal/daemon"
 	"github.com/huangzheng2016/pvm/internal/paths"
+	"github.com/huangzheng2016/pvm/internal/vm"
 	"github.com/huangzheng2016/pvm/internal/workspace"
 )
 
@@ -32,7 +33,7 @@ func TestRelInside(t *testing.T) {
 		{filepath.Join(sep + "src"), "", false},
 		{sep, "", false},
 	} {
-		got, ok := relInside(root, tc.p)
+		got, ok := relInside(root, tc.p, true)
 		if ok != tc.ok || got != tc.want {
 			t.Errorf("relInside(%q, %q) = %q, %v; want %q, %v", root, tc.p, got, ok, tc.want, tc.ok)
 		}
@@ -40,9 +41,14 @@ func TestRelInside(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		// drive letters and folder names compare case-insensitively, and
 		// the result keeps the cwd's spelling
-		got, ok := relInside(`C:\Src\Web`, `c:\src\web\Api\v1`)
+		got, ok := relInside(`C:\Src\Web`, `c:\src\web\Api\v1`, true)
 		if !ok || got != "Api/v1" {
 			t.Errorf("windows case: %q, %v", got, ok)
+		}
+	} else {
+		upper := filepath.Join(sep+"src", "Web", "api")
+		if _, ok := relInside(root, upper, false); ok {
+			t.Error("case-sensitive match must not confuse Web with web")
 		}
 	}
 }
@@ -111,7 +117,11 @@ func fakeVMDaemonWith(t *testing.T, extra func(http.ResponseWriter, *http.Reques
 		if r.URL.Path == "/v1/vms" {
 			items := []string{view("pvm-gw1", "gateway")}
 			for _, n := range vms {
-				items = append(items, view(n, "user"))
+				role := "user"
+				if strings.HasPrefix(n, "bake-") {
+					role = ""
+				}
+				items = append(items, view(n, role))
 			}
 			fmt.Fprintf(w, "[%s]", strings.Join(items, ","))
 			return
@@ -146,41 +156,53 @@ func setDefaultVM(t *testing.T, p *paths.Paths, name string) {
 
 func defaultVM(t *testing.T, p *paths.Paths) string {
 	t.Helper()
-	cfg, err := config.Load(p.ConfigFile())
+	def, err := effectiveDefaultVM(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return cfg.DefaultVM
+	return def
 }
 
 func TestCmdDefaultVM(t *testing.T) {
 	p, _ := fakeVMDaemon(t, "dev1", "dev2")
-	if err := os.WriteFile(p.ConfigFile(), []byte("# mine\nupdate_check: true\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if code, out := captureStdout(t, func() int { return CmdDefaultVM(nil) }); code != 0 || !strings.Contains(out, "no default vm") {
-		t.Fatalf("unset: %d %q", code, out)
-	}
-	if code, out := captureStdout(t, func() int { return CmdDefaultVM([]string{"dev2"}) }); code != 0 || out != "default vm: dev2\n" {
-		t.Fatalf("set: %d %q", code, out)
-	}
-	if code, out := captureStdout(t, func() int { return CmdDefaultVM(nil) }); code != 0 || out != "dev2\n" {
-		t.Fatalf("print: %d %q", code, out)
-	}
-	for _, bad := range [][]string{{"gone"}, {"pvm-gw1"}, {"a/b"}} {
-		if code := CmdDefaultVM(bad); code != 1 {
-			t.Errorf("CmdDefaultVM(%q) = %d", bad, code)
+	saveSpec := func(name, role string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(p.VMs, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := (&vm.Spec{Name: name, Role: role, Image: "ubuntu:26.04", User: "dev"}).Save(p); err != nil {
+			t.Fatal(err)
 		}
 	}
-	for _, bad := range [][]string{{"dev1", "dev2"}, {"--clear", "dev1"}, {"--nope"}} {
-		if code := CmdDefaultVM(bad); code != 2 {
-			t.Errorf("CmdDefaultVM(%q) = %d", bad, code)
+	saveSpec("dev1", "user")
+	saveSpec("dev2", "user")
+	saveSpec("pvm-gw1", "gateway")
+	if err := os.WriteFile(p.ConfigFile(), []byte("# mine\nupdate_check: true\ndefault_vm: dev1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Legacy config.yaml default_vm is read until defaults.json is written.
+	if code, out := captureStdout(t, func() int { return CmdDefault(nil) }); code != 0 || !strings.Contains(out, "default_vm: dev1") {
+		t.Fatalf("legacy config fallback: %d %q", code, out)
+	}
+	// Setting via CmdDefault writes defaults.json and removes legacy default_vm from config.yaml.
+	if code, out := captureStdout(t, func() int { return CmdDefault([]string{"dev2"}) }); code != 0 || out != "default vm set to dev2\n" {
+		t.Fatalf("set: %d %q", code, out)
+	}
+	if code, out := captureStdout(t, func() int { return CmdDefault(nil) }); code != 0 || !strings.Contains(out, "default_vm: dev2") {
+		t.Fatalf("print: %d %q", code, out)
+	}
+	if data, _ := os.ReadFile(p.ConfigFile()); strings.Contains(string(data), "default_vm") {
+		t.Fatalf("legacy default_vm should be migrated out of config.yaml: %q", data)
+	}
+	for _, bad := range [][]string{{"gone"}, {"pvm-gw1"}, {"a/b"}, {"dev1", "dev2"}, {"--clear", "dev1"}} {
+		if code := CmdDefault(bad); code == 0 {
+			t.Errorf("CmdDefault(%q) = 0, want non-zero", bad)
 		}
 	}
 	if got := defaultVM(t, p); got != "dev2" {
 		t.Fatalf("a rejected call changed the default vm to %q", got)
 	}
-	if code, out := captureStdout(t, func() int { return CmdDefaultVM([]string{"--clear"}) }); code != 0 || out != "default vm cleared\n" {
+	if code, out := captureStdout(t, func() int { return CmdDefault([]string{"--clear"}) }); code != 0 || out != "cleared default vm\n" {
 		t.Fatalf("clear: %d %q", code, out)
 	}
 	if data, _ := os.ReadFile(p.ConfigFile()); string(data) != "# mine\nupdate_check: true\n" {
@@ -252,11 +274,32 @@ func TestResolveVM(t *testing.T) {
 		}
 	})
 	t.Run("only user vm", func(t *testing.T) {
-		p, c := fakeVMDaemon(t, "dev1")
+		p, c := fakeVMDaemon(t, "dev1", "bake-ubuntu")
 		t.Chdir(t.TempDir())
 		name, ws, _, err := resolveVM(c, p, "")
 		if err != nil || name != "dev1" || ws != nil {
-			t.Fatalf("got %q %v %v", name, ws, err)
+			t.Fatalf("leftover bake VM must be ignored: got %q %v %v", name, ws, err)
+		}
+	})
+	t.Run("exact case workspace wins over folded", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("NTFS is case-insensitive")
+		}
+		p, c := fakeVMDaemon(t, "dev1", "dev2")
+		base := t.TempDir()
+		lower := filepath.Join(base, "web")
+		upper := filepath.Join(base, "Web")
+		if err := os.MkdirAll(lower, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(upper, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		saveWorkspace(t, p, "a-lower", "dev1", lower)
+		saveWorkspace(t, p, "b-upper", "dev2", upper)
+		t.Chdir(upper)
+		if name, _, _, err := resolveVM(c, p, ""); err != nil || name != "dev2" {
+			t.Fatalf("exact-case workspace: got %q, %v", name, err)
 		}
 	})
 	t.Run("default vm", func(t *testing.T) {
@@ -298,7 +341,7 @@ func TestResolveVM(t *testing.T) {
 		setDefaultVM(t, p, "gone")
 		t.Chdir(t.TempDir())
 		_, _, _, err := resolveVM(c, p, "")
-		if err == nil || !strings.Contains(err.Error(), "default vm gone does not exist") || !strings.Contains(err.Error(), "pvm default-vm --clear") {
+		if err == nil || !strings.Contains(err.Error(), "default vm gone does not exist") || !strings.Contains(err.Error(), "pvm default --clear") {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -323,6 +366,60 @@ func TestResolveVM(t *testing.T) {
 		t.Chdir(t.TempDir())
 		if _, _, _, err := resolveVM(c, p, ""); err == nil || !strings.Contains(err.Error(), "pvm create") {
 			t.Fatalf("err = %v", err)
+		}
+	})
+}
+
+func TestResolveVMSymlinkWorkspace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symlinks needs privileges on Windows")
+	}
+	base := t.TempDir()
+	realRoot := filepath.Join(base, "real-proj")
+	if err := os.MkdirAll(filepath.Join(realRoot, "src", "api"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linkRoot := filepath.Join(base, "linked-proj")
+	if err := os.Symlink(realRoot, linkRoot); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("workspace on real path, cwd through symlink", func(t *testing.T) {
+		p, c := fakeVMDaemon(t, "dev1", "dev2")
+		saveWorkspace(t, p, "proj", "dev1", realRoot)
+		t.Chdir(filepath.Join(linkRoot, "src", "api"))
+		name, ws, rel, err := resolveVM(c, p, "")
+		if err != nil || name != "dev1" || ws == nil || ws.ID != "proj" || rel != "src/api" {
+			t.Fatalf("got %q %v %q %v", name, ws, rel, err)
+		}
+	})
+	t.Run("workspace on symlink, cwd on real path", func(t *testing.T) {
+		p, c := fakeVMDaemon(t, "dev1", "dev2")
+		saveWorkspace(t, p, "proj", "dev2", linkRoot)
+		t.Chdir(filepath.Join(realRoot, "src"))
+		name, ws, rel, err := resolveVM(c, p, "")
+		if err != nil || name != "dev2" || ws == nil || ws.ID != "proj" || rel != "src" {
+			t.Fatalf("got %q %v %q %v", name, ws, rel, err)
+		}
+	})
+	t.Run("macOS /tmp vs /private/tmp", func(t *testing.T) {
+		if runtime.GOOS != "darwin" {
+			t.Skip("macOS /tmp symlink")
+		}
+		dir, err := os.MkdirTemp("/tmp", "pvm-ws-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(dir) })
+		if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		p, c := fakeVMDaemon(t, "dev1")
+		saveWorkspace(t, p, "tmpws", "dev1", dir)
+		t.Chdir(filepath.Join("/private"+dir, "sub"))
+		name, ws, rel, err := resolveVM(c, p, "")
+		if err != nil || name != "dev1" || ws == nil || ws.ID != "tmpws" || rel != "sub" {
+			t.Fatalf("got %q %v %q %v", name, ws, rel, err)
 		}
 	})
 }

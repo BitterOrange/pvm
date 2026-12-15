@@ -472,14 +472,14 @@ func (a *App) SetDefaultVM(name string) (Task, error) {
 	if err := checkVM(name); err != nil {
 		return Task{}, err
 	}
-	return a.runTask("Default vm: "+name, one("default-vm", name)), nil
+	return a.runTask("Default vm: "+name, one("default", name)), nil
 }
 
 func (a *App) ClearDefaultVM() (Task, error) {
 	if err := a.native(); err != nil {
 		return Task{}, err
 	}
-	return a.runTask("Clear the default vm", one("default-vm", "--clear")), nil
+	return a.runTask("Clear the default vm", one("default", "--clear")), nil
 }
 
 // SetVMExit needs confirmed: a running VM is stopped and started again
@@ -1148,7 +1148,7 @@ func (a *App) PickFolder() (string, error) {
 	return a.pick()
 }
 
-// SetDaemonAtLogin adds or removes the pvm-daemon scheduled task.
+// SetDaemonAtLogin adds or removes the daemon's login service.
 func (a *App) SetDaemonAtLogin(on bool) (Task, error) {
 	if err := a.native(); err != nil {
 		return Task{}, err

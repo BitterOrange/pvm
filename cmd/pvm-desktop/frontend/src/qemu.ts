@@ -6,11 +6,46 @@ import { badge, banner, button, callout, command, dialog, h, loading, mono, spin
 import { type Part } from "./en";
 import { t } from "./i18n";
 import { icon } from "./icons";
+import { platform, type Platform } from "./shell";
 import { act, busy, data, touched } from "./store";
 import { qemuName } from "./vms";
 
-const downloads = "https://www.qemu.org/download/#windows";
-const pacman = "pacman -S mingw-w64-ucrt-x86_64-qemu";
+interface OfficialGuide {
+  title: string;
+  text: string;
+  notFound: string;
+  command: string;
+  url: string;
+}
+
+function officialGuide(p: Platform): OfficialGuide {
+  switch (p) {
+    case "darwin":
+      return {
+        title: "QEMU from Homebrew",
+        text: t.qemu.officialTextMac,
+        notFound: t.qemu.notFoundMac,
+        command: "brew install qemu",
+        url: "https://www.qemu.org/download/#macos",
+      };
+    case "linux":
+      return {
+        title: t.qemu.officialTitleLinux,
+        text: t.qemu.officialTextLinux,
+        notFound: t.qemu.notFoundLinux,
+        command: "sudo apt install qemu-system-x86 qemu-utils",
+        url: "https://www.qemu.org/download/#linux",
+      };
+    default:
+      return {
+        title: "QEMU from MSYS2 UCRT64",
+        text: t.qemu.officialText,
+        notFound: t.qemu.notFound,
+        command: "pacman -S mingw-w64-ucrt-x86_64-qemu",
+        url: "https://www.qemu.org/download/#windows",
+      };
+  }
+}
 
 // failure is the last setup task that failed, shown on the page with a
 // way to try again.
@@ -67,7 +102,7 @@ function projectCard(q: QEMUState): HTMLElement {
       { class: "setting setting--stack" },
       h("p", { class: "hint" }, t.qemu.projectText(r.size_mb)),
       r.id === ""
-        ? callout("warn", "note", t.qemu.noPin)
+        ? callout("warn", "note", t.qemu.noPin(officialGuide(platform()).title))
         : h(
             "div",
             { class: "qemu-actions" },
@@ -81,14 +116,15 @@ function projectCard(q: QEMUState): HTMLElement {
 function officialCard(q: QEMUState): HTMLElement {
   const working = busy.has("qemu");
   const o = q.official;
+  const guide = officialGuide(platform());
   return h(
     "section",
     { class: "panel qemu-card" },
-    h("div", { class: "panel-head" }, h("h2", { class: "fieldset-title", lang: "en" }, "QEMU from MSYS2 UCRT64")),
+    h("div", { class: "panel-head" }, h("h2", { class: "fieldset-title", lang: "en" }, o.label || guide.title)),
     h(
       "div",
       { class: "setting setting--stack" },
-      h("p", { class: "hint" }, t.qemu.officialText),
+      h("p", { class: "hint" }, guide.text),
       o.found
         ? h(
             "div",
@@ -99,12 +135,12 @@ function officialCard(q: QEMUState): HTMLElement {
         : h(
             "div",
             null,
-            h("p", { class: "hint" }, t.qemu.notFound),
-            command(pacman),
+            h("p", { class: "hint" }, guide.notFound),
+            command(guide.command),
             h(
               "div",
               { class: "qemu-actions" },
-              button(t.qemu.openDownloads, () => openURL(downloads), { icon: "route", key: "qemu:downloads" }),
+              button(t.qemu.openDownloads, () => openURL(guide.url), { icon: "route", key: "qemu:downloads" }),
               button(t.qemu.checkAgain, checkAgain, { icon: "clock", disabled: working, key: "qemu:check" }),
             ),
           ),
@@ -144,7 +180,7 @@ function removeDialog(b: QEMUBuild): void {
 }
 
 // installDialog offers the builds this pvm pins for the host, an archive
-// from a file and the QEMU of MSYS2.
+// from a file and the host's official QEMU.
 function installDialog(): void {
   const q = data.state!.qemu;
   const list = h("div", { class: "radio-list", role: "radiogroup", "aria-label": t.qemu.build }, loading());
@@ -197,7 +233,7 @@ function installDialog(): void {
             const notes = [p.recommended ? t.qemu.recommendedNote : "", p.size_mb > 0 ? t.qemu.about(p.size_mb) : "", p.installed ? t.qemu.installed : "", p.withdrawn !== "" ? t.qemu.withdrawn(p.withdrawn) : ""];
             return h("label", { class: "radio-card" }, radio, h("span", null, h("strong", { lang: "en" }, "QEMU " + p.id), h("span", { class: "hint" }, notes.filter(Boolean).join(" · "))));
           }),
-          ...(pins.length === 0 ? [h("p", { class: "hint" }, t.qemu.noPin)] : []),
+          ...(pins.length === 0 ? [h("p", { class: "hint" }, t.qemu.noPin(officialGuide(platform()).title))] : []),
         );
         show();
         list.dispatchEvent(new Event("input", { bubbles: true }));
