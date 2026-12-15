@@ -282,7 +282,7 @@ ufw route allow in on pvmexit1 out on eth0
 高优先级：
 
 - `pvm app`：窗口更快（在客户机里缩放而不是在客户端缩放、共享内存、合成滚动）
-- 耗时操作（烘焙镜像、创建虚拟机、安装应用或 pvm-qemu 构建）显示每一步、每步自己的进度和剩余时间；创建失败后可以在 PVM Desktop 里重试
+- PVM Desktop 界面适配：展示耗时操作的分步进度与剩余时间，以及创建失败后的重试与恢复操作（CLI、daemon 事件流与 Desktop 后端已实现）
 
 接下来：
 

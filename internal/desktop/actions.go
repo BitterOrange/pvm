@@ -132,6 +132,75 @@ func (a *App) StartVM(name string) (Task, error) {
 	return a.runTask("Start "+name, []step{startStep(name)}), nil
 }
 
+// RestartVM starts a stopped VM, or stops and starts a running/failed VM.
+func (a *App) RestartVM(name string) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if err := checkVM(name); err != nil {
+		return Task{}, err
+	}
+	in, err := a.findVM(name)
+	if err != nil {
+		return Task{}, err
+	}
+	if in.Running {
+		return a.runTask("Restart "+name, []step{one("stop", name)[0], startStep(name)}), nil
+	}
+	return a.runTask("Start "+name, []step{startStep(name)}), nil
+}
+
+// CreateTemplate builds a pre-filled CreateRequest from an existing VM so the
+// UI can offer "delete and create again" with the VM's settings preserved.
+func (a *App) CreateTemplate(name string) (CreateRequest, error) {
+	if err := a.native(); err != nil {
+		return CreateRequest{}, err
+	}
+	if err := checkVM(name); err != nil {
+		return CreateRequest{}, err
+	}
+	in, err := a.findVM(name)
+	if err != nil {
+		return CreateRequest{}, err
+	}
+	rt, err := a.readRoutes()
+	if err != nil {
+		return CreateRequest{}, err
+	}
+	exitVia := exit.RouteDefault
+	if via, own := rt.exitOf(name); own {
+		exitVia = via
+	}
+	appCfg, err := a.AppSettings(name)
+	if err != nil {
+		appCfg = AppConfig{}
+	}
+	a.createAppsMu.Lock()
+	apps := slices.Clone(a.createApps[name])
+	a.createAppsMu.Unlock()
+	if apps == nil {
+		apps = []string{}
+		if installed, err := a.InstalledApps(name); err == nil {
+			for _, app := range installed {
+				apps = append(apps, app.ID)
+			}
+		}
+	}
+	return CreateRequest{
+		Name:      in.Spec.Name,
+		Image:     in.Spec.Image,
+		User:      in.Spec.User,
+		CPUs:      in.Spec.CPUs,
+		MemMB:     in.Spec.MemMB,
+		DiskGB:    in.Spec.DiskGB,
+		Exit:      exitVia,
+		AppConfig: appCfg,
+		Apps:      apps,
+		QEMU:      in.Spec.QEMUBuild,
+		Virgl:     appCfg.Virgl || appCfg.VirglNext,
+	}, nil
+}
+
 func (a *App) StopVM(name string) (Task, error) {
 	if err := a.native(); err != nil {
 		return Task{}, err
@@ -378,7 +447,7 @@ func (a *App) installStep(name string, ids []string) (step, error) {
 		seen[id] = true
 	}
 	argv := append([]string{"app", "install", name}, ids...)
-	return step{argv: argv, display: commandLine(argv...)}, nil
+	return step{argv: argv, display: commandLine(argv...), json: true}, nil
 }
 
 // InstallApps installs catalog programs in a running VM.
@@ -638,7 +707,7 @@ func (a *App) CreateVM(r CreateRequest) (Task, error) {
 	if r.Virgl {
 		create = append(create, "--virgl")
 	}
-	steps := one(create...)
+	steps := []step{{argv: create, display: commandLine(create...), json: true}}
 	if route {
 		steps = append(steps, one("route", r.Name, "--via", r.Exit)...)
 	}
@@ -646,7 +715,13 @@ func (a *App) CreateVM(r CreateRequest) (Task, error) {
 		steps = append(steps, one(append([]string{"app", "config", r.Name}, config...)...)...)
 	}
 	steps = append(steps, startStep(r.Name))
-	return a.runTask("Create "+r.Name, append(steps, install...)), nil
+	a.createAppsMu.Lock()
+	if a.createApps == nil {
+		a.createApps = map[string][]string{}
+	}
+	a.createApps[r.Name] = slices.Clone(r.Apps)
+	a.createAppsMu.Unlock()
+	return a.runTaskOpts("Create "+r.Name, append(steps, install...), taskOpts{isCreate: true, vmName: r.Name}), nil
 }
 
 // AddExitRequest is the form for a pvm-exit node: an

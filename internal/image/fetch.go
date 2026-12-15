@@ -161,6 +161,12 @@ var fetchRetrySleep = func(attempt int) { time.Sleep(time.Duration(attempt) * ti
 // verification. Returns the final path. A verified cached file is reused
 // unless force is set.
 func Fetch(r *Ref, dir string, progress io.Writer, force ...bool) (string, error) {
+	return FetchWithProgress(r, dir, progress, nil, force...)
+}
+
+// FetchWithProgress is Fetch with a structured byte-progress callback. When
+// a verified cached file is reused, onBytes is called once with cached=true.
+func FetchWithProgress(r *Ref, dir string, progress io.Writer, onBytes func(done, total int64, cached bool), force ...bool) (string, error) {
 	if _, _, err := signatureConfig(r); err != nil {
 		return "", err
 	}
@@ -169,15 +175,17 @@ func Fetch(r *Ref, dir string, progress io.Writer, force ...bool) (string, error
 		return "", fmt.Errorf("image is in use by another download or build; retry: %w", err)
 	}
 	defer lock.Unlock()
-	return fetch(r, dir, progress, true, force...)
+	return fetch(r, dir, progress, onBytes, true, force...)
 }
 
-func fetch(r *Ref, dir string, progress io.Writer, retry bool, force ...bool) (string, error) {
+func fetch(r *Ref, dir string, progress io.Writer, onBytes func(done, total int64, cached bool), retry bool, force ...bool) (string, error) {
 	final := filepath.Join(dir, r.FileName())
 	part := final + ".part"
 	checkCached := false
+	var cachedSize int64
 	if fi, err := os.Stat(final); err == nil && fi.Size() > 0 && (len(force) == 0 || !force[0]) {
 		checkCached = true
+		cachedSize = fi.Size()
 	}
 
 	want, err := expectedSum(r, dir, checkCached)
@@ -186,6 +194,9 @@ func fetch(r *Ref, dir string, progress io.Writer, retry bool, force ...bool) (s
 	}
 	if checkCached {
 		if err := verifyFileSum(r, final, want); err == nil {
+			if onBytes != nil {
+				onBytes(cachedSize, cachedSize, true)
+			}
 			if progress != nil {
 				fmt.Fprintf(progress, "cached: %s (checksum verified)\n", final)
 			}
@@ -209,7 +220,7 @@ func fetch(r *Ref, dir string, progress io.Writer, retry bool, force ...bool) (s
 			}
 			fetchRetrySleep(attempt)
 		}
-		done, err := downloadPart(r, part, want, progress)
+		done, err := downloadPart(r, part, want, progress, onBytes)
 		if err != nil {
 			lastErr = err
 			continue
@@ -223,7 +234,7 @@ func fetch(r *Ref, dir string, progress io.Writer, retry bool, force ...bool) (s
 
 // downloadPart advances part toward want in one HTTP transfer. A false done
 // with nil error asks the caller to restart from offset zero immediately.
-func downloadPart(r *Ref, part, want string, progress io.Writer) (bool, error) {
+func downloadPart(r *Ref, part, want string, progress io.Writer, onBytes func(done, total int64, cached bool)) (bool, error) {
 	sumMarker := part + ".sum"
 	if data, err := os.ReadFile(sumMarker); err == nil && strings.TrimSpace(string(data)) != want {
 		// The upstream release moved on: splicing the new tail onto the old
@@ -317,6 +328,9 @@ func downloadPart(r *Ref, part, want string, progress io.Writer) (bool, error) {
 
 	buf := make([]byte, 1<<20)
 	last := time.Now()
+	if onBytes != nil && total > 0 {
+		onBytes(have, total, false)
+	}
 	body := withStallTimeout(resp.Body, 60*time.Second)
 	defer body.Close()
 	for {
@@ -332,6 +346,9 @@ func downloadPart(r *Ref, part, want string, progress io.Writer) (bool, error) {
 				return false, werr
 			}
 			have += int64(n)
+			if onBytes != nil && total > 0 {
+				onBytes(have, total, false)
+			}
 			if progress != nil && total > 0 && time.Since(last) > 500*time.Millisecond {
 				fmt.Fprintf(progress, "\r  %s: %.1f%% (%d/%d MB)", r.FileName(), float64(have)*100/float64(total), have>>20, total>>20)
 				last = time.Now()
@@ -345,6 +362,9 @@ func downloadPart(r *Ref, part, want string, progress io.Writer) (bool, error) {
 			f.Close()
 			return false, fmt.Errorf("download interrupted at %d/%d MB: %w", have>>20, total>>20, err)
 		}
+	}
+	if onBytes != nil && total > 0 {
+		onBytes(have, total, false)
 	}
 	if err := f.Close(); err != nil {
 		return false, err

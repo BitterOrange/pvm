@@ -102,6 +102,7 @@ export interface VM {
   power: "" | "perf" | "eco" | "full";
   power_reason: string; // idle, busy, app, exec, input, start, login, off
   power_since: string; // RFC 3339
+  recovery: "" | "start" | "restart" | "recreate";
 }
 
 export interface CatalogApp {
@@ -320,9 +321,28 @@ export interface ExitOptions {
   rebind: boolean;
 }
 
+export interface ProgressStep {
+  id: string;
+  label: string;
+  state: "pending" | "running" | "done" | "skipped" | "failed";
+  detail: string;
+  done: number;
+  total: number;
+  unit: "" | "bytes" | "packages" | "percent";
+  rate_bps: number;
+  eta_sec: number | null;
+  elapsed_ms: number;
+  steps: ProgressStep[];
+}
+
 export interface Step {
   command: string;
   state: "pending" | "running" | "done" | "failed";
+  step_id: string;
+  failed_step: string;
+  eta_sec: number | null;
+  elapsed_ms: number;
+  substeps: ProgressStep[];
 }
 
 export interface Task {
@@ -332,6 +352,10 @@ export interface Task {
   done: boolean;
   ok: boolean;
   error: string;
+  failed_step: string;
+  eta_sec: number | null;
+  vm_created: boolean;
+  can_retry_create: boolean;
   remaining: string[];
 }
 
@@ -391,6 +415,8 @@ export interface Backend {
   StartDaemon(): Promise<Task>;
   StopDaemon(confirmed: boolean): Promise<Task>;
   StartVM(name: string): Promise<Task>;
+  RestartVM(name: string): Promise<Task>;
+  CreateTemplate(name: string): Promise<CreateRequest>;
   StopVM(name: string): Promise<Task>;
   DeleteVM(name: string, confirmed: boolean): Promise<Task>;
   RunApp(name: string, target: string, start: boolean): Promise<Task>;

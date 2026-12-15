@@ -274,7 +274,19 @@ const stopping = new Set<number>();
 const runningIds = new Set<number>();
 
 async function runTask(title: string, steps: Step[]): Promise<Task> {
-  const task: Task = { id: ++ids, title, steps: steps.map((s) => ({ command: s.command, state: "pending" })), done: false, ok: false, error: "", remaining: [] };
+  const task: Task = {
+    id: ++ids,
+    title,
+    steps: steps.map((s) => ({ command: s.command, state: "pending", step_id: "", failed_step: "", eta_sec: null, elapsed_ms: 0, substeps: [] })),
+    done: false,
+    ok: false,
+    error: "",
+    failed_step: "",
+    eta_sec: null,
+    vm_created: false,
+    can_retry_create: false,
+    remaining: [],
+  };
   runningIds.add(task.id);
   try {
     return await playTask(task, steps);
@@ -535,6 +547,7 @@ const backend: Backend = {
         power: m.state === "stopped" ? ("" as const) : settings.power === "off" ? ("full" as const) : m.name === "dev1" ? ("perf" as const) : ("eco" as const),
         power_reason: settings.power === "off" ? "off" : m.name === "dev1" ? "app" : "idle",
         power_since: new Date(Date.now() - 95_000).toISOString(),
+        recovery: m.state === "failed" ? ("restart" as const) : ("" as const),
       }))
       .sort((a, b) => a.name.localeCompare(b.name)),
   InstalledApps: async (vm) => {
@@ -666,6 +679,35 @@ const backend: Backend = {
       state.daemon_stopped = true;
     }),
   StartVM: (name) => runTask("Start " + name, [startStep(name)]),
+  RestartVM: (name) => {
+    const m = machine(name);
+    if (m.state === "stopped") {
+      return runTask("Start " + name, [startStep(name)]);
+    }
+    return runTask("Restart " + name, [
+      said("pvm stop " + name, ["stopped " + name], () => {
+        m.state = "stopped";
+        m.stage = m.hint = "";
+      }),
+      startStep(name),
+    ]);
+  },
+  CreateTemplate: async (name) => {
+    const m = machine(name);
+    return {
+      name: m.name,
+      image: m.image,
+      user: m.user ?? "pvm",
+      cpus: m.cpus,
+      mem_mb: m.mem_mb,
+      disk_gb: m.disk_gb,
+      exit: m.route || "default",
+      app_config: { ...(appSettings[name] ?? { clipboard: "off", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off", gpu: "off", motion: "default", motion_mode: "system", virgl: false, virgl_next: false, virgl_ok: true }) },
+      apps: [...(installed[name] ?? [])],
+      qemu: m.qemu ?? "",
+      virgl: false,
+    };
+  },
   StopVM: (name) =>
     one("Stop " + name, "pvm stop " + name, ["stopped " + name], () => {
       const m = machine(name);
@@ -1022,10 +1064,14 @@ function past(title: string, steps: { command: string; state: "done" | "failed" 
   publish({
     id,
     title,
-    steps: steps.map((s) => ({ command: s.command, state: s.state })),
+    steps: steps.map((s) => ({ command: s.command, state: s.state, step_id: "", failed_step: "", eta_sec: null, elapsed_ms: 0, substeps: [] })),
     done: true,
     ok: failed < 0,
     error,
+    failed_step: "",
+    eta_sec: null,
+    vm_created: false,
+    can_retry_create: false,
     remaining: failed < 0 ? [] : steps.slice(failed + 1).map((s) => s.command),
   });
   steps.forEach((s, step) => (s.lines ?? []).forEach((line) => outputListeners.forEach((f) => f({ id, step, line }))));
