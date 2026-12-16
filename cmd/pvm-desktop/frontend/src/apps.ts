@@ -4,7 +4,7 @@
 // the recent list and the order are the window's own, kept by prefs.
 
 import { backend, errorText, planned, showWindow, type CatalogApp, type Launch, type Shortcut, type Task, type VM } from "./api";
-import { banner, button, checkbox, command, contextMenu, dialog, empty, field, h, input, loading, menuButton, mono, moreButton, type Child, type MenuItem } from "./dom";
+import { banner, button, checkbox, command, contextMenu, dialog, empty, field, h, input, loading, menuButton, mono, moreButton, redraw, type Child, type MenuItem } from "./dom";
 import { t } from "./i18n";
 import { icon, iconSVG } from "./icons";
 import * as launches from "./launch";
@@ -39,6 +39,9 @@ const programName = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 // what its guest showed last.
 const icons = new Map<string, Record<string, string>>();
 const asked = new Map<string, string>();
+// how many times icons were read: the tiles are drawn again for new ones,
+// without the pictures themselves being compared
+let iconsRead = 0;
 
 // iconsOf is what readIcons found for a VM, by program.
 export const iconsOf = (vm: string): Record<string, string> | undefined => icons.get(vm);
@@ -56,6 +59,7 @@ export function readIcons(all: AppEntry[]): void {
       .then(
         (found) => {
           icons.set(vm.name, found);
+          iconsRead++;
           touched();
         },
         // an icon is decoration: the tile keeps its letter
@@ -649,9 +653,7 @@ let query = "";
 let vmFilter = "all";
 let grouped = prefs.load("apps.grouped") === "true";
 
-function results(): Child[] {
-  const all = entries();
-  readIcons(all);
+function results(all: AppEntry[]): Child[] {
   const q = query.trim().toLowerCase();
   if (q !== "" || vmFilter !== "all") {
     const hits = all.filter((e) => (vmFilter === "all" || e.vm === vmFilter) && matches(e, q));
@@ -721,7 +723,7 @@ const search = h("input", {
   "data-key": "apps:search",
   oninput: () => {
     query = search.value;
-    resultsBox.replaceChildren(...(results().filter(Boolean) as (Node | string)[]));
+    drawResults();
   },
 });
 const filter = h("select", {
@@ -729,7 +731,8 @@ const filter = h("select", {
   "data-key": "apps:vm",
   onchange: () => {
     vmFilter = filter.value;
-    touched();
+    // at once: the screen is not drawn again while the choice has the focus
+    drawResults();
   },
 });
 const flat = h("button", { type: "button", "data-key": "apps:flat", onclick: () => setGrouped(false) });
@@ -779,43 +782,83 @@ function openButton(): HTMLElement | false {
   );
 }
 
+// drawResults draws the tiles again when what they show has changed: the
+// programs and their order, the search, the VMs' states, a launch under
+// way, the icons, the favorites and the shortcuts the menus name. A
+// redraw for anything else leaves them, with the pointer over a tile and
+// an open menu.
+function drawResults(): void {
+  const all = entries();
+  readIcons(all);
+  const shows = [
+    loaded,
+    all,
+    query.trim().toLowerCase(),
+    vmFilter,
+    grouped,
+    favorites(),
+    recent(),
+    (data.vms ?? []).map((vm) => [vm.name, vm.state]),
+    all.map((e) => launches.active(e.key)?.phase ?? ""),
+    iconsRead,
+    [...installedErrors.keys()],
+    shortcuts.map((sc) => [sc.key, sc.place, sc.missing]),
+  ];
+  redraw(resultsBox, shows, () => (loaded ? results(all) : [loading()]));
+}
+
 export function render(): HTMLElement {
   const vms = data.vms ?? [];
-  if (data.vms !== null && vms.map((vm) => vm.name).join(",") !== readNames) {
+  const names = vms.map((vm) => vm.name);
+  if (data.vms !== null && names.join(",") !== readNames) {
     void reload();
   }
-  head.replaceChildren(
+  // the buttons list the VMs they can act on
+  redraw(head, names, () => [
     h("div", null, h("h1", { class: "page-title" }, t.apps.title), h("p", { class: "page-sub" }, t.apps.text)),
     h("div", { class: "page-actions" }, openButton(), installButton()),
-  );
-  if (data.vms === null && data.errors.vms) {
-    body.replaceChildren(banner(t.vms.readError, data.errors.vms));
+  ]);
+  const unread = data.vms === null && data.errors.vms ? data.errors.vms : "";
+  const none = data.vms !== null && vms.length === 0;
+  redraw(body, [unread, none], () => {
+    if (unread !== "") {
+      return [banner(t.vms.readError, unread)];
+    }
+    if (none) {
+      return [empty("grid", t.apps.emptyTitle, t.apps.emptyText, button(t.apps.newVM, () => nav.go("create"), { kind: "primary", icon: "plus", key: "apps:create" }))];
+    }
+    return [toolbar, resultsBox];
+  });
+  if (unread !== "" || none) {
     return page;
   }
-  if (data.vms !== null && vms.length === 0) {
-    body.replaceChildren(empty("grid", t.apps.emptyTitle, t.apps.emptyText, button(t.apps.newVM, () => nav.go("create"), { kind: "primary", icon: "plus", key: "apps:create" })));
-    return page;
+  if (search.placeholder !== t.apps.search) {
+    search.placeholder = t.apps.search;
+    search.setAttribute("aria-label", t.apps.search);
   }
-  search.placeholder = t.apps.search;
-  search.setAttribute("aria-label", t.apps.search);
   if (search.value !== query) {
     search.value = query;
   }
-  if (vmFilter !== "all" && !vms.some((vm) => vm.name === vmFilter)) {
+  if (vmFilter !== "all" && !names.includes(vmFilter)) {
     vmFilter = "all";
   }
-  filter.replaceChildren(h("option", { value: "all" }, t.apps.allVMs), ...vms.map((vm) => h("option", { value: vm.name }, vm.name)));
-  filter.value = vmFilter;
-  filter.setAttribute("aria-label", t.apps.filter);
-  flat.textContent = t.apps.flat;
-  byVM.textContent = t.apps.grouped;
-  flat.setAttribute("aria-pressed", String(!grouped));
-  byVM.setAttribute("aria-pressed", String(grouped));
-  toolbar.lastElementChild!.setAttribute("aria-label", t.apps.layout);
-  resultsBox.replaceChildren(...((loaded ? results() : [loading()]).filter(Boolean) as (Node | string)[]));
-  if (body.firstElementChild !== toolbar) {
-    body.replaceChildren(toolbar, resultsBox);
+  // the list of the choice follows the VMs; the choice itself stays
+  redraw(filter, names, () => [h("option", { value: "all" }, t.apps.allVMs), ...names.map((name) => h("option", { value: name }, name))]);
+  if (filter.value !== vmFilter) {
+    filter.value = vmFilter;
   }
+  redraw(flat, null, () => [t.apps.flat]);
+  redraw(byVM, null, () => [t.apps.grouped]);
+  const label = (el: Element, name: string, value: string): void => {
+    if (el.getAttribute(name) !== value) {
+      el.setAttribute(name, value);
+    }
+  };
+  label(filter, "aria-label", t.apps.filter);
+  label(flat, "aria-pressed", String(!grouped));
+  label(byVM, "aria-pressed", String(grouped));
+  label(toolbar.lastElementChild!, "aria-label", t.apps.layout);
+  drawResults();
   return page;
 }
 

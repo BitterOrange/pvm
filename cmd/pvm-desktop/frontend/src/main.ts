@@ -3,7 +3,7 @@ import * as apps from "./apps";
 import * as create from "./create";
 import * as diag from "./diag";
 import * as launches from "./launch";
-import { button, callout, command, dialog, dropTip, fadeEdges, focusKey, h, held, iconButton, mono, refocus, spinner, tickClocks } from "./dom";
+import { button, callout, clearFocusWanted, command, dialog, dropTip, fadeEdges, focusKey, h, held, iconButton, mono, refocus, spinner, tickClocks } from "./dom";
 import * as exits from "./exits";
 import { language, onLanguage, t } from "./i18n";
 import { icon, type IconName } from "./icons";
@@ -189,7 +189,9 @@ nav.go = (id, vm, tab) => {
   apps.toggleLauncher(false);
   nav.current = id;
   screens[id].enter?.();
-  render(true);
+  // the focus does not follow a control of the screen that is left
+  clearFocusWanted();
+  render(true, true);
   view.querySelector(".page-body")?.scrollTo(0, 0);
   void refresh();
 };
@@ -327,7 +329,15 @@ function typing(): boolean {
   return at !== null && view.contains(at) && at.matches("input:not([type=checkbox]), select, textarea");
 }
 
-function render(force = false): void {
+// shownUptime is a VM's uptime as far as a screen shows it: whether the
+// VM runs, and for how many minutes. Every poll adds two seconds to the
+// number itself, which would draw the screen again for nothing.
+const shownUptime = (seconds: number): number => (seconds > 0 ? 1 + Math.floor(seconds / 60) : 0);
+
+// render draws the shell and, when what it shows changed, the screen.
+// entered is for the screen that has just opened: the control that had
+// the focus belongs to the one before.
+function render(force = false, entered = false): void {
   const st = data.state;
   const gated = !ready();
   // the bar stays: it holds the window buttons
@@ -368,7 +378,8 @@ function render(force = false): void {
   daemonStop.setAttribute("aria-disabled", String(busy.has("daemon")));
   version.textContent = st?.app_version ?? "";
 
-  const signature = JSON.stringify([language(), nav.current, nav.vm, data, busy.entries(), following.entries(), revision()]);
+  const vms = data.vms?.map((vm) => ({ ...vm, uptime_s: shownUptime(vm.uptime_s) })) ?? null;
+  const signature = JSON.stringify([language(), nav.current, nav.vm, { ...data, vms }, busy.entries(), following.entries(), revision()]);
   if (!force && signature === shown) {
     return;
   }
@@ -378,7 +389,7 @@ function render(force = false): void {
   }
   shown = signature;
   waiting = false;
-  const focused = document.activeElement instanceof HTMLElement && view.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
+  const focused = !entered && document.activeElement instanceof HTMLElement && view.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
   // a screen keeps its page and changes it in place; a gate is drawn anew
   const node = gated ? gate() : screens[nav.current].render();
   if (view.firstElementChild !== node) {

@@ -18,6 +18,7 @@ import {
   loading,
   mono,
   moreButton,
+  place,
   select,
   setFieldError,
   since,
@@ -864,7 +865,15 @@ function draw(): void {
   panel.setAttribute("aria-labelledby", "vmtab-" + tab);
   const top = h("div", { class: "vm-top" }, head(vm), tabList(vm));
   panel.replaceChildren(...([recovery(vm), ...panels[tab](vm)].filter(Boolean) as (Node | string)[]));
-  page.replaceChildren(top, panel);
+  // the panel stays in the page, so it keeps where it is scrolled to while
+  // the same tab of the same VM is drawn again, as when an action
+  // elsewhere starts or ends
+  place(page, [top, panel]);
+  const at = vm.name + "/" + tab;
+  if (panel.dataset.at !== at) {
+    panel.dataset.at = at;
+    panel.scrollTop = 0;
+  }
 }
 
 export function render(): HTMLElement {

@@ -61,6 +61,8 @@ pvm-desktop.exe
   - Images from `image.Supported()`, each marked when its golden image is cached. `pvm image list` prints file names, not the specs that `pvm create --image` takes.
   - Settings from `internal/config`.
 - **Polling.** The frontend drives it: it asks the backend for the VMs every 2 seconds while the window is visible, and every 10 seconds when minimized. Workspaces and exits are re-read after the app changes them and when the window gains focus. A VM's installed catalog apps are read when its app menu opens, as that request asks the guest.
+- **Redrawing.** A poll draws nothing by itself. The screen is drawn again when what it shows has changed, and a running VM's uptime counts for that by the minute, as the screens show it: the number itself grows with every poll. A screen keeps its page, its head and the body that scrolls, and draws again only the parts whose own data changed, so a redraw moves no scroll position, closes no open list of choices and takes no element out of the page that stays the same; an output keeps its place and where it is scrolled to while the buttons around it change. Ages ("3 minutes ago") count on by themselves.
+- **Focus.** A control that is disabled while its action runs gets the focus back when it is enabled again, so the keyboard keeps its place. That holds only while the user does nothing else: a press of the pointer anywhere else, the wheel, a key pressed while nothing has the focus, and another screen all end it, and a redraw never moves the focus to a control the user has left.
 
 ### Changing state
 
@@ -361,6 +363,7 @@ These land in the CLI and daemon before the app. Each is its own commit, with te
   - The made-up backend reports steps as pvm does, on a clock eight times as fast: a create from `ubuntu:24.04`, which is not prepared, with the bake's steps (bytes with a changing rate, packages, a download without a total, a percentage, and steps without a time), a start, an install of programs and of QEMU (`?mock=installing`).
   - Three names go wrong on purpose. A VM named `retry...` fails in the bake the first time, before it exists, and its retry goes on in the kept build VM. One named `stuck...` is created and fails its first start with `recovery: recreate`, as the listed VM `stuck` has. `broken` fails every start with `recovery: restart`.
   - The step trees, the times, both kinds of failed create, the notices and "Delete and create again" were run this way only; against a real daemon they are still to be run.
+  - So were the redraws: that a poll, and a redraw asked for while nothing changed, replace nothing on any screen and move no scroll position, and where the focus is after an exit's test, by what the user did meanwhile. The made-up backend reports a VM's power mode with the time it began, as the daemon does, so that only the uptime differs from one poll to the next.
 - **Core change tests:**
   - The resolve order with `default_vm`, including a deleted default VM.
   - The app working directory.

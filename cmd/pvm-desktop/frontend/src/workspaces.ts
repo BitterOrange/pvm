@@ -17,6 +17,7 @@ import {
   redraw,
   select,
   setFieldError,
+  since,
   stagger,
 } from "./dom";
 import { language, t } from "./i18n";
@@ -193,7 +194,9 @@ export function when(stamp: string): HTMLElement {
   if (stamp === "" || Number.isNaN(at.getTime())) {
     return h("span", null, t.workspaces.never);
   }
-  return h("time", { datetime: stamp, "data-tip": at.toLocaleString(language(), { dateStyle: "medium", timeStyle: "short" }) }, ago(stamp));
+  // the age counts on by itself: a page that shows it is not drawn again
+  // for that
+  return h("time", { datetime: stamp, "data-tip": at.toLocaleString(language(), { dateStyle: "medium", timeStyle: "short" }) }, since(at.getTime(), () => ago(stamp)));
 }
 
 // vmChip says what the VM of a workspace is doing: what needs it starts

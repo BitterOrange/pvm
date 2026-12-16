@@ -986,6 +986,10 @@ const planned: Planned = {
     }),
 };
 
+// As the daemon reports it: when the VM took its power mode, the same at
+// every read.
+const poweredSince = new Date(Date.now() - 95_000).toISOString();
+
 const backend: Backend = {
   State: () => (scene === "loading" ? never() : scene === "error" ? refuse("pvm.exe is not next to PVM Desktop (C:\\Users\\me\\pvm); run the pvm installer again") : Promise.resolve({ ...state })),
   VMs: async () =>
@@ -1014,7 +1018,7 @@ const backend: Backend = {
         autostart: m.autostart ?? false,
         power: m.state === "stopped" ? ("" as const) : settings.power === "off" ? ("full" as const) : m.name === "dev1" ? ("perf" as const) : ("eco" as const),
         power_reason: settings.power === "off" ? "off" : m.name === "dev1" ? "app" : "idle",
-        power_since: new Date(Date.now() - 95_000).toISOString(),
+        power_since: poweredSince,
         // as the daemon: a stopped VM is started, unless only a new one helps
         recovery: m.fix === undefined ? ("" as const) : m.state === "failed" ? m.fix : m.state !== "stopped" ? ("" as const) : m.fix === "recreate" ? ("recreate" as const) : ("start" as const),
       }))

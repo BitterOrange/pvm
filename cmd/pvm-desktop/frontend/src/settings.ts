@@ -1,14 +1,14 @@
 import { backend, errorText, type Settings } from "./api";
-import { badge, banner, button, callout, command, fold, h, loading, mono, select, tag, type Child } from "./dom";
+import { badge, banner, button, callout, command, fold, h, loading, mono, part, redraw, select, tag, type Child } from "./dom";
 import { choice, choose, t, type Choice } from "./i18n";
 import { icon } from "./icons";
 import { powerScheduling } from "./shell";
 import { act, busy, data, nav, toast } from "./store";
 import { chooseMotion, chooseTheme, chooseWhenStopped, motion, theme, whenStopped, type Motion, type Theme, type WhenStopped } from "./theme";
 
-// A section is a titled group of rows, as on the VM's Advanced tab.
-const section = (title: string, ...rows: Child[]): HTMLElement =>
-  h("section", { class: "section" }, h("h2", { class: "h2" }, title), h("div", { class: "panel" }, ...rows));
+// A section is a titled group of rows, as on the VM's Advanced tab. These
+// are what it holds: the section itself stays on the page.
+const section = (title: string, ...rows: Child[]): Child[] => [h("h2", { class: "h2" }, title), h("div", { class: "panel" }, ...rows)];
 
 // row is a setting with its words on the left and its control on the
 // right.
@@ -82,7 +82,7 @@ function toggle(id: string, label: string, hint: string, on: boolean, change: (o
   return row(label, hint, box);
 }
 
-function signIn(s: Settings): HTMLElement {
+function signIn(s: Settings): Child[] {
   return section(
     t.settings.signIn,
     toggle("settings-daemon-login", t.settings.daemonAtLogin, t.settings.daemonAtLoginHint, s.daemon_at_login, (on) => void act(["settings"], () => backend().SetDaemonAtLogin(on))),
@@ -94,7 +94,7 @@ function signIn(s: Settings): HTMLElement {
 
 // The language and the look are the window's own settings: they are not
 // in pvm's config, and choosing them runs no command.
-function general(): HTMLElement {
+function general(): Child[] {
   const lang = select(
     [
       { value: "system", label: t.settings.followSystem },
@@ -125,7 +125,7 @@ function general(): HTMLElement {
   return section(t.settings.general, row(t.settings.language, t.settings.languageHint, lang), row(t.settings.themeLabel, "", look), row(t.settings.motion, t.settings.motionHint, anim));
 }
 
-function appsPanel(): HTMLElement {
+function appsPanel(): Child[] {
   const when = select(
     [
       { value: "start", label: t.settings.whenStart },
@@ -137,15 +137,13 @@ function appsPanel(): HTMLElement {
   return section(t.settings.apps, row(t.settings.whenLabel, t.settings.whenHint, when));
 }
 
-function about(): HTMLElement {
+function about(): Child[] {
   const st = data.state!;
   const mismatch = st.daemon_version !== "" && st.app_version !== st.daemon_version;
   const value = (text: string): HTMLElement => (text === "" ? h("span", { class: "muted" }, t.settings.unknown) : mono(text));
   const accelerators: Record<string, string> = { whpx: t.settings.whpx, hvf: t.settings.hvf, kvm: t.settings.kvm, tcg: t.settings.tcg };
   const accelerator = accelerators[st.accel] ?? "";
-  return h(
-    "section",
-    { class: "section" },
+  return [
     h("h2", { class: "h2" }, t.settings.about),
     mismatch && callout("warn", "alert", ...t.settings.versions(st.app_version, st.daemon_version, mono("pvm upgrade"))),
     st.tcg_fallback > 0 && callout("warn", "alert", t.settings.fallback(st.tcg_fallback)),
@@ -190,25 +188,36 @@ function about(): HTMLElement {
       ),
       data.upgrade !== "" && h("div", { class: "panel-notes" }, h("div", { class: "upgrade-note" }, h("p", { class: "hint" }, t.settings.upgradeHow), command("pvm upgrade"))),
     ),
-  );
+  ];
 }
+
+// The page and its sections stay; each section is drawn again only when
+// what it shows changes, so the page keeps where it is scrolled to and a
+// control that did not change keeps the focus.
+const head = h("header", { class: "page-head" });
+const notice = h("div");
+const generalBox = h("section", { class: "section" });
+const signInBox = h("section", { class: "section" });
+const appsBox = h("section", { class: "section" });
+const advancedBox = h("section", { class: "section" });
+const aboutBox = h("section", { class: "section" });
+const page = h("div", { class: "page page--measure" }, head, h("div", { class: "page-body" }, notice, generalBox, signInBox, appsBox, advancedBox, aboutBox));
 
 export function render(): HTMLElement {
   const s = data.settings;
+  const st = data.state;
   const error = data.errors.settings ?? "";
-  return h(
-    "div",
-    { class: "page page--measure" },
-    h("header", { class: "page-head" }, h("div", null, h("h1", { class: "page-title" }, t.settings.title))),
-    h(
-      "div",
-      { class: "page-body" },
-      error !== "" && banner(t.settings.readError, error),
-      general(),
-      s ? signIn(s) : error === "" && loading(),
-      appsPanel(),
-      s && h("section", { class: "section" }, fold("settings:advanced", t.settings.advanced, t.settings.defaultVm, [h("div", { class: "panel" }, ...defaultVM(s))])),
-      data.state && about(),
-    ),
+  const working = busy.has("settings");
+  redraw(head, null, () => [h("div", null, h("h1", { class: "page-title" }, t.settings.title))]);
+  part(notice, error, () => [error !== "" && banner(t.settings.readError, error)]);
+  part(generalBox, [choice(), theme(), motion()], general);
+  part(signInBox, [s && [s.daemon_at_login, s.app_at_login, s.daemon_at_login_old, s.power], error !== "", working, powerScheduling()], () => (s ? signIn(s) : [error === "" && loading()]));
+  part(appsBox, whenStopped(), appsPanel);
+  part(advancedBox, [s?.default_vm, (data.vms ?? []).map((vm) => vm.name), working], () => (s ? [fold("settings:advanced", t.settings.advanced, t.settings.defaultVm, [h("div", { class: "panel" }, ...defaultVM(s))])] : []));
+  part(
+    aboutBox,
+    st && [st.app_version, st.daemon_version, st.accel, st.tcg_fallback, st.data_dir, st.qemu.default, data.upgrade, busy.has("settings:upgrade")],
+    () => (st ? about() : []),
   );
+  return page;
 }
