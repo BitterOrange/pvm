@@ -244,7 +244,7 @@ export function appConfigChoices(): Record<ChoiceSetting, { value: string; label
 // `pvm app config` has not been run for.
 export const newAppConfig: AppConfig = { clipboard: "off", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off", gpu: "off", motion: "default", motion_mode: "", virgl: false, virgl_next: false, virgl_ok: false };
 
-type Setting = Exclude<keyof AppConfig, ReadOnly>;
+export type Setting = Exclude<keyof AppConfig, ReadOnly>;
 
 // When a change takes effect: at once, for programs started afterwards,
 // or at the next start of an app.
@@ -331,6 +331,9 @@ export interface AppSettingsForm {
   // load shows the settings of a VM, or the ones a new VM gets.
   load(config: AppConfig): void;
   value(key: Setting): string;
+  // set puts one setting to a value, as a choice made elsewhere on the
+  // page does.
+  set(key: Setting, value: string): void;
   // change holds what differs from what was loaded, "" for the rest: the
   // renderer CPUs only once moved or typed, as a stored number above the
   // VM's vCPUs shows at the end of the slider.
@@ -486,6 +489,10 @@ export function appSettingsForm(prefix: string, opts: { live: boolean; vm?: stri
       }
     },
     value: (key) => controls[key].value(),
+    set(key, value) {
+      controls[key].load(value);
+      rows.find((r) => r.key === key)?.draw();
+    },
     change: () => Object.fromEntries(rows.map((r) => [r.key, now ? controls[r.key].sends(now[r.key]) : controls[r.key].value()])) as unknown as AppConfig,
     changes: () => rows.filter((r) => now !== null && controls[r.key].sends(now[r.key]) !== "").length,
     label() {

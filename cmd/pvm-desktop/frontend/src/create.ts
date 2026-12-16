@@ -1,12 +1,13 @@
 import { backend, type CatalogApp, type CreateRequest, errorText, type Image, type QEMUBuild, type Task } from "./api";
 import { banner, button, callout, command, field, focusKey, fold, h, input, mono, redraw, select, type Child } from "./dom";
+import { folded, settingsGuide } from "./guide";
 import { onLanguage, t } from "./i18n";
 import { icon } from "./icons";
 import { cpuControl, sizeControl } from "./resources";
 import { stepTree, type Tree } from "./progress";
 import { actStart, createForm, data, nav, onChange, refresh, toast } from "./store";
 import * as tasks from "./tasks";
-import { appSettingsForm, configFlags, exitChoices, newAppConfig, qemuControls, settingRows, stageBars } from "./vms";
+import { appSettingsForm, configFlags, exitChoices, newAppConfig, qemuControls, stageBars } from "./vms";
 
 // The CLI's rules: vm.ValidateName and the user rule of vm.ValidateSpec.
 const nameRule = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/;
@@ -24,9 +25,13 @@ const disk = sizeControl("create:disk", () => t.create.disk, 10, 1);
 const diskMost = 500;
 const exit = select([], "");
 const qemu = qemuControls();
-// the App settings in the same groups and controls as the dialog
+// The App settings as the dialog holds them. The form starts from what
+// pvm gives a new VM; the guide shows what passes between this computer
+// and the VM's windows, and sets it through this form.
 const settings = appSettingsForm("create", { live: false });
 settings.load(newAppConfig);
+const guide = settingsGuide(settings, "create");
+guide.sync();
 const renderCpus = settings.render;
 // kept holds the last request made under each name until it succeeds or
 // the form is reset: a failed create whose VM does not exist runs again
@@ -64,8 +69,6 @@ const problem = h("div", { class: "slot" });
 const filledNote = h("div", { class: "slot" });
 // the commands the form will run, as it is filled in
 const preview = h("div", { class: "cmd-list" });
-// App settings show on request, as their defaults suit most VMs
-let showSettings = false;
 
 let images: Image[] = [];
 let catalog: CatalogApp[] | null = null;
@@ -193,7 +196,16 @@ function fillPrograms(): void {
   if (catalog.length === 0) {
     programs.replaceChildren(h("p", { class: "hint" }, t.create.catalogEmpty));
   }
+  tellPicked();
 }
+
+// tellPicked tells the guide which graphical programs are ticked: they
+// are what its hint about the keyring and the clipboard is for.
+function tellPicked(): void {
+  const ticked = new Set(programBoxes.filter((b) => b.checked).map((b) => b.value));
+  guide.picked((catalog ?? []).filter((app) => app.window && ticked.has(app.id)).map((app) => app.name));
+}
+programs.addEventListener("change", tellPicked);
 
 function showProblem(): void {
   redraw(problem, failure, () => [failure && banner(failure.what === "" ? "" : t.create[failure.what], failure.detail)]);
@@ -201,7 +213,6 @@ function showProblem(): void {
 
 function showFilled(): void {
   redraw(filledNote, filled?.name ?? "", () => [filled && callout("info", "note", ...t.create.filledFrom(h("strong", { lang: "en" }, filled.name)))]);
-  settingsHint.hidden = filled !== null;
 }
 
 function showExitWarning(): void {
@@ -314,8 +325,11 @@ function reset(): void {
   kept.clear();
   tasks.offersChanged();
   programBoxes.forEach((b) => (b.checked = false));
+  tellPicked();
   settings.load(newAppConfig);
   renderCpus.load(newAppConfig.render_cpus);
+  guide.sync();
+  guide.more(false);
   qemu.build.value = "default";
   for (const el of checks.map(([control]) => control)) {
     complain(el, "", el.closest(".field")?.querySelector(".field-error"));
@@ -352,8 +366,10 @@ function prefill(r: CreateRequest): void {
   }
   settings.load(config);
   fitRender();
-  // a setting that is not the default shows without being asked for
-  showSettings = settingKeys.some((key) => config[key] !== newAppConfig[key]);
+  guide.sync();
+  // a setting of display or performance that is not the default shows
+  // without being asked for
+  guide.more(folded.some((key) => config[key] !== newAppConfig[key]));
   askedApps = [...r.apps];
   label();
 }
@@ -403,15 +419,7 @@ function chosenBuild(): QEMUBuild | undefined {
 const head = h("header", { class: "page-head" });
 const submit = h("button", { type: "submit", class: "btn btn--primary", "data-key": "create:submit" });
 const advancedHint = h("span", { class: "hint" });
-// that the settings are the defaults, which those of a filled-in form are not
-const settingsHint = h("p", { class: "hint" });
 const resourcesHint = h("span", { class: "hint" });
-const settingsBody = h("div", { class: "slot" });
-const settingsToggle = button("", () => {
-  showSettings = !showSettings;
-  label();
-  focusKey("create:settings");
-}, { size: "sm", kind: "ghost", key: "create:settings" });
 const form = h("form", {
   class: "form form--create",
   id: "create-form",
@@ -421,7 +429,12 @@ const form = h("form", {
     failure = null;
     showProblem();
     if (!validate()) {
-      form.querySelector<HTMLElement>("[aria-invalid]")?.focus();
+      const bad = form.querySelector<HTMLElement>("[aria-invalid]");
+      // a field in a part that is folded shut shows first
+      for (let part = bad?.closest("details"); part; part = part.parentElement?.closest("details")) {
+        part.open = true;
+      }
+      bad?.focus();
       return;
     }
     const r = request();
@@ -447,10 +460,6 @@ const block = (title: string, hint: string, ...content: Child[]): HTMLElement =>
 function label(): void {
   const c = t.create;
   head.replaceChildren(h("div", null, h("h1", { class: "page-title" }, c.title), h("p", { class: "page-sub" }, c.lede)));
-  settingsToggle.textContent = showSettings ? c.hide : c.show;
-  settingsToggle.setAttribute("aria-expanded", String(showSettings));
-  settingsHint.textContent = c.settingsHint;
-  settingsBody.replaceChildren(...(showSettings ? [settingRows(settings, "create")] : []));
   const advanced = fold("create:qemu", c.advanced, "", [h("div", { class: "form-grid form-grid--2" }, qemu.el)]);
   advanced.querySelector("summary")?.append(advancedHint);
   form.replaceChildren(
@@ -459,18 +468,14 @@ function label(): void {
     h("section", { class: "panel panel--pad" }, h("div", { class: "block-head" }, h("h2", { class: "block-title" }, c.resources), resourcesHint), cpus.field, mem.field, disk.field),
     block("", "", exitWarning, field(c.exit, exit, c.exitHint)),
     block(c.programs, c.programsHint, programs),
-    h(
-      "section",
-      { class: "panel panel--pad" },
-      h("div", { class: "block-head" }, h("h2", { class: "block-title" }, c.windows), settingsToggle),
-      settingsHint,
-      settingsBody,
-    ),
+    block(c.windows, c.settingsHint, guide.el),
     advanced,
     h("section", { class: "panel panel--pad panel--sunken" }, h("div", { class: "block-head" }, h("h2", { class: "block-title" }, c.willRun)), preview),
     h("div", { class: "row-gap" }, submit, button(c.reset, reset, { kind: "ghost", key: "create:reset" })),
   );
+  // the rows first: the guide lays those of display and performance out
   settings.label();
+  guide.label();
   cpus.label();
   mem.label();
   disk.label();
