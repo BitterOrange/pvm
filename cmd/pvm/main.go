@@ -28,7 +28,7 @@ vm:
   exec          run a command via the guest agent (no network needed): pvm exec [--yes] [dev1] cmd...
   logs          stream a vm console: pvm logs [dev1] [--follow] [--tail N]
   desktop       open the vm's xfce desktop: pvm desktop [dev1] [--legacy|--modern] [--open] [--stop] [--size WxH] [--public] [--yes]
-                (--legacy, the default: a noVNC page; --modern: an xpra window with the vm's app settings)
+                (default / --modern: an xpra window with the vm's app settings; --legacy: a noVNC page in a browser)
   app           show one vm app as a host window (xpra): pvm app [dev1] -- gedit | pvm app [dev1] https://example.com
                 [--name ID] [--kiosk] [--no-attach] [--yes]; pvm app ls [vm] | stop [dev1] <id>|--all | attach [dev1]
                 pvm app config [dev1] [--clipboard off|to-guest|to-host|both] [--drop on|off] [--audio off|out|both] [--motion default|system|reduce|full]
@@ -132,6 +132,11 @@ create options:
   --smbios-spoof  spoof dmi as a dell optiplex desktop
   --share MODE  private (default), global, or none
   --qemu BUILD  pin the vm to a QEMU build: a pvm-qemu tag or official (default: follow the default build)
+  --clipboard M app clipboard sharing: off, to-guest, to-host, or both
+  --drop M      app file drag-and-drop into ~/Downloads: off or on
+  --audio M     app audio: out (speakers), both (speakers + mic), or off
+  --keyring M   app login keyring: off or host (auto-unlocked from host password)
+  -y, --yes     skip interactive functional settings prompts and accept defaults
   --no-start    create disk and metadata without starting the vm
   --no-wait     return before cloud-init finishes
 

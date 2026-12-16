@@ -133,25 +133,24 @@ pvm route ls                     # shows rules, per-VM routes, and the cluster d
 - A VM with an explicit `--via direct` uses host egress for unmatched traffic even when a cluster default exit is set; explicit rules still take precedence.
 - Same fail-closed semantics as per-VM routes: if the default tunnel dies, every VM following it goes offline. A VM whose own exit is down stays offline too; it does not fall back to the default exit.
 
-### 4. Browser desktop (native XFCE)
+### 4. Desktop (native XFCE)
 
 ```bash
 pvm desktop dev1
+# default (--modern): opens XFCE as one Xpra window on the host, with the VM's app settings
+pvm desktop dev1 --legacy
 # prints http://127.0.0.1:<port>/vnc.html#password=... — open in a browser, no login page
-pvm desktop dev1 --public
+pvm desktop dev1 --legacy --public
 # optional: listen on 0.0.0.0 so another device can use http://<host-ip>:<port>/vnc.html#password=...
 pvm desktop dev1 --stop
-# stops the noVNC page and the --modern window alike
-pvm desktop dev1 --modern
-# the same desktop as one Xpra window on the host, like pvm app (opt-in)
+# stops the Xpra desktop window and the --legacy noVNC page alike
 ```
 
 - Requires a VM built from a **golden image** (XFCE + TigerVNC + noVNC preinstalled). Base images lack the desktop packages and `pvm desktop` says so (a 503 means the VM is still booting — retry shortly).
 - This is the VM's own desktop (not a container): the filesystem, users, and processes are the same machine you see over SSH, including the `/share` mount.
-- The session persists inside the VM (closing the browser changes nothing); timezone/locale follow the VM's region profile. `--open` opens the system browser. The desktop follows the browser window size; `--size 2560x1440` sets the size it starts with.
+- By default (`--modern`), `pvm desktop` runs a second Xpra server in desktop mode on display `:101`, next to the `pvm app` one on `:100`; the window follows the VM's `pvm app config` (clipboard, drop, audio, scale) and takes the host input method, and `pvm app config` reopens it to apply a change. Resizing the window resizes the desktop; `--size` is the size it starts with. When run from inside a workspace, it also opens Thunar on the matching guest workspace folder. Logging out of XFCE closes the window. Both desktops can run at once, as two XFCE sessions of the same user.
+- `--legacy` opens the noVNC browser session; it persists inside the VM (closing the browser changes nothing), and `--open` / `--public` apply to `--legacy` only. `--public` makes the daemon's listener listen on `0.0.0.0` and returns an `0.0.0.0` URL; use the host's actual LAN/VPN IP when connecting remotely. Switching between public and loopback keeps the same desktop session.
 - On VMs with `pvm.stream`, the desktop is not a port map and does not show in `pvm map ls`: the daemon's listener carries it over the channel, bypassing the gateway VM. Desktop maps created by older versions are removed the next time `pvm desktop` runs. VMs without the port keep their existing gateway map/relay and migrate automatically after a restart; app and other stream-only features need that restart first.
-- `--public` makes the daemon's listener listen on `0.0.0.0` and returns an `0.0.0.0` URL; use the host's actual LAN/VPN IP when connecting remotely. Switching between public and loopback keeps the same desktop session.
-- `--modern` runs a second Xpra server, in desktop mode on display `:101`, next to the `pvm app` one on `:100`; the window follows the VM's `pvm app config` (clipboard, drop, audio, scale) and takes the host input method, and `pvm app config` reopens it to apply a change. Resizing the window resizes the desktop; `--size` is the size it starts with. `--public` and `--open` belong to the noVNC page and are refused with `--modern`, and so is `--legacy`. Logging out of XFCE closes the window. Both desktops can run at once, as two XFCE sessions of the same user.
 - Snap apps (Ubuntu's Firefox included) cannot start in either desktop: snapd tracks an app through the systemd user bus, and each desktop has a D-Bus session of its own, kept apart from `pvm app`'s. pvm puts a guard in front of `/usr/bin/snap` (dpkg-divert; the real command is `/usr/bin/snap.real`), installed in Ubuntu golden images and each time a desktop starts; started from the menu, a terminal or as the web browser, a snap app shows a dialog naming `pvm app <vm> -- <app>` instead. Outside the desktops (`pvm app`, ssh, snap's services) snap is unchanged.
 - Clipboard is enabled by default in noVNC. Open the Clipboard panel on the left and grant clipboard read/write permission in Chrome when prompted; loopback URLs are considered secure contexts. Golden images include Noto fonts for CJK and the other major scripts, color emoji, and an IBus pinyin input method, with `ibus-daemon` started in each desktop session. This only adds display support and Chinese input; the default locale remains `en_US.UTF-8`.
 

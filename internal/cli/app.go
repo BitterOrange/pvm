@@ -344,10 +344,10 @@ func CmdApp(args []string) int {
 		if out.DesktopAttached {
 			var att appAttach
 			if err := c.Post("/v1/vms/"+vmName+"/desktop/xpra?force=1", nil, &att); err != nil {
-				return fatalf("the setting is saved, but opening the desktop again failed: %v; run pvm desktop %s --modern", err, vmName)
+				return fatalf("the setting is saved, but opening the desktop again failed: %v; run pvm desktop %s", err, vmName)
 			}
 			if err := startXpraClient(vmName, att); err != nil {
-				return fatalf("the setting is saved, but opening the desktop again failed: %v; run pvm desktop %s --modern", err, vmName)
+				return fatalf("the setting is saved, but opening the desktop again failed: %v; run pvm desktop %s", err, vmName)
 			}
 			fmt.Printf("opened the desktop of %s again, so it applies there now\n", vmName)
 		}

@@ -141,9 +141,9 @@ Changes made with `pvm app config` apply to open windows at once. See [docs/desi
 
 ### Desktop
 
-`pvm desktop dev1` opens the VM's XFCE desktop in a browser tab through noVNC, on a loopback URL. `--public` listens on all interfaces and still requires the VNC password.
+`pvm desktop dev1` opens the VM's XFCE desktop in one window on the host through Xpra (the default; `--modern` is accepted as an alias), with the VM's `pvm app config` settings for the clipboard, file drops and sound, and the host input method. Resizing the window resizes the desktop; run from inside a workspace, it also opens the file manager on the workspace folder.
 
-`pvm desktop dev1 --modern` opens the same desktop in one window on the host, through Xpra like `pvm app`, with the VM's `pvm app config` settings for the clipboard, file drops and sound, and the host input method. Resizing the window resizes the desktop. It is opt-in for now; `--legacy` names the noVNC page, which is the default while `--modern` remains opt-in. `pvm desktop dev1 --stop` stops either.
+`pvm desktop dev1 --legacy` opens the same desktop in a browser tab through noVNC on a loopback URL (`--open` opens the browser; `--public` listens on all interfaces and still requires the VNC password). `pvm desktop dev1 --stop` stops either.
 
 Snap apps, such as Ubuntu's Firefox, cannot start in either desktop; trying shows a dialog that names the `pvm app` command to use instead.
 

@@ -141,9 +141,9 @@ pvm app stop dev1 --all
 
 ### 桌面
 
-`pvm desktop dev1` 通过 noVNC 在浏览器标签页里打开虚拟机的 XFCE 桌面，地址只在本机回环上。`--public` 监听所有网卡，仍需要 VNC 密码。
+`pvm desktop dev1` 默认通过 Xpra 把虚拟机的 XFCE 桌面作为宿主机上的一个窗口打开（`--modern` 保留为同义参数），沿用该虚拟机 `pvm app config` 的剪贴板、文件拖放和声音设置，并支持宿主机输入法。调整窗口大小时桌面随之改变；在工作区目录下运行时还会在桌面中直接打开对应工作区文件夹。
 
-`pvm desktop dev1 --modern` 把同一个桌面作为宿主机上的一个窗口打开，和 `pvm app` 一样经由 Xpra，沿用该虚拟机 `pvm app config` 的剪贴板、文件拖放和声音设置，并支持宿主机输入法。调整窗口大小时桌面随之改变。目前需要显式选择；`--legacy` 表示 noVNC 页面，`--modern` 目前仍需显式选择。`pvm desktop dev1 --stop` 停止任一种。
+`pvm desktop dev1 --legacy` 通过 noVNC 在浏览器标签页里打开同一个桌面（回环地址；`--open` 自动打开浏览器，`--public` 监听所有网卡且仍需 VNC 密码）。`pvm desktop dev1 --stop` 停止任一种。
 
 snap 应用（例如 Ubuntu 的 Firefox）在两种桌面里都无法启动；尝试启动时会弹窗说明，并给出改用的 `pvm app` 命令。
 
