@@ -95,7 +95,7 @@ pvm exit add my-exit --server vps.example.com:18443 --token YOUR_TOKEN   # your 
 pvm exit add-warp my-warp                                                # Cloudflare WARP, nothing to deploy
 pvm exit import my-sub --file clash.yaml --select NODE                   # a Clash/Mihomo/Surge node
 pvm exit import my-sub --subscription - --select NODE < link.txt         # from a subscription link, updated daily
-pvm exit test my-sub                                                     # each node: reachable, latency, bandwidth
+pvm exit test my-sub                                                     # each node: TCP latency + UDP (add --speed for bandwidth)
 pvm exit set my-sub --chain RELAY,NODE                                   # switch node or chain
 pvm route dev1 --via my-exit
 pvm route default --via my-exit                       # every VM without its own route

@@ -426,6 +426,10 @@ func TestActionArgv(t *testing.T) {
 		{"add warp", task(func() (Task, error) { return app.AddWarpExit("my-warp") }), []string{"exit add-warp my-warp"}, ""},
 		{"test exit", task(func() (Task, error) { return app.TestExit("my-exit", false) }), []string{"exit test my-exit"}, ""},
 		{"speed test", task(func() (Task, error) { return app.TestExit("my-exit", true) }), []string{"exit test my-exit --speed"}, ""},
+		{"test exit with", task(func() (Task, error) {
+			return app.TestExitWith("my-exit", ExitTestRequest{Speed: true, Transport: "both", Concurrency: 4})
+		}), []string{"exit test my-exit --speed --transport both --concurrency 4"}, ""},
+		{"set exit transport", task(func() (Task, error) { return app.SetExitTransport("my-exit", "tcp") }), []string{"exit set my-exit --transport tcp"}, ""},
 		{"remove exit", task(func() (Task, error) { return app.RemoveExit("my-exit", "noexit", true) }),
 			[]string{"route rm 1", "route rm 0", "route add proxy --domain-suffix example.com --via noexit", "route add proxy --domain-suffix example.org --via noexit", "exit rm my-exit"}, ""},
 		{"deploy exit", task(func() (Task, error) { return app.DeployExit("my-vps", "root@vps.example.com", "auto") }),
@@ -1290,8 +1294,8 @@ var boundMethods = []string{
 	"OpenWorkspaceFolder", "OpenWorkspaceTerminal", "PickFolder", "PickMihomoFile", "PickQEMUArchive", "PickSaveFile", "Ports",
 	"QEMUBuilds", "QEMULeftovers", "QEMUPinned", "ReadMihomoNodes", "RemoveExit", "RemoveMount", "RemoveQEMU", "RemoveShortcut", "RemoveSnapshot", "RemoveWorkspace", "ResizeVM", "RestartVM", "RouteRules",
 	"RunApp", "RunCatalogApp", "RunWorkspaceApp", "SaveRouteRules", "SaveSnapshot", "SetAppAtLogin", "SetDaemonAtLogin",
-	"SetDefaultExit", "SetDefaultVM", "SetExitOptions", "SetMihomoChain", "SetMihomoUpdateEvery", "SetPower", "SetVMAutostart", "SetVMExit", "SetVMQEMU", "Settings", "Shortcuts", "Snapshot", "StartDaemon", "StartVM",
-	"State", "StopDaemon", "StopTask", "StopVM", "SyncWorkspace", "TakeLaunches", "TestExit", "UnmapPort", "UpdateMihomoExit", "Upgrade", "UseOfficialQEMU", "UseQEMU", "VMs",
+	"SetDefaultExit", "SetDefaultVM", "SetExitOptions", "SetExitTransport", "SetMihomoChain", "SetMihomoUpdateEvery", "SetPower", "SetVMAutostart", "SetVMExit", "SetVMQEMU", "Settings", "Shortcuts", "Snapshot", "StartDaemon", "StartVM",
+	"State", "StopDaemon", "StopTask", "StopVM", "SyncWorkspace", "TakeLaunches", "TestExit", "TestExitWith", "UnmapPort", "UpdateMihomoExit", "Upgrade", "UseOfficialQEMU", "UseQEMU", "VMs",
 	"Workspaces",
 }
 

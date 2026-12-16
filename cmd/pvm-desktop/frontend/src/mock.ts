@@ -1281,8 +1281,25 @@ const backend: Backend = {
     ),
   TestExit: (name, speed) =>
     exitNode(name)?.kind === "mihomo"
-      ? one("Test exit " + name, "pvm exit test " + name, ["probing " + name + " through its Mihomo core on the gateway...", "egress=ok: public exit ip=203.0.113.30 via cloudflare country=JP tz=Asia/Tokyo"])
-      : one("Test exit " + name, "pvm exit test " + name + (speed ? " --speed" : ""), ["handshake: ok", "dns: ok", ...(speed ? ["down 182 Mbit/s, up 41 Mbit/s"] : []), name + ": ok"]),
+      ? one("Test exit " + name, "pvm exit test " + name + (speed ? " --speed" : ""), ["probing " + name + " through its Mihomo core on the gateway...", "egress=ok: public exit ip=203.0.113.30 via cloudflare country=JP tz=Asia/Tokyo"])
+      : one("Test exit " + name, "pvm exit test " + name + (speed ? " --speed" : ""), ["wireguard handshake: ok (18 ms)", "tcp /ping: ok (22 ms)", "udp probe: ok (24 ms)", "icmp probe: ok (21 ms)", ...(speed ? ["avg: 18.2 MB/s, rtt 22ms"] : []), name + ": ok"]),
+  TestExitWith: (name, req) => {
+    const flags = [
+      req.speed ? "--speed" : "",
+      req.transport ? "--transport " + req.transport : "",
+      req.node ? "--node " + req.node : "",
+      req.chain_only ? "--chain-only" : "",
+      req.concurrency > 0 ? "--concurrency " + req.concurrency : "",
+    ].filter(Boolean);
+    return one("Test exit " + name, ["pvm exit test", name, ...flags].join(" "), ["wireguard handshake: ok (18 ms)", "tcp /ping: ok (22 ms)", "udp probe: ok (24 ms)", "icmp probe: ok (21 ms)", ...(req.speed ? ["avg: 18.2 MB/s, rtt 22ms"] : [])]);
+  },
+  SetExitTransport: (name, transport) =>
+    one("Change transport of " + name + " to " + transport, "pvm exit set " + name + " --transport " + transport, ["exit " + JSON.stringify(name) + " transport: " + (transport === "auto" ? "udp" : transport)], () => {
+      const n = exitNode(name);
+      if (n && n.kind === "agent") {
+        n.transport = transport === "auto" ? "udp" : transport;
+      }
+    }),
   RemoveExit: (name, moveTo, confirmed) => {
     const own = machines.filter((m) => m.route === name);
     const first = routeRules.findIndex((r) => r.action === "proxy" && r.exit === name);
@@ -1498,9 +1515,10 @@ const backend: Backend = {
     const nodes: Record<string, NodeHealth> = {};
     (n.pool ?? []).forEach((x, i) => {
       const reachable = i % 5 !== 4;
-      nodes[x] = { reachable, latency_ms: reachable ? 90 + ((i * 137) % 900) : 0, error: reachable ? "" : "timed out", mbps: reachable && i % 2 === 0 ? 20 + ((i * 31) % 180) : 0, speed_at: reachable && i % 2 === 0 ? hoursAgo(2) : "" };
+      const udp = reachable && i % 3 !== 2;
+      nodes[x] = { reachable, latency_ms: reachable ? 90 + ((i * 137) % 900) : 0, udp, udp_error: reachable && !udp ? "udp associate rejected" : "", error: reachable ? "" : "timed out", mbps: reachable && i % 2 === 0 ? 20 + ((i * 31) % 180) : 0, speed_at: reachable && i % 2 === 0 ? hoursAgo(2) : "" };
     });
-    const chain = (n.chain?.length ?? 0) > 1 ? { reachable: true, latency_ms: 420, error: "", mbps: 0, speed_at: "" } : null;
+    const chain = (n.chain?.length ?? 0) > 1 ? { reachable: true, latency_ms: 420, udp: true, udp_error: "", error: "", mbps: 0, speed_at: "" } : null;
     return { tested_at: hoursAgo(0.2), nodes, chain };
   },
   UpdateMihomoExit: (name) => {
