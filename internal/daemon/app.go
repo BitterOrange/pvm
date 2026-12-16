@@ -844,6 +844,11 @@ fi
 	for i, w := range a.Argv {
 		words[i] = shellQuote(w)
 	}
+	extraDirArg := ""
+	if cwd != "" && len(a.Argv) == 1 && path.Base(a.Argv[0]) == "thunar" {
+		// Thunar hands off to a running daemon over D-Bus without inheriting cwd.
+		extraDirArg = ` "$dir"`
+	}
 	return `set -e
 set -- ` + strings.Join(words, " ") + `
 if ! command -v "$1" >/dev/null 2>&1; then
@@ -854,7 +859,7 @@ fi
 shift
 ` + snapPlugsFirst("${prog##*/}") + `systemctl --user reset-failed ` + unit + ` >/dev/null 2>&1 || true
 before=$(DISPLAY=` + appDisplay + ` wmctrl -l 2>/dev/null | awk '{print $1}')
-systemd-run --user --quiet --collect --unit=` + unit + workDirOpt + ` ` + appXEnv + ` $nocsd $gpuenv -- "$prog" $gpu $motion "$@"
+systemd-run --user --quiet --collect --unit=` + unit + workDirOpt + ` ` + appXEnv + ` $nocsd $gpuenv -- "$prog" $gpu $motion "$@"` + extraDirArg + `
 ` + pinWait + `# up to 2 s for a new window. An app that ends without one failed; one
 # that hands its window to a running instance, as Thunar does, ends with
 # one, and a unit that ended is gone (--collect) with its exit status.
