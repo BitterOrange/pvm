@@ -1630,6 +1630,11 @@ textarea {
 .feature-options[data-count="4"] {
   gap: 8px;
 }
+/* the lines fill the note, so that their buttons stand in one column */
+.guide-hint .callout > div {
+  flex: 1;
+  min-width: 0;
+}
 .guide-hint .callout ul {
   margin: 6px 0 2px;
 }
