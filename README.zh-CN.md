@@ -95,7 +95,7 @@ pvm exit add my-exit --server vps.example.com:18443 --token YOUR_TOKEN   # 自�
 pvm exit add-warp my-warp                                                # Cloudflare WARP，无需部署
 pvm exit import my-sub --file clash.yaml --select NODE                   # Clash/Mihomo/Surge 节点
 pvm exit import my-sub --subscription - --select NODE < link.txt         # 来自订阅链接，每天更新
-pvm exit test my-sub                                                     # 每个节点：能否连通、延迟、带宽
+pvm exit test my-sub                                                     # 每个节点：TCP 延迟与 UDP（加 --speed 测带宽）
 pvm exit set my-sub --chain RELAY,NODE                                   # 切换节点或链路
 pvm route dev1 --via my-exit
 pvm route default --via my-exit                       # 所有没有单独设置路由的虚拟机

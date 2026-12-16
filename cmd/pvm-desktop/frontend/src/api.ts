@@ -176,9 +176,20 @@ export interface Subscription {
 export interface NodeHealth {
   reachable: boolean;
   latency_ms: number;
+  udp: boolean;
+  udp_error: string;
   error: string;
   mbps: number; // measured at speed_at
   speed_at: string; // RFC 3339; "" when bandwidth was never measured
+}
+
+// Options for TestExitWith (protocol/transport selection, Mihomo subset, concurrency).
+export interface ExitTestRequest {
+  speed: boolean;
+  transport: string;
+  node: string;
+  chain_only: boolean;
+  concurrency: number;
 }
 
 // The last test of a mihomo exit's nodes; tested_at is "" before the first.
@@ -442,6 +453,8 @@ export interface Backend {
   AddExit(request: AddExitRequest): Promise<Task>;
   AddWarpExit(name: string): Promise<Task>;
   TestExit(name: string, speed: boolean): Promise<Task>;
+  TestExitWith(name: string, request: ExitTestRequest): Promise<Task>;
+  SetExitTransport(name: string, transport: string): Promise<Task>;
   // moveTo is where the default route, VMs and rules using it go first
   RemoveExit(name: string, moveTo: string, confirmed: boolean): Promise<Task>;
   DeployExit(name: string, ssh: string, transport: string): Promise<Task>;

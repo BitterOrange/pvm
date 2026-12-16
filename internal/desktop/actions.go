@@ -860,6 +860,15 @@ func (a *App) AddWarpExit(name string) (Task, error) {
 	return a.runTask("Add exit "+name, one("exit", "add-warp", name)), nil
 }
 
+// ExitTestRequest configures `pvm exit test` beyond the simple speed toggle.
+type ExitTestRequest struct {
+	Speed       bool   `json:"speed"`
+	Transport   string `json:"transport"` // "", "configured", "udp", "tcp", "both"
+	Node        string `json:"node"`
+	ChainOnly   bool   `json:"chain_only"`
+	Concurrency int    `json:"concurrency"`
+}
+
 func (a *App) TestExit(name string, speed bool) (Task, error) {
 	if err := a.native(); err != nil {
 		return Task{}, err
@@ -872,6 +881,58 @@ func (a *App) TestExit(name string, speed bool) (Task, error) {
 		argv = append(argv, "--speed")
 	}
 	return a.runTask("Test exit "+name, one(argv...)), nil
+}
+
+func (a *App) TestExitWith(name string, req ExitTestRequest) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if err := checkExit(name); err != nil {
+		return Task{}, err
+	}
+	argv := []string{"exit", "test", name}
+	if req.Speed {
+		argv = append(argv, "--speed")
+	}
+	if req.Transport != "" {
+		switch req.Transport {
+		case "configured", "udp", "tcp", "both":
+			argv = append(argv, "--transport", req.Transport)
+		default:
+			return Task{}, fmt.Errorf("invalid transport %q (want configured, udp, tcp or both)", req.Transport)
+		}
+	}
+	if req.Node != "" {
+		if strings.HasPrefix(req.Node, "-") || strings.ContainsAny(req.Node, "\n\r") {
+			return Task{}, fmt.Errorf("%q is not a node name", req.Node)
+		}
+		argv = append(argv, "--node", req.Node)
+	}
+	if req.ChainOnly {
+		argv = append(argv, "--chain-only")
+	}
+	if req.Concurrency > 0 {
+		if req.Concurrency > 32 {
+			req.Concurrency = 32
+		}
+		argv = append(argv, "--concurrency", strconv.Itoa(req.Concurrency))
+	}
+	return a.runTask("Test exit "+name, one(argv...)), nil
+}
+
+func (a *App) SetExitTransport(name, transport string) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if err := checkExit(name); err != nil {
+		return Task{}, err
+	}
+	switch transport {
+	case "auto", "udp", "tcp":
+	default:
+		return Task{}, fmt.Errorf("invalid transport %q (want auto, udp or tcp)", transport)
+	}
+	return a.runTask("Change transport of "+name+" to "+transport, one("exit", "set", name, "--transport", transport)), nil
 }
 
 // RemoveExit removes exit name. `pvm exit rm` does not look at who uses
