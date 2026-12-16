@@ -371,6 +371,8 @@ func CmdApp(args []string) int {
 		return 0
 	case "__clipboard":
 		return cmdAppClipboardBridge(p, args[1:])
+	case "__drop":
+		return cmdAppDrop(p, args[1:])
 	}
 	return cmdAppStart(p, args)
 }
@@ -748,7 +750,13 @@ func startXpraClientAt(vm, client string, att appAttach) error {
 		args = append(args, "--opengl=no")
 	}
 	c := exec.Command(client, args...)
-	if env := xpraClientEnv(runtime.GOOS, att.Scale, att.Drop); len(env) > 0 {
+	env := xpraClientEnv(runtime.GOOS, att.Scale, att.Drop)
+	if att.Drop {
+		if self, err := os.Executable(); err == nil && self != "" {
+			env = append(env, "PVM_DROP_VM="+vm, "PVM_DROP_BIN="+self)
+		}
+	}
+	if len(env) > 0 {
 		c.Env = append(os.Environ(), env...)
 	}
 	logPath := filepath.Join(filepath.Dir(att.PasswordFile), "client.log")
@@ -834,6 +842,35 @@ func cmdAppClipboardBridge(p *paths.Paths, args []string) int {
 	}
 	if err := runClipboardBridge(args[0], pid, args[2], b); err != nil {
 		return fatalf("%v", err)
+	}
+	return 0
+}
+
+// cmdAppDrop uploads host files and folders dropped on a VM window into
+// ~/Downloads in the VM over pvm.stream.
+func cmdAppDrop(p *paths.Paths, args []string) int {
+	if len(args) < 2 {
+		return fatalf("usage: pvm app __drop <vm> <path>...")
+	}
+	vmName := args[0]
+	dropPaths := args[1:]
+	if err := checkClipFiles(dropPaths); err != nil {
+		return fatalf("%v", err)
+	}
+	c := daemon.NewClient(p)
+	s, err := c.Upgrade("/v1/vms/" + vmName + "/stream?target=drop:files")
+	if err != nil {
+		return fatalf("open drop stream for %s: %v", vmName, err)
+	}
+	defer s.Close()
+	if err := writeClipFiles(s, dropPaths); err != nil {
+		return fatalf("send dropped files to %s: %v", vmName, err)
+	}
+	if cw, ok := s.(interface{ CloseWrite() error }); ok {
+		_ = cw.CloseWrite()
+	}
+	if _, err := io.Copy(io.Discard, s); err != nil {
+		return fatalf("finish drop to %s: %v", vmName, err)
 	}
 	return 0
 }

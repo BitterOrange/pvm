@@ -386,6 +386,19 @@ func TestClipTargetFollowsPolicy(t *testing.T) {
 	if got, _, err := s.clipTarget(spec, "echo"); err != nil || got != "echo" {
 		t.Errorf("other targets must pass through: %q, %v", got, err)
 	}
+	// drop:files requires Drop=true
+	if err := s.saveAppState("dev1", &appState{Drop: false}); err != nil {
+		t.Fatal(err)
+	}
+	if _, code, err := s.clipTarget(spec, "drop:files"); err == nil || code != 403 {
+		t.Errorf("drop:files allowed with Drop=false (code %d)", code)
+	}
+	if err := s.saveAppState("dev1", &appState{Drop: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err := s.clipTarget(spec, "drop:files"); err != nil || got != "drop:1000:files" {
+		t.Errorf("drop:files with Drop=true = %q, %v", got, err)
+	}
 }
 
 // The app config routes name the defaults, which the state file leaves out.
