@@ -2,6 +2,7 @@ import { backend, errorText, type Settings } from "./api";
 import { badge, banner, button, callout, command, fold, h, loading, mono, select, tag, type Child } from "./dom";
 import { choice, choose, t, type Choice } from "./i18n";
 import { icon } from "./icons";
+import { powerScheduling } from "./shell";
 import { act, busy, data, nav, toast } from "./store";
 import { chooseMotion, chooseTheme, chooseWhenStopped, motion, theme, whenStopped, type Motion, type Theme, type WhenStopped } from "./theme";
 
@@ -87,7 +88,7 @@ function signIn(s: Settings): HTMLElement {
     toggle("settings-daemon-login", t.settings.daemonAtLogin, t.settings.daemonAtLoginHint, s.daemon_at_login, (on) => void act(["settings"], () => backend().SetDaemonAtLogin(on))),
     toggle("settings-app-login", t.settings.appAtLogin, t.settings.appAtLoginHint, s.app_at_login, (on) => void act(["settings"], () => backend().SetAppAtLogin(on))),
     ...(s.daemon_at_login_old ? [h("div", { class: "panel-notes" }, callout("info", "note", t.settings.daemonTaskOld))] : []),
-    toggle("settings-power", t.settings.power, t.settings.powerHint, s.power === "auto", (on) => void act(["settings"], () => backend().SetPower(on ? "auto" : "off"))),
+    ...(powerScheduling() ? [toggle("settings-power", t.settings.power, t.settings.powerHint, s.power === "auto", (on) => void act(["settings"], () => backend().SetPower(on ? "auto" : "off")))] : []),
   );
 }
 
@@ -140,7 +141,8 @@ function about(): HTMLElement {
   const st = data.state!;
   const mismatch = st.daemon_version !== "" && st.app_version !== st.daemon_version;
   const value = (text: string): HTMLElement => (text === "" ? h("span", { class: "muted" }, t.settings.unknown) : mono(text));
-  const accelerator = st.accel === "whpx" ? t.settings.whpx : st.accel === "tcg" ? t.settings.tcg : "";
+  const accelerators: Record<string, string> = { whpx: t.settings.whpx, hvf: t.settings.hvf, kvm: t.settings.kvm, tcg: t.settings.tcg };
+  const accelerator = accelerators[st.accel] ?? "";
   return h(
     "section",
     { class: "section" },

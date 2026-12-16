@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/huangzheng2016/pvm/internal/fsutil"
+	"github.com/huangzheng2016/pvm/internal/shellenv"
 )
 
 // command is one pvm invocation.
@@ -27,24 +28,87 @@ type runner interface {
 	run(c command, line func(string)) (int, error)
 }
 
-// pvmPath is the CLI installed next to the app.
-func pvmPath() (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	name := "pvm"
-	if runtime.GOOS == "windows" {
-		name = "pvm.exe"
-	}
-	path := filepath.Join(filepath.Dir(exe), name)
-	if _, err := os.Stat(path); err != nil {
-		return "", fmt.Errorf("%s is not next to PVM Desktop (%s); run the pvm installer again", name, filepath.Dir(exe))
-	}
-	return path, nil
+// cliLocator finds the pvm binary; the fields are replaceable in tests.
+type cliLocator struct {
+	goos       string
+	getenv     func(string) string
+	executable func() (string, error)
+	homeDir    func() (string, error)
+	isExec     func(string) bool
+	lookPath   func(string) (string, error)
 }
 
-type pvmRunner struct{ find func() (string, error) }
+func defaultCLILocator() cliLocator {
+	return cliLocator{
+		goos:       runtime.GOOS,
+		getenv:     os.Getenv,
+		executable: os.Executable,
+		homeDir:    os.UserHomeDir,
+		isExec:     executableFile,
+		lookPath:   shellenv.LookPath,
+	}
+}
+
+// pvmPath returns the absolute path of the pvm CLI.
+func pvmPath() (string, error) {
+	path, _, err := defaultCLILocator().find()
+	return path, err
+}
+
+// find looks for the pvm binary in order: PVM_BINARY, next to the desktop
+// executable (bundled), ~/.local/bin, the platform's install directories,
+// and the login shell's PATH.
+func (l cliLocator) find() (path string, bundled bool, err error) {
+	name := "pvm"
+	if l.goos == "windows" {
+		name = "pvm.exe"
+	}
+	if env := strings.TrimSpace(l.getenv("PVM_BINARY")); env != "" && l.isExec(env) {
+		full, err := filepath.Abs(env)
+		return full, false, err
+	}
+	if exe, err := l.executable(); err == nil && exe != "" {
+		sibling := filepath.Join(filepath.Dir(exe), name)
+		if l.isExec(sibling) {
+			full, err := filepath.Abs(sibling)
+			return full, true, err
+		}
+	}
+	var candidates []string
+	if home, err := l.homeDir(); err == nil && home != "" {
+		candidates = append(candidates, filepath.Join(home, ".local", "bin", name))
+	}
+	switch l.goos {
+	case "darwin":
+		candidates = append(candidates, "/opt/homebrew/bin/pvm", "/usr/local/bin/pvm")
+	case "linux":
+		candidates = append(candidates, "/usr/local/bin/pvm", "/usr/bin/pvm")
+	}
+	for _, c := range candidates {
+		if l.isExec(c) {
+			full, err := filepath.Abs(c)
+			return full, false, err
+		}
+	}
+	if p, err := l.lookPath(name); err == nil && p != "" {
+		full, err := filepath.Abs(p)
+		return full, false, err
+	}
+	return "", false, cliNotFoundError(l.goos, name)
+}
+
+func cliNotFoundError(goos, name string) error {
+	if goos == "windows" {
+		return fmt.Errorf("%s was not found next to PVM Desktop or on PATH; run the pvm installer again, or set PVM_BINARY to its path", name)
+	}
+	return fmt.Errorf("%s was not found; install pvm with `curl -fsSL https://raw.githubusercontent.com/BitterOrange/pvm/master/scripts/install.sh | sh`, or set PVM_BINARY to its path", name)
+}
+
+type pvmRunner struct {
+	home string
+	env  func() []string
+	find func() (string, error)
+}
 
 // run passes argv as an array, never through a shell, and gives the
 // child no console and no stdin, so the CLI asks nothing.
@@ -59,9 +123,15 @@ func (r pvmRunner) run(c command, line func(string)) (int, error) {
 	}
 	cmd := exec.Command(path, argv...)
 	cmd.Dir = c.dir
-	if len(c.env) > 0 {
-		cmd.Env = append(os.Environ(), c.env...)
+	base := os.Environ()
+	if r.env != nil {
+		base = r.env()
 	}
+	env := append([]string(nil), base...)
+	if r.home != "" {
+		env = append(env, "PVM_HOME="+r.home)
+	}
+	cmd.Env = append(env, c.env...)
 	fsutil.ConfigureHiddenCmd(cmd)
 	stdout, stderr := &lineWriter{line: line}, &lineWriter{line: line}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
@@ -102,45 +172,13 @@ func (w *lineWriter) flush() {
 	}
 }
 
-// commandLine renders pvm arguments for display and copying. An
-// argument with a character that cmd.exe or PowerShell acts on is
-// quoted by the Windows argument rules; inside the quotes cmd.exe still
-// expands %NAME% and PowerShell $name.
-//
-// No quoting of a double quote is right for both shells: cmd.exe does
-// not read the backslash and takes the quote as the end of the quoted
-// part. The app therefore takes no double quote in what a person types
-// (appTarget), and a Windows path cannot hold one.
+// commandLine renders pvm arguments for display and copying, quoted for
+// the host's shell.
 func commandLine(argv ...string) string {
-	parts := []string{"pvm"}
+	parts := make([]string, 0, len(argv)+1)
+	parts = append(parts, "pvm")
 	for _, arg := range argv {
-		if arg == "" || strings.ContainsAny(arg, " \t\"&|;<>^%()'{}@#,") {
-			arg = quoteArg(arg)
-		}
-		parts = append(parts, arg)
+		parts = append(parts, quoteCommandArg(arg))
 	}
 	return strings.Join(parts, " ")
-}
-
-// quoteArg doubles the backslashes before a double quote and before the
-// closing quote, which would otherwise be taken as a literal one.
-func quoteArg(arg string) string {
-	var b strings.Builder
-	b.WriteByte('"')
-	slashes := 0
-	for i := 0; i < len(arg); i++ {
-		switch arg[i] {
-		case '\\':
-			slashes++
-		case '"':
-			b.WriteString(strings.Repeat(`\`, slashes+1))
-			slashes = 0
-		default:
-			slashes = 0
-		}
-		b.WriteByte(arg[i])
-	}
-	b.WriteString(strings.Repeat(`\`, slashes))
-	b.WriteByte('"')
-	return b.String()
 }

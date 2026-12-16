@@ -16,6 +16,13 @@ export interface State {
   qemu: QEMUState;
   perfvm_off: boolean; // config.yaml sets perfvm: off
   marker: string;
+  platform: string; // darwin, linux or windows
+  native_titlebar: string; // "" on windows, "inset" on darwin, "system" on linux
+  power_scheduling: boolean;
+  app_menu_label: string; // "Start menu" / "Applications" / "Applications menu"
+  cli_path: string;
+  bundled_cli: boolean;
+  xpra_available: boolean;
 }
 
 // QEMUState is read without the daemon. ready is false until a default

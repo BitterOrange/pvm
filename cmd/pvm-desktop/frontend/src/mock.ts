@@ -221,15 +221,18 @@ let leftovers = true;
 
 const checkFailed = tag + " failed its check: bin/qemu-system-x86_64.exe differs from SHA256SUMS; reinstall: pvm qemu rm " + tag + " -y && pvm qemu install " + tag + " --use";
 
+// ?platform=darwin or linux previews that host's shell in the browser.
+const mockPlatform = new URLSearchParams(location.search).get("platform");
+
 const state: State = {
   backend: scene === "wsl" ? "wsl" : "native",
   daemon_healthy: scene !== "stopped" && scene !== "down",
   daemon_stopped: scene === "stopped",
-  app_version: "v1.4.0",
-  daemon_version: "v1.4.1",
-  accel: "whpx",
+  app_version: "v1.5.11",
+  daemon_version: "v1.5.12",
+  accel: mockPlatform === "darwin" ? "hvf" : mockPlatform === "linux" ? "kvm" : "whpx",
   tcg_fallback: 1,
-  data_dir: "C:\\Users\\me\\.pvm",
+  data_dir: mockPlatform === "darwin" ? "/Users/me/.pvm" : mockPlatform === "linux" ? "/home/me/.pvm" : "C:\\Users\\me\\.pvm",
   host_cpus: 12,
   host_mem_mb: 32768,
   qemu: {
@@ -245,6 +248,13 @@ const state: State = {
   },
   perfvm_off: false,
   marker: "pvm-desktop:qemu-builds/1",
+  platform: mockPlatform === "darwin" || mockPlatform === "linux" ? mockPlatform : "windows",
+  native_titlebar: mockPlatform === "darwin" ? "inset" : mockPlatform === "linux" ? "system" : "",
+  power_scheduling: mockPlatform !== "darwin" && mockPlatform !== "linux",
+  app_menu_label: mockPlatform === "darwin" ? "Applications" : mockPlatform === "linux" ? "Applications menu" : "Start menu",
+  cli_path: "pvm",
+  bundled_cli: true,
+  xpra_available: scene !== "noxpra",
 };
 
 // setDefault makes a build the default, as pvm qemu use does.
@@ -1195,8 +1205,8 @@ const backend: Backend = {
   OpenFiles: (name, start) => runTask("Open files in " + name, [...startFirst(name, start), appStep(name, " -- thunar")]),
   ConfigureApps: (name, config) => (configFlags(config).length === 0 ? refuse("nothing to change") : runTask("App settings of " + name, [configure(name, config)])),
   InstallApps: (name, apps) => runTask("Install programs in " + name, [installStep(name, apps)]),
-  SetDefaultVM: (name) => one("Default vm: " + name, "pvm default-vm " + name, [], () => (settings.default_vm = name)),
-  ClearDefaultVM: () => one("Clear the default vm", "pvm default-vm --clear", [], () => (settings.default_vm = "")),
+  SetDefaultVM: (name) => one("Default vm: " + name, "pvm default " + name, [], () => (settings.default_vm = name)),
+  ClearDefaultVM: () => one("Clear the default vm", "pvm default --clear", [], () => (settings.default_vm = "")),
   ResizeVM: (name, r, restart) => {
     const m = machines.find((x) => x.name === name);
     if (!m) {
@@ -1393,7 +1403,7 @@ const backend: Backend = {
   RouteRules: async () => structuredClone(routeRules),
   PickMihomoFile: async () => "C:\\Users\\me\\Downloads\\sub.yaml",
   PickSaveFile: async (name) => "C:\\Users\\me\\Downloads\\" + name,
-  Upgrade: async () => (scene === "upgrade" ? "v1.6.0" : ""),
+  Upgrade: async () => (scene === "upgrade" ? "v1.5.12" : ""),
   SaveSnapshot: (vm, confirmed) => {
     if (!confirmed) {
       return refuse("saving a snapshot of " + vm + " was not confirmed");

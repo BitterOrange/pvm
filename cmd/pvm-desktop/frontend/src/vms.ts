@@ -29,6 +29,7 @@ import {
 import type { Part } from "./en";
 import { t } from "./i18n";
 import { icon, type IconName } from "./icons";
+import { ensureXpra } from "./launch";
 import * as prefs from "./prefs";
 import { cpuControl, limits, number, outside, renderControl, scaleControl, type RenderControl } from "./resources";
 import { act, actStart, appSettingsSaved, busy, createForm, data, memory, nav, onlyFollowed, type Outcome } from "./store";
@@ -563,6 +564,9 @@ export const strong = (name: string): HTMLElement => h("strong", { lang: "en" },
 // VM first, or waits for it, is followed as a start is: the VM's row shows
 // the stages, and Stop there ends the wait and with it the action.
 export function runIn(vm: string, keys: string[], need: Readiness, call: (start: boolean) => Promise<Task>): void {
+  if (!ensureXpra()) {
+    return;
+  }
   void (need === "now" ? act(keys, () => call(false)) : actStart(vm, () => call(true)));
 }
 

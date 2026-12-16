@@ -10,6 +10,7 @@ import { icon, type IconName } from "./icons";
 import * as prefs from "./prefs";
 import * as qemu from "./qemu";
 import * as settings from "./settings";
+import { applyShell, titlebar } from "./shell";
 import { act, busy, changed, data, following, nav, onChange, readVMs, ready, refresh, revision, toastArea } from "./store";
 import * as tasks from "./tasks";
 import * as vmPage from "./vm";
@@ -120,6 +121,10 @@ const topbar = h(
   h("div", { class: "win-buttons" }, winMin, winMax, winClose),
 );
 topbar.addEventListener("dblclick", (e) => {
+  // A system title bar (Linux) owns maximising; our bar is below it.
+  if (titlebar() === "system") {
+    return;
+  }
   if (e.target instanceof Element && !e.target.closest("button")) {
     toggleMaximised();
   }
@@ -197,6 +202,7 @@ async function readState(): Promise<void> {
     data.state = null;
     data.stateError = errorText(e);
   }
+  applyShell(data.state);
 }
 
 // The state is read again before the button comes back, so it does not

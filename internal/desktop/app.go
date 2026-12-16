@@ -29,6 +29,7 @@ import (
 	"github.com/huangzheng2016/pvm/internal/paths"
 	"github.com/huangzheng2016/pvm/internal/progress"
 	"github.com/huangzheng2016/pvm/internal/qemu"
+	"github.com/huangzheng2016/pvm/internal/shellenv"
 )
 
 const (
@@ -148,6 +149,8 @@ type App struct {
 	pickFile       func(title, pattern string) (string, error)
 	saveFile       func(name string) (string, error)
 	detectOfficial func() (*qemu.Official, error)
+	locateCLI      func() (string, bool, error)
+	xpraAvailable  func() bool
 	officialMu     sync.Mutex
 	officialCache  *QEMUOfficial
 
@@ -177,8 +180,8 @@ func New(p *paths.Paths, o Options) *App {
 	return &App{
 		p:              p,
 		daemon:         clientReader{daemon.NewClient(p)},
-		run:            pvmRunner{find: pvmPath},
-		sys:            hostSystem(),
+		run:            pvmRunner{home: p.Home, env: shellenv.Env, find: pvmPath},
+		sys:            hostSystem(p),
 		emit:           o.Emit,
 		pick:           o.PickFolder,
 		pickFile:       o.PickFile,
@@ -186,6 +189,8 @@ func New(p *paths.Paths, o Options) *App {
 		links:          o.Links,
 		card:           o.Card,
 		detectOfficial: qemu.DetectOfficial,
+		locateCLI:      func() (string, bool, error) { return defaultCLILocator().find() },
+		xpraAvailable:  hostXpraAvailable,
 		backend:        func() (string, error) { return cli.ResolveWindowsBackend(p) },
 		followTimeout:  followTimeout,
 		pollInterval:   pollInterval,
@@ -225,6 +230,16 @@ func RemoveTokenFiles(p *paths.Paths) error {
 		errs = append(errs, os.Remove(file))
 	}
 	return errors.Join(errs...)
+}
+
+// CleanupTokenFiles removes leftover token files at shutdown, unless a
+// task is still running: its step may be writing or reading one right now,
+// so those are left for RemoveTokenFiles at the next startup.
+func CleanupTokenFiles(a *App) error {
+	if len(RunningTasks(a)) > 0 {
+		return nil
+	}
+	return RemoveTokenFiles(a.p)
 }
 
 // resolveBackend caches the answer: in auto mode it probes the daemon,
@@ -279,7 +294,14 @@ type State struct {
 	// PerfVMOff: config.yaml sets perfvm: off, so no VM is a PerfVM.
 	PerfVMOff bool `json:"perfvm_off"`
 	// Marker tells pvm.exe that this PVM Desktop can set up QEMU builds.
-	Marker string `json:"marker"`
+	Marker          string `json:"marker"`
+	Platform        string `json:"platform"`         // runtime.GOOS: darwin, linux or windows
+	NativeTitlebar  string `json:"native_titlebar"`  // "" on windows (custom buttons), "inset" on darwin, "system" on linux
+	PowerScheduling bool   `json:"power_scheduling"` // qemu.PowerSupported()
+	AppMenuLabel    string `json:"app_menu_label"`   // "Start menu" / "Applications" / "Applications menu"
+	CLIPath         string `json:"cli_path"`         // resolved pvm binary path, "" if not found
+	BundledCLI      bool   `json:"bundled_cli"`      // true when pvm sits next to the desktop executable
+	XpraAvailable   bool   `json:"xpra_available"`   // host Xpra client found (/Applications/Xpra.app on darwin, xpra on PATH for linux, bundled on windows)
 }
 
 // daemonStatus is the part of /v1/status the app reads.
@@ -301,7 +323,22 @@ func (a *App) State() (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	st := State{Backend: backend, AppVersion: buildinfo.Version, DataDir: a.p.Home, HostCPUs: runtime.NumCPU(), HostMemMB: native.HostMemMB(), Marker: buildinfo.DesktopQEMUMarker}
+	st := State{
+		Backend:         backend,
+		AppVersion:      buildinfo.Version,
+		DataDir:         a.p.Home,
+		HostCPUs:        runtime.NumCPU(),
+		HostMemMB:       native.HostMemMB(),
+		Marker:          buildinfo.DesktopQEMUMarker,
+		Platform:        runtime.GOOS,
+		NativeTitlebar:  nativeTitlebar(runtime.GOOS),
+		PowerScheduling: qemu.PowerSupported(),
+		AppMenuLabel:    appMenuLabel(runtime.GOOS),
+	}
+	if path, bundled, err := a.locateCLI(); err == nil {
+		st.CLIPath, st.BundledCLI = path, bundled
+	}
+	st.XpraAvailable = a.xpraAvailable()
 	if backend != "native" {
 		st.QEMU = a.readQEMU(nil)
 		return st, nil

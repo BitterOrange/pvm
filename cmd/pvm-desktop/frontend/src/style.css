@@ -99,14 +99,14 @@
   --shadow-2: 0 4px 14px rgba(20, 20, 19, 0.08), 0 1px 2px rgba(20, 20, 19, 0.06);
   --shadow-3: 0 18px 44px rgba(20, 20, 19, 0.18), 0 2px 6px rgba(20, 20, 19, 0.08);
 
-  /* Type. Segoe UI and Cascadia Mono have no Han glyphs, so Microsoft YaHei UI
-     follows them in each stack: Latin stays Segoe UI, Chinese comes from YaHei UI. */
-  --font-ui: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
-  --font-ui-display: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  /* Type. Windows faces come first, then the macOS and Linux faces, and the
+     Han faces for Chinese text none of the Latin faces cover. */
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", -apple-system, "PingFang SC", "Noto Sans CJK SC", "Ubuntu", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --font-ui-display: "Segoe UI Variable Display", "Segoe UI", -apple-system, "PingFang SC", "Noto Sans CJK SC", "Ubuntu", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
   --font-serif: "Newsreader", Georgia, "Times New Roman", serif;
   --font-display: var(--font-serif);
   --font-brand: var(--font-serif);
-  --font-mono: "Cascadia Mono", "Cascadia Code", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", ui-monospace, monospace;
+  --font-mono: "Cascadia Mono", "Cascadia Code", Consolas, "SF Mono", "Menlo", "DejaVu Sans Mono", "Microsoft YaHei UI", "Microsoft YaHei", ui-monospace, monospace;
   --display-weight: 500;
   --brand-weight: 500;
   --display-tracking: 0;
@@ -269,9 +269,9 @@
   --shadow-3: 0 18px 44px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.35);
   }
 
-/* 2. Chinese. Headings move to the interface font: Windows has no Han serif fit
-   for display, and a Latin serif beside a Han sans in one line reads as two voices.
-   The wordmark keeps --font-brand. */
+/* 2. Chinese. Headings move to the interface font: the hosts have no Han serif
+   fit for display, and a Latin serif beside a Han sans in one line reads as two
+   voices. The wordmark keeps --font-brand. */
 :root:lang(zh) {
   --font-display: var(--font-ui-display);
   --display-weight: 700;
@@ -3520,6 +3520,37 @@ details.fold--flat > .fold-body {
 .win-buttons .win-close:hover {
   background: var(--danger);
   color: #fff;
+}
+/* A native title bar draws its own window buttons (macOS and Linux). */
+:root[data-titlebar="inset"] .win-buttons,
+:root[data-titlebar="system"] .win-buttons {
+  display: none;
+}
+/* macOS: keep the top left clear for the native traffic lights. */
+:root[data-titlebar="inset"] .topbar {
+  padding-left: 80px;
+}
+:root[data-titlebar="inset"] .nav-top {
+  padding-left: 72px;
+}
+:root[data-titlebar="inset"] .nav[data-collapsed="true"] {
+  padding-top: 40px;
+}
+:root[data-titlebar="inset"] .nav[data-collapsed="true"] .nav-top {
+  padding-left: 0;
+}
+/* Linux: the native title bar moves the window. */
+:root[data-titlebar="system"] .topbar,
+:root[data-titlebar="system"] .nav-top {
+  --wails-draggable: no-drag;
+}
+@media (max-width: 860px) {
+  :root[data-titlebar="inset"] .nav {
+    padding-top: 40px;
+  }
+  :root[data-titlebar="inset"] .nav .nav-top {
+    padding-left: 0;
+  }
 }
 .topbar-space {
   flex: 1;

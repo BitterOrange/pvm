@@ -21,13 +21,16 @@ import {
 } from "./dom";
 import { language, t } from "./i18n";
 import { icon, type IconName } from "./icons";
+import { hostPathExample, isWindows } from "./shell";
 import { act, actStart, busy, data, following, nav, onlyFollowed, toast } from "./store";
 import { appDialog, openTerminal, readiness, runIn, startDialog, strong } from "./vms";
 
 // The CLI's rule, workspace.ValidID.
 const idRule = /^[a-z0-9][a-z0-9-]{0,62}$/;
-// An absolute Windows path, as the backend requires: a drive or a share.
-const absolute = /^([a-zA-Z]:[\\/]|\\\\)/;
+// An absolute host path, as the backend requires: on Windows a drive or a
+// share, elsewhere a leading slash.
+const windowsAbsolute = /^([a-zA-Z]:[\\/]|\\\\)/;
+const absolute = (path: string): boolean => (isWindows() ? windowsAbsolute.test(path) : path.startsWith("/"));
 
 const modes = ["mount", "sync", "copy"] as const;
 
@@ -119,7 +122,7 @@ function createDialog(): void {
     validate: () => {
       const taken = data.workspaces?.some((w) => w.id === id.value);
       setFieldError(id, !idRule.test(id.value) ? t.workspaces.idBad : taken ? t.workspaces.idTaken(id.value) : "", idError);
-      setFieldError(path, absolute.test(path.value.trim()) ? "" : t.workspaces.hostBad);
+      setFieldError(path, absolute(path.value.trim()) ? "" : t.workspaces.hostBad(hostPathExample()));
       if (id.hasAttribute("aria-invalid") || path.hasAttribute("aria-invalid")) {
         return false;
       }

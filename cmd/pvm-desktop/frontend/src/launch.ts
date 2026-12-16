@@ -5,10 +5,11 @@
 // minimised, the window itself becomes the card (LaunchCard) until the
 // launch is over. An open window is never taken away from the user.
 
-import { backend, errorText, onTask, windowIsMinimised, type Task } from "./api";
-import { button, h, type Child } from "./dom";
+import { backend, errorText, onTask, openURL, windowIsMinimised, type Task } from "./api";
+import { button, dialog, h, type Child } from "./dom";
 import { t } from "./i18n";
 import { icon } from "./icons";
+import { platform, xpraAvailable } from "./shell";
 import { data, nav, touched } from "./store";
 import * as tasks from "./tasks";
 import { stageNames } from "./vms";
@@ -83,6 +84,29 @@ export function follow(l: Launching, run: Promise<Task>): void {
 export function active(key: string): Launching | undefined {
   const l = launches.get(key);
   return l && (l.phase === "start" || l.phase === "open") ? l : undefined;
+}
+
+// ensureXpra says how to install the Xpra client that shows VM windows on
+// this host, and returns false when it is not installed.
+export function ensureXpra(): boolean {
+  if (xpraAvailable()) {
+    return true;
+  }
+  const p = platform();
+  const how = p === "darwin" ? t.launch.xpraMac : p === "linux" ? t.launch.xpraLinux : t.launch.xpraWindows;
+  const url = p === "darwin" ? "https://xpra.org/dists/macos/" : "https://xpra.org/";
+  dialog({
+    title: [t.launch.xpraTitle],
+    content: [
+      h("p", null, t.launch.xpraText),
+      h("p", null, how),
+      p !== "windows" && h("div", { class: "row-gap" }, button(t.launch.xpraDownload, () => openURL(url), { size: "sm", icon: "route", key: "xpra:download" })),
+    ],
+    submit: t.common.dismiss,
+    narrow: true,
+    onSubmit: () => {},
+  });
+  return false;
 }
 
 function settle(l: Launching, task: Task): void {

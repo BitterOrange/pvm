@@ -55,13 +55,13 @@ fi
 case "$TAG" in
   ''|*[!a-zA-Z0-9.-]*|.*|-*) echo "invalid release tag" >&2; exit 1 ;;
 esac
-# This script sets QEMU up with `pvm qemu`, which older releases lack; they
-# install with the script of their own tag.
+# This script sets QEMU up with `pvm qemu`, which releases before v1.4.0
+# lack; they install with the release script of their own tag.
 major=$(printf %s "$TAG" | sed -n 's/^v\([0-9][0-9]*\)\.\([0-9][0-9]*\)\..*/\1/p')
 minor=$(printf %s "$TAG" | sed -n 's/^v\([0-9][0-9]*\)\.\([0-9][0-9]*\)\..*/\2/p')
 [ -n "$major" ] && [ -n "$minor" ] || { echo "invalid release tag" >&2; exit 1; }
 if [ "$major" -lt 1 ] || { [ "$major" -eq 1 ] && [ "$minor" -lt 4 ]; }; then
-  echo "$TAG predates pvm qemu; install it with its own script: curl -fsSL https://raw.githubusercontent.com/$OWNER/$REPO/$TAG/scripts/install.sh | TAG=$TAG sh" >&2
+  echo "$TAG predates pvm qemu; install it with its own release script: curl -fsSL https://raw.githubusercontent.com/$OWNER/$REPO/$TAG/scripts/install.sh | TAG=$TAG sh" >&2
   exit 1
 fi
 command -v gh >/dev/null 2>&1 || { echo "GitHub CLI (gh) with attestation support is required to check the release; no GitHub login is needed" >&2; exit 1; }
@@ -81,7 +81,12 @@ case "$S/$M" in
 esac
 
 INSTALL_DIR="${INSTALL_DIR:-$HOME/.local/bin}"
-mkdir -p "$INSTALL_DIR"
+if [ "$INSTALL_DIR" = "$HOME/.local/bin" ]; then
+  mkdir -p "$HOME/.local/bin"
+  chmod 0755 "$HOME/.local" "$HOME/.local/bin"
+else
+  mkdir -p "$INSTALL_DIR"
+fi
 INSTALL_DIR=$(cd "$INSTALL_DIR" && pwd)
 # Staging on the destination filesystem makes the final rename atomic.
 LOCK_DIR="$INSTALL_DIR/.pvm-install.lock"
@@ -152,7 +157,20 @@ COMMITTED=1
 echo "installed: $INSTALL_DIR/$BIN_NAME"
 case ":$PATH:" in
   *:"$INSTALL_DIR":*) ;;
-  *) echo "add to PATH: export PATH=\"$INSTALL_DIR:\$PATH\"" ;;
+  *)
+    echo "add to PATH for this session: export PATH=\"$INSTALL_DIR:\$PATH\""
+    case "${SHELL:-}" in
+      */zsh)
+        echo "to add it permanently, run: echo 'export PATH=\"$INSTALL_DIR:\$PATH\"' >> ~/.zshrc" ;;
+      */bash)
+        if [ "$S" = Linux ]; then
+          echo "to add it permanently, run: echo 'export PATH=\"$INSTALL_DIR:\$PATH\"' >> ~/.bashrc  (use ~/.profile instead for login shells)"
+        else
+          echo "to add it permanently, run: echo 'export PATH=\"$INSTALL_DIR:\$PATH\"' >> ~/.profile"
+        fi ;;
+      *)
+        echo "to add it permanently, add $INSTALL_DIR to PATH in your shell startup file (e.g. ~/.profile or ~/.zshrc)" ;;
+    esac ;;
 esac
 
 # pvm itself is installed now; a failed QEMU setup leaves it in place.
@@ -174,3 +192,4 @@ case "$PVM_QEMU" in
     echo "QEMU not set up; pvm needs one to run VMs: pvm qemu install (a build from the pvm-qemu project), or pvm qemu use official (your platform's QEMU)" ;;
 esac
 echo "next: pvm create --image ubuntu:26.04 --name dev1 --user dev  (the first create downloads the image and bakes the golden image once, about ten minutes)"
+echo "pvm app needs the Xpra 6.5.x client on the host (see pvm skill)"

@@ -19,21 +19,22 @@ import (
 )
 
 // Shortcuts open one program of one VM from outside the window: a
-// Windows shortcut runs pvm-desktop.exe --launch <key>, which hands the
-// key to the running app, or starts it minimised. The app keeps a record
-// of what it made, so it removes only its own files.
+// shortcut runs pvm-desktop --launch <key>, which hands the key to the
+// running app, or starts it in the background. The app keeps a record of
+// what it made, so it removes only its own files.
 
 // Places a shortcut can go.
 const (
 	PlaceDesktop = "desktop"
-	PlaceStart   = "start" // the Start menu, in a folder of its own
+	PlaceStart   = "start" // the Start menu / Applications, in a folder of its own
 )
 
 // LaunchFlag is the argument a shortcut passes before its key.
 const LaunchFlag = "--launch"
 
-// Link is a Windows shortcut file as the app writes and reads it.
+// Link is a shortcut as the app writes and reads it.
 type Link struct {
+	Name        string
 	Target      string
 	Args        string
 	Icon        string
@@ -41,15 +42,23 @@ type Link struct {
 	Description string
 }
 
-// LinkSystem writes and reads shortcut files and finds where they go; on
-// Windows through the shell, elsewhere not at all.
+// LinkSystem writes and reads shortcut files and finds where they go.
 type LinkSystem interface {
 	// Folder returns the folder of a place, PlaceDesktop or PlaceStart.
 	Folder(place string) (string, error)
+	// FileName returns the shortcut file name for a cleaned base name and
+	// key at place.
+	FileName(place, base, key string) string
+	// IconExt is the icon format shortcuts use: ".ico", ".png" or ".icns".
+	IconExt() string
 	Write(path string, l Link) error
 	Read(path string) (Link, error)
-	// Executable is the pvm-desktop.exe a shortcut runs.
+	// Executable is the pvm-desktop binary a shortcut runs.
 	Executable() (string, error)
+	// Owns reports whether l at path still opens this app with args.
+	Owns(path string, l Link, args string) bool
+	// Remove deletes the shortcut at path (a file or an .app bundle).
+	Remove(path string) error
 }
 
 // Shortcut is one shortcut the app made.
@@ -76,9 +85,6 @@ type Launch struct {
 
 // shortcutIconLimit bounds the PNG the page draws for a shortcut.
 const shortcutIconLimit = 1 << 20
-
-// startFolder is the Start menu folder the shortcuts go in.
-const startFolder = "PVM apps"
 
 // checkAppKey checks a key as the app menu makes it: <vm>/files,
 // <vm>/<catalog id> or <vm>/cmd:<command>.
@@ -190,7 +196,7 @@ func (a *App) Shortcuts() ([]Shortcut, error) {
 }
 
 // AddShortcut makes a shortcut named name that opens the program key, on
-// the desktop or in the Start menu, with icon, a PNG of at most 256 by 256
+// the desktop or in the app menu, with icon, a PNG of at most 256 by 256
 // pixels in base64, which the page draws from the tile. A file of the same
 // name that the app did not make is never replaced.
 func (a *App) AddShortcut(key, name, place, icon string) error {
@@ -203,7 +209,14 @@ func (a *App) AddShortcut(key, name, place, icon string) error {
 	if place != PlaceDesktop && place != PlaceStart {
 		return fmt.Errorf("invalid place %q", place)
 	}
-	file := linkName(name)
+	base := linkName(name)
+	if base == "" {
+		return fmt.Errorf("invalid shortcut name %q", name)
+	}
+	if a.links == nil {
+		return errors.New("shortcuts are not supported here")
+	}
+	file := a.links.FileName(place, base, key)
 	if file == "" {
 		return fmt.Errorf("invalid shortcut name %q", name)
 	}
@@ -211,19 +224,13 @@ func (a *App) AddShortcut(key, name, place, icon string) error {
 	if err != nil {
 		return fmt.Errorf("shortcut icon: %w", err)
 	}
-	ico, err := pngICO(png)
+	art, err := shortcutIcon(a.links.IconExt(), png)
 	if err != nil {
 		return err
-	}
-	if a.links == nil {
-		return errors.New("shortcuts are made only on Windows")
 	}
 	folder, err := a.links.Folder(place)
 	if err != nil {
 		return err
-	}
-	if place == PlaceStart {
-		folder = filepath.Join(folder, startFolder)
 	}
 	exe, err := a.links.Executable()
 	if err != nil {
@@ -252,21 +259,25 @@ func (a *App) AddShortcut(key, name, place, icon string) error {
 		return fmt.Errorf("%s already exists and PVM Desktop did not make it; it is left as it is", path)
 	}
 
-	// Explorer caches icons by file name, so a changed icon gets a new name
+	// desktops cache icons by file name, so a changed icon gets a new name
 	sum := sha256.Sum256([]byte(place + "\x00" + key))
-	art := sha256.Sum256(ico)
-	iconPath := filepath.Join(a.p.Home, "desktop", "shortcut-icons", hex.EncodeToString(sum[:8])+"-"+hex.EncodeToString(art[:6])+".ico")
+	artSum := sha256.Sum256(art)
+	iconExt := a.links.IconExt()
+	if iconExt == "" {
+		iconExt = ".png"
+	}
+	iconPath := filepath.Join(a.p.Home, "desktop", "shortcut-icons", hex.EncodeToString(sum[:8])+"-"+hex.EncodeToString(artSum[:6])+iconExt)
 	if err := os.MkdirAll(filepath.Dir(iconPath), 0o700); err != nil {
 		return err
 	}
-	if err := fsutil.AtomicWrite(iconPath, ico, 0o600); err != nil {
+	if err := fsutil.AtomicWrite(iconPath, art, 0o600); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return err
 	}
-	args := LaunchFlag + " " + quoteArg(key)
-	link := Link{Target: exe, Args: args, Icon: iconPath, WorkDir: filepath.Dir(exe), Description: "Open " + name + " with PVM Desktop"}
+	args := launchArgs(key)
+	link := Link{Name: name, Target: exe, Args: args, Icon: iconPath, WorkDir: filepath.Dir(exe), Description: "Open " + name + " with PVM Desktop"}
 	if err := a.links.Write(path, link); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
@@ -288,6 +299,10 @@ func (a *App) AddShortcut(key, name, place, icon string) error {
 		list = append(list, rec)
 	}
 	return a.saveShortcuts(list)
+}
+
+func launchArgs(key string) string {
+	return LaunchFlag + " " + quoteShellArg(key)
 }
 
 // RemoveShortcut removes the shortcut the app made for key at place. A
@@ -323,8 +338,8 @@ func (a *App) RemoveShortcut(key, place string) error {
 	return problem
 }
 
-// removeLink deletes a recorded shortcut file if it still runs this app
-// with the recorded key, its icon, and the Start menu folder once empty.
+// removeLink deletes a recorded shortcut if it still runs this app with
+// the recorded key, its icon, and the app menu folder once empty.
 func (a *App) removeLink(r shortcutRecord) error {
 	defer os.Remove(r.Icon)
 	if a.links == nil {
@@ -337,10 +352,10 @@ func (a *App) removeLink(r shortcutRecord) error {
 	if err != nil {
 		return fmt.Errorf("read %s: %w", r.Path, err)
 	}
-	if !strings.EqualFold(filepath.Base(l.Target), "pvm-desktop.exe") || l.Args != r.Args {
+	if !a.links.Owns(r.Path, l, r.Args) {
 		return fmt.Errorf("%s was changed since PVM Desktop made it, so it is left in place", r.Path)
 	}
-	if err := os.Remove(r.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := a.links.Remove(r.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if r.Place == PlaceStart {
@@ -350,8 +365,16 @@ func (a *App) removeLink(r shortcutRecord) error {
 	return nil
 }
 
-// linkName is the file name of a shortcut: the name without the
-// characters Windows refuses in file names, and .lnk.
+var reservedNames = map[string]bool{
+	"CON": true, "PRN": true, "AUX": true, "NUL": true,
+	"COM1": true, "COM2": true, "COM3": true, "COM4": true, "COM5": true,
+	"COM6": true, "COM7": true, "COM8": true, "COM9": true,
+	"LPT1": true, "LPT2": true, "LPT3": true, "LPT4": true, "LPT5": true,
+	"LPT6": true, "LPT7": true, "LPT8": true, "LPT9": true,
+}
+
+// linkName cleans a shortcut's display name into a file base name without
+// the characters Windows refuses, and rejects Windows device names.
 func linkName(name string) string {
 	name = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || strings.ContainsRune(`\/:*?"<>|`, r) {
@@ -360,15 +383,17 @@ func linkName(name string) string {
 		return r
 	}, name)
 	name = strings.TrimRight(strings.TrimSpace(name), ".")
-	if name == "" || len(name) > 120 {
+	if name == "" || len(name) > 120 || name == "." || name == ".." {
 		return ""
 	}
-	return name + ".lnk"
+	stem, _, _ := strings.Cut(name, ".")
+	if reservedNames[strings.ToUpper(stem)] {
+		return ""
+	}
+	return name
 }
 
-// pngICO wraps a PNG in an icon file: Windows reads a PNG entry for any
-// size up to 256 pixels.
-func pngICO(png []byte) ([]byte, error) {
+func shortcutIcon(ext string, png []byte) ([]byte, error) {
 	if len(png) > shortcutIconLimit || len(png) < 24 || !bytes.HasPrefix(png, []byte("\x89PNG\r\n\x1a\n")) || string(png[12:16]) != "IHDR" {
 		return nil, errors.New("the shortcut icon is not a PNG")
 	}
@@ -376,6 +401,19 @@ func pngICO(png []byte) ([]byte, error) {
 	if w == 0 || h == 0 || w > 256 || h > 256 {
 		return nil, fmt.Errorf("the shortcut icon is %dx%d; at most 256x256", w, h)
 	}
+	switch ext {
+	case ".ico":
+		return pngICO(png, w, h), nil
+	case ".icns":
+		return pngICNS(png, w), nil
+	default:
+		return png, nil
+	}
+}
+
+// pngICO wraps a PNG in an icon file: Windows reads a PNG entry for any
+// size up to 256 pixels.
+func pngICO(png []byte, w, h uint32) []byte {
 	var b bytes.Buffer
 	// ICONDIR: reserved, type 1 (icon), one image
 	binary.Write(&b, binary.LittleEndian, [3]uint16{0, 1, 1})
@@ -384,5 +422,27 @@ func pngICO(png []byte) ([]byte, error) {
 	binary.Write(&b, binary.LittleEndian, [2]uint16{1, 32})
 	binary.Write(&b, binary.LittleEndian, [2]uint32{uint32(len(png)), 6 + 16})
 	b.Write(png)
-	return b.Bytes(), nil
+	return b.Bytes()
+}
+
+// pngICNS wraps a PNG in an Apple icns container with a single PNG chunk.
+func pngICNS(png []byte, w uint32) []byte {
+	kind := "ic08" // 256x256 PNG; the IHDR inside gives the actual size
+	switch w {
+	case 16:
+		kind = "icp4"
+	case 32:
+		kind = "icp5"
+	case 64:
+		kind = "icp6"
+	case 128:
+		kind = "ic07"
+	}
+	var b bytes.Buffer
+	b.WriteString("icns")
+	binary.Write(&b, binary.BigEndian, uint32(8+8+len(png)))
+	b.WriteString(kind)
+	binary.Write(&b, binary.BigEndian, uint32(8+len(png)))
+	b.Write(png)
+	return b.Bytes()
 }

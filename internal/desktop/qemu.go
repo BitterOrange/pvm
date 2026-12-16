@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -84,9 +85,20 @@ type QEMULeftover struct {
 	SizeMB int64  `json:"size_mb"`
 }
 
-// qemuEnv makes the CLI set up native QEMU even where the auto backend
-// would pick WSL: the QEMU page is how a user moves the app to native.
-var qemuEnv = []string{"PVM_BACKEND=native"}
+// qemuEnv makes the CLI set up native QEMU on Windows even where the auto
+// backend would pick WSL: the QEMU page is how a user moves the app to
+// native. macOS and Linux have the native backend only.
+var (
+	qemuEnv        []string
+	qemuEnvDisplay string
+)
+
+func init() {
+	if runtime.GOOS == "windows" {
+		qemuEnv = []string{"PVM_BACKEND=native"}
+		qemuEnvDisplay = "PVM_BACKEND=native "
+	}
+}
 
 func (a *App) readQEMU(status *daemonStatus) QEMUState {
 	var q QEMUState
@@ -121,8 +133,8 @@ func (a *App) readQEMU(status *daemonStatus) QEMUState {
 	return q
 }
 
-// official is detected once and again after CheckQEMUAgain: it reads the
-// registry and the MSYS2 package database.
+// official is detected once and again after CheckQEMUAgain: it probes the
+// platform's official QEMU channel (Homebrew, distro packages or MSYS2).
 func (a *App) official() QEMUOfficial {
 	a.officialMu.Lock()
 	defer a.officialMu.Unlock()
@@ -139,7 +151,7 @@ func (a *App) official() QEMUOfficial {
 }
 
 // CheckQEMUAgain forgets the official QEMU detection, after the user
-// installed it with pacman.
+// installed QEMU through the platform's package manager.
 func (a *App) CheckQEMUAgain() error {
 	a.officialMu.Lock()
 	a.officialCache = nil
@@ -213,7 +225,7 @@ func (a *App) QEMULeftovers() ([]QEMULeftover, error) {
 // again afterwards: with a default set, auto picks native.
 func (a *App) qemuTask(title string, argv ...string) Task {
 	jsonStream := len(argv) >= 2 && argv[0] == "qemu" && argv[1] == "install"
-	t := a.runTask(title, []step{{argv: argv, display: "PVM_BACKEND=native " + commandLine(argv...), env: qemuEnv, json: jsonStream}})
+	t := a.runTask(title, []step{{argv: argv, display: qemuEnvDisplay + commandLine(argv...), env: qemuEnv, json: jsonStream}})
 	a.backendMu.Lock()
 	a.backendName = ""
 	a.backendMu.Unlock()

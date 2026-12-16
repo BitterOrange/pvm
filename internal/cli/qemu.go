@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"text/tabwriter"
 
@@ -71,23 +72,23 @@ func CmdQEMU(args []string) int {
 	if err != nil {
 		return usageErr(err)
 	}
-	yes := flags["y"] != "" || hasFlag(flags, "y") || hasFlag(flags, "yes")
+	yes := boolFlag(flags, "y") || boolFlag(flags, "yes")
 	switch sub {
 	case "ls", "list":
 		if err := knownFlags(flags, "json"); err != nil {
 			return usageErr(err)
 		}
-		return qemuList(p, hasFlag(flags, "json"))
+		return qemuList(p, boolFlag(flags, "json"))
 	case "install":
 		if err := knownFlags(flags, "file", "use", "unpinned", "y", "yes", "json"); err != nil || len(pos) > 1 {
 			return usageErr(err)
 		}
-		jsonOutput = hasFlag(flags, "json")
+		jsonOutput = boolFlag(flags, "json")
 		tag := ""
 		if len(pos) == 1 {
 			tag = pos[0]
 		}
-		return qemuInstall(p, tag, flags["file"], hasFlag(flags, "use"), hasFlag(flags, "unpinned"), yes)
+		return qemuInstall(p, tag, flags["file"], boolFlag(flags, "use"), boolFlag(flags, "unpinned"), yes)
 	case "use":
 		if hasFlag(flags, "vm") {
 			if err := knownFlags(flags, "vm", "virgl", "no-virgl"); err != nil || len(pos) > 1 {
@@ -97,7 +98,7 @@ func CmdQEMU(args []string) int {
 			if len(pos) == 1 {
 				build = pos[0]
 			}
-			return qemuUseVM(p, flags["vm"], build, hasFlag(flags, "virgl"), hasFlag(flags, "no-virgl"))
+			return qemuUseVM(p, flags["vm"], build, boolFlag(flags, "virgl"), boolFlag(flags, "no-virgl"))
 		}
 		if err := knownFlags(flags, "y", "yes"); err != nil || len(pos) != 1 {
 			return usageErr(err)
@@ -114,7 +115,7 @@ func CmdQEMU(args []string) int {
 		if len(pos) == 1 {
 			id = pos[0]
 		}
-		return qemuCheck(p, id, hasFlag(flags, "read-only"))
+		return qemuCheck(p, id, boolFlag(flags, "read-only"))
 	case "rm", "remove":
 		if err := knownFlags(flags, "y", "yes"); err != nil || len(pos) != 1 {
 			return usageErr(err)
@@ -132,6 +133,18 @@ func CmdQEMU(args []string) int {
 func hasFlag(flags map[string]string, name string) bool {
 	_, ok := flags[name]
 	return ok
+}
+
+func boolFlag(flags map[string]string, name string) bool {
+	v, ok := flags[name]
+	if !ok {
+		return false
+	}
+	switch strings.ToLower(v) {
+	case "false", "0", "no", "off":
+		return false
+	}
+	return true
 }
 
 func usageErr(err error) int {
@@ -230,7 +243,11 @@ func qemuList(p *paths.Paths, asJSON bool) int {
 		fmt.Println("no QEMU builds registered")
 	} else {
 		tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-		fmt.Fprintln(tw, "DEFAULT\tBUILD\tSOURCE\tQEMU\tVIRTIO-9P\tPERFVM\tVIRGL\tSIZE\tPINNED\tPATH")
+		header := "DEFAULT\tBUILD\tSOURCE\tQEMU\tVIRTIO-9P"
+		if runtime.GOOS == "windows" {
+			header += "\tPERFVM"
+		}
+		fmt.Fprintln(tw, header+"\tVIRGL\tSIZE\tPINNED\tPATH")
 		for _, b := range l.Builds {
 			mark, size := "", ""
 			if b.Default {
@@ -256,7 +273,11 @@ func qemuList(p *paths.Paths, asJSON bool) int {
 			if len(b.VMs) > 0 {
 				pinned = strings.Join(b.VMs, ",")
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", mark, b.ID, src, b.Version, nine, perf, virgl, size, pinned, b.System)
+			line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s", mark, b.ID, src, b.Version, nine)
+			if runtime.GOOS == "windows" {
+				line += "\t" + perf
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", line, virgl, size, pinned, b.System)
 		}
 		tw.Flush()
 		for _, b := range l.Builds {

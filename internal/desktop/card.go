@@ -25,7 +25,7 @@ func (a *App) LaunchCard(width, height int) error {
 		return err
 	}
 	if a.card == nil {
-		return errors.New("launch cards are shown only on Windows")
+		return errors.New("launch cards are not supported on this platform")
 	}
 	if width < 200 || width > 800 || height < 60 || height > 900 {
 		return fmt.Errorf("invalid launch card size %dx%d", width, height)
@@ -40,7 +40,7 @@ func (a *App) EndLaunchCard(show bool) error {
 		return err
 	}
 	if a.card == nil {
-		return errors.New("launch cards are shown only on Windows")
+		return errors.New("launch cards are not supported on this platform")
 	}
 	return a.card.Uncard(show)
 }
