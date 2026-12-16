@@ -1671,6 +1671,16 @@ func (s *Server) handleAppConfigGet(w http.ResponseWriter, r *http.Request) {
 // clipout:<uid>:files, refused unless the VM's clipboard may reach the
 // host.
 func (s *Server) clipTarget(spec *vm.Spec, target string) (string, int, error) {
+	if target == "drop:files" || target == "drop:files:desktop" {
+		st, err := s.loadAppState(spec.Name)
+		if err != nil {
+			return "", 500, err
+		}
+		if !st.Drop {
+			return "", 403, fmt.Errorf("file drops are off for %s; allow them with `pvm app config %s --drop on`", spec.Name, spec.Name)
+		}
+		return "drop:" + strconv.Itoa(spec.GuestUID) + ":files", 0, nil
+	}
 	if target == "clipout:files" || target == "clipout:files:desktop" {
 		st, err := s.loadAppState(spec.Name)
 		if err != nil {

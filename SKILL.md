@@ -202,9 +202,9 @@ pvm app install dev1 claude-code codex      # install catalog apps in the VM
 - Clipboard and drops are off by default, per VM:
   - `--clipboard to-host`: copy in the VM, paste on the host (text, images and, on Windows hosts, files and folders).
   - `--clipboard to-guest`: host content enters the VM only when one of its windows comes to the front, or when you copy while it is there, never in the background. Content that password managers mark as excluded is never sent. Text and images on all hosts, plus files and folders copied in Explorer on Windows.
-  - Copied files go up to 256 MB in all. Files from the host land in `~/.cache/pvm/clipboard` in the VM and paste in Thunar, file dialogs, browsers and Electron apps; files from the VM land under the VM's directory in pvm's data and paste in Explorer. Each copy replaces the previous one. Problems go to `client.log` and `clipboard.log` in the VM's `app` directory.
+  - Copied files and folders (single or multiple) go up to 256 MB / 20000 entries in all. Files and folders from the host land in `~/.cache/pvm/clipboard` in the VM: file managers (`x-special/gnome-copied-files`) preserve full directory trees, while browsers and Electron apps (`text/uri-list`) receive all regular files (recursively expanding copied folders). Files and folders from the VM land under the VM's directory in pvm's data and paste on the host. Each copy replaces the previous one. Problems go to `client.log` and `clipboard.log` in the VM's `app` directory.
   - `--clipboard both`: both of the above.
-  - `--drop on`: files dropped on a VM window upload into `~/Downloads` in the VM (up to 100 MB each, never opened). A file the VM tries to send asks for confirmation on the host.
+  - `--drop on`: files and folders (single or multiple) dropped on a VM window upload into `~/Downloads` in the VM without overwriting existing entries (up to 256 MB total, never opened). A file the VM tries to send asks for confirmation on the host.
   - A change to the clipboard, drops, audio, silence or scale applies at once: `pvm app config` attaches a connected client again, and the windows blink once. With none connected, it applies when they are next attached.
   - While the clipboard is off, `pvm app` and `pvm app attach` say so on stderr when they start the client.
 - The data goes over the VM's `pvm.stream` channel, not the gateway VM.
