@@ -1172,7 +1172,7 @@ func exitTest(args []string) int {
 	}
 	defer func() { t.Close() }()
 	if !jsonOutput {
-		fmt.Printf("wireguard handshake: ok (%d ms)\n", hsMS)
+		fmt.Println("wireguard handshake: ok")
 	}
 
 	trRes := transportTestResult{
@@ -1264,19 +1264,20 @@ func exitTest(args []string) int {
 		}
 	}
 	if !jsonOutput {
-		fmt.Printf("tcp /ping: ok (%d ms)\n", trRes.TCP.RTTMS)
+		fmt.Println("tcp /ping: ok")
 	}
 	if !trRes.UDP.OK {
 		return fatalf("udp probe: %s", trRes.UDP.Error)
 	}
 	if !jsonOutput {
-		fmt.Printf("udp probe: ok (%d ms)\n", trRes.UDP.RTTMS)
+		fmt.Println("udp probe: ok")
 	}
 	if !trRes.ICMP.OK {
 		return fatalf("icmp probe: %s", trRes.ICMP.Error)
 	}
 	if !jsonOutput {
-		fmt.Printf("icmp probe: ok (%d ms)\n", trRes.ICMP.RTTMS)
+		fmt.Println("icmp probe: ok")
+		fmt.Printf("rtt: handshake=%dms tcp=%dms udp=%dms icmp=%dms\n", trRes.HandshakeMS, trRes.TCP.RTTMS, trRes.UDP.RTTMS, trRes.ICMP.RTTMS)
 	}
 	if *speed {
 		speedCtx, speedCancel := context.WithTimeout(context.Background(), time.Duration(max(*samples, 1))*45*time.Second)
