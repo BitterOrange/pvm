@@ -127,7 +127,7 @@ function openVm(vmn, tab = 'overview') {
 
 /* ===== VMs ===== */
 function whenRunning(v, then, what) {
-  if (v.state === 'running') { then(); return; }
+  if (v.state === 'running' || v.state === 'failed') { then(); return; }
   const go = () => {
     const t = startVm(v);
     t.listeners.push((ev) => {
@@ -188,38 +188,97 @@ function setDefaultVm(name) {
     () => toast(name ? L(`默认虚拟机是 ${name}`, `${name} is the default VM`) : L('已取消默认虚拟机', 'No default VM')));
   renderAll();
 }
-function createVm() {
+/* createVm runs a create from the form, or again from the request a failed one kept */
+function createVm(req) {
   const d = D();
-  const f = S.ui.createForm;
+  const f = req || S.ui.createForm;
   if (!f || !d.builds.length) return;
-  const ne = nameError(f.name);
-  if (ne) {
-    const e = $('#cf-name-err');
-    if (e) e.textContent = ne;
-    const i = $('#cf-name');
-    if (i) { i.setAttribute('aria-invalid', 'true'); i.focus(); }
-    return;
+  if (!req) {
+    const ne = nameError(f.name);
+    if (ne) {
+      const e = $('#cf-name-err');
+      if (e) e.textContent = ne;
+      const i = $('#cf-name');
+      if (i) { i.setAttribute('aria-invalid', 'true'); i.focus(); }
+      return;
+    }
   }
-  const name = f.name;
-  const progs = Object.keys(f.progs).filter((k) => f.progs[k]);
-  const st = [['准备镜像', 'Preparing the image', 900, [`image ${f.image}: cached`]], ['创建磁盘', 'Creating the disk', 800, [`disk ${f.disk} GB`]],
-    ['首次启动', 'First boot', 1400, [`starting ${name} (QEMU ${f.qemu === 'default' ? d.defaultBuild : f.qemu}, ${d.accel})`, 'cloud-init: done']], ['等待 agent', 'Waiting for the agent', 700, ['agent ready']]];
-  if (progs.length) st.push(['安装程序', 'Installing programs', 900 + 400 * progs.length, progs.map((p) => `${p}: installed`)]);
-  if (f.exit !== 'default') st.push(['设置出口', 'Setting the exit', 500, [`route -> ${f.exit}`]]);
-  if (setFlags(APPSET(), f.set).length) st.push(['应用设置', 'App settings', 400, ['saved']]);
-  const v = vm(name, { state: 'starting', image: f.image, user: f.user || 'dev', cpus: f.cpus, mem: f.mem, disk: f.disk, used: 3.1, route: f.exit, ip: `100.99.1.${14 + d.vms.length}`, qemu: f.qemu, avx: f.avx, set: { ...f.set } });
-  d.vms.push(v);
-  const t = startTask({ kind: 'create', title: [`新建 ${name}`, `Create ${name}`], obj: { type: 'vm', id: name }, cmds: createCmd(f), steps: steps(st), onDone() {
-    v.state = 'running';
-    v.up = 0;
-    progs.forEach((p) => { if (prog(p).gui) { v.apps.push(p); d.order.push(`${name}/${p}`); } else v.cli.push(p); });
-    if (!d.defaultVm) d.defaultVm = name;
-    toast(L(`${name} 建好了`, `${name} is ready`));
-  } });
-  S.ui.create = { task: t.id, name };
-  S.ui.createForm = null;
+  const t = createTask(JSON.parse(JSON.stringify(f)));
+  S.creates[f.name] = t.id;
+  S.ui.create = { task: t.id, name: f.name };
+  S.ui.runOut = false;
   renderAll();
-  focusMain();
+  if (S.ui.view === 'create') focusMain();
+}
+/* createTask runs the commands of a create in order: pvm create (which bakes the
+   image when it is not prepared), the exit, the App settings that differ from
+   pvm's, the start and the programs */
+function createTask(f) {
+  const d = D();
+  const name = f.name;
+  const img = d.images.find((i) => i.spec === f.image);
+  const bakes = !!img && !img.ready;
+  const progs = CATALOG.filter((p) => f.progs[p]);
+  const trees = [[stepNode('bake', 'Prepare golden image', null, bakes ? bakeNodes() : []), stepNode('disk', 'Create disk', 3)]];
+  const ph = bakes ? bakePhases(f.image, 0) : [{ path: 'bake', label: ['准备镜像', 'Preparing the image'], skip: `${f.image} is prepared`, ms: 0 }];
+  ph.push({ path: 'disk', label: ['创建磁盘', 'Creating the disk'], ms: msFor(3), detail: `${f.disk} GB`, out: [`created ${name}`],
+    end: () => d.vms.push(vm(name, { image: f.image, user: f.user || 'dev', cpus: f.cpus, mem: f.mem, disk: f.disk, used: 3.1, ip: `100.99.1.${14 + d.vms.length}`, qemu: f.qemu, avx: false, asked: progs })) });
+  let c = 1;
+  if (f.exit !== 'default') {
+    trees.push(null);
+    ph.push({ c, label: ['设置出口', 'Setting the exit'], ms: 500, out: [`${name}: route saved (-> ${f.exit})`], end: () => { const v = getVm(name); if (v) v.route = f.exit; } });
+    c += 1;
+  }
+  if (setFlags(PVMSET(), f.set).length) {
+    trees.push(null);
+    ph.push({ c, label: ['写入应用设置', 'Applying the app settings'], ms: 400, out: ['app settings saved'], end: () => { const v = getVm(name); if (v) v.set = { ...f.set }; } });
+    c += 1;
+  }
+  trees.push(startTree());
+  ph.push(...startPhases(name, c, { tag: f.qemu === 'default' ? d.defaultBuild : f.qemu, fail: d.bootFail && !d.failedOnce.has(name) ? firstBootFailure(name) : null }));
+  if (progs.length) {
+    trees.push(installTree(progs));
+    ph.push(...installPhases(name, progs, c + 1, false));
+  }
+  const t = startTask({
+    kind: 'create', title: [`新建 ${name}`, `Create ${name}`], obj: { type: 'vm', id: name }, cmds: createCmd(f), steps: ph, trees,
+    onDone() {
+      if (!d.defaultVm) d.defaultVm = name;
+      delete S.creates[name];
+      toast(L(`${name} 建好了`, `${name} is ready`));
+    },
+    onFail(t2) { if (S.ui.create && S.ui.create.task === t2.id) S.ui.runOut = true; },
+  });
+  t.req = f;
+  t.firstUse = bakes;
+  return t;
+}
+/* createTemplate reads a VM's settings as a create request, before it is deleted:
+   the programs its create asked for, else the ones it has */
+function createTemplate(v) {
+  const has = (p) => (v.asked ? v.asked.includes(p) : v.apps.includes(p) || v.cli.includes(p));
+  return { name: v.name, image: v.image, user: v.user, cpus: v.cpus, mem: v.mem, disk: v.disk, exit: v.route, qemu: v.qemu,
+    progs: Object.fromEntries(CATALOG.map((p) => [p, has(p)])), set: { ...PVMSET(), ...v.set } };
+}
+/* prefillCreate fills the form in with a deleted VM's settings; the guide shows the
+   way to work they amount to, and the fold opens when one of its settings differs */
+function prefillCreate(r) {
+  const mode = presetOf(r.set);
+  S.ui.create = null;
+  S.ui.runOut = false;
+  S.ui.createForm = { ...r, mode, own: mode === 'custom' ? Object.fromEntries(GUIDE_KEYS.map((k) => [k, r.set[k]])) : null, kept: [], filledFrom: r.name };
+  S.ui.cfMore = FOLDED.some((k) => String(r.set[k]) !== String(PVMSET()[k]));
+}
+/* a choice made by hand makes the way to work Custom, and Custom keeps it */
+function guideByHand(f) {
+  f.mode = 'custom';
+  f.own = Object.fromEntries(GUIDE_KEYS.map((k) => [k, f.set[k]]));
+}
+/* a button of the hint goes with its line: the focus moves to what is left of the
+   hint, or to the way to work right above it */
+function fromHint() {
+  const b = $('#view .guide-hint button') || $('#view .preset[aria-pressed="true"]');
+  if (b) b.focus({ preventScroll: true });
 }
 function patchCreate() {
   const f = S.ui.createForm;
@@ -317,16 +376,23 @@ function refreshRulesMeta() {
   const cm = $('#rulesCmds');
   if (cm) cm.innerHTML = rulesCmdsHtml(dr);
 }
+/* installQemu reports as pvm qemu install does. This host has set up no QEMU before,
+   so only the download and the unpacking, by their rate, have a time left. */
 function installQemu(tag, use, o = {}) {
   if (taskFor('qemu', 'install')) return;
   const d = D();
   const useIt = use || !d.builds.length;
   const cmd = o.file ? `pvm qemu install --file ${o.file}${useIt ? ' --use' : ''}` : `pvm qemu install ${tag}${useIt ? ' --use' : ''}`;
-  const st = o.file
-    ? [['读取压缩包', 'Reading the archive', 700, [`reading ${o.file}`]], ['校验', 'Verifying', 700, ['sha256 ok']], ['解压', 'Unpacking', 1000, [`installed QEMU ${tag}`]]]
-    : [['下载', 'Downloading', 1600, [`downloading pvm-qemu ${tag} (148 MB)`, 'downloaded']], ['校验', 'Verifying', 700, ['sha256 ok']], ['解压', 'Unpacking', 1000, [`installed QEMU ${tag}`]]];
-  if (useIt) st.push(['设为默认', 'Making it the default', 400, [`default QEMU: ${tag}`]]);
-  startTask({ kind: 'task', title: [`安装 QEMU ${tag}`, `Install QEMU ${tag}`], obj: { type: 'qemu', id: 'install' }, cmds: [cmd], steps: steps(st), onDone() {
+  const asset = `pvm-qemu-${tag}-windows-amd64.tar.gz`;
+  const trees = [[stepNode('download', 'Download'), stepNode('verify', 'Attestation and checksum checks'), stepNode('unpack', 'Unpacking'), stepNode('probe', 'Capability probe and test start')]];
+  const ph = [
+    o.file ? { path: 'download', label: ['读取压缩包', 'Reading the archive'], skip: o.file, ms: 0 }
+      : { path: 'download', label: ['下载', 'Downloading'], ms: 1400, pre: [`downloading ${asset}`], detail: asset, m: { kind: 'bytes', total: 72 * MiB, wait: 0.15 } },
+    { path: 'verify', label: ['校验', 'Verifying'], ms: 500, pre: [`verifying ${o.file ? o.file : asset}`], out: ['attestation ok', 'sha256 ok'] },
+    { path: 'unpack', label: ['解压', 'Unpacking'], ms: 900, detail: asset, doneDetail: 'verifying file checksums', m: { kind: 'bytes', total: 148 * MiB } },
+    { path: 'probe', label: ['检查构建', 'Checking the build'], ms: 800, pre: [`checking ${tag}`], out: [`installed QEMU ${tag}${useIt ? ' and made it the default' : ''}`] },
+  ];
+  startTask({ kind: 'task', title: [`安装 QEMU ${tag}`, `Install QEMU ${tag}`], obj: { type: 'qemu', id: 'install' }, cmds: [cmd], steps: ph, trees, onDone() {
     if (!d.builds.some((b) => b.tag === tag)) d.builds.push({ tag, rec: tag === '11.1', size: tag === '11.1' ? '148 MB' : '141 MB', at: ['刚刚', 'just now'] });
     d.builds.sort((a, b) => (a.tag < b.tag ? 1 : -1));
     if (useIt) d.defaultBuild = tag;
@@ -379,7 +445,7 @@ function freshUi(view) {
     view, vm: null, vmTab: 'overview', exitSel: 'my-exit', exitsTab: 'exits', vmLayout: 'rows',
     appQ: '', appVm: 'all', appGroup: 'flat', launcher: false, launchQ: '', drawer: false, openTask: null,
     winHidden: false, winMax: S.ui.winMax, deskSel: null, nodeQ: '', diag: null, diagVm: 'dev1', create: null,
-    createForm: null, appsFold: false,
+    createForm: null, cfMore: false, runOut: false, outOpen: {},
   };
 }
 function setScenario(id) {
@@ -391,7 +457,8 @@ function setScenario(id) {
   S.launches = [];
   S.appWins = [];
   S.notes = [];
-  S.ui = freshUi(id === 'nodegone' ? 'exits' : 'apps');
+  S.creates = {};
+  S.ui = freshUi(id === 'nodegone' ? 'exits' : id === 'errors' ? 'vms' : 'apps');
   if (id === 'nodegone') S.ui.exitSel = 'my-sub';
   if (id === 'empty') S.ui.exitSel = 'direct';
   $('#win').hidden = false;
@@ -472,7 +539,8 @@ const ACT = {
   'vm-open': (el) => openVm(el.dataset.vm),
   'vm-tab': (el) => { S.ui.vmTab = el.dataset.id; renderView(); const t = $(`#tab-${el.dataset.id}`); if (t) t.focus(); },
   'vm-start': (el) => { const v = getVm(el.dataset.vm); if (v && v.state === 'stopped') { startVm(v); renderAll(); } },
-  'vm-stop': (el) => { const v = getVm(el.dataset.vm); if (v && v.state === 'running') { stopVm(v); renderAll(); } },
+  'vm-stop': (el) => { const v = getVm(el.dataset.vm); if (v && (v.state === 'running' || v.state === 'failed')) { stopVm(v); renderAll(); } },
+  'vm-again': (el) => startAgain(getVm(el.dataset.vm)),
   'vm-term': (el) => vmTerm(el.dataset.vm),
   'vm-files': (el) => vmFiles(el.dataset.vm),
   'vm-menu': (el) => openMenu(el, vmMenuItems(el.dataset.vm), { label: L(`${el.dataset.vm} 的操作`, `Actions for ${el.dataset.vm}`) }),
@@ -579,6 +647,20 @@ const ACT = {
     const l = S.launches.find((x) => x.appTask === t);
     if (l) cancelLaunch(l); else cancelTask(t, 'cancelled');
   },
+  'out-toggle': (el) => {
+    const t = D().tasks.find((x) => x.id === el.dataset.id.split(':')[0]);
+    if (!t) return;
+    S.ui.outOpen[el.dataset.id] = el.getAttribute('aria-expanded') !== 'true';
+    patchTask(t);
+  },
+  'task-stop': (el) => {
+    const t = D().tasks.find((x) => x.id === el.dataset.id);
+    if (!t || t.state !== 'run' || !t.trees) return;
+    t.stopAfter = runningCmd(t);
+    patchTask(t);
+    const h = $(`#task-${t.id} .task-head`);
+    if (h) h.focus();
+  },
   'tasks-clear': () => {
     D().tasks = D().tasks.filter((t) => t.state === 'run');
     S.ui.openTask = null;
@@ -636,9 +718,35 @@ const ACT = {
 
   /* create */
   create: () => createVm(),
-  'cf-reset': () => { S.ui.createForm = createDefaults(); renderView(); },
-  'cf-showset': () => { S.ui.createForm.showSet = !S.ui.createForm.showSet; renderView(); },
-  'create-again': () => { S.ui.create = null; S.ui.createForm = createDefaults(); renderView(); focusMain(); },
+  /* a reset lets go of the requests kept for a retry */
+  'cf-reset': () => { S.ui.createForm = createDefaults(); S.ui.cfMore = false; S.creates = {}; renderAll(); },
+  'create-again': () => { S.ui.create = null; S.ui.createForm = createDefaults(); S.ui.cfMore = false; renderView(); focusMain(); },
+  /* the form keeps its values, to change them instead */
+  'create-back': () => { S.ui.create = null; S.ui.runOut = false; renderView(); focusMain(); },
+  'create-retry': (el) => { const t = D().tasks.find((x) => x.id === el.dataset.id); if (t && createOffer(t).retry) createVm(t.req); },
+  'run-out': () => { S.ui.runOut = !S.ui.runOut; renderView(); },
+  'cf-preset': (el) => {
+    const f = S.ui.createForm;
+    const m = el.dataset.id;
+    if (m !== 'custom') Object.assign(f.set, PRESETS[m]);
+    else if (f.own) Object.assign(f.set, f.own);
+    f.mode = m;
+    f.kept = [];
+    renderView();
+  },
+  'cf-adopt': (el) => {
+    const f = S.ui.createForm;
+    f.set[el.dataset.id] = PRESETS.desktop[el.dataset.id];
+    guideByHand(f);
+    renderView();
+    fromHint();
+  },
+  'cf-keep': () => {
+    const f = S.ui.createForm;
+    ['keyring', 'clipboard'].forEach((k) => { if (f.set[k] === 'off' && !f.kept.includes(k)) f.kept.push(k); });
+    renderView();
+    fromHint();
+  },
 
   /* exits */
   'exit-sel': (el) => { S.ui.exitSel = el.dataset.id; S.ui.nodeQ = ''; renderView(); },
@@ -860,7 +968,7 @@ const ACT = {
     S.ui.view = 'vm';
     S.ui.vm = l.vm;
     S.ui.vmTab = 'overview';
-    S.ui.drawer = true;
+    S.ui.drawer = !!l.failTask;
     S.ui.openTask = l.failTask || null;
     dropCard(l);
     renderAll();
@@ -897,7 +1005,15 @@ const CHG = {
     if (el.dataset.scope === 'vmset') { vmSetDraft(getVm(el.dataset.vm)).set[key] = v; renderView(); } else if (el.dataset.scope === 'cf') { S.ui.createForm.set[key] = v; patchCreate(); } else if (el.dataset.scope === 'dlg' && S.dlg) { S.dlg.form.set[key] = v; renderDlg(); }
   },
   cf: (el, v) => { S.ui.createForm[el.dataset.key] = v; renderView(); },
-  'cf-prog': (el, v) => { S.ui.createForm.progs[el.dataset.key] = v; patchCreate(); },
+  'cf-prog': (el, v) => { S.ui.createForm.progs[el.dataset.key] = v; renderView(); },
+  'cf-guide': (el, v) => {
+    const f = S.ui.createForm;
+    if (!el.checked) return;
+    f.set[el.dataset.key] = v;
+    f.kept = f.kept.filter((k) => k !== el.dataset.key);
+    guideByHand(f);
+    renderView();
+  },
   'vm-qemu': (el, v) => vmUseQemu(getVm(el.dataset.vm), v),
   'vm-avx': (el, v) => vmAvx(getVm(el.dataset.vm), v),
   defExit: (el, v) => setDefaultExit(v),

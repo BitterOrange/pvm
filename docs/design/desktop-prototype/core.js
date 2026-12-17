@@ -76,6 +76,7 @@ const IC = {
   terminal: 'M4 17l6-6-6-6 M12 19h8',
   trash: 'M3 6h18 M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2 M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6 M10 11v6 M14 11v6',
   upload: 'M12 21V9 M7 14l5-5 5 5 M5 3h14',
+  volume: 'M11 5 6 9H3v6h3l5 4z M15.5 8.5a5 5 0 0 1 0 7 M18.5 5.5a9 9 0 0 1 0 13',
   warning: 'M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z M12 9v4 M12 17h.01',
   window: 'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M2 9h20 M6 6.5h.01 M9 6.5h.01',
 };
@@ -103,9 +104,10 @@ const appVm = (appId) => appId.split('/')[0];
 const pvmMark = (cls = '') => `<span class="pvm-mark ${cls}" aria-hidden="true">p</span>`;
 
 /* ===== scenario data ===== */
-const APPSET = () => ({ clipboard: 'both', drop: 'on', audio: 'out', scale: '1', renderCpus: 2, silence: 'skip', keyring: 'off' });
+/* what `pvm create` leaves a VM while `pvm app config` has not run */
+const PVMSET = () => ({ clipboard: 'off', drop: 'off', audio: 'out', scale: '1', gpu: 'off', motion: 'default', renderCpus: 2, silence: 'skip', keyring: 'off' });
 function vm(name, o) {
-  return Object.assign({ name, state: 'stopped', image: 'ubuntu:26.04', user: 'dev', cpus: 2, mem: 4, disk: 20, used: 5, route: 'default', ip: '', up: 0, qemu: 'default', avx: true, ports: [], snaps: [], apps: [], cli: [], set: APPSET(), err: null }, o);
+  return Object.assign({ name, state: 'stopped', image: 'ubuntu:26.04', user: 'dev', cpus: 2, mem: 4, disk: 20, used: 5, route: 'default', ip: '', up: 0, qemu: 'default', avx: true, ports: [], snaps: [], apps: [], cli: [], set: PVMSET(), err: null, rec: null }, o);
 }
 function freshData(scen) {
   const d = {
@@ -116,13 +118,19 @@ function freshData(scen) {
           { name: 'before-upgrade', ram: true, build: '11.1', at: ['2 天前', '2 days ago'], size: '6.1 GB' },
           { name: 'clean-install', ram: false, build: '11.1', at: ['3 周前', '3 weeks ago'], size: '2.4 GB' },
         ],
-        apps: ['claude-desktop', 'firefox', 'code'], cli: ['claude-code'] }),
-      vm('dev2', { image: 'debian:13', cpus: 2, mem: 4, disk: 20, used: 6.2, route: 'my-sub', ip: '100.99.1.12', apps: ['firefox', 'libreoffice-writer'] }),
+        apps: ['claude-desktop', 'firefox', 'code'], cli: ['claude-code'], set: { ...PVMSET(), clipboard: 'both', drop: 'on', keyring: 'host' } }),
+      vm('dev2', { image: 'debian:13', cpus: 2, mem: 4, disk: 20, used: 6.2, route: 'my-sub', ip: '100.99.1.12', apps: ['firefox', 'libreoffice-writer'], set: { ...PVMSET(), clipboard: 'both', drop: 'on' } }),
       vm('apptest', { image: 'ubuntu:24.04', user: 'test', cpus: 2, mem: 4, disk: 30, used: 9.8, route: 'my-exit', ip: '100.99.1.13', qemu: '10.2', avx: false,
         snaps: [{ name: 'fresh', ram: true, build: '10.2', at: ['5 天前', '5 days ago'], size: '3.9 GB' }],
-        apps: ['claude-desktop', 'gimp'], cli: ['codex'] }),
+        apps: ['claude-desktop', 'gimp'], cli: ['codex'], set: { ...PVMSET(), clipboard: 'to-guest', drop: 'on', scale: '1.25' } }),
     ],
     defaultVm: 'dev1',
+    /* the images pvm create takes; a prepared one has its golden image cached */
+    images: [{ spec: 'ubuntu:26.04', ready: true }, { spec: 'ubuntu:24.04', ready: true }, { spec: 'debian:13', ready: true }],
+    bakeFail: new Set(),
+    keptBuilds: new Set(),
+    bootFail: false,
+    failedOnce: new Set(),
     builds: [
       { tag: '11.1', rec: true, size: '148 MB', at: ['2 周前', '2 weeks ago'] },
       { tag: '10.2', rec: false, size: '139 MB', at: ['4 个月前', '4 months ago'] },
@@ -171,6 +179,16 @@ function freshData(scen) {
   const g = (n) => d.vms.find((v) => v.name === n);
   if (scen === 'empty') {
     Object.assign(d, { vms: [], defaultVm: null, builds: [], defaultBuild: null, exits: [], defaultExit: 'direct', rules: [], ws: [], favs: [], recent: [], shortcuts: [], tasks: [], accel: 'TCG' });
+    d.images.forEach((i) => { i.ready = false; });
+  }
+  if (scen === 'errors') {
+    /* the first bake of ubuntu:26.04 fails and keeps its build VM; a new VM's first boot fails once */
+    d.images.forEach((i) => { i.ready = false; });
+    d.bakeFail.add('ubuntu:26.04');
+    d.bootFail = true;
+    d.failedOnce.add('apptest');
+    Object.assign(g('dev2'), { state: 'failed', rec: { kind: 'restart', hint: 'provisioning stopped: the vm could not reach its exit my-sub; test the exit, then start dev2 again' } });
+    g('apptest').rec = { kind: 'recreate', hint: setupHint('apptest') };
   }
   if (scen === 'fail') {
     const v = g('dev1');
@@ -203,8 +221,10 @@ const S = {
     view: 'apps', vm: null, vmTab: 'overview', exitSel: 'my-exit', exitsTab: 'exits', vmLayout: 'rows',
     appQ: '', appVm: 'all', appGroup: 'flat', launcher: false, launchQ: '', drawer: false, openTask: null,
     winHidden: false, winMax: false, deskSel: null, nodeQ: '', diag: null, diagVm: 'dev1', create: null,
-    createForm: null, appsFold: false,
+    createForm: null, cfMore: false, runOut: false, outOpen: {},
   },
+  /* the last create request under each name, kept for a retry */
+  creates: {},
   launches: [],
   appWins: [],
   z: 30,
@@ -230,17 +250,31 @@ function kindLabel(k) {
 /* ===== tasks: one ticker drives every running task ===== */
 let ticker = 0;
 function startTask(spec) {
+  const now = performance.now();
   const t = {
     id: nid('t'), kind: spec.kind || 'task', title: spec.title, obj: spec.obj || null, cmds: spec.cmds || [], steps: spec.steps || [],
-    i: 0, t0: performance.now(), pct: 0, state: 'run', out: [], ago: ['刚刚', 'just now'], listeners: [],
+    i: 0, t0: now, began: now, ended: 0, pct: 0, state: 'run', out: [], ago: ['刚刚', 'just now'], listeners: [],
     onDone: spec.onDone, onFail: spec.onFail, onStep: spec.onStep, err: null,
+    /* commands that report their steps: see steps.js */
+    trees: spec.trees || null, cmdTimes: [], failCmd: -1, failPath: '', error: '', remaining: [], vmCreated: false, stopAfter: null,
   };
-  if (t.steps[0] && t.steps[0].pre) t.out.push(...t.steps[0].pre);
   D().tasks.unshift(t);
+  if (t.trees) enterPhase(t, now);
   if (!ticker) ticker = window.setInterval(tick, 100);
   renderChrome();
   return t;
 }
+/* enterPhase starts the phase a stepped task is at, unless it was asked to stop
+   after the command before it */
+function enterPhase(t, now) {
+  const st = t.steps[t.i];
+  if (!st || st.begun) return true;
+  if (t.stopAfter !== null && (st.c || 0) !== t.stopAfter) { stopRemaining(t, st, now); return false; }
+  st.begun = true;
+  stepBegin(t, st, now);
+  return true;
+}
+const outLine = (s, c) => (typeof s === 'string' ? { k: /^(error|E:)/.test(s) ? 'e' : s.startsWith('hint') ? 'w' : '', s, c } : { ...s, c });
 function emit(t, ev) {
   t.listeners.slice().forEach((fn) => { try { fn(ev, t); } catch (e) { console.error(e); } });
 }
@@ -252,22 +286,30 @@ function tick() {
     any = true;
     const st = t.steps[t.i];
     if (!st) { finishTask(t); continue; }
-    const frac = Math.min(1, (now - t.t0) / st.ms);
-    t.pct = (t.i + frac) / t.steps.length;
+    if (t.trees && !enterPhase(t, now)) continue;
+    const frac = st.ms ? Math.min(1, (now - t.t0) / st.ms) : 1;
+    if (t.trees) {
+      stepTick(t, st, frac, now);
+      t.pct = Math.max(t.pct, stepPct(t));
+    } else t.pct = (t.i + frac) / t.steps.length;
     if (frac >= 1) {
       if (st.fail) {
-        (st.fail.out || []).forEach((s) => t.out.push({ k: s.startsWith('error') ? 'e' : s.startsWith('hint') ? 'w' : '', s }));
+        if (t.trees) stepFail(t, st, now);
+        (st.fail.out || []).forEach((s) => t.out.push(outLine(s, st.c || 0)));
         t.state = 'fail';
         t.err = st.fail.msg;
+        t.ended = now;
         if (t.onFail) t.onFail(t);
         emit(t, 'fail');
         renderAll();
         continue;
       }
-      (st.out || []).forEach((s) => t.out.push(typeof s === 'string' ? { k: '', s } : s));
+      (st.out || []).forEach((s) => t.out.push(typeof s === 'string' ? { k: '', s, c: st.c || 0 } : { ...s, c: st.c || 0 }));
+      if (t.trees) stepEnd(t, st, now);
       t.i += 1;
       t.t0 = now;
       if (t.i >= t.steps.length) { finishTask(t); continue; }
+      if (t.trees && !enterPhase(t, now)) continue;
       if (t.onStep) t.onStep(t.i, t);
       emit(t, 'step');
       patchTask(t);
@@ -280,6 +322,7 @@ function tick() {
 function finishTask(t) {
   t.state = 'done';
   t.pct = 1;
+  t.ended = performance.now();
   if (t.onDone) t.onDone(t);
   emit(t, 'done');
   renderAll();
@@ -295,6 +338,7 @@ function paintProgress(t) {
   $$(`[data-tp="${t.id}"]`).forEach((el) => { el.style.width = `${Math.round(t.pct * 100)}%`; });
   const label = t.steps[t.i] ? P(t.steps[t.i].label) : '';
   $$(`[data-ts="${t.id}"]`).forEach((el) => { if (el.textContent !== label) el.textContent = label; });
+  if (t.trees) paintSteps(t);
 }
 const progressBar = (t, cls = '') => (t ? `<div class="progress ${cls}" role="progressbar" aria-label="${esc(P(t.title))}" aria-valuemin="0" aria-valuemax="100"><i data-tp="${t.id}" style="width:${Math.round(t.pct * 100)}%"></i></div>` : '');
 const steps = (arr) => arr.map(([zh, en, ms, out, extra]) => Object.assign({ label: [zh, en], ms, out: out || [] }, extra || {}));
@@ -304,25 +348,27 @@ function startVm(v) {
   const running = taskFor('vm', v.name);
   if (running && running.kind === 'vmstart') return running;
   const tag = vmBuild(v);
-  const missing = !buildOk(tag);
+  /* a missing build fails at once; a start does not run a failed first-boot setup again */
+  const fail = !buildOk(tag) ? missingBuildFailure(v.name, tag) : v.rec && v.rec.kind === 'recreate' ? firstBootFailure(v.name) : null;
   v.state = 'starting';
   v.err = null;
-  const fail = missing ? {
-    msg: [`${v.name} 启动失败：QEMU 构建缺失`, `${v.name} didn't start: its QEMU build is missing`],
-    out: [`starting ${v.name}`, `error: QEMU build ${tag} is not installed; ${v.name} is pinned to it`, `hint: pvm qemu install ${tag}`, `hint: or move ${v.name} to the default build: pvm qemu use default --vm ${v.name}`],
-  } : null;
-  const t = startTask({
+  return startTask({
     kind: 'vmstart', title: [`启动 ${v.name}`, `Start ${v.name}`], obj: { type: 'vm', id: v.name }, cmds: [`pvm start ${v.name}`],
-    steps: [
-      { label: ['启动 QEMU', 'Starting QEMU'], ms: missing ? 1300 : 900, out: [`starting ${v.name} (QEMU ${tag}, ${D().accel})`], fail },
-      { label: ['等待系统启动', 'Waiting for the system to boot'], ms: 1200, out: ['guest kernel up'] },
-      { label: ['等待 SSH', 'Waiting for SSH'], ms: 800, out: ['waiting for SSH ... ok'] },
-      { label: ['等待 agent', 'Waiting for the agent'], ms: 700, out: ['waiting for the agent ... ok', `${v.name} is running`] },
-    ],
-    onDone() { v.state = 'running'; v.up = 0; v.err = null; },
-    onFail(t2) { v.state = 'stopped'; v.err = { msg: t2.err, task: t2.id }; },
+    trees: [startTree()], steps: startPhases(v.name, 0, { tag, fail }),
+    onDone() { Object.assign(v, { state: 'running', up: 0, err: null, rec: null }); },
+    onFail(t2) { if (v.state !== 'failed') { v.state = 'stopped'; v.err = { msg: t2.err, task: t2.id }; } },
   });
-  return t;
+}
+/* startAgain starts a VM that did not finish starting: one that still runs is stopped first */
+function startAgain(v) {
+  if (!v || taskFor('vm', v.name)) return;
+  if (v.state !== 'failed') { startVm(v); renderAll(); return; }
+  startTask({
+    kind: 'vmstart', title: [`重新启动 ${v.name}`, `Start ${v.name} again`], obj: { type: 'vm', id: v.name }, cmds: [`pvm stop ${v.name}`, `pvm start ${v.name}`], trees: [null, startTree()],
+    steps: [{ c: 0, label: ['停止', 'Stopping'], ms: 700, out: [`stopped ${v.name}`], begin: () => { v.state = 'stopping'; }, end: () => { v.state = 'stopped'; } }, ...startPhases(v.name, 1, { tag: vmBuild(v) })],
+    onDone() { Object.assign(v, { state: 'running', up: 0, err: null, rec: null }); },
+  });
+  renderAll();
 }
 function stopVm(v) {
   v.state = 'stopping';
@@ -381,6 +427,14 @@ function proceed(l) {
   if (!v) { l.state = 'gone'; renderCards(); return; }
   l.state = 'run';
   l.err = null;
+  if (v.state === 'failed') {
+    l.state = 'fail';
+    l.err = [`${v.name} 没有完成启动`, `${v.name} didn't finish starting`];
+    l.failTask = null;
+    renderCards();
+    renderView();
+    return;
+  }
   if (v.state === 'running') {
     l.direct = true;
     appStage(l);

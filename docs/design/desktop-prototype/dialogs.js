@@ -65,6 +65,18 @@ function confirmDlg(o) {
 function quickTask(title, obj, cmds, st, onDone, kind) {
   return startTask({ kind: kind || 'task', title, obj, cmds, steps: steps(st), onDone });
 }
+/* dropVm forgets a deleted VM, with its programs' places in the app */
+function dropVm(name) {
+  const dd = D();
+  dd.vms = dd.vms.filter((v) => v.name !== name);
+  const gone = (id) => appVm(id) === name;
+  dd.order = dd.order.filter((id) => !gone(id));
+  dd.favs = dd.favs.filter((id) => !gone(id));
+  dd.recent = dd.recent.filter((id) => !gone(id));
+  dd.shortcuts = dd.shortcuts.filter((s) => !gone(s.app));
+  S.appWins = S.appWins.filter((w) => !gone(w.app));
+  if (dd.defaultVm === name) dd.defaultVm = null;
+}
 function rmExitCmds(e, to) {
   const cmds = [];
   if (D().defaultExit === e.name) cmds.push(`pvm route default --via ${to}`);
@@ -171,7 +183,7 @@ const DLG = {
   appSettings: {
     init: (d) => { d.form.set = { ...getVm(d.args.vm).set }; },
     render: (d) => ({ title: L(`${esc(d.args.vm)} 的应用设置`, `App settings for ${esc(d.args.vm)}`), icon: 'sliders', size: 'wide',
-      body: `<p class="hint">${L('对这台虚拟机里的所有图形程序生效。常用的放在前面，其余收在“高级”里。', 'For every graphical program in this VM. The common ones come first; the rest are under Advanced.')}</p>${appSettingsForm(d.form.set, 'dlg', d.args.vm)}
+      body: `<p class="hint">${L('对这台虚拟机里的所有图形程序生效，按交互、安全和性能分组。', 'For every graphical program in this VM, in three groups: interaction, security and performance.')}</p>${appSettingsForm(d.form.set, 'dlg', d.args.vm)}
         ${(() => { const f = setFlags(getVm(d.args.vm).set, d.form.set); return f.length ? `<div class="cmdline"><code>${esc(`pvm app config ${d.args.vm} ${f.join(' ')}`)}</code></div>` : ''; })()}`,
       foot: cancelBtn() + dlgBtn(L('保存设置', 'Save settings'), 'dlg-ok', 'btn--primary', setFlags(getVm(d.args.vm).set, d.form.set).length ? '' : 'disabled') }),
     ok: (d) => {
@@ -201,12 +213,14 @@ const DLG = {
     ok: (d) => {
       const v = getVm(d.form.vm);
       const ids = Object.keys(d.form.sel).filter((k) => d.form.sel[k]);
+      const hasWindows = v.apps.some((a) => CATALOG.includes(a) && prog(a).gui);
       closeDlg();
-      quickTask([`安装 ${ids.map((x) => prog(x).name).join('、')}`, `Install ${ids.map((x) => prog(x).name).join(', ')}`], { type: 'vm', id: v.name }, [`pvm app install ${v.name} ${ids.join(' ')}`],
-        ids.map((x) => [`安装 ${prog(x).name}`, `Installing ${prog(x).name}`, 1200, [`${x}: installed`]]), () => {
-          ids.forEach((x) => { if (prog(x).gui) { if (!v.apps.includes(x)) v.apps.push(x); if (!D().order.includes(`${v.name}/${x}`)) D().order.push(`${v.name}/${x}`); } else if (!v.cli.includes(x)) v.cli.push(x); });
-          toast(L('程序装好了', 'Programs installed'));
-        });
+      startTask({
+        kind: 'install', title: [`安装 ${ids.map((x) => prog(x).name).join('、')}`, `Install ${ids.map((x) => prog(x).name).join(', ')}`], obj: { type: 'vm', id: v.name },
+        cmds: [`pvm app install ${v.name} ${ids.join(' ')}`], trees: [installTree(ids)], steps: installPhases(v.name, ids, 0, hasWindows),
+        onDone: () => toast(L('程序装好了', 'Programs installed')),
+      });
+      renderAll();
     },
   },
 
@@ -361,17 +375,37 @@ const DLG = {
       closeDlg();
       if (S.ui.view === 'vm' && S.ui.vm === name) S.ui.view = 'vms';
       quickTask([`删除 ${name}`, `Delete ${name}`], { type: 'vm', id: name }, [`pvm rm ${name} -y`], [['停止', 'Stopping', 500, ['stopped']], ['删除磁盘和快照', 'Deleting disk and snapshots', 1000, ['removed']]], () => {
-        const dd = D();
-        dd.vms = dd.vms.filter((v) => v.name !== name);
-        const gone = (id) => appVm(id) === name;
-        dd.order = dd.order.filter((id) => !gone(id));
-        dd.favs = dd.favs.filter((id) => !gone(id));
-        dd.recent = dd.recent.filter((id) => !gone(id));
-        dd.shortcuts = dd.shortcuts.filter((s) => !gone(s.app));
-        S.appWins = S.appWins.filter((w) => !gone(w.app));
-        if (dd.defaultVm === name) dd.defaultVm = null;
+        dropVm(name);
         toast(L(`${name} 已删除`, `${name} deleted`));
       });
+    },
+  }),
+
+  /* --- delete a VM that did not finish starting, and create it again --- */
+  recreate: confirmDlg({
+    title: (d) => L(`删除 ${esc(d.args.vm)} 并重新创建？`, `Delete ${esc(d.args.vm)} and create it again?`),
+    body: (d) => {
+      const v = getVm(d.args.vm);
+      const nm = `<b>${esc(v.name)}</b>`;
+      const spec = `${esc(v.image)} · ${v.cpus} CPU · ${v.mem} GB · ${v.disk} GB`;
+      return `<p>${L(`将删除虚拟机 ${nm} 和它的磁盘，里面的文件都会丢失。它的设置会保留：删除后会打开按这些设置填好的新建页面，核对后再创建。`, `This deletes the VM ${nm} and its disk, with every file in it. Its settings are kept: the New VM form opens filled in with them, for you to check before it is created again.`)}</p>
+        <p class="hint">${L(`保留：${spec}，以及出口、程序和应用设置。`, `Kept: ${spec}, with its exit, programs and app settings.`)}</p>
+        <div class="cmdline"><code>${esc(`pvm rm ${v.name} -y`)}</code></div>`;
+    },
+    ok: (d) => L(`删除 ${esc(d.args.vm)}`, `Delete ${esc(d.args.vm)}`),
+    /* the settings are read before the delete: once the VM is gone, nothing holds them */
+    run: (d) => {
+      const v = getVm(d.args.vm);
+      const kept = createTemplate(v);
+      closeDlg();
+      quickTask([`删除 ${v.name}`, `Delete ${v.name}`], { type: 'vm', id: v.name }, [`pvm rm ${v.name} -y`],
+        [...(v.state !== 'stopped' ? [['停止', 'Stopping', 500, ['stopped']]] : []), ['删除磁盘', 'Deleting the disk', 800, ['removed']]], () => {
+          dropVm(v.name);
+          prefillCreate(kept);
+          goView('create');
+          toast(L(`${v.name} 已删除，新建页已按它的设置填好`, `${v.name} was deleted; New VM is filled in with its settings`));
+        });
+      renderAll();
     },
   }),
 

@@ -559,15 +559,136 @@ details.fold.flat { background: transparent; }
 .term .w { color: #E2B45A; }
 .term .o { color: #8BBE74; }
 .term .d { color: #9C9A92; }
-.steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.steps li { display: flex; gap: 8px; align-items: center; font-size: var(--fs-small); color: var(--text-3); }
-.steps li .si { width: 16px; height: 16px; display: grid; place-items: center; flex: none; }
-.steps li .si .ic { width: 13px; height: 13px; stroke-width: 2.4; }
-.steps li.done { color: var(--text-2); }
-.steps li.done .si { color: var(--ok); }
-.steps li.now { color: var(--text); font-weight: 600; }
-.steps li.fail { color: var(--danger); font-weight: 600; }
-.steps li .ring { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid currentColor; }
+.task .task-progress { display: flex; align-items: center; gap: 10px; margin: 0 12px 10px; }
+.task .task-progress .progress { flex: 1; margin: 0; }
+.task-eta { font-size: var(--fs-micro); color: var(--text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.task-result { display: flex; flex-direction: column; gap: 8px; }
+.task-result .hint, .run-note .hint { margin: 0; }
+.task-stop { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; }
+.err-msg { font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; white-space: pre-line; }
+
+/* the commands of a task, each with its state and the steps it reports */
+.csteps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.cstep { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 0 10px; }
+.cstep-mark { width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; margin-top: 1px; color: var(--text-3); }
+.cstep-mark .ic { width: 12px; height: 12px; stroke-width: 2.6; }
+.cstep-mark .spinner { width: 14px; height: 14px; }
+.cstep[data-state="done"] .cstep-mark { background: var(--ok-soft); color: var(--ok); }
+.cstep[data-state="failed"] .cstep-mark { background: var(--danger-soft); color: var(--danger); }
+.cstep[data-state="pending"] .cstep-mark::before { content: ""; width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--border-strong); }
+.cstep-body { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.cstep-line { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; }
+.cstep-cmd, .cstep-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.cstep[data-state="pending"] .cstep-cmd, .cstep[data-state="pending"] .cstep-name { color: var(--text-3); }
+.cstep[data-state="running"] .cstep-name { font-weight: 600; }
+.cstep-line .btn { align-self: center; margin: -4px 0; }
+.cstep-state { font-size: var(--fs-micro); font-weight: 600; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cstep[data-state="running"] .cstep-state { color: var(--accent-text); }
+.cstep[data-state="done"] .cstep-state { color: var(--ok); }
+.cstep[data-state="failed"] .cstep-state { color: var(--danger); }
+.step-toggle { align-self: flex-start; border: 0; background: none; padding: 0; color: var(--text-2); font-size: var(--fs-micro); text-decoration: underline; text-underline-offset: 2px; }
+.step-toggle:hover { color: var(--text); }
+
+/* the steps inside one command, as a tree; steps.js keeps a row while its step
+   changes, so a spinner or a bar is not started again by every report */
+.subs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.sub { display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: start; gap: 3px 8px; }
+.sub > * { grid-column: 2; }
+.sub > .sub-mark { grid-column: 1; }
+.sub > .subs { grid-column: 1 / -1; margin: 3px 0 0 6px; padding-left: 15px; border-left: 1px solid var(--border); }
+.sub-mark { width: 14px; height: 18px; display: grid; place-items: center; color: var(--text-3); }
+.sub-mark .ic { width: 12px; height: 12px; stroke-width: 2.5; }
+.sub-mark .spinner { width: 12px; height: 12px; border-width: 1.5px; }
+.sub[data-state="pending"] > .sub-mark::before { content: ""; width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--border-strong); }
+.sub[data-state="done"] > .sub-mark { color: var(--ok); }
+.sub[data-state="failed"] > .sub-mark { color: var(--danger); }
+.sub-line { display: flex; align-items: baseline; gap: 10px; font-size: var(--fs-small); line-height: 18px; }
+.sub-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.sub-meta { flex: none; color: var(--text-3); font-size: var(--fs-micro); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sub-meta:empty { display: none; }
+.sub[data-state="pending"] > .sub-line > .sub-name, .sub[data-state="skipped"] > .sub-line > .sub-name { color: var(--text-3); }
+.sub[data-state="running"] > .sub-line > .sub-name { font-weight: 600; }
+.sub[data-state="running"] > .sub-line > .sub-meta { color: var(--text-2); }
+.sub[data-state="done"] > .sub-line > .sub-meta { color: var(--ok); }
+.sub[data-state="failed"] > .sub-line > .sub-name, .sub[data-state="failed"] > .sub-line > .sub-meta { color: var(--danger); }
+/* the step the failure names */
+.sub[data-failed] { margin: 0 -6px; padding: 4px 6px; border-radius: var(--r-sm); background: var(--danger-soft); }
+.sub[data-failed] > .sub-line > .sub-name, .sub[data-failed] > .sub-line > .sub-meta { font-weight: 600; }
+.sub-figures { display: flex; flex-direction: column; gap: 3px; padding-top: 2px; }
+.sub-bar { height: 4px; border-radius: 999px; background: var(--hover); overflow: hidden; }
+.sub-bar > i { display: block; height: 100%; background: var(--info); border-radius: inherit; transition: width 220ms linear; }
+.sub[data-state="failed"] .sub-bar > i { background: var(--danger-solid); }
+/* bytes without a total: at work, and no share to show */
+.sub-bar[data-unknown] > i { width: 35% !important; transition: none; animation: indet 1.3s ease-in-out infinite; }
+.sub-counts { display: flex; align-items: baseline; gap: 10px; color: var(--text-2); font-size: var(--fs-micro); font-variant-numeric: tabular-nums; }
+.sub-rate { margin-left: auto; color: var(--text-3); }
+.sub-detail { margin: 0; color: var(--text-3); font-size: var(--fs-micro); line-height: 1.45; overflow-wrap: anywhere; }
+.sub[data-state="running"] > .sub-detail { color: var(--text-2); }
+.sub[data-state="failed"] > .sub-detail { color: var(--danger); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.sub > [hidden] { display: none !important; }
+
+/* a create on its page: the head, a bar with a part per command, the steps */
+.run { display: flex; flex-direction: column; gap: 14px; }
+.run > .block-head { margin-bottom: 0; }
+.run-title { margin: 0; font: var(--display-weight) var(--fs-heading) / 1.3 var(--font-display); }
+.run-title code { font-size: 0.92em; }
+.run-hint { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.run-clock { display: inline-flex; align-items: center; gap: 4px; color: var(--text); font-variant-numeric: tabular-nums; }
+.run-clock .ic { width: 14px; height: 14px; }
+.run-bar { display: flex; gap: 4px; }
+.run-seg { position: relative; flex: 1; height: 4px; border-radius: 999px; background: var(--hover); overflow: hidden; }
+.run-seg[data-state="done"] { background: var(--ok); }
+.run-seg[data-state="failed"] { background: var(--danger-solid); }
+.run-seg[data-state="running"] { background: color-mix(in srgb, var(--accent-solid) 30%, transparent); }
+.run-seg[data-state="running"]::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 40%; border-radius: inherit; background: var(--accent-solid); animation: indet 1.4s ease-in-out infinite; }
+.run-note { display: flex; flex-direction: column; gap: 8px; }
+.run .term { max-height: 260px; }
+
+/* the guide of App settings on the Create page: ways to work as cards to press,
+   then each setting with its choices side by side, every choice with a line */
+.guide { display: flex; flex-direction: column; gap: 12px; }
+.guide-presets, .feature-options[data-count="4"] { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 10px; }
+.preset {
+  display: flex; align-items: flex-start; gap: 10px; padding: 12px; text-align: left;
+  border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); color: var(--text);
+  transition: border-color 120ms var(--ease), background 120ms var(--ease);
+}
+.preset:hover { border-color: var(--border-strong); background: var(--bg-sunken); }
+.preset[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft); }
+.preset-icon, .feature-icon { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border-radius: var(--r-md); background: var(--hover); color: var(--text-2); }
+.preset[aria-pressed="true"] .preset-icon { background: var(--surface); color: var(--accent-text); }
+.preset-words { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.preset-name, .feature-option-name { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; font-weight: 600; }
+.preset-text { color: var(--text-2); font-size: var(--fs-small); line-height: 1.45; }
+/* the pressed card says so without its colour too */
+.preset-check { display: none; color: var(--accent-text); }
+.preset-check .ic { width: 14px; height: 14px; stroke-width: 2.4; }
+.preset[aria-pressed="true"] .preset-check { display: inline-flex; }
+.guide-features { border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); }
+.feature { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-top: 1px solid var(--border); }
+.feature:first-child { border-top: 0; }
+.feature-head { display: flex; align-items: flex-start; gap: 10px; }
+.feature-head .hint { margin: 0; }
+.feature-title { margin: 0 0 2px; font-size: var(--fs-body); font-weight: 600; }
+.feature-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 8px; }
+.feature-option .hint { margin-top: 2px; }
+.guide-hint:empty, .feature-note:empty { display: none; }
+.guide-lines { margin: 6px 0 8px; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+.guide-hint-line { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.guide-hint-line > span { flex: 1 1 260px; min-width: 0; }
+.notice-body > p { margin: 0; }
+.notice-body > p + p { margin-top: 6px; }
+.rec-hint { white-space: pre-line; overflow-wrap: anywhere; }
+
+/* App settings in groups, two columns where there is room */
+.set-groups { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
+.set-col { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+
+/* a VM that did not finish starting, in the list */
+.vm-note { grid-column: 1 / -1; display: flex; align-items: flex-start; flex-wrap: wrap; gap: 6px 8px; color: var(--danger); font-size: var(--fs-small); overflow-wrap: anywhere; }
+.vm-note > .ic { margin-top: 2px; }
+.vm-note > span { flex: 1 1 160px; min-width: 0; }
+.vm-note > .btn { flex: none; margin-left: auto; }
 
 /* exits */
 .split { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; align-items: start; }
@@ -825,7 +946,8 @@ dialog.dlg::backdrop { background: transparent; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
-  .progress--indet > i { width: 100% !important; opacity: 0.45; }
+  .progress--indet > i, .sub-bar[data-unknown] > i { width: 100% !important; opacity: 0.45; }
+  .run-seg[data-state="running"]::after { width: 100%; opacity: 0.5; }
   .spinner { border-color: var(--info); }
   .dot--busy { opacity: 1; }
 }
