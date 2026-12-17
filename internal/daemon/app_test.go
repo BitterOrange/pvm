@@ -848,3 +848,51 @@ done`
 		})
 	}
 }
+
+func TestAppLaunchScriptGuestScale(t *testing.T) {
+	base := appLaunchScriptScaled(&appRecord{ID: "gedit", Kind: "cmd", Argv: []string{"gedit"}}, "", "", 0, "off", false, false, 1, 96)
+	for _, unwanted := range []string{"xrdb -merge", "GDK_DPI_SCALE", "GDK_SCALE", "QT_SCALE_FACTOR", "QT_FONT_DPI", "--force-device-scale-factor"} {
+		if strings.Contains(base, unwanted) {
+			t.Errorf("1x launch script unexpectedly contains %q", unwanted)
+		}
+	}
+
+	s125 := appLaunchScriptScaled(&appRecord{ID: "gedit", Kind: "cmd", Argv: []string{"gedit"}}, "", "", 0, "off", false, false, 1.25, 120)
+	for _, want := range []string{
+		"Xft.dpi: 120",
+		"xrdb -merge",
+		"-E QT_AUTO_SCREEN_SCALE_FACTOR=0",
+		"-E QT_FONT_DPI=96",
+		"-E QT_SCALE_FACTOR=1.25",
+		"--force-device-scale-factor=1.25",
+	} {
+		if !strings.Contains(s125, want) {
+			t.Errorf("1.25x launch script lacks %q", want)
+		}
+	}
+	for _, unwanted := range []string{"GDK_DPI_SCALE", "GDK_SCALE"} {
+		if strings.Contains(s125, unwanted) {
+			t.Errorf("1.25x launch script should not set %q (Xft.dpi already scales GTK)", unwanted)
+		}
+	}
+
+	s200 := appLaunchScriptScaled(&appRecord{ID: "gedit", Kind: "cmd", Argv: []string{"gedit"}}, "", "", 0, "off", false, false, 2, 192)
+	for _, want := range []string{
+		"Xft.dpi: 192",
+		"-E GDK_SCALE=2",
+		"-E GDK_DPI_SCALE=0.5",
+		"-E QT_AUTO_SCREEN_SCALE_FACTOR=0",
+		"-E QT_FONT_DPI=96",
+		"-E QT_SCALE_FACTOR=2",
+		"--force-device-scale-factor=2",
+	} {
+		if !strings.Contains(s200, want) {
+			t.Errorf("2x launch script lacks %q", want)
+		}
+	}
+
+	web125 := appLaunchScriptScaled(&appRecord{ID: "mail", Kind: "url", URL: "https://example.com/"}, "", "", 0, "off", false, false, 1.25, 120)
+	if !strings.Contains(web125, "Xft.dpi: 120") || !strings.Contains(web125, "xrdb -merge") {
+		t.Errorf("1.25x webapp script lacks Xft.dpi xrdb merge")
+	}
+}

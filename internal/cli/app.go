@@ -20,6 +20,7 @@ import (
 
 	"github.com/huangzheng2016/pvm/internal/apps"
 	"github.com/huangzheng2016/pvm/internal/daemon"
+	"github.com/huangzheng2016/pvm/internal/hostdpi"
 	"github.com/huangzheng2016/pvm/internal/image"
 	"github.com/huangzheng2016/pvm/internal/paths"
 	"github.com/huangzheng2016/pvm/internal/progress"
@@ -222,7 +223,7 @@ func CmdApp(args []string) int {
 		keyring := fs.String("keyring", "", "off (default: pvm leaves the vm's keyring alone) or host (the login keyring is encrypted with a password kept on this host and unlocked before apps start)")
 		passkeys := fs.String("passkeys", "", "off (default) or host (per-vm encrypted passkey vault on this host, exposed as a virtual FIDO2 token with host user verification)")
 		motion := fs.String("motion", "", "whether apps in the vm animate: system (follow this host's setting), reduce, full, or default (reduce on the compatible cpu of windows, else system)")
-		scale := fs.String("scale", "", "how much the host enlarges the vm's windows: 1 (default), 1.25, 1.5 or 2; the vm draws them at fewer pixels, which is faster and softer")
+		scale := fs.String("scale", "", "client window enlargement: 1 (default: apps scale crisply inside the vm to match a HiDPI host), or 1.25, 1.5, 2 (client enlarges fewer pixels, faster and softer)")
 		if err := fs.Parse(flagsFirst(fs, args[1:])); err != nil {
 			return 2
 		}
@@ -421,7 +422,7 @@ func cmdAppStart(p *paths.Paths, args []string) int {
 		return 2
 	}
 	pos := fs.Args()
-	body := map[string]any{"id": *name, "kiosk": *kiosk}
+	body := map[string]any{"id": *name, "kiosk": *kiosk, "host_scale": hostdpi.DisplayScale()}
 	vmName := ""
 	switch {
 	case len(pos) <= 1 && len(cmd) > 0:
