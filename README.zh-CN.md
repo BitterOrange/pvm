@@ -125,7 +125,9 @@ pvm route ls
 pvm app dev1 -- gedit
 pvm app dev1 https://mail.example.com --kiosk
 pvm app config dev1 --clipboard both --drop on --audio both
+pvm app source sync
 pvm app install dev1 claude-code codex claude-desktop
+pvm app upgrade dev1 --all
 pvm app ls
 pvm app stop dev1 --all
 ```
@@ -137,7 +139,7 @@ pvm app stop dev1 --all
 - **密钥环**：`--keyring host` 用保存在宿主机上的密码加密虚拟机的 login 密钥环，Claude Desktop 等应用因此保持登录。默认的 `off` 交给虚拟机自己管理。
 - **通知**：`--notifications on` 将虚拟机内应用的桌面通知转发到宿主机系统通知中心，并自动加上 `[<vm>]` 前缀（默认 `off`）。
 - **通行密钥**：`--passkeys host` 为虚拟机提供一个由宿主机加密凭据库驱动的虚拟 FIDO2/WebAuthn 认证器，每次创建与登录均需宿主机系统验证（Windows Hello、Touch ID 或确认弹窗），与其他虚拟机及宿主机凭据完全隔离（默认 `off`）。
-- **应用目录**：`pvm app catalog` 列出 Claude Code、Codex CLI、Claude Desktop 和 Firefox。`pvm app install` 在虚拟机里运行内置脚本，下载经虚拟机的出口进行。
+- **应用目录与插件**：`firefox`、`gedit` 和 `thunar` 内置于 `pvm`；第三方/厂商应用（`claude-code`、`claude-desktop`、`codex` 及自定义插件）通过已订阅源中的签名 `.pvmapp` 插件包分发（默认启用官方源 `official`，使用 OpenSSH `SSHSIG` ECDSA P-384 与 SHA-256 校验）。通过 `pvm app source` / `pvm app plugin` 管理源和插件，`pvm app install` 在虚拟机内安装，`pvm app upgrade` 显式升级虚拟机内应用；所有客户机软件包下载均经虚拟机出口出网。规范见 [docs/plugin-spec/v1.zh-CN.md](docs/plugin-spec/v1.zh-CN.md)。
 
 用 `pvm app config` 修改的设置对已打开的窗口立即生效。详见 [docs/design/app.md](docs/design/app.md)。
 

@@ -437,6 +437,57 @@ export interface CreateJob {
   request: CreateRequest;
 }
 
+export interface AppRecommended {
+  clipboard: string;
+  drop: string;
+  notifications: string;
+  audio: string;
+  keyring: string;
+  passkeys: string;
+  gpu: string;
+}
+
+export interface AppSource {
+  name: string;
+  url: string;
+  public_key: string;
+  fingerprint: string;
+  builtin: boolean;
+  synced_at: string;
+  app_count: number;
+  last_error: string;
+}
+
+export interface AppPlugin {
+  id: string;
+  name: string;
+  description: string;
+  homepage: string;
+  source: string;
+  origin: string;
+  version: string;
+  installed: boolean;
+  overridden: string;
+  window: boolean;
+  start: string;
+  icon: string;
+  distros: string[];
+  arches: string[];
+  recommended: AppRecommended;
+}
+
+export interface VMAppStatus {
+  id: string;
+  name: string;
+  origin: string;
+  plugin_version: string;
+  app_version: string;
+  window: boolean;
+  start: string;
+  needs_migration: boolean;
+  can_upgrade: boolean;
+}
+
 export interface TaskOutput {
   id: number;
   step: number;
@@ -585,6 +636,16 @@ export interface Backend {
   DownloadDesktopUpgrade(): Promise<Task>;
   ApplyDesktopUpgrade(): Promise<void>;
   UninstallApp(vm: string, id: string, start: boolean, confirmed: boolean): Promise<Task>;
+  AppSources(): Promise<AppSource[]>;
+  AddAppSource(name: string, indexURL: string, publicKey: string): Promise<Task>;
+  RemoveAppSource(name: string, confirmed: boolean): Promise<Task>;
+  SyncAppSources(name: string): Promise<Task>;
+  AppPlugins(): Promise<AppPlugin[]>;
+  PickPluginPackage(): Promise<string>;
+  InstallAppPlugin(target: string, publicKey: string, allowUnsigned: boolean, override: boolean): Promise<Task>;
+  RemoveAppPlugin(id: string, confirmed: boolean): Promise<Task>;
+  VMInstalledApps(vm: string): Promise<VMAppStatus[]>;
+  UpgradeApps(vm: string, ids: string[], all: boolean, start: boolean): Promise<Task>;
   SetExplorerMenu(on: boolean): Promise<void>;
   PendingWorkspace(): Promise<string>;
 

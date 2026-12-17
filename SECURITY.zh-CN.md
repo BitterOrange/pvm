@@ -70,11 +70,12 @@ PVM Desktop（macOS、Linux 和 Windows 上的 `pvm-desktop`）是同一个 daem
 - `host`：虚拟机的 `login` 密钥环用 pvm 保存在宿主机上的随机密码加密（`~/.pvm` 下该虚拟机 app 目录中的 `keyring.secret`），在任何应用启动前经 SSH stdin 发送以解锁密钥环。虚拟机里的机密（比如 Claude Desktop 的登录信息）在磁盘上是加密的。能读取宿主机 `~/.pvm` 的人能读到这个密码。密钥环解锁期间，虚拟机用户和虚拟机内的 root 能读取其中的机密。pvm 从不更换这个密码，也从不改动带有非 pvm 设置的密码的密钥环：这种情况下 `pvm app` 会拒绝启动应用。
 - 在已有未加密 `login` 密钥环（空密码，如无密码桌面登录所创建）的虚拟机上显式启用 `host` 时，会用 `host` 密码将它加密，从而保留其中已有的机密。未启用 `--keyring host` 的虚拟机不会被改动。
 
-`pvm app install` 通过客户机 agent 在虚拟机内以 root 运行安装脚本：
+`pvm app install` 和 `pvm app upgrade` 通过客户机 agent 在虚拟机内以 root 运行目录和应用插件脚本：
 
-- 脚本内置在 pvm 二进制里，`pvm app catalog` 列出的每个应用一份。daemon 只接受目录里的 id，不接受调用方提供的脚本、路径或 URL。
-- 所有下载都在虚拟机内进行，经虚拟机的路由和出口出网，受与其他流量相同的 kill-switch 约束；宿主机 daemon 不下载任何东西。
-- Claude Code 和 Claude Desktop 来自 Anthropic 的 APT 仓库，签名密钥指纹与固定值不符时脚本会拒绝。Codex 没有签名仓库：它的安装程序经 HTTPS 从厂商获取，并以虚拟机用户身份运行，因此这项安装依赖 TLS 和安装程序自己的校验和检查。
+- 内置应用（`firefox`、`gedit`、`thunar`）编译在 `pvm` 二进制中；厂商和第三方应用（`claude-code`、`claude-desktop`、`codex` 及社区插件）以 `.pvmapp` 插件包形式存放在宿主机 `~/.pvm/apps/`（规范见 `docs/plugin-spec/v1.zh-CN.md`）。
+- 远程插件源索引（`index.json` + `index.json.sig`）与独立 `.pvmapp` 包均在纯 Go 中使用 OpenSSH `SSHSIG`（默认 `ecdsa-sha2-nistp384`，同时接受 `ecdsa-sha2-nistp521` 和 `ssh-ed25519`，拒绝 `ssh-rsa`/`ssh-dss`）与逐包 SHA-256 校验。默认官方源 `official` 在 `pvm` 中固定其 ECDSA P-384 公钥（`SHA256:Z3HUI0D1YUwiVvCMDedn80FjovmbhvsYJMXRfNpEGc4`）。安装未签名的本地包必须显式传入 `--allow-unsigned`，覆盖内置应用或来自其他来源的同名插件必须显式传入 `--override`。
+- 宿主机侧的 `pvm app source sync` 和 `pvm app plugin install` 仅获取轻量的 `.pvmapp` 配方元数据与脚本；所有实际的应用软件包下载均在虚拟机内进行，经虚拟机的路由和出口出网，受与其他流量相同的 fail-closed kill-switch 约束。
+- 宿主机配方同步不会静默修改已有虚拟机；虚拟机内软件升级仅在用户显式执行 `pvm app upgrade` 时运行。官方 Anthropic 插件（`claude-code`、`claude-desktop`）在各自插件脚本中固定了 Anthropic APT 密钥指纹；`codex` 经 HTTPS 获取 OpenAI 安装脚本并以虚拟机用户身份运行。
 
 ## 共享文件与缓存一致性
 

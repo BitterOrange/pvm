@@ -24,7 +24,7 @@ import (
 // with such a name cannot be named there.
 var (
 	routeWords = []string{"ls", "add", "rm", "default", "explain", "group", "pause", "resume", "require-check"}
-	appWords   = []string{"ls", "list", "stop", "attach", "config", "catalog", "install", "uninstall"}
+	appWords   = []string{"ls", "list", "stop", "attach", "config", "catalog", "install", "upgrade", "uninstall", "source", "plugin"}
 )
 
 func checkVM(name string) error { return vm.ValidateName(name) }
