@@ -82,7 +82,7 @@ pvm exit add-warp my-warp
 pvm route dev1 --via my-warp
 ```
 
-`pvm list` 把每台虚拟机显示为 `stopped`、`starting`（附当前阶段）、`ready` 或 `failed`。`pvm image default ubuntu:26.04` 之后，创建时可以省略 `--image`。
+`pvm list` 把每台虚拟机显示为 `stopped`、`starting`（附当前阶段）、`ready` 或 `failed`。`pvm image default ubuntu:26.04` 之后，创建时可以省略 `--image`；`pvm image list`、`pvm image rm` 与 `pvm image prune` 用于查看并清理缓存的基础镜像和 golden 镜像，并在仍有虚拟机依赖该镜像时拒绝删除。
 
 ## 功能
 

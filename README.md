@@ -82,7 +82,7 @@ pvm exit add-warp my-warp
 pvm route dev1 --via my-warp
 ```
 
-`pvm list` shows each VM as `stopped`, `starting` (with its stage), `ready` or `failed`. `pvm image default ubuntu:26.04` lets later creates leave out `--image`.
+`pvm list` shows each VM as `stopped`, `starting` (with its stage), `ready` or `failed`. `pvm image default ubuntu:26.04` lets later creates leave out `--image`; `pvm image list`, `pvm image rm`, and `pvm image prune` inspect and reclaim cached base and golden images while refusing to delete images still backing a VM.
 
 ## Features
 

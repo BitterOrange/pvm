@@ -1263,3 +1263,70 @@ func (a *App) EnableVirgl(name string) (Task, error) {
 	}
 	return a.runTask("Give "+name+" the virgl GPU", one("qemu", "use", "--vm", name, "--virgl")), nil
 }
+
+func (a *App) BakeImage(spec string, fresh bool) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if _, err := image.Resolve(spec); err != nil {
+		return Task{}, err
+	}
+	argv := []string{"image", "build", spec}
+	if fresh {
+		argv = append(argv, "--fresh")
+	}
+	return a.runTask("Bake image "+spec, one(argv...)), nil
+}
+
+func (a *App) FetchImage(spec string) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if _, err := image.Resolve(spec); err != nil {
+		return Task{}, err
+	}
+	return a.runTask("Fetch base image "+spec, one("image", "fetch", spec)), nil
+}
+
+func (a *App) SetDefaultImage(spec string) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if spec == "" {
+		return a.runTask("Clear default image", one("image", "default", "--clear")), nil
+	}
+	if _, err := image.Resolve(spec); err != nil {
+		return Task{}, err
+	}
+	return a.runTask("Set default image to "+spec, one("image", "default", spec)), nil
+}
+
+func (a *App) RemoveImage(spec string, version int, base bool, confirmed bool) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if !confirmed {
+		return Task{}, fmt.Errorf("removing image %s was not confirmed", spec)
+	}
+	if _, err := image.Resolve(spec); err != nil {
+		return Task{}, err
+	}
+	argv := []string{"image", "rm", spec}
+	if base {
+		argv = append(argv, "--base")
+	} else if version > 0 {
+		argv = append(argv, fmt.Sprintf("v%d", version))
+	}
+	argv = append(argv, "-y")
+	return a.runTask("Remove image "+spec, one(argv...)), nil
+}
+
+func (a *App) PruneImages(confirmed bool) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if !confirmed {
+		return Task{}, errors.New("pruning images was not confirmed")
+	}
+	return a.runTask("Prune unused images", one("image", "prune", "-y")), nil
+}

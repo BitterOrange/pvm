@@ -1083,6 +1083,54 @@ const backend: Backend = {
   Workspaces: async () => structuredClone(workspaces),
   Settings: async () => ({ ...settings }),
   Images: async () => images,
+  ImageRecords: async () => [
+    {
+      spec: "ubuntu:26.04",
+      distro: "ubuntu",
+      image_version: "26.04",
+      kind: "golden",
+      version: 2,
+      file: "ubuntu-26.04-v2.qcow2",
+      size_bytes: 2_800_000_000,
+      built_at: hoursAgo(48),
+      qemu_build: "v9.2.3-pvm.1",
+      recipe_version: 1,
+      outdated: false,
+      latest: true,
+      default: true,
+      used_by: ["dev1"],
+    },
+    {
+      spec: "ubuntu:24.04",
+      distro: "ubuntu",
+      image_version: "24.04",
+      kind: "golden",
+      version: 1,
+      file: "ubuntu-24.04-v1.qcow2",
+      size_bytes: 2_600_000_000,
+      built_at: hoursAgo(240),
+      qemu_build: "v9.2.3-pvm.1",
+      recipe_version: 0,
+      outdated: true,
+      latest: true,
+      default: false,
+      used_by: [],
+    },
+  ],
+  BakeImage: (spec, fresh) =>
+    one("Bake image " + spec, "pvm image build " + spec + (fresh ? " --fresh" : ""), ["flattening disk", "built golden " + spec + " v2"]),
+  FetchImage: (spec) => one("Fetch base image " + spec, "pvm image fetch " + spec, ["downloaded " + spec]),
+  SetDefaultImage: (spec) =>
+    one(spec ? "Set default image to " + spec : "Clear default image", spec ? "pvm image default " + spec : "pvm image default --clear", [spec ? "default image set to " + spec : "cleared default image"]),
+  RemoveImage: (spec, version, base, confirmed) => {
+    if (!confirmed) return refuse("removing image " + spec + " was not confirmed");
+    const cmd = ["pvm image rm", spec, ...(base ? ["--base"] : version > 0 ? ["v" + version] : []), "-y"].join(" ");
+    return one("Remove image " + spec, cmd, ["removed image " + spec]);
+  },
+  PruneImages: (confirmed) => {
+    if (!confirmed) return refuse("pruning images was not confirmed");
+    return one("Prune unused images", "pvm image prune -y", ["pruned 1 file(s) (2.6 GB reclaimed)"]);
+  },
   CreateDefaults: async () => ({ user: "pvm", cpus: 4, mem_mb: 4096, disk_gb: 20, exit: defaultExit }),
   PickFolder: async () => "C:\\Users\\me\\projects\\my-project",
   QEMUBuilds: async () => structuredClone(qemuBuilds),

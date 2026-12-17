@@ -229,6 +229,23 @@ export interface Image {
   golden: boolean;
 }
 
+export interface ImageRecord {
+  spec: string;
+  distro: string;
+  image_version: string;
+  kind: "golden" | "base";
+  version: number;
+  file: string;
+  size_bytes: number;
+  built_at: string;
+  qemu_build: string;
+  recipe_version: number;
+  outdated: boolean;
+  latest: boolean;
+  default: boolean;
+  used_by: string[];
+}
+
 export interface CreateDefaults {
   user: string;
   cpus: number;
@@ -410,6 +427,12 @@ export interface Backend {
   Workspaces(): Promise<Workspace[]>;
   Settings(): Promise<Settings>;
   Images(): Promise<Image[]>;
+  ImageRecords(): Promise<ImageRecord[]>;
+  BakeImage(spec: string, fresh: boolean): Promise<Task>;
+  FetchImage(spec: string): Promise<Task>;
+  SetDefaultImage(spec: string): Promise<Task>;
+  RemoveImage(spec: string, version: number, base: boolean, confirmed: boolean): Promise<Task>;
+  PruneImages(confirmed: boolean): Promise<Task>;
   CreateDefaults(): Promise<CreateDefaults>;
   PickFolder(): Promise<string>;
   QEMUBuilds(): Promise<QEMUBuild[]>;
