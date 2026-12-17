@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -110,13 +111,25 @@ func (a *App) UpgradeCLI() (Task, error) {
 	return a.runTask("Upgrade pvm CLI", one("upgrade", "-y")), nil
 }
 
+var desktopReleaseTagRe = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$`)
+
 // DownloadDesktopUpgrade downloads and verifies the platform PVM Desktop
 // installer into ~/.pvm/downloads/<tag>/.
 func (a *App) DownloadDesktopUpgrade() (Task, error) {
 	if err := a.native(); err != nil {
 		return Task{}, err
 	}
-	return a.runTask("Download PVM Desktop update", one("upgrade", "--desktop", "-y")), nil
+	info, err := a.DesktopUpgrade()
+	if err != nil {
+		return Task{}, err
+	}
+	if info.Latest == "" {
+		return Task{}, errors.New("no newer PVM Desktop release is known; check for updates first")
+	}
+	if !desktopReleaseTagRe.MatchString(info.Latest) {
+		return Task{}, fmt.Errorf("invalid release tag %q", info.Latest)
+	}
+	return a.runTask("Download PVM Desktop update", one("upgrade", "--desktop", "--to", info.Latest, "-y")), nil
 }
 
 // ApplyDesktopUpgrade verifies the downloaded installer against SHA256SUMS and
