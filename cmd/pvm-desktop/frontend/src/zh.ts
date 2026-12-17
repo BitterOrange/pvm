@@ -57,6 +57,10 @@ export const zh: Messages = {
     clipboard: "剪贴板",
     drop: "拖放文件",
     dropOn: "开启，上传到虚拟机的 ~/Downloads",
+    notifications: "应用通知",
+    notificationsOn: "开启，显示在本机",
+    notificationsHint:
+      "虚拟机里应用发出的通知（比如浏览器里网页的提醒、Claude Desktop 或 notify-send 的通知）会显示在本机的通知中心。每条通知的标题前都加上方括号里的虚拟机名，比如 [dev1]，不会被当成本机自己的通知；控制字符、链接和按钮会被去掉，同一时间显示的数量也有上限。关闭时通知只留在虚拟机里。已打开的窗口会重新连接，立即生效。",
     audio: "音频",
     off: "关闭",
     on: "开启",
@@ -106,10 +110,14 @@ export const zh: Messages = {
     keyringHost: "密码保存在本机",
     keyringHint:
       "密码保存在本机时，虚拟机里的 login 密钥环会被加密，pvm 在应用启动前解锁它，Claude Desktop 等应用因此保持登录。交给虚拟机时，pvm 不碰密钥环，应用可能会询问它的密码。从“密码保存在本机”切换走之后，虚拟机重启时这些应用需要重新登录。",
+    passkeys: "通行密钥",
+    passkeysHost: "保存在本机，每次使用时验证",
+    passkeysHint:
+      "为虚拟机里的浏览器和桌面应用（Firefox、Chrome、Electron 应用等）提供一把免插件的通行密钥（WebAuthn、FIDO2）安全密钥。密钥只为这台虚拟机加密，保存在本机：不写入虚拟机磁盘，也不和本机自己的通行密钥或其他虚拟机互通。每次注册或登录都先在本机核验（Windows Hello、Touch ID 或确认框），并写明虚拟机、网站和账号，虚拟机无法悄悄创建或使用密钥。关闭后已保存的通行密钥仍然保留，重新开启即可使用；删除虚拟机时才一并删除。",
 
     interaction: "交互",
     advanced: "高级",
-    advancedHint: "GPU 绘制、渲染进程 CPU、静音、密钥环",
+    advancedHint: "GPU 绘制、动画、渲染进程 CPU、静音、密钥环、通行密钥",
     performance: "性能",
     security: "安全",
     about: (name) => "关于" + name,
@@ -124,6 +132,7 @@ export const zh: Messages = {
     effectNext: "下次启动应用时生效。",
     keyringLeave: (vm) => vm + " 重启后，Claude Desktop 等应用需要重新登录。",
     keyringKeep: "Claude Desktop 等应用之后会保持登录。",
+    passkeysKept: "已保存的通行密钥仍留在本机，重新开启后照常可用。",
   },
 
   resources: {
@@ -415,11 +424,11 @@ export const zh: Messages = {
       preset: {
         desktop: {
           name: "日常桌面",
-          text: "双向剪贴板、拖入文件、播放声音但不开麦克风，登录状态由宿主机保管。适合日常使用浏览器、Claude Desktop、编辑器。",
+          text: "双向剪贴板、拖入文件、通知显示在宿主机、播放声音但不开麦克风，登录状态和通行密钥由宿主机保管。适合日常使用浏览器、Claude Desktop、编辑器。",
         },
-        pvm: { name: "pvm 默认", text: "和命令行 pvm create 建出来的一样：剪贴板、拖放和密钥环关闭，只播放声音。" },
-        strict: { name: "严格隔离", text: "剪贴板、拖放、声音和密钥环全部关闭。适合运行不受信任的代码。" },
-        custom: { name: "自定义", text: "下面四项各自按需选择。" },
+        pvm: { name: "pvm 默认", text: "和命令行 pvm create 建出来的一样：剪贴板、拖放、通知、密钥环和通行密钥关闭，只播放声音。" },
+        strict: { name: "严格隔离", text: "剪贴板、拖放、通知、声音、密钥环和通行密钥全部关闭。适合运行不受信任的代码。" },
+        custom: { name: "自定义", text: "下面六项各自按需选择。" },
       },
       clipboard: {
         text: "宿主机和虚拟机窗口之间，复制的内容可以往哪边粘贴。",
@@ -432,6 +441,11 @@ export const zh: Messages = {
         text: "把宿主机上的文件拖到虚拟机的应用窗口上，文件会传进虚拟机的 ~/Downloads。",
         off: "不能拖入文件。高隔离的虚拟机保持关闭。",
         on: "可以拖入文件。适合日常桌面工作。",
+      },
+      notifications: {
+        text: "虚拟机里应用发出的通知（比如网页提醒、Claude Desktop 的消息）是否显示在宿主机上。",
+        off: "通知留在虚拟机里，不打扰宿主机。",
+        on: "显示在宿主机的通知中心，标题前加上虚拟机名；链接和按钮会被去掉。适合日常使用。",
       },
       audio: {
         title: "声音和麦克风",
@@ -449,11 +463,18 @@ export const zh: Messages = {
         off: "pvm 不碰密钥环，宿主机上也不保存密码。应用可能要你输入密钥环密码，或在虚拟机重启后重新登录。",
         host: "密钥环用保存在宿主机上的密码加密，pvm 在应用启动前自动解锁。重启虚拟机后应用仍保持登录，不用手动输密码。",
       },
+      passkeys: {
+        text: "虚拟机里的浏览器和应用可以用通行密钥注册和登录网站，密钥由 pvm 在宿主机上为这台虚拟机单独保管。",
+        off: "虚拟机里没有安全密钥，网站只能用密码或其他方式登录。",
+        host: "每次注册或登录都先在宿主机上核验（Windows Hello、Touch ID 或确认框），并写明虚拟机、网站和账号。密钥不会写入虚拟机磁盘。",
+      },
       picked: (apps) => "你选了图形程序 " + apps.join("、") + "，会作为窗口显示在宿主机上。",
       keyringOff: "密钥环交给了虚拟机：应用可能要你输入密钥环密码，或在虚拟机重启后重新登录。",
       keyringUse: "改为密码保存在本机",
       clipboardOff: "剪贴板是关闭的：没法在宿主机和虚拟机窗口之间复制粘贴。",
       clipboardUse: "改为双向剪贴板",
+      passkeysOff: (apps) => "通行密钥是关闭的：" + apps.join("、") + " 不能用通行密钥注册或登录网站。",
+      passkeysUse: "开启通行密钥",
       keep: "保持现在这样",
       more: "更多显示与性能设置",
       moreHint: "窗口缩放、动画、GPU 绘制、渲染进程 CPU、静音",

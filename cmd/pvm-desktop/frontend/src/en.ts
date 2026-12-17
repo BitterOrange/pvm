@@ -61,6 +61,10 @@ export const en = {
     clipboard: "Clipboard",
     drop: "Drop files",
     dropOn: "On, into ~/Downloads in the VM",
+    notifications: "Notifications",
+    notificationsOn: "On, shown on this computer",
+    notificationsHint:
+      "Notifications of apps in the VM, such as a web page's alerts in a browser, Claude Desktop's or notify-send's, show in this computer's notification center. Each title starts with the VM's name in brackets, such as [dev1], so one never passes for this computer's own; control characters, links and buttons are left out, and only so many show at a time. Off, they stay in the VM. Open windows reconnect to apply it.",
     audio: "Audio",
     off: "Off",
     on: "On",
@@ -110,11 +114,15 @@ export const en = {
     keyringHost: "Password kept on this computer",
     keyringHint:
       "With the password kept on this computer, the VM's login keyring is encrypted and pvm unlocks it before apps start, so apps such as Claude Desktop stay signed in. Left to the VM, pvm does not touch it, and apps may ask for its password. After a switch away from the kept password, such apps must sign in again once the VM restarts.",
+    passkeys: "Passkeys",
+    passkeysHost: "Kept on this computer, verified on each use",
+    passkeysHint:
+      "Gives browsers and desktop apps in the VM, such as Firefox, Chrome and Electron apps, a security key for passkeys (WebAuthn, FIDO2) with no add-on. The keys are encrypted for this VM alone and kept on this computer: not on the VM's disk, and not shared with this computer's own passkeys or other VMs. Each sign-up or sign-in asks on this computer first (Windows Hello, Touch ID or a confirmation), naming the VM, the site and the account, so the VM cannot make or use a key unseen. Turned off, the saved passkeys stay and work again once it is back on; they go with the VM when it is deleted.",
 
     // The groups of App settings, and what each setting says around it.
     interaction: "Interaction",
     advanced: "Advanced",
-    advancedHint: "GPU drawing, render CPUs, silence, keyring",
+    advancedHint: "GPU drawing, animations, render CPUs, silence, keyring, passkeys",
     performance: "Performance",
     security: "Security",
     about: (name: string) => "About " + name,
@@ -129,6 +137,7 @@ export const en = {
     effectNext: "Applies the next time an app starts.",
     keyringLeave: (vm: string) => "Once " + vm + " restarts, apps such as Claude Desktop must sign in again.",
     keyringKeep: "Apps such as Claude Desktop then stay signed in.",
+    passkeysKept: "The passkeys saved so far stay on this computer and work again once this is back on.",
   },
 
   // The numbers of a VM, in the Create form and in Resize.
@@ -451,11 +460,11 @@ export const en = {
       preset: {
         desktop: {
           name: "Everyday desktop",
-          text: "Clipboard both ways, files dropped in, sound without the microphone, sign-ins kept by this computer. For daily work in a browser, Claude Desktop or an editor.",
+          text: "Clipboard both ways, files dropped in, notifications shown here, sound without the microphone, sign-ins and passkeys kept by this computer. For daily work in a browser, Claude Desktop or an editor.",
         },
-        pvm: { name: "pvm's defaults", text: "As pvm create leaves a VM: clipboard, dropped files and the keyring off, sound played." },
-        strict: { name: "Strict isolation", text: "Clipboard, dropped files, sound and the keyring all off. For code you do not trust." },
-        custom: { name: "Custom", text: "Your own choice for each of the four below." },
+        pvm: { name: "pvm's defaults", text: "As pvm create leaves a VM: clipboard, dropped files, notifications, the keyring and passkeys off, sound played." },
+        strict: { name: "Strict isolation", text: "Clipboard, dropped files, notifications, sound, the keyring and passkeys all off. For code you do not trust." },
+        custom: { name: "Custom", text: "Your own choice for each of the six below." },
       },
       clipboard: {
         text: "Which way copied text may travel between this computer and the VM's windows.",
@@ -468,6 +477,11 @@ export const en = {
         text: "A file dropped from this computer on one of the VM's windows is uploaded to ~/Downloads in the VM.",
         off: "Files cannot be dropped in. Keep it off for a VM kept apart.",
         on: "Files can be dropped in. For daily desktop work.",
+      },
+      notifications: {
+        text: "Whether the notifications of apps in the VM, such as a web page's alerts or Claude Desktop's, show on this computer.",
+        off: "Notifications stay in the VM and do not disturb this computer.",
+        on: "They show in this computer's notification center, each title starting with the VM's name; links and buttons are left out. For daily use.",
       },
       audio: {
         title: "Sound and microphone",
@@ -485,12 +499,19 @@ export const en = {
         off: "pvm leaves the keyring alone and keeps no password on this computer. Apps may ask for the keyring's password, or sign in again after the VM restarts.",
         host: "The keyring is encrypted with a password kept on this computer, and pvm unlocks it before apps start. Apps stay signed in after a restart, with no password to type.",
       },
+      passkeys: {
+        text: "Browsers and apps in the VM can sign up and sign in with passkeys, through a security key pvm keeps on this computer for this VM alone.",
+        off: "No security key in the VM: sites fall back to passwords or other ways to sign in.",
+        host: "Each sign-up or sign-in asks on this computer first (Windows Hello, Touch ID or a confirmation), naming the VM, the site and the account. The keys never reach the VM's disk.",
+      },
       // What graphical programs picked above would miss.
       picked: (apps: string[]) => "You picked " + apps.join(", ") + ", which " + (apps.length === 1 ? "opens as a window" : "open as windows") + " on this computer.",
       keyringOff: "With the keyring left to the VM, apps may ask for its password or be signed out after the VM restarts.",
       keyringUse: "Keep the password on this computer",
       clipboardOff: "With the clipboard off, nothing can be copied between the VM's windows and this computer.",
       clipboardUse: "Turn the clipboard on both ways",
+      passkeysOff: (apps: string[]) => "With passkeys off, " + apps.join(", ") + " cannot sign up or sign in to sites with a passkey.",
+      passkeysUse: "Turn passkeys on",
       keep: "Keep it as it is",
       more: "More display and performance settings",
       moreHint: "Window scale, animations, GPU drawing, renderer CPUs, silence",

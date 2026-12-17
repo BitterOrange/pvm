@@ -1,6 +1,6 @@
 import { backend, type CatalogApp, type CreateRequest, errorText, type Image, type QEMUBuild, type Task } from "./api";
 import { banner, button, callout, command, field, focusKey, fold, h, input, mono, redraw, select, type Child } from "./dom";
-import { folded, settingsGuide } from "./guide";
+import { folded, settingsGuide, startConfig } from "./guide";
 import { onLanguage, t } from "./i18n";
 import { icon } from "./icons";
 import { cpuControl, sizeControl } from "./resources";
@@ -25,11 +25,11 @@ const disk = sizeControl("create:disk", () => t.create.disk, 10, 1);
 const diskMost = 500;
 const exit = select([], "");
 const qemu = qemuControls();
-// The App settings as the dialog holds them. The form starts from what
-// pvm gives a new VM; the guide shows what passes between this computer
-// and the VM's windows, and sets it through this form.
+// The App settings as the dialog holds them. The form starts from the
+// recommended way to work; the guide shows what passes between this
+// computer and the VM's windows, and sets it through this form.
 const settings = appSettingsForm("create", { live: false });
-settings.load(newAppConfig);
+settings.load(startConfig);
 const guide = settingsGuide(settings, "create");
 guide.sync();
 const renderCpus = settings.render;
@@ -48,7 +48,7 @@ let fromFilled: CreateRequest | null = null;
 const asked = new Map<HTMLSelectElement, string>();
 // the programs to tick once the catalog is read
 let askedApps: string[] | null = null;
-const settingKeys = ["clipboard", "drop", "audio", "audio_silence", "render_cpus", "scale", "keyring", "gpu", "motion"] as const;
+const settingKeys = ["clipboard", "drop", "notifications", "audio", "audio_silence", "render_cpus", "scale", "keyring", "passkeys", "gpu", "motion"] as const;
 
 // the renderer CPUs an untouched slider stands for: pvm's default, or
 // those of the VM the form was filled in from
@@ -200,10 +200,11 @@ function fillPrograms(): void {
 }
 
 // tellPicked tells the guide which graphical programs are ticked: they
-// are what its hint about the keyring and the clipboard is for.
+// are what its hint about the keyring, the clipboard and, for a browser,
+// passkeys is for.
 function tellPicked(): void {
   const ticked = new Set(programBoxes.filter((b) => b.checked).map((b) => b.value));
-  guide.picked((catalog ?? []).filter((app) => app.window && ticked.has(app.id)).map((app) => app.name));
+  guide.picked((catalog ?? []).filter((app) => app.window && ticked.has(app.id)));
 }
 programs.addEventListener("change", tellPicked);
 
@@ -279,7 +280,7 @@ export function enter(): void {
   );
 }
 
-const changed = (key: "clipboard" | "drop" | "audio" | "audio_silence" | "keyring" | "gpu" | "motion" | "scale"): string =>
+const changed = (key: "clipboard" | "drop" | "notifications" | "audio" | "audio_silence" | "keyring" | "passkeys" | "gpu" | "motion" | "scale"): string =>
   settings.value(key) === newAppConfig[key] ? "" : settings.value(key);
 
 // commands are the steps CreateVM runs for r, as the task shows them.
@@ -314,8 +315,8 @@ function showPreview(): void {
   resourcesHint.textContent = data.state ? t.create.hostHas(data.state.host_cpus, Math.round(data.state.host_mem_mb / 1024)) : "";
 }
 
-// reset puts every field back to what a new VM gets, and lets go of the
-// requests kept for a retry.
+// reset puts every field back to where the form starts, and lets go of
+// the requests kept for a retry.
 function reset(): void {
   typed.clear();
   asked.clear();
@@ -326,7 +327,7 @@ function reset(): void {
   tasks.offersChanged();
   programBoxes.forEach((b) => (b.checked = false));
   tellPicked();
-  settings.load(newAppConfig);
+  settings.load(startConfig);
   renderCpus.load(newAppConfig.render_cpus);
   guide.sync();
   guide.more(false);
@@ -389,9 +390,11 @@ function request(): CreateRequest {
     app_config: {
       clipboard: changed("clipboard"),
       drop: changed("drop"),
+      notifications: changed("notifications"),
       audio: changed("audio"),
       audio_silence: changed("audio_silence"),
       keyring: changed("keyring"),
+      passkeys: changed("passkeys"),
       gpu: changed("gpu"),
       motion: changed("motion"),
       motion_mode: "",

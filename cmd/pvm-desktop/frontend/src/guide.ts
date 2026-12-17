@@ -1,26 +1,36 @@
 // The guide of the Create form's App settings: what may pass between this
 // computer and the windows of the new VM. It offers ways to work, which
-// set the four settings together; then each of the four with what its
+// set the six settings together; then each of the six with what its
 // choices mean and which one suits daily use; and under them the settings
 // of display and performance. The form of App settings holds the values:
 // the guide only shows them another way and sets them through it.
 
+import type { AppConfig, CatalogApp } from "./api";
 import { badge, button, callout, fold, h, redraw } from "./dom";
 import { t } from "./i18n";
 import { icon, type IconName } from "./icons";
 import { newAppConfig, type AppSettingsForm, type Setting } from "./vms";
 
 // The settings the guide shows one by one.
-const guided = ["clipboard", "drop", "audio", "keyring"] as const;
+const guided = ["clipboard", "drop", "notifications", "audio", "keyring", "passkeys"] as const;
 type Guided = (typeof guided)[number];
 type Values = Record<Guided, string>;
+// the settings the hint about the programs ticked may suggest
+type Missed = "keyring" | "clipboard" | "passkeys";
 
 // The ways to work. pvm is what `pvm create` leaves while `pvm app config`
 // has not run, which plays the VM's sound; strict turns that off too.
 const presets = {
-  desktop: { clipboard: "both", drop: "on", audio: "out", keyring: "host" },
-  pvm: { clipboard: newAppConfig.clipboard, drop: newAppConfig.drop, audio: newAppConfig.audio, keyring: newAppConfig.keyring },
-  strict: { clipboard: "off", drop: "off", audio: "off", keyring: "off" },
+  desktop: { clipboard: "both", drop: "on", notifications: "on", audio: "out", keyring: "host", passkeys: "host" },
+  pvm: {
+    clipboard: newAppConfig.clipboard,
+    drop: newAppConfig.drop,
+    notifications: newAppConfig.notifications,
+    audio: newAppConfig.audio,
+    keyring: newAppConfig.keyring,
+    passkeys: newAppConfig.passkeys,
+  },
+  strict: { clipboard: "off", drop: "off", notifications: "off", audio: "off", keyring: "off", passkeys: "off" },
 } satisfies Record<string, Values>;
 type Preset = keyof typeof presets;
 type Mode = Preset | "custom";
@@ -32,6 +42,14 @@ const modes: { mode: Mode; glyph: IconName }[] = [
 ];
 // what each setting is marked as recommended at: the everyday desktop
 const suggested: Values = presets.desktop;
+
+// startConfig is what the Create form starts from, and goes back to on a
+// reset: the everyday desktop. A change is still measured against what a
+// VM gets without `pvm app config`, so the commands show these flags.
+export const startConfig: AppConfig = { ...newAppConfig, ...presets.desktop };
+
+// The catalog's web browsers: sites ask for passkeys there.
+const browsers = new Set(["firefox"]);
 
 // The settings of display and performance, folded under the four.
 export const folded: Setting[] = ["scale", "motion", "gpu", "render_cpus", "audio_silence"];
@@ -46,8 +64,8 @@ export interface Guide {
   // sync shows what the form holds after it was loaded, as by a reset or
   // from a VM's settings: the way to work is the one they amount to.
   sync(): void;
-  // picked names the graphical programs ticked for the new VM.
-  picked(names: string[]): void;
+  // picked gives the graphical programs ticked for the new VM.
+  picked(apps: CatalogApp[]): void;
   // more opens or shuts the settings of display and performance.
   more(open: boolean): void;
 }
@@ -59,7 +77,9 @@ export function settingsGuide(form: AppSettingsForm, key: string): Guide {
   let mode: Mode = "pvm";
   // what Custom last held, to come back to from another way to work
   let own: Values | null = null;
+  // the names of the graphical programs ticked, and of the browsers among them
   let programs: string[] = [];
+  let browsing: string[] = [];
   // the settings whose hint the user chose to leave as they are
   const kept = new Set<Guided>();
   let radios: { setting: Guided; value: string; el: HTMLInputElement }[] = [];
@@ -96,7 +116,7 @@ export function settingsGuide(form: AppSettingsForm, key: string): Guide {
   }
 
   // adopt takes one suggestion of the hint: a choice made by hand.
-  function adopt(setting: Guided): void {
+  function adopt(setting: Missed): void {
     form.set(setting, suggested[setting]);
     byHand();
     draw();
@@ -111,22 +131,28 @@ export function settingsGuide(form: AppSettingsForm, key: string): Guide {
 
   function drawHint(v: Values): void {
     const g = t.create.guide;
-    // a graphical program wants the keyring to stay signed in, and the
-    // clipboard to be of use
-    const missed = programs.length === 0 ? [] : (["keyring", "clipboard"] as const).filter((k) => v[k] === "off" && !kept.has(k));
-    redraw(hintBox, [programs, missed], () => {
+    // a graphical program wants the keyring to stay signed in and the
+    // clipboard to be of use; a browser, passkeys for the sites that ask
+    const wanted: Missed[] = [...(programs.length === 0 ? [] : (["keyring", "clipboard"] as const)), ...(browsing.length === 0 ? [] : (["passkeys"] as const))];
+    const missed = wanted.filter((k) => v[k] === "off" && !kept.has(k));
+    redraw(hintBox, [programs, browsing, missed], () => {
       if (missed.length === 0) {
         return [];
       }
-      const line = (setting: "keyring" | "clipboard") =>
+      const words: Record<Missed, [string, string]> = {
+        keyring: [g.keyringOff, g.keyringUse],
+        clipboard: [g.clipboardOff, g.clipboardUse],
+        passkeys: [g.passkeysOff(browsing), g.passkeysUse],
+      };
+      const line = (setting: Missed) =>
         h(
           "li",
           null,
           h(
             "div",
             { class: "guide-hint-line" },
-            h("span", null, setting === "keyring" ? g.keyringOff : g.clipboardOff),
-            button(setting === "keyring" ? g.keyringUse : g.clipboardUse, () => adopt(setting), { size: "sm", key: key + ":adopt:" + setting }),
+            h("span", null, words[setting][0]),
+            button(words[setting][1], () => adopt(setting), { size: "sm", key: key + ":adopt:" + setting }),
           ),
         );
       return [
@@ -241,6 +267,10 @@ export function settingsGuide(form: AppSettingsForm, key: string): Guide {
         { value: "off", name: c.off, text: g.drop.off },
         { value: "on", name: c.on, text: g.drop.on },
       ]),
+      feature("notifications", "bell", c.notifications, g.notifications.text, [
+        { value: "off", name: c.off, text: g.notifications.off },
+        { value: "on", name: c.on, text: g.notifications.on },
+      ]),
       feature(
         "audio",
         "volume",
@@ -256,6 +286,10 @@ export function settingsGuide(form: AppSettingsForm, key: string): Guide {
       feature("keyring", "key", g.keyring.title, g.keyring.text, [
         { value: "off", name: c.keyringOff, text: g.keyring.off },
         { value: "host", name: c.keyringHost, text: g.keyring.host },
+      ]),
+      feature("passkeys", "fingerprint", c.passkeys, g.passkeys.text, [
+        { value: "off", name: c.off, text: g.passkeys.off },
+        { value: "host", name: c.passkeysHost, text: g.passkeys.host },
       ]),
     );
     moreFold = fold(key + ":more", g.more, g.moreHint, [h("div", { class: "setrows" }, ...folded.map((k) => form.rows[k]))], { flat: true });
@@ -280,8 +314,9 @@ export function settingsGuide(form: AppSettingsForm, key: string): Guide {
       kept.clear();
       draw();
     },
-    picked(names) {
-      programs = names;
+    picked(apps) {
+      programs = apps.map((app) => app.name);
+      browsing = apps.filter((app) => browsers.has(app.id)).map((app) => app.name);
       draw();
     },
     more(open) {

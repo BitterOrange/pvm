@@ -79,10 +79,28 @@ interface Machine {
   fix?: "restart" | "recreate";
 }
 
-// The app settings of each VM; one without an entry has pvm's defaults.
+// The app settings of each VM; one without an entry has pvm's defaults,
+// as bareConfig gives them.
+const bareConfig = (): AppConfig => ({
+  clipboard: "off",
+  drop: "off",
+  notifications: "off",
+  audio: "out",
+  audio_silence: "skip",
+  render_cpus: "2",
+  scale: "1",
+  keyring: "off",
+  passkeys: "off",
+  gpu: "off",
+  motion: "default",
+  motion_mode: "system",
+  virgl: false,
+  virgl_next: false,
+  virgl_ok: true,
+});
 const appSettings: Record<string, AppConfig> = {
-  apptest: { clipboard: "both", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "host", gpu: "off", motion: "default", motion_mode: "system", virgl: false, virgl_next: false, virgl_ok: true },
-  stuck: { clipboard: "to-guest", drop: "on", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1.25", keyring: "off", gpu: "off", motion: "default", motion_mode: "system", virgl: false, virgl_next: false, virgl_ok: true },
+  apptest: { ...bareConfig(), clipboard: "both", notifications: "on", keyring: "host", passkeys: "host" },
+  stuck: { ...bareConfig(), clipboard: "to-guest", drop: "on", scale: "1.25" },
 };
 
 const brokenHint = "provisioning stopped: the vm could not reach its exit my-warp; test the exit, then start broken again";
@@ -847,14 +865,44 @@ function appStep(name: string, args: string): Step {
 
 const appArgs = (target: string): string => (/^https?:\/\/\S+$/.test(target.trim()) ? " " : " -- ") + target.trim();
 
+// configFlags passes the flags in the order the backend does.
 function configFlags(c: AppConfig): string[] {
-  return [c.clipboard && "--clipboard " + c.clipboard, c.drop && "--drop " + c.drop, c.audio && "--audio " + c.audio, c.audio_silence && "--audio-silence " + c.audio_silence, c.render_cpus && "--render-cpus " + c.render_cpus, c.scale && "--scale " + c.scale, c.keyring && "--keyring " + c.keyring, c.gpu && "--gpu " + c.gpu].filter((f): f is string => f !== "");
+  const order: [keyof AppConfig, string][] = [
+    ["clipboard", "--clipboard"],
+    ["drop", "--drop"],
+    ["notifications", "--notifications"],
+    ["audio", "--audio"],
+    ["audio_silence", "--audio-silence"],
+    ["scale", "--scale"],
+    ["keyring", "--keyring"],
+    ["passkeys", "--passkeys"],
+    ["gpu", "--gpu"],
+    ["motion", "--motion"],
+    ["render_cpus", "--render-cpus"],
+  ];
+  return order.filter(([key]) => c[key] !== "").map(([key, flag]) => flag + " " + c[key]);
 }
 
 const configure = (name: string, c: AppConfig): Step =>
   said("pvm app config " + name + " " + configFlags(c).join(" "), ["app settings saved"], () => {
-    const now = (appSettings[name] ??= { clipboard: "off", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off", gpu: "off", motion: "default", motion_mode: "system", virgl: false, virgl_next: false, virgl_ok: true });
-    appSettings[name] = { clipboard: c.clipboard || now.clipboard, drop: c.drop || now.drop, audio: c.audio || now.audio, audio_silence: c.audio_silence || now.audio_silence, render_cpus: c.render_cpus || now.render_cpus, scale: c.scale || now.scale, keyring: c.keyring || now.keyring, gpu: c.gpu || now.gpu, motion: c.motion || now.motion, motion_mode: now.motion_mode, virgl: now.virgl, virgl_next: now.virgl_next, virgl_ok: now.virgl_ok };
+    const now = (appSettings[name] ??= bareConfig());
+    appSettings[name] = {
+      clipboard: c.clipboard || now.clipboard,
+      drop: c.drop || now.drop,
+      notifications: c.notifications || now.notifications,
+      audio: c.audio || now.audio,
+      audio_silence: c.audio_silence || now.audio_silence,
+      render_cpus: c.render_cpus || now.render_cpus,
+      scale: c.scale || now.scale,
+      keyring: c.keyring || now.keyring,
+      passkeys: c.passkeys || now.passkeys,
+      gpu: c.gpu || now.gpu,
+      motion: c.motion || now.motion,
+      motion_mode: now.motion_mode,
+      virgl: now.virgl,
+      virgl_next: now.virgl_next,
+      virgl_ok: now.virgl_ok,
+    };
   });
 
 // resizeSteps passes `pvm resize` only what differs, around a stop and a
@@ -1237,7 +1285,7 @@ const backend: Backend = {
   AppSettings: async (vm) => {
     await sleep(250);
     machine(vm);
-    return { ...(appSettings[vm] ?? { clipboard: "off", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off", gpu: "off", motion: "default", motion_mode: "system", virgl: false, virgl_next: false, virgl_ok: true }) };
+    return { ...(appSettings[vm] ?? bareConfig()) };
   },
   Catalog: async () => catalog,
   Exits: async () =>
@@ -1396,7 +1444,7 @@ const backend: Backend = {
   },
   CreateTemplate: async (name) => {
     const m = machine(name);
-    const config: AppConfig = { ...(appSettings[name] ?? { clipboard: "off", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off", gpu: "off", motion: "default", motion_mode: "system", virgl: false, virgl_next: false, virgl_ok: true }) };
+    const config: AppConfig = { ...(appSettings[name] ?? bareConfig()) };
     return {
       name: m.name,
       image: m.image,

@@ -227,9 +227,11 @@ export function appConfigChoices(): Record<ChoiceSetting, { value: string; label
   return {
     clipboard: [{ value: "off", label: c.off }, { value: "to-guest", label: c.toGuest }, { value: "to-host", label: c.toHost }, { value: "both", label: c.both }],
     drop: [{ value: "off", label: c.off }, { value: "on", label: c.dropOn }],
+    notifications: [{ value: "off", label: c.off }, { value: "on", label: c.notificationsOn }],
     audio: [{ value: "out", label: c.audioOut }, { value: "both", label: c.audioBoth }, { value: "off", label: c.off }],
     audio_silence: [{ value: "skip", label: c.silenceSkip }, { value: "send", label: c.silenceSend }],
     keyring: [{ value: "off", label: c.keyringOff }, { value: "host", label: c.keyringHost }],
+    passkeys: [{ value: "off", label: c.off }, { value: "host", label: c.passkeysHost }],
     gpu: [{ value: "off", label: c.gpuOff }, { value: "gl", label: c.gpuGl }],
     motion: [
       { value: "default", label: c.motionDefault },
@@ -240,9 +242,25 @@ export function appConfigChoices(): Record<ChoiceSetting, { value: string; label
   };
 }
 
-// What the Create form starts from: the app settings of a VM that
-// `pvm app config` has not been run for.
-export const newAppConfig: AppConfig = { clipboard: "off", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off", gpu: "off", motion: "default", motion_mode: "", virgl: false, virgl_next: false, virgl_ok: false };
+// The app settings of a VM that `pvm app config` has not been run for:
+// the Create form sends only what differs from them.
+export const newAppConfig: AppConfig = {
+  clipboard: "off",
+  drop: "off",
+  notifications: "off",
+  audio: "out",
+  audio_silence: "skip",
+  render_cpus: "2",
+  scale: "1",
+  keyring: "off",
+  passkeys: "off",
+  gpu: "off",
+  motion: "default",
+  motion_mode: "",
+  virgl: false,
+  virgl_next: false,
+  virgl_ok: false,
+};
 
 export type Setting = Exclude<keyof AppConfig, ReadOnly>;
 
@@ -256,9 +274,9 @@ type When = "now" | "later" | "next";
 // en.ts and zh.ts.
 export type SettingGroup = "interaction" | "performance" | "security";
 const settingGroups: [SettingGroup, Setting[]][] = [
-  ["interaction", ["clipboard", "drop", "audio"]],
+  ["interaction", ["clipboard", "drop", "notifications", "audio"]],
   ["performance", ["scale", "gpu", "motion", "render_cpus", "audio_silence"]],
-  ["security", ["keyring"]],
+  ["security", ["keyring", "passkeys"]],
 ];
 
 interface SettingSpec {
@@ -273,11 +291,16 @@ interface SettingSpec {
 const settingSpecs: Record<Setting, SettingSpec> = {
   clipboard: { name: () => t.appConfig.clipboard, when: "now", effect: () => t.appConfig.effectReconnect },
   drop: { name: () => t.appConfig.drop, when: "now", effect: () => t.appConfig.effectNow },
+  // open windows reconnect to start or stop the bridge to this computer's
+  // notifications
+  notifications: { name: () => t.appConfig.notifications, hint: () => t.appConfig.notificationsHint, when: "now", effect: () => t.appConfig.effectReconnect },
   audio: { name: () => t.appConfig.audio, when: "now", effect: () => t.appConfig.effectNow },
   scale: { name: () => t.appConfig.scale, hint: () => t.appConfig.scaleHint, when: "now", effect: () => t.appConfig.effectScale },
   render_cpus: { name: () => t.appConfig.renderCpus, hint: () => t.appConfig.renderCpusHint, when: "later", effect: () => t.appConfig.effectLater },
   audio_silence: { name: () => t.appConfig.audioSilence, hint: () => t.appConfig.audioSilenceHint, when: "now", effect: () => t.appConfig.effectReconnect },
   keyring: { name: () => t.appConfig.keyring, hint: () => t.appConfig.keyringHint, when: "next", effect: () => t.appConfig.effectNext },
+  // the daemon plugs the virtual security key in or out of the running VM
+  passkeys: { name: () => t.appConfig.passkeys, hint: () => t.appConfig.passkeysHint, when: "now", effect: () => t.appConfig.effectNow },
   gpu: { name: () => t.appConfig.gpu, hint: () => t.appConfig.gpuHint, when: "later", effect: () => t.appConfig.effectLater },
   motion: { name: () => t.appConfig.motion, hint: () => t.appConfig.motionHint, when: "later", effect: () => t.appConfig.effectLater },
 };
@@ -352,9 +375,11 @@ export function appSettingsForm(prefix: string, opts: { live: boolean; vm?: stri
   const controls: Record<Setting, SettingControl> = {
     clipboard: choiceControl(prefix, "clipboard"),
     drop: choiceControl(prefix, "drop"),
+    notifications: choiceControl(prefix, "notifications"),
     audio: choiceControl(prefix, "audio"),
     audio_silence: choiceControl(prefix, "audio_silence"),
     keyring: choiceControl(prefix, "keyring"),
+    passkeys: choiceControl(prefix, "passkeys"),
     gpu: choiceControl(prefix, "gpu"),
     motion: choiceControl(prefix, "motion"),
     render_cpus: {
@@ -436,7 +461,10 @@ export function appSettingsForm(prefix: string, opts: { live: boolean; vm?: stri
         if (leaving) {
           return [callout("warn", "note", was + t.common.gap + spec.effect() + t.common.gap + t.appConfig.keyringLeave(opts.vm ?? ""))];
         }
-        return [h("p", null, was + t.common.gap + spec.effect() + (key === "keyring" ? t.common.gap + t.appConfig.keyringKeep : ""))];
+        // turned off, passkeys stay saved on this computer, unlike the
+        // keyring's password, which apps then lose
+        const more = key === "keyring" ? t.appConfig.keyringKeep : key === "passkeys" && sends === "off" ? t.appConfig.passkeysKept : "";
+        return [h("p", null, was + t.common.gap + spec.effect() + (more !== "" ? t.common.gap + more : ""))];
       });
     }
 
@@ -513,10 +541,12 @@ export function configFlags(c: AppConfig): string[] {
   const order: [keyof AppConfig, string][] = [
     ["clipboard", "--clipboard"],
     ["drop", "--drop"],
+    ["notifications", "--notifications"],
     ["audio", "--audio"],
     ["audio_silence", "--audio-silence"],
     ["scale", "--scale"],
     ["keyring", "--keyring"],
+    ["passkeys", "--passkeys"],
     ["gpu", "--gpu"],
     ["motion", "--motion"],
     ["render_cpus", "--render-cpus"],
@@ -526,8 +556,8 @@ export function configFlags(c: AppConfig): string[] {
 
 // settingRows lays the App settings out as the prototype does: the common
 // ones in rows, the rest folded under Advanced.
-const common: Setting[] = ["clipboard", "drop", "audio", "scale"];
-const folded: Setting[] = ["gpu", "motion", "render_cpus", "audio_silence", "keyring"];
+const common: Setting[] = ["clipboard", "drop", "notifications", "audio", "scale"];
+const folded: Setting[] = ["gpu", "motion", "render_cpus", "audio_silence", "keyring", "passkeys"];
 export function settingRows(form: AppSettingsForm, key: string): HTMLElement {
   return h(
     "div",
