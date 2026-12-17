@@ -35,10 +35,12 @@ func CmdExitAgent(args []string) int {
 
 func CmdExit(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: pvm exit <add|add-warp|import|update|nodes|deploy|invite|set|ls|rm|test|client-config> [args]")
+		fmt.Fprintln(os.Stderr, "usage: pvm exit <add|add-warp|import|update|nodes|deploy|invite|set|group|ls|rm|test|client-config> [args]")
 		return 2
 	}
 	switch args[0] {
+	case "group":
+		return cmdExitGroup(args[1:])
 	case "import":
 		return exitImport(args[1:])
 	case "nodes":
@@ -176,6 +178,11 @@ func exitAdd(args []string) int {
 	}
 	if _, err := exit.LoadEntry(dir, name); err == nil {
 		return fatalf("exit %q already exists", name)
+	}
+	if p, err := mustPaths(); err == nil {
+		if err := checkExitNameFree(p, name); err != nil {
+			return fatalf("%v", err)
+		}
 	}
 	// Redeeming pins the invite's fingerprint, so the secret only reaches
 	// the server the invite was created on.
@@ -557,6 +564,11 @@ func exitRm(args []string) int {
 	e, err := exit.LoadEntry(dir, args[0])
 	if err != nil {
 		return fatalf("exit %q not found", args[0])
+	}
+	if p, err := paths.Default(); err == nil {
+		if refs, err := exit.GroupsReferencing(p.ExitGroupsFile(), args[0]); err == nil && len(refs) > 0 {
+			return fatalf("exit %q is a member of exit group %s; update or remove that group first (`pvm exit group set|rm`)", args[0], strings.Join(refs, ", "))
+		}
 	}
 	if e.IsWARP() {
 		if err := deleteWARPRegistration(e); err != nil {

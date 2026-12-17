@@ -20,14 +20,32 @@ import (
 
 // Split routing rules and the settings of one exit.
 
-// RouteRule is one split rule. Rules match in order; the first match
-// decides, and unmatched traffic takes the VM's route.
+// RouteRule is one split rule. Rules match strictly top-to-bottom; the first
+// match decides, and unmatched traffic hits the rule group's terminal noexit.
 type RouteRule struct {
-	Type    string `json:"type"` // domain-suffix, domain-prefix, domain-keyword or cidr
+	Type    string `json:"type"` // domain-suffix, domain-prefix, domain-keyword, cidr or any
 	Pattern string `json:"pattern"`
 	Action  string `json:"action"` // direct, proxy or internal
-	Exit    string `json:"exit"`   // proxy: an exit or noexit
+	Exit    string `json:"exit"`   // proxy: an exit, exit group or noexit
 	DNS     string `json:"dns"`    // internal: a resolver, or "" for the host's
+}
+
+// ExitGroup is a named ordered failover group of registered exits.
+type ExitGroup struct {
+	Name    string   `json:"name"`
+	Members []string `json:"members"`
+	Active  string   `json:"active"` // live active member from gateway, or ""
+	Default bool     `json:"default"`
+	VMs     []string `json:"vms"`
+	Rules   []string `json:"rules"`
+}
+
+// RouteGroup is a named ordered split-rule group usable as a --via target.
+type RouteGroup struct {
+	Name    string      `json:"name"`
+	Rules   []RouteRule `json:"rules"`
+	Default bool        `json:"default"`
+	VMs     []string    `json:"vms"`
 }
 
 func (a *App) RouteRules() ([]RouteRule, error) {
@@ -46,34 +64,40 @@ func (a *App) RouteRules() ([]RouteRule, error) {
 	return v.Rules, nil
 }
 
-var ruleTypes = []string{"domain-suffix", "domain-prefix", "domain-keyword", "cidr"}
+var ruleTypes = []string{"domain-suffix", "domain-prefix", "domain-keyword", "cidr", "any"}
 
 func (a *App) checkRule(r RouteRule) error {
 	if !slices.Contains(ruleTypes, r.Type) {
 		return fmt.Errorf("unknown match type %q", r.Type)
 	}
-	if r.Pattern == "" || strings.ContainsAny(r.Pattern, " \t\n,") {
-		return fmt.Errorf("%q is not a pattern", r.Pattern)
-	}
-	if r.Type == "cidr" {
-		if _, _, err := net.ParseCIDR(r.Pattern); err != nil {
-			return fmt.Errorf("%q is not a CIDR such as 10.0.0.0/8", r.Pattern)
+	if r.Type == "any" {
+		if r.Pattern != "" && r.Pattern != "*" {
+			return fmt.Errorf("any rule pattern must be * (got %q)", r.Pattern)
+		}
+	} else {
+		if r.Pattern == "" || strings.ContainsAny(r.Pattern, " \t\n,") {
+			return fmt.Errorf("%q is not a pattern", r.Pattern)
+		}
+		if r.Type == "cidr" {
+			if _, _, err := net.ParseCIDR(r.Pattern); err != nil {
+				return fmt.Errorf("%q is not a CIDR such as 10.0.0.0/8", r.Pattern)
+			}
 		}
 	}
 	switch r.Action {
 	case "direct":
 	case "proxy":
 		if r.Exit != exit.RouteNoExit {
-			if err := a.checkVia(r.Exit, false); err != nil {
+			if err := a.checkViaTarget(r.Exit, false, false); err != nil {
 				return err
 			}
 			if r.Exit == exit.RouteDirect {
-				return errors.New("a proxy rule goes through an exit or noexit; use a direct rule for direct")
+				return errors.New("a proxy rule goes through an exit, exit group or noexit; use a direct rule for direct")
 			}
 		}
 	case "internal":
-		if r.Type == "cidr" {
-			return errors.New("internal rules match domains, not addresses")
+		if r.Type == "cidr" || r.Type == "any" {
+			return errors.New("internal rules match domains, not addresses or wildcard")
 		}
 		if strings.ContainsAny(r.DNS, " \t\n") {
 			return fmt.Errorf("%q is not a resolver", r.DNS)
@@ -97,7 +121,31 @@ func ruleArgv(r RouteRule) []string {
 	return argv
 }
 
+func groupRuleArgv(group string, r RouteRule) []string {
+	argv := []string{"route", "group", "add", group, r.Action}
+	if r.Type == "any" {
+		argv = append(argv, "--any")
+	} else {
+		argv = append(argv, "--"+r.Type, r.Pattern)
+	}
+	switch r.Action {
+	case "proxy":
+		argv = append(argv, "--via", r.Exit)
+	case "internal":
+		if r.DNS != "" {
+			argv = append(argv, "--dns", r.DNS)
+		}
+	}
+	return argv
+}
+
 func sameRule(x, y RouteRule) bool {
+	if x.Type == "any" && x.Pattern == "" {
+		x.Pattern = "*"
+	}
+	if y.Type == "any" && y.Pattern == "" {
+		y.Pattern = "*"
+	}
 	if x.Action != "proxy" {
 		x.Exit, y.Exit = "", ""
 	}
@@ -105,6 +153,375 @@ func sameRule(x, y RouteRule) bool {
 		x.DNS, y.DNS = "", ""
 	}
 	return x == y
+}
+
+// ExitGroups lists all named exit groups with live active member and usage.
+func (a *App) ExitGroups() ([]ExitGroup, error) {
+	if err := a.native(); err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Groups []struct {
+			Name    string   `json:"name"`
+			Members []string `json:"members"`
+			Active  string   `json:"active"`
+		} `json:"groups"`
+	}
+	if err := a.daemon.Get("/v1/exit-groups", &resp); err != nil {
+		// Fall back to local file when older/stopped daemon has no route.
+		gs, lerr := exit.LoadGroups(a.p.ExitGroupsFile())
+		if lerr != nil {
+			return nil, err
+		}
+		for _, g := range gs {
+			resp.Groups = append(resp.Groups, struct {
+				Name    string   `json:"name"`
+				Members []string `json:"members"`
+				Active  string   `json:"active"`
+			}{Name: g.Name, Members: g.Members})
+		}
+	}
+	infos, err := a.readVMs()
+	if err != nil {
+		return nil, err
+	}
+	rt, err := a.readRoutes()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ExitGroup, 0, len(resp.Groups))
+	for _, g := range resp.Groups {
+		eg := ExitGroup{
+			Name:    g.Name,
+			Members: nonNil(g.Members),
+			Active:  g.Active,
+			Default: rt.DefaultExit == g.Name,
+			VMs:     []string{},
+			Rules:   []string{},
+		}
+		for _, in := range infos {
+			if in.Spec.Role == "gateway" {
+				continue
+			}
+			if via, _ := rt.exitOf(in.Spec.Name); via == g.Name {
+				eg.VMs = append(eg.VMs, in.Spec.Name)
+			}
+		}
+		for vmName, via := range rt.VMExits {
+			if via == g.Name && !slices.Contains(eg.VMs, vmName) {
+				eg.VMs = append(eg.VMs, vmName)
+			}
+		}
+		slices.Sort(eg.VMs)
+		var rgNames []string
+		for rg := range rt.RuleGroups {
+			rgNames = append(rgNames, rg)
+		}
+		slices.Sort(rgNames)
+		for _, rg := range rgNames {
+			for _, r := range rt.RuleGroups[rg] {
+				if r.Action == "proxy" && r.Exit == g.Name {
+					eg.Rules = append(eg.Rules, rg+": "+r.Type+" "+r.Pattern)
+				}
+			}
+		}
+		out = append(out, eg)
+	}
+	return out, nil
+}
+
+// SetExitGroup creates or updates a named ordered failover exit group.
+func (a *App) SetExitGroup(name string, members []string) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if err := checkExit(name); err != nil {
+		return Task{}, err
+	}
+	if exit.Reserved(name) {
+		return Task{}, fmt.Errorf("exit group name %q is reserved for routes", name)
+	}
+	if len(members) == 0 {
+		return Task{}, errors.New("choose at least one member exit")
+	}
+	seen := map[string]bool{}
+	for _, m := range members {
+		if err := checkExit(m); err != nil {
+			return Task{}, err
+		}
+		if seen[m] {
+			return Task{}, fmt.Errorf("duplicate member exit %q", m)
+		}
+		seen[m] = true
+		if _, err := exit.LoadEntry(a.exitsDir(), m); err != nil {
+			return Task{}, fmt.Errorf("exit %q is not registered", m)
+		}
+	}
+	argv := append([]string{"exit", "group", "set", name}, members...)
+	return a.runTask("Save exit group "+name, one(argv...)), nil
+}
+
+// RemoveExitGroup moves any routes referencing the exit group to moveTo, then removes it.
+func (a *App) RemoveExitGroup(name, moveTo string, confirmed bool) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if err := checkExit(name); err != nil {
+		return Task{}, err
+	}
+	if !confirmed {
+		return Task{}, errors.New("removing exit group was not confirmed")
+	}
+	rt, err := a.readRoutes()
+	if err != nil {
+		return Task{}, err
+	}
+	var users []string
+	var steps []step
+	if rt.DefaultExit == name {
+		users = append(users, "the default route")
+		steps = append(steps, one("route", "default", "--via", moveTo)...)
+	}
+	var vms []string
+	for vmName, via := range rt.VMExits {
+		if via == name {
+			vms = append(vms, vmName)
+		}
+	}
+	slices.Sort(vms)
+	for _, vmName := range vms {
+		users = append(users, "vm "+vmName)
+		steps = append(steps, one("route", vmName, "--via", moveTo)...)
+	}
+	var rgNames []string
+	for rg := range rt.RuleGroups {
+		rgNames = append(rgNames, rg)
+	}
+	slices.Sort(rgNames)
+	hasRuleRef := false
+	for _, rg := range rgNames {
+		was := rt.RuleGroups[rg]
+		moved := slices.Clone(was)
+		changed := false
+		for i, r := range moved {
+			if r.Action == "proxy" && r.Exit == name {
+				users = append(users, "rule group "+rg)
+				hasRuleRef = true
+				changed = true
+				if moveTo == exit.RouteDirect {
+					moved[i].Action, moved[i].Exit = "direct", ""
+				} else {
+					moved[i].Exit = moveTo
+				}
+			}
+		}
+		if changed {
+			steps = append(steps, groupRuleSteps(rg, was, moved)...)
+		}
+	}
+	if len(users) > 0 {
+		if moveTo == "" {
+			return Task{}, fmt.Errorf("exit group %s is still used by: %s; choose where they go", name, strings.Join(users, ", "))
+		}
+		if moveTo == name {
+			return Task{}, fmt.Errorf("the users of %s cannot move to %s itself", name, name)
+		}
+		if err := a.checkViaTarget(moveTo, false, !hasRuleRef); err != nil {
+			return Task{}, err
+		}
+	}
+	steps = append(steps, one("exit", "group", "rm", name)...)
+	return a.runTask("Remove exit group "+name, steps), nil
+}
+
+// RouteGroups lists all named split-rule groups with their rules and usage.
+func (a *App) RouteGroups() ([]RouteGroup, error) {
+	if err := a.native(); err != nil {
+		return nil, err
+	}
+	infos, err := a.readVMs()
+	if err != nil {
+		return nil, err
+	}
+	rt, err := a.readRoutes()
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for g := range rt.RuleGroups {
+		names = append(names, g)
+	}
+	slices.Sort(names)
+	out := make([]RouteGroup, 0, len(names))
+	for _, g := range names {
+		rs := rt.RuleGroups[g]
+		if rs == nil {
+			rs = []RouteRule{}
+		}
+		rg := RouteGroup{
+			Name:    g,
+			Rules:   rs,
+			Default: rt.DefaultExit == g,
+			VMs:     []string{},
+		}
+		for _, in := range infos {
+			if in.Spec.Role == "gateway" {
+				continue
+			}
+			if via, _ := rt.exitOf(in.Spec.Name); via == g {
+				rg.VMs = append(rg.VMs, in.Spec.Name)
+			}
+		}
+		for vmName, via := range rt.VMExits {
+			if via == g && !slices.Contains(rg.VMs, vmName) {
+				rg.VMs = append(rg.VMs, vmName)
+			}
+		}
+		slices.Sort(rg.VMs)
+		out = append(out, rg)
+	}
+	return out, nil
+}
+
+// CreateRouteGroup creates a new empty named split-rule group (terminal noexit).
+func (a *App) CreateRouteGroup(name string) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if err := checkExit(name); err != nil {
+		return Task{}, err
+	}
+	if exit.Reserved(name) {
+		return Task{}, fmt.Errorf("rule group name %q is reserved for routes", name)
+	}
+	return a.runTask("Create rule group "+name, one("route", "group", "create", name)), nil
+}
+
+// SaveRouteGroup turns the rules of a named split-rule group from was into want.
+// A single-item drag-and-drop reorder emits one atomic `pvm route group move`.
+func (a *App) SaveRouteGroup(name string, was, want []RouteRule) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if err := checkExit(name); err != nil {
+		return Task{}, err
+	}
+	for _, r := range want {
+		if err := a.checkRule(r); err != nil {
+			return Task{}, err
+		}
+	}
+	rt, err := a.readRoutes()
+	if err != nil {
+		return Task{}, err
+	}
+	now, exists := rt.RuleGroups[name]
+	if !exists {
+		return Task{}, fmt.Errorf("rule group %q does not exist", name)
+	}
+	if !slices.EqualFunc(now, was, sameRule) {
+		return Task{}, errors.New("the rule group changed since this page read it; look at it again before saving")
+	}
+	steps := groupRuleSteps(name, was, want)
+	if len(steps) == 0 {
+		return Task{}, errors.New("the rules are unchanged")
+	}
+	return a.runTask("Save rule group "+name, steps), nil
+}
+
+// detectSingleMove checks whether want is obtained from was by moving one
+// element from index from to index to.
+func detectSingleMove(was, want []RouteRule) (from, to int, ok bool) {
+	if len(was) != len(want) || len(was) < 2 {
+		return 0, 0, false
+	}
+	for i := range was {
+		rest := append(append([]RouteRule(nil), was[:i]...), was[i+1:]...)
+		for j := range want {
+			if i == j {
+				continue
+			}
+			cand := make([]RouteRule, 0, len(was))
+			cand = append(cand, rest[:j]...)
+			cand = append(cand, was[i])
+			cand = append(cand, rest[j:]...)
+			if slices.EqualFunc(cand, want, sameRule) {
+				return i, j, true
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+func groupRuleSteps(group string, was, want []RouteRule) []step {
+	if slices.EqualFunc(was, want, sameRule) {
+		return nil
+	}
+	if from, to, ok := detectSingleMove(was, want); ok {
+		return one("route", "group", "move", group, strconv.Itoa(from), strconv.Itoa(to))
+	}
+	first := 0
+	for first < len(was) && first < len(want) && sameRule(was[first], want[first]) {
+		first++
+	}
+	var steps []step
+	for i := len(was) - 1; i >= first; i-- {
+		steps = append(steps, one("route", "group", "remove-rule", group, strconv.Itoa(i))...)
+	}
+	for _, r := range want[first:] {
+		steps = append(steps, one(groupRuleArgv(group, r)...)...)
+	}
+	return steps
+}
+
+// RemoveRouteGroup moves any VM/default routes referencing the rule group to moveTo, then removes it.
+func (a *App) RemoveRouteGroup(name, moveTo string, confirmed bool) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if err := checkExit(name); err != nil {
+		return Task{}, err
+	}
+	if !confirmed {
+		return Task{}, errors.New("removing rule group was not confirmed")
+	}
+	rt, err := a.readRoutes()
+	if err != nil {
+		return Task{}, err
+	}
+	if _, exists := rt.RuleGroups[name]; !exists {
+		return Task{}, fmt.Errorf("rule group %q does not exist", name)
+	}
+	var users []string
+	var steps []step
+	if rt.DefaultExit == name {
+		users = append(users, "the default route")
+		steps = append(steps, one("route", "default", "--via", moveTo)...)
+	}
+	var vms []string
+	for vmName, via := range rt.VMExits {
+		if via == name {
+			vms = append(vms, vmName)
+		}
+	}
+	slices.Sort(vms)
+	for _, vmName := range vms {
+		users = append(users, "vm "+vmName)
+		steps = append(steps, one("route", vmName, "--via", moveTo)...)
+	}
+	if len(users) > 0 {
+		if moveTo == "" {
+			return Task{}, fmt.Errorf("rule group %s is still used by: %s; choose where they go", name, strings.Join(users, ", "))
+		}
+		if moveTo == name {
+			return Task{}, fmt.Errorf("the users of %s cannot move to %s itself", name, name)
+		}
+		if err := a.checkVia(moveTo, false); err != nil {
+			return Task{}, err
+		}
+	}
+	steps = append(steps, one("route", "group", "rm", name)...)
+	return a.runTask("Remove rule group "+name, steps), nil
 }
 
 // SaveRouteRules turns the rules the page read (was) into want. A list

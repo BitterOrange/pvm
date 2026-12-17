@@ -1310,13 +1310,13 @@ func TestSecretsStayInTheBackend(t *testing.T) {
 // on App is reachable from JavaScript; add it here on purpose.
 var boundMethods = []string{
 	"AddExit", "AddMount", "AddShortcut", "AddWarpExit", "AppIcons", "AppSettings", "ApplyDesktopUpgrade", "AuditVM", "BakeImage", "Catalog", "CheckForUpgrade", "CheckQEMUAgain", "CheckVM",
-	"CleanQEMU", "ClearDefaultVM", "CloneWorkspace", "ConfigureApps", "CreateDefaults", "CreateExitInvite", "CreateTemplate", "CreateVM", "CreateWorkspace", "DefaultExit", "DeleteVM", "DeployExit", "DesktopUpgrade", "Disk", "Doctor", "DownloadDesktopUpgrade", "EnableVirgl",
-	"EndLaunchCard", "Exits", "ExplainRoute", "ExportClientConfig", "ExportDiag", "FetchImage", "ImageRecords", "Images", "ImportMihomoExit", "ImportMihomoSubscription", "InstallApps", "InstallQEMU", "InstallQEMUBuild",
+	"CleanQEMU", "ClearDefaultVM", "CloneWorkspace", "ConfigureApps", "CreateDefaults", "CreateExitInvite", "CreateRouteGroup", "CreateTemplate", "CreateVM", "CreateWorkspace", "DefaultExit", "DeleteVM", "DeployExit", "DesktopUpgrade", "Disk", "Doctor", "DownloadDesktopUpgrade", "EnableVirgl",
+	"EndLaunchCard", "ExitGroups", "Exits", "ExplainRoute", "ExportClientConfig", "ExportDiag", "FetchImage", "ImageRecords", "Images", "ImportMihomoExit", "ImportMihomoSubscription", "InstallApps", "InstallQEMU", "InstallQEMUBuild",
 	"InstallQEMUFromFile", "InstalledApps", "LaunchCard", "MapPort", "MihomoNodeHealth", "MihomoNodes", "Mounts", "OpenDataFolder", "OpenFiles", "OpenTerminal", "OpenWorkspaceFiles",
 	"OpenWorkspaceFolder", "OpenWorkspaceTerminal", "PendingWorkspace", "PickFolder", "PickMihomoFile", "PickQEMUArchive", "PickSaveFile", "Ports", "PruneImages",
-	"QEMUBuilds", "QEMULeftovers", "QEMUPinned", "ReadMihomoNodes", "RemoveExit", "RemoveImage", "RemoveMount", "RemoveQEMU", "RemoveShortcut", "RemoveSnapshot", "RemoveWorkspace", "ResizeVM", "RestartVM", "RouteRules",
-	"RunApp", "RunCatalogApp", "RunWorkspaceApp", "SaveRouteRules", "SaveSnapshot", "SetAppAtLogin", "SetDaemonAtLogin",
-	"SetDefaultExit", "SetDefaultImage", "SetDefaultVM", "SetExitOptions", "SetExitTransport", "SetExplorerMenu", "SetMihomoChain", "SetMihomoUpdateEvery", "SetPower", "SetVMAutostart", "SetVMExit", "SetVMQEMU", "Settings", "Shortcuts", "Snapshot", "StartDaemon", "StartVM",
+	"QEMUBuilds", "QEMULeftovers", "QEMUPinned", "ReadMihomoNodes", "RemoveExit", "RemoveExitGroup", "RemoveImage", "RemoveMount", "RemoveQEMU", "RemoveRouteGroup", "RemoveShortcut", "RemoveSnapshot", "RemoveWorkspace", "ResizeVM", "RestartVM", "RouteGroups", "RouteRules",
+	"RunApp", "RunCatalogApp", "RunWorkspaceApp", "SaveRouteGroup", "SaveRouteRules", "SaveSnapshot", "SetAppAtLogin", "SetDaemonAtLogin",
+	"SetDefaultExit", "SetDefaultImage", "SetDefaultVM", "SetExitGroup", "SetExitOptions", "SetExitTransport", "SetExplorerMenu", "SetMihomoChain", "SetMihomoUpdateEvery", "SetPower", "SetVMAutostart", "SetVMExit", "SetVMQEMU", "Settings", "Shortcuts", "Snapshot", "StartDaemon", "StartVM",
 	"State", "StopDaemon", "StopTask", "StopVM", "SyncWorkspace", "TakeLaunches", "TestExit", "TestExitWith", "UninstallApp", "UnmapPort", "UpdateMihomoExit", "Upgrade", "UpgradeCLI", "UseOfficialQEMU", "UseQEMU", "VMs",
 	"Workspaces",
 }

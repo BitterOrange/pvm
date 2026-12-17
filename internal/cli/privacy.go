@@ -380,6 +380,37 @@ func findLocalImageByBase(p *paths.Paths, base string) string {
 }
 
 func routeExplanation(cl *cluster.Cluster, name, destination string) (string, error) {
+	ip := net.ParseIP(destination)
+	domain := destination
+	if ip != nil {
+		domain = ""
+	}
+	via, ok := cl.VMExits[name]
+	source := "cluster default"
+	if ok {
+		source = "VM override"
+	} else {
+		via = cl.DefaultExit
+	}
+	if rg, isRG := cl.RuleGroups[via]; isRG {
+		eng, err := rules.NewGroupEngine(rg, rules.DefaultInternal())
+		if err != nil {
+			return "", err
+		}
+		if d, matched := eng.Match(domain, ip); matched {
+			if d.Internal {
+				return "configured route: cluster-local (built-in internal suffix)", nil
+			}
+			if d.Action == rules.Proxy && d.Exit == exit.RouteNoExit {
+				return "configured route: noexit (rule group; blocked)", nil
+			}
+			if d.Action == rules.Proxy {
+				return "configured route: proxy (rule group; exit name withheld)", nil
+			}
+			return "configured route: direct (rule group; host egress)", nil
+		}
+		return "configured route: noexit (rule group terminal fallback; external egress blocked)", nil
+	}
 	eng, err := rules.NewEngine("", rules.DefaultInternal())
 	if err != nil {
 		return "", err
@@ -389,12 +420,7 @@ func routeExplanation(cl *cluster.Cluster, name, destination string) (string, er
 			return "", err
 		}
 	}
-	ip := net.ParseIP(destination)
-	domain := destination
-	if ip != nil {
-		domain = ""
-	}
-	if d, ok := eng.Match(domain, ip); ok {
+	if d, matched := eng.Match(domain, ip); matched {
 		if d.Internal {
 			return "configured route: cluster-local (built-in internal suffix)", nil
 		}
@@ -405,13 +431,6 @@ func routeExplanation(cl *cluster.Cluster, name, destination string) (string, er
 			return "configured route: proxy (explicit rule; exit name withheld)", nil
 		}
 		return "configured route: direct (explicit rule; host egress)", nil
-	}
-	via, ok := cl.VMExits[name]
-	source := "cluster default"
-	if ok {
-		source = "VM override"
-	} else {
-		via = cl.DefaultExit
 	}
 	if via == "" || via == exit.RouteDirect {
 		return "configured route: direct (" + source + "; host egress)", nil
