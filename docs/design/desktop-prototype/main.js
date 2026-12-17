@@ -864,7 +864,7 @@ const ACT = {
   },
   'cf-keep': () => {
     const f = S.ui.createForm;
-    ['keyring', 'clipboard'].forEach((k) => { if (f.set[k] === 'off' && !f.kept.includes(k)) f.kept.push(k); });
+    f.kept.push(...guideMissed(f));
     renderView();
     fromHint();
   },

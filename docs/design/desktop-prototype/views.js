@@ -490,7 +490,7 @@ const VM_PANELS = {
         const flags = setFlags(v.set, dr.set);
         return `${appSettingsForm(dr.set, 'vmset', v.name)}
       ${flags.length ? `<div class="cmdline" style="margin-top:12px"><code>${esc(`pvm app config ${v.name} ${flags.join(' ')}`)}</code></div>` : ''}
-      <div class="row-gap" style="margin-top:12px">${btn(L('保存设置', 'Save settings'), 'appset-save', { vm: v.name, cls: 'btn--primary', id: 'vmset', dis: !flags.length })}<span class="hint">${L('剪贴板、拖放、音频、缩放和静音立即生效；GPU 绘制、动画和渲染进程 CPU 对之后打开的程序生效，密钥环在下次启动应用时生效。', 'Clipboard, drop, audio, scale and silence apply now; GPU drawing, animations and renderer CPUs apply to programs opened later, the keyring at the next app start.')}</span></div>`;
+      <div class="row-gap" style="margin-top:12px">${btn(L('保存设置', 'Save settings'), 'appset-save', { vm: v.name, cls: 'btn--primary', id: 'vmset', dis: !flags.length })}<span class="hint">${L('剪贴板、拖放、通知、音频、缩放、静音和通行密钥立即生效；GPU 绘制、动画和渲染进程 CPU 对之后打开的程序生效，密钥环在下次启动应用时生效。', 'Clipboard, drop, notifications, audio, scale, silence and passkeys apply now; GPU drawing, animations and renderer CPUs apply to programs opened later, the keyring at the next app start.')}</span></div>`;
       })()}</div>`;
   },
   adv(v) {
@@ -518,6 +518,8 @@ function vmSetDraft(v) {
 const SETTINGS = {
   clipboard: { label: ['剪贴板', 'Clipboard'], opts: [['both', '双向', 'Both ways'], ['to-guest', '主机到虚拟机', 'Host to VM'], ['to-host', '虚拟机到主机', 'VM to host'], ['off', '关闭', 'Off']] },
   drop: { label: ['拖放文件', 'Drop files'], opts: [['on', '开启，上传到虚拟机的 ~/Downloads', 'On, uploads to ~/Downloads in the VM'], ['off', '关闭', 'Off']] },
+  notifications: { label: ['应用通知', 'Notifications'], opts: [['off', '关闭', 'Off'], ['on', '开启，显示在本机', 'On, shown on this computer']],
+    hint: ['虚拟机里应用的通知显示在本机的通知中心，标题前加上方括号里的虚拟机名；链接和按钮会被去掉。已打开的窗口会重新连接，立即生效。', 'Notifications of apps in the VM show in this computer’s notification center, titled with the VM’s name in brackets; links and buttons are left out. Open windows reconnect to apply it.'] },
   audio: { label: ['音频', 'Audio'], opts: [['out', '虚拟机声音从主机扬声器播放', 'VM sound on the host speakers'], ['both', '扬声器和主机麦克风', 'Speakers and the host microphone'], ['off', '关闭', 'Off']] },
   scale: { label: ['窗口缩放', 'Window scale'], opts: [['1', '不缩放', 'None'], ['1.25', '1.25×', '1.25×'], ['1.5', '1.5×', '1.5×'], ['2', '2×', '2×']],
     hint: ['虚拟机用更少的像素绘制窗口，再由主机放大显示，画得更快，略显模糊。', 'The VM draws windows at fewer pixels and the host enlarges them: faster, slightly softer.'] },
@@ -530,6 +532,8 @@ const SETTINGS = {
   silence: { label: ['静音', 'Silence'], opts: [['skip', '不发送，节省 CPU', 'Not sent, saves CPU'], ['send', '和其他声音一样发送', 'Sent like any other sound']] },
   keyring: { label: ['密钥环', 'Keyring'], opts: [['off', '交给虚拟机', 'Left to the VM'], ['host', '密码保存在本机', 'Password kept on this host']],
     hint: ['密码保存在本机时，pvm 在应用启动前解锁 login 密钥环，Claude Desktop 等应用因此保持登录。', 'With the password on this host, pvm unlocks the login keyring before apps start, so apps like Claude Desktop stay signed in.'] },
+  passkeys: { label: ['通行密钥', 'Passkeys'], opts: [['off', '关闭', 'Off'], ['host', '保存在本机，每次使用时验证', 'Kept on this computer, verified on each use']],
+    hint: ['虚拟机里的浏览器和应用用一把免插件的安全密钥注册和登录通行密钥。密钥只为这台虚拟机加密保存在本机，每次使用都先在本机核验。关闭后已保存的通行密钥仍然保留。', 'Browsers and apps in the VM sign up and sign in with passkeys through a security key with no add-on. The keys are kept on this computer for this VM alone, and each use is confirmed here first. Turned off, the saved passkeys stay.'] },
 };
 function setRow(s, scope, vmName, key) {
   const def = SETTINGS[key];
@@ -538,24 +542,34 @@ function setRow(s, scope, vmName, key) {
 /* two columns where there is room: interaction and security, then performance */
 function appSettingsForm(s, scope, vmName) {
   const group = (zh, en, keys) => `<section class="set-group" aria-labelledby="${scope}-g-${en}"><h3 class="h3" id="${scope}-g-${en}">${L(zh, en)}</h3><div class="setrows">${keys.map((k) => setRow(s, scope, vmName, k)).join('')}</div></section>`;
-  return `<div class="set-groups"><div class="set-col">${group('交互', 'Interaction', ['clipboard', 'drop', 'audio'])}${group('安全', 'Security', ['keyring'])}</div><div class="set-col">${group('性能', 'Performance', ['scale', 'gpu', 'motion', 'renderCpus', 'silence'])}</div></div>`;
+  return `<div class="set-groups"><div class="set-col">${group('交互', 'Interaction', ['clipboard', 'drop', 'notifications', 'audio'])}${group('安全', 'Security', ['keyring', 'passkeys'])}</div><div class="set-col">${group('性能', 'Performance', ['scale', 'gpu', 'motion', 'renderCpus', 'silence'])}</div></div>`;
 }
+/* setFlags lists what differs, in the order pvm app config takes it */
 function setFlags(a, b) {
-  const map = { clipboard: '--clipboard', drop: '--drop', audio: '--audio', silence: '--audio-silence', renderCpus: '--render-cpus', scale: '--scale', keyring: '--keyring', gpu: '--gpu', motion: '--motion' };
+  const map = { clipboard: '--clipboard', drop: '--drop', notifications: '--notifications', audio: '--audio', silence: '--audio-silence', scale: '--scale', keyring: '--keyring', passkeys: '--passkeys', gpu: '--gpu', motion: '--motion', renderCpus: '--render-cpus' };
   return Object.keys(map).filter((k) => String(a[k]) !== String(b[k])).map((k) => `${map[k]} ${b[k]}`);
 }
 
 /* ===== Create ===== */
-/* The guide of App settings: ways to work set four settings together. The form
-   starts from what pvm create leaves a VM, and only what differs from that
-   becomes a pvm app config step. */
-const GUIDE_KEYS = ['clipboard', 'drop', 'audio', 'keyring'];
+/* The guide of App settings: ways to work set six settings together. The form
+   starts from the everyday desktop; only what differs from what pvm create
+   leaves a VM becomes a pvm app config step. */
+const GUIDE_KEYS = ['clipboard', 'drop', 'notifications', 'audio', 'keyring', 'passkeys'];
 const PRESETS = {
-  desktop: { clipboard: 'both', drop: 'on', audio: 'out', keyring: 'host' },
-  pvm: { clipboard: 'off', drop: 'off', audio: 'out', keyring: 'off' },
-  strict: { clipboard: 'off', drop: 'off', audio: 'off', keyring: 'off' },
+  desktop: { clipboard: 'both', drop: 'on', notifications: 'on', audio: 'out', keyring: 'host', passkeys: 'host' },
+  pvm: { clipboard: 'off', drop: 'off', notifications: 'off', audio: 'out', keyring: 'off', passkeys: 'off' },
+  strict: { clipboard: 'off', drop: 'off', notifications: 'off', audio: 'off', keyring: 'off', passkeys: 'off' },
 };
-/* the settings of display and performance, folded under the four */
+/* the catalog's browsers: sites ask for passkeys there */
+const BROWSERS = ['firefox'];
+/* guideMissed is what the hint suggests for the programs ticked: the keyring
+   and the clipboard for a graphical program, passkeys for a browser */
+function guideMissed(f) {
+  const gui = CATALOG.some((p) => f.progs[p] && prog(p).gui);
+  const web = BROWSERS.some((p) => f.progs[p]);
+  return [...(gui ? ['keyring', 'clipboard'] : []), ...(web ? ['passkeys'] : [])].filter((k) => f.set[k] === 'off' && !f.kept.includes(k));
+}
+/* the settings of display and performance, folded under the six */
 const FOLDED = ['scale', 'motion', 'gpu', 'renderCpus', 'silence'];
 const presetOf = (set) => Object.keys(PRESETS).find((p) => GUIDE_KEYS.every((k) => PRESETS[p][k] === set[k])) || 'custom';
 function createDefaults() {
@@ -565,7 +579,7 @@ function createDefaults() {
   while (names.includes(`dev${n}`)) n += 1;
   /* a prepared image first: it creates without a bake */
   const img = d.images.find((i) => i.ready && i.spec === d.defaultImage) || d.images.find((i) => i.ready) || d.images[0];
-  return { name: `dev${n}`, image: img.spec, user: 'dev', cpus: 4, mem: 8, disk: 40, exit: 'default', progs: { 'claude-desktop': true, firefox: false, 'claude-code': false, codex: false }, set: PVMSET(), mode: 'pvm', own: null, kept: [], qemu: 'default', filledFrom: null };
+  return { name: `dev${n}`, image: img.spec, user: 'dev', cpus: 4, mem: 8, disk: 40, exit: 'default', progs: { 'claude-desktop': true, firefox: false, 'claude-code': false, codex: false }, set: { ...PVMSET(), ...PRESETS.desktop }, mode: 'desktop', own: null, kept: [], qemu: 'default', filledFrom: null };
 }
 /* createCmd lists the commands a create runs, in their order */
 function createCmd(f) {
@@ -592,10 +606,10 @@ function guideHtml(f) {
   const s = f.set;
   const recommended = `<span class="chip chip--accent">${L('推荐', 'Recommended')}</span>`;
   const ways = [
-    ['desktop', 'monitor', L('日常桌面', 'Everyday desktop'), L('双向剪贴板、拖入文件、播放声音但不开麦克风，登录状态由主机保管。适合日常使用浏览器、Claude Desktop、编辑器。', 'Clipboard both ways, files dropped in, sound without the microphone, sign-ins kept by this host. For daily work in a browser, Claude Desktop or an editor.')],
-    ['pvm', 'terminal', L('pvm 默认', 'pvm’s defaults'), L('和命令行 pvm create 建出来的一样：剪贴板、拖放和密钥环关闭，只播放声音。', 'As pvm create leaves a VM: clipboard, dropped files and the keyring off, sound played.')],
-    ['strict', 'shield', L('严格隔离', 'Strict isolation'), L('剪贴板、拖放、声音和密钥环全部关闭。适合运行不受信任的代码。', 'Clipboard, dropped files, sound and the keyring all off. For code you do not trust.')],
-    ['custom', 'sliders', L('自定义', 'Custom'), L('下面四项各自按需选择。', 'Your own choice for each of the four below.')],
+    ['desktop', 'monitor', L('日常桌面', 'Everyday desktop'), L('双向剪贴板、拖入文件、通知显示在主机、播放声音但不开麦克风，登录状态和通行密钥由主机保管。适合日常使用浏览器、Claude Desktop、编辑器。', 'Clipboard both ways, files dropped in, notifications shown here, sound without the microphone, sign-ins and passkeys kept by this host. For daily work in a browser, Claude Desktop or an editor.')],
+    ['pvm', 'terminal', L('pvm 默认', 'pvm’s defaults'), L('和命令行 pvm create 建出来的一样：剪贴板、拖放、通知、密钥环和通行密钥关闭，只播放声音。', 'As pvm create leaves a VM: clipboard, dropped files, notifications, the keyring and passkeys off, sound played.')],
+    ['strict', 'shield', L('严格隔离', 'Strict isolation'), L('剪贴板、拖放、通知、声音、密钥环和通行密钥全部关闭。适合运行不受信任的代码。', 'Clipboard, dropped files, notifications, sound, the keyring and passkeys all off. For code you do not trust.')],
+    ['custom', 'sliders', L('自定义', 'Custom'), L('下面六项各自按需选择。', 'Your own choice for each of the six below.')],
   ].map(([m, icn, name, text]) => `<button type="button" class="preset" aria-pressed="${f.mode === m}" data-a="cf-preset" data-id="${m}"><span class="preset-icon" aria-hidden="true">${ic(icn)}</span><span class="preset-words"><span class="preset-name">${name}${m === 'desktop' ? recommended : ''}<span class="preset-check">${ic('check')}</span></span><span class="preset-text">${text}</span></span></button>`).join('');
   const feature = (key, icn, title, text, options, note = '') => `<section class="feature" role="radiogroup" aria-labelledby="cf-g-${key}" aria-describedby="cf-g-${key}-t">
       <div class="feature-head"><span class="feature-icon" aria-hidden="true">${ic(icn)}</span><div><h4 class="feature-title" id="cf-g-${key}">${title}</h4><p class="hint" id="cf-g-${key}-t">${text}</p></div></div>
@@ -613,6 +627,10 @@ function guideHtml(f) {
       ['off', off, L('不能拖入文件。高隔离的虚拟机保持关闭。', 'Files cannot be dropped in. Keep it off for a VM kept apart.')],
       ['on', L('开启', 'On'), L('可以拖入文件。适合日常桌面工作。', 'Files can be dropped in. For daily desktop work.')],
     ]),
+    feature('notifications', 'bell', L('应用通知', 'Notifications'), L('虚拟机里应用发出的通知（比如网页提醒、Claude Desktop 的消息）是否显示在主机上。', 'Whether the notifications of apps in the VM, such as a web page’s alerts or Claude Desktop’s, show on this host.'), [
+      ['off', off, L('通知留在虚拟机里，不打扰主机。', 'Notifications stay in the VM and do not disturb this host.')],
+      ['on', L('开启', 'On'), L('显示在主机的通知中心，标题前加上虚拟机名；链接和按钮会被去掉。适合日常使用。', 'They show in this host’s notification center, each title starting with the VM’s name; links and buttons are left out. For daily use.')],
+    ]),
     feature('audio', 'volume', L('声音和麦克风', 'Sound and microphone'), L('在主机上播放虚拟机的声音是一回事，让虚拟机听到主机的麦克风是另一回事。', 'Playing the VM’s sound on this host is one thing; letting the VM hear this host’s microphone is another.'), [
       ['out', L('只播放声音', 'Sound only'), L('虚拟机的声音从主机扬声器播放，麦克风不给虚拟机用。', 'The VM’s sound plays on this host’s speakers. The microphone stays closed to the VM.')],
       ['both', L('声音和麦克风', 'Sound and microphone'), L('虚拟机里的程序还能听到主机的麦克风。只在需要语音输入或开会时选。', 'Programs in the VM also hear this host’s microphone. Only for voice input or calls.')],
@@ -622,11 +640,20 @@ function guideHtml(f) {
       ['off', L('交给虚拟机', 'Left to the VM'), L('pvm 不碰密钥环，主机上也不保存密码。应用可能要你输入密钥环密码，或在虚拟机重启后重新登录。', 'pvm leaves the keyring alone and keeps no password on this host. Apps may ask for the keyring’s password, or sign in again after the VM restarts.')],
       ['host', L('密码保存在本机', 'Password kept on this host'), L('密钥环用保存在主机上的密码加密，pvm 在应用启动前自动解锁。重启虚拟机后应用仍保持登录，不用手动输密码。', 'The keyring is encrypted with a password kept on this host, and pvm unlocks it before apps start. Apps stay signed in after a restart, with no password to type.')],
     ]),
+    feature('passkeys', 'fingerprint', L('通行密钥', 'Passkeys'), L('虚拟机里的浏览器和应用可以用通行密钥注册和登录网站，密钥由 pvm 在主机上为这台虚拟机单独保管。', 'Browsers and apps in the VM can sign up and sign in with passkeys, through a security key pvm keeps on this host for this VM alone.'), [
+      ['off', off, L('虚拟机里没有安全密钥，网站只能用密码或其他方式登录。', 'No security key in the VM: sites fall back to passwords or other ways to sign in.')],
+      ['host', L('保存在本机，每次使用时验证', 'Kept on this computer, verified on each use'), L('每次注册或登录都先在主机上核验（Windows Hello 或确认框），并写明虚拟机、网站和账号。密钥不会写入虚拟机磁盘。', 'Each sign-up or sign-in asks on this host first (Windows Hello or a confirmation), naming the VM, the site and the account. The keys never reach the VM’s disk.')],
+    ]),
   ].join('');
-  /* a graphical program wants the keyring to stay signed in, and the clipboard to be of use */
   const gui = CATALOG.filter((p) => f.progs[p] && prog(p).gui).map((p) => prog(p).name);
-  const missed = gui.length ? ['keyring', 'clipboard'].filter((k) => s[k] === 'off' && !f.kept.includes(k)) : [];
-  const line = (k) => `<li><div class="guide-hint-line"><span>${k === 'keyring' ? L('密钥环交给了虚拟机：应用可能要你输入密钥环密码，或在虚拟机重启后重新登录。', 'With the keyring left to the VM, apps may ask for its password or be signed out after the VM restarts.') : L('剪贴板是关闭的：没法在主机和虚拟机窗口之间复制粘贴。', 'With the clipboard off, nothing can be copied between the VM’s windows and this host.')}</span>${btn(k === 'keyring' ? L('改为密码保存在本机', 'Keep the password on this host') : L('改为双向剪贴板', 'Turn the clipboard on both ways'), 'cf-adopt', { id: k, cls: 'btn--sm' })}</div></li>`;
+  const web = BROWSERS.filter((p) => f.progs[p]).map((p) => prog(p).name);
+  const missed = guideMissed(f);
+  const words = {
+    keyring: [L('密钥环交给了虚拟机：应用可能要你输入密钥环密码，或在虚拟机重启后重新登录。', 'With the keyring left to the VM, apps may ask for its password or be signed out after the VM restarts.'), L('改为密码保存在本机', 'Keep the password on this host')],
+    clipboard: [L('剪贴板是关闭的：没法在主机和虚拟机窗口之间复制粘贴。', 'With the clipboard off, nothing can be copied between the VM’s windows and this host.'), L('改为双向剪贴板', 'Turn the clipboard on both ways')],
+    passkeys: [L(`通行密钥是关闭的：${esc(web.join('、'))} 不能用通行密钥注册或登录网站。`, `With passkeys off, ${esc(web.join(', '))} cannot sign up or sign in to sites with a passkey.`), L('开启通行密钥', 'Turn passkeys on')],
+  };
+  const line = (k) => `<li><div class="guide-hint-line"><span>${words[k][0]}</span>${btn(words[k][1], 'cf-adopt', { id: k, cls: 'btn--sm' })}</div></li>`;
   const hint = missed.length ? `<div class="notice notice--info">${ic('info')}<div class="notice-body"><p>${L(`你选了图形程序 ${esc(gui.join('、'))}，会作为窗口显示在主机上。`, `You picked ${esc(gui.join(', '))}, which ${gui.length === 1 ? 'opens as a window' : 'open as windows'} on this host.`)}</p><ul class="guide-lines">${missed.map(line).join('')}</ul>${btn(L('保持现在这样', 'Keep it as it is'), 'cf-keep', { cls: 'btn--sm btn--ghost' })}</div></div>` : '';
   const more = `<details class="fold flat" ${S.ui.cfMore ? 'open' : ''} data-fold="cfMore"><summary>${ic('chev', 'chev')}${L('更多显示与性能设置', 'More display and performance settings')}<span class="hint">${L('窗口缩放、动画、GPU 绘制、渲染进程 CPU、静音', 'Window scale, animations, GPU drawing, renderer CPUs, silence')}</span></summary>
     <div class="fold-body" style="padding:10px 0 0;border:0"><div class="setrows">${FOLDED.map((k) => setRow(s, 'cf', '', k)).join('')}</div></div></details>`;
