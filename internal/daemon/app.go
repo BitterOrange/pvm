@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/huangzheng2016/pvm/internal/apps"
 	"github.com/huangzheng2016/pvm/internal/fsutil"
+	"github.com/huangzheng2016/pvm/internal/hostdpi"
 	"github.com/huangzheng2016/pvm/internal/image"
 	"github.com/huangzheng2016/pvm/internal/vm"
 	"github.com/huangzheng2016/pvm/internal/workspace"
@@ -269,6 +271,9 @@ type appStartRequest struct {
 	// workspace CwdRoot. Both are empty outside a workspace.
 	Cwd     string `json:"cwd"`
 	CwdRoot string `json:"cwd_root"`
+	// HostScale is the host display's scale factor (e.g. 1.25 on 125% Windows).
+	// When unset, the daemon falls back to hostdpi.DisplayScale().
+	HostScale float64 `json:"host_scale,omitempty"`
 }
 
 type appStartResponse struct {
@@ -676,11 +681,19 @@ const webappWindows = `webapp_windows() { wmctrl -lx 2>/dev/null | awk '$3 == "N
 // webappLaunchScript opens a URL as a new window of the VM's shared
 // Firefox, starting it if needed, and prints the window as WINDOW=<id>.
 func webappLaunchScript(a *appRecord, reduced bool) string {
+	return webappLaunchScriptScaled(a, reduced, 96)
+}
+
+func webappLaunchScriptScaled(a *appRecord, reduced bool, guestDPI int) string {
 	url := shellQuote(a.URL)
 	kiosk := ""
 	if a.Kiosk {
 		kiosk = `wmctrl -i -r "$win" -b add,fullscreen
 `
+	}
+	dpiMerge := ""
+	if guestDPI > 0 && guestDPI != 96 {
+		dpiMerge = fmt.Sprintf("printf 'Xft.dpi: %d\\n' | xrdb -merge 2>/dev/null || true\n", guestDPI)
 	}
 	return `set -e
 if ! command -v firefox >/dev/null 2>&1; then
@@ -688,7 +701,7 @@ if ! command -v firefox >/dev/null 2>&1; then
   exit 3
 fi
 ` + snapPlugsFirst("firefox") + `export DISPLAY=` + appDisplay + ` XAUTHORITY=` + appXauthority + `
-` + webappProfile(reduced) + webappWindows + `before=$(mktemp)
+` + dpiMerge + webappProfile(reduced) + webappWindows + `before=$(mktemp)
 webapp_windows > "$before"
 if systemctl --user is-active --quiet ` + webappUnit + `; then
   firefox --profile "$profile" --new-window ` + url + ` >/dev/null 2>&1
@@ -759,6 +772,10 @@ done
 // appGPUSoftware, so that the app starts and pvm says why it draws in
 // software. A launcher script that execs Chromium is not recognized.
 func appChromium(gpu string, virgl bool) string {
+	return appChromiumScaled(gpu, virgl, 1)
+}
+
+func appChromiumScaled(gpu string, virgl bool, guestScale float64) string {
 	need := ""
 	if gpu != "off" && !virgl {
 		gpu, need = "off", `  echo "`+appGPUSoftware+`"
@@ -768,12 +785,17 @@ func appChromium(gpu string, virgl bool) string {
 		"off": `gpu=--disable-gpu`,
 		"gl":  `gpu="--use-gl=angle --use-angle=gl" gpuenv="-E MESA_GL_VERSION_OVERRIDE=3.3COMPAT -E MESA_GLSL_VERSION_OVERRIDE=330"`,
 	}[gpu]
+	scaleOpt := ""
+	if guestScale > 1 {
+		scaleOpt = `  gpu="$gpu --force-device-scale-factor=` + strconv.FormatFloat(guestScale, 'f', -1, 64) + `"
+`
+	}
 	return `chromium= gpu= gpuenv=
 bin=$(readlink -f "$(command -v "$1")")
 if [ -f "${bin%/*}/v8_context_snapshot.bin" ]; then
   chromium=1
 ` + need + `  ` + opts + `
-fi
+` + scaleOpt + `fi
 `
 }
 
@@ -833,9 +855,33 @@ fi
 // A Chromium app's renderers are limited to renderCPUs vCPUs when the VM
 // has more; 0 is no limit. gpu is how a Chromium app draws (off or gl),
 // and virgl whether the VM has the virgl GPU.
+func appScaleSetup(guestScale float64, guestDPI int) (dpiCmd, unitEnv string) {
+	if guestDPI > 0 && guestDPI != 96 {
+		dpiCmd = fmt.Sprintf("printf 'Xft.dpi: %d\\n' | DISPLAY=%s XAUTHORITY=%s xrdb -merge 2>/dev/null || true\n", guestDPI, appDisplay, appXauthority)
+	}
+	if guestScale > 1 {
+		s := strconv.FormatFloat(guestScale, 'f', -1, 64)
+		// Qt multiplies Xft.dpi by QT_SCALE_FACTOR unless QT_FONT_DPI is pinned to 96.
+		// GTK3/GTK4 already reads Xft.dpi / Xft/DPI (set above and by Xpra on attach),
+		// so fractional scales leave GDK_DPI_SCALE unset to avoid double-scaling fonts;
+		// at 2x, GDK_SCALE=2 doubles widgets/icons while GDK_DPI_SCALE=0.5 keeps logical
+		// font DPI at 96 (96 * 2 = 192 device DPI).
+		if guestScale == 2 {
+			unitEnv = " -E GDK_SCALE=2 -E GDK_DPI_SCALE=0.5 -E QT_AUTO_SCREEN_SCALE_FACTOR=0 -E QT_FONT_DPI=96 -E QT_SCALE_FACTOR=2"
+		} else {
+			unitEnv = " -E QT_AUTO_SCREEN_SCALE_FACTOR=0 -E QT_FONT_DPI=96 -E QT_SCALE_FACTOR=" + s
+		}
+	}
+	return dpiCmd, unitEnv
+}
+
 func appLaunchScript(a *appRecord, cwd, root string, renderCPUs int, gpu string, virgl, reduced bool) string {
+	return appLaunchScriptScaled(a, cwd, root, renderCPUs, gpu, virgl, reduced, 1, 96)
+}
+
+func appLaunchScriptScaled(a *appRecord, cwd, root string, renderCPUs int, gpu string, virgl, reduced bool, guestScale float64, guestDPI int) string {
 	if a.Kind == "url" {
-		return webappLaunchScript(a, reduced)
+		return webappLaunchScriptScaled(a, reduced, guestDPI)
 	}
 	unit := appUnitPrefix + a.ID
 	workDir, workDirOpt := "", ""
@@ -865,17 +911,18 @@ fi
 		// Thunar hands off to a running daemon over D-Bus without inheriting cwd.
 		extraDirArg = ` "$dir"`
 	}
+	dpiCmd, scaleEnv := appScaleSetup(guestScale, guestDPI)
 	return `set -e
 set -- ` + strings.Join(words, " ") + `
 if ! command -v "$1" >/dev/null 2>&1; then
   echo "NOT_INSTALLED"
   exit 3
 fi
-` + workDir + appNoCSD + appChromium(gpu, virgl) + appMotion(reduced) + pin + `prog=$1
+` + dpiCmd + workDir + appNoCSD + appChromiumScaled(gpu, virgl, guestScale) + appMotion(reduced) + pin + `prog=$1
 shift
 ` + snapPlugsFirst("${prog##*/}") + `systemctl --user reset-failed ` + unit + ` >/dev/null 2>&1 || true
 before=$(DISPLAY=` + appDisplay + ` wmctrl -l 2>/dev/null | awk '{print $1}')
-systemd-run --user --quiet --collect --unit=` + unit + workDirOpt + ` ` + appXEnv + ` $nocsd $gpuenv -- "$prog" $gpu $motion "$@"` + extraDirArg + `
+systemd-run --user --quiet --collect --unit=` + unit + workDirOpt + ` ` + appXEnv + scaleEnv + ` $nocsd $gpuenv -- "$prog" $gpu $motion "$@"` + extraDirArg + `
 ` + pinWait + `# up to 2 s for a new window. An app that ends without one failed; one
 # that hands its window to a running instance, as Thunar does, ends with
 # one, and a unit that ended is gone (--collect) with its exit status.
@@ -947,6 +994,9 @@ func validateAppRequest(req *appStartRequest) error {
 	}
 	if req.Kiosk && req.URL == "" {
 		return fmt.Errorf("--kiosk applies to URLs only")
+	}
+	if req.HostScale != 0 && (math.IsNaN(req.HostScale) || math.IsInf(req.HostScale, 0) || req.HostScale < 0.5 || req.HostScale > 4) {
+		return fmt.Errorf("invalid host_scale %v", req.HostScale)
 	}
 	return validateAppCwd(req)
 }
@@ -1178,7 +1228,12 @@ func (s *Server) handleAppStart(w http.ResponseWriter, r *http.Request) {
 			log.Printf("app %s/%s: roll back record: %v", spec.Name, id, err)
 		}
 	}
-	out, err := s.guestRunCtx(ctx, spec, appLaunchScript(&rec, req.Cwd, req.CwdRoot, st.renderCPUs(), st.gpu(), spec.Virgl, s.reducedMotion(spec, st)))
+	hs := req.HostScale
+	if hs <= 0 {
+		hs = hostdpi.DisplayScale()
+	}
+	guestScale, guestDPI := hostdpi.GuestScale(hs, st.scale())
+	out, err := s.guestRunCtx(ctx, spec, appLaunchScriptScaled(&rec, req.Cwd, req.CwdRoot, st.renderCPUs(), st.gpu(), spec.Virgl, s.reducedMotion(spec, st), guestScale, guestDPI))
 	if err != nil {
 		rollback()
 		if hasLine(out, appCwdMissing) {

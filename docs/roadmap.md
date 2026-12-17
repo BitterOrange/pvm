@@ -6,10 +6,9 @@ Planned work for the next release of this fork. Items move to the release notes 
 
 Next in line, each written to be picked up on its own.
 
-- **`pvm app`: Xpra speed.** Measured on WHPX with Xpra 6.5.6 and the Windows client, the time goes to the number of pixels and to the app's own drawing. Xpra encodes at most 36 to 45 Mpx/s whatever the encoding; sending text losslessly (v1.5.2, v1.5.6) took text scrolling from about 11 to 19-24 fps. Three proposals, measured and adopted one at a time:
-  1. *Scale in the guest instead of the client.* `pvm app config --scale` has the Xpra client enlarge the windows (`--desktop-scaling`), which is the slow part. For a host display scaled above 100%, set the scale in the guest (`GDK_DPI_SCALE`, `Xft.dpi`, `QT_SCALE_FACTOR`, Chromium `--force-device-scale-factor`) and keep the client at 1:1. `--scale` stays the opt-in that trades sharp text for fewer pixels.
-  2. *Composited scrolling in Chromium apps.* Evaluate `--enable-prefer-compositing-to-lcd-text` and guest fontconfig so Chromium scrolls by moving layers instead of repainting them.
-  3. *mmap over ivshmem (follow-up with `pvm-qemu`).* Pixels go through shared memory instead of `pvm.stream`; requires adding a Windows named shared-memory backend and `ivshmem-plain` in `pvm-qemu` first.
+- **`pvm app`: Xpra speed.** Measured on WHPX with Xpra 6.5.6 and the Windows client, the time goes to the number of pixels and to the app's own drawing. Xpra encodes at most 36 to 45 Mpx/s whatever the encoding; sending text losslessly (v1.5.2, v1.5.6) took text scrolling from about 11 to 19-24 fps, and default `--scale 1` now scales apps inside the guest on HiDPI hosts while keeping the client at 1:1. Remaining proposals, measured and adopted one at a time:
+  1. *Composited scrolling in Chromium apps.* Evaluate `--enable-prefer-compositing-to-lcd-text` and guest fontconfig so Chromium scrolls by moving layers instead of repainting them.
+  2. *mmap over ivshmem (follow-up with `pvm-qemu`).* Pixels go through shared memory instead of `pvm.stream`; requires adding a Windows named shared-memory backend and `ivshmem-plain` in `pvm-qemu` first.
 
   Measure delivered fps as the window's `total_pixels` delta divided by its size (`xpra info`), never Chromium's own frame counter. Check GPU paths with `xpra screenshot`. Keep only proposals that gain and record numbers in [docs/design/app.md](design/app.md).
 
