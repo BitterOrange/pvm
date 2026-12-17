@@ -82,7 +82,7 @@ pvm exit add-warp my-warp
 pvm route dev1 --via my-warp
 ```
 
-`pvm list` shows each VM as `stopped`, `starting` (with its stage), `ready` or `failed`. `pvm image default ubuntu:26.04` lets later creates leave out `--image`.
+`pvm list` shows each VM as `stopped`, `starting` (with its stage), `ready` or `failed`. `pvm image default ubuntu:26.04` lets later creates leave out `--image`; `pvm image list`, `pvm image rm`, and `pvm image prune` inspect and reclaim cached base and golden images while refusing to delete images still backing a VM.
 
 ## Features
 
@@ -95,7 +95,7 @@ pvm exit add my-exit --server vps.example.com:18443 --token YOUR_TOKEN   # your 
 pvm exit add-warp my-warp                                                # Cloudflare WARP, nothing to deploy
 pvm exit import my-sub --file clash.yaml --select NODE                   # a Clash/Mihomo/Surge node
 pvm exit import my-sub --subscription - --select NODE < link.txt         # from a subscription link, updated daily
-pvm exit test my-sub                                                     # each node: reachable, latency, bandwidth
+pvm exit test my-sub                                                     # each node: TCP latency + UDP (add --speed for bandwidth)
 pvm exit set my-sub --chain RELAY,NODE                                   # switch node or chain
 pvm route dev1 --via my-exit
 pvm route default --via my-exit                       # every VM without its own route
@@ -141,9 +141,9 @@ Changes made with `pvm app config` apply to open windows at once. See [docs/desi
 
 ### Desktop
 
-`pvm desktop dev1` opens the VM's XFCE desktop in a browser tab through noVNC, on a loopback URL. `--public` listens on all interfaces and still requires the VNC password.
+`pvm desktop dev1` opens the VM's XFCE desktop in one window on the host through Xpra (the default; `--modern` is accepted as an alias), with the VM's `pvm app config` settings for the clipboard, file drops and sound, and the host input method. Resizing the window resizes the desktop; run from inside a workspace, it also opens the file manager on the workspace folder.
 
-`pvm desktop dev1 --modern` opens the same desktop in one window on the host, through Xpra like `pvm app`, with the VM's `pvm app config` settings for the clipboard, file drops and sound, and the host input method. Resizing the window resizes the desktop. It is opt-in for now; `--legacy` names the noVNC page, which is the default while `--modern` remains opt-in. `pvm desktop dev1 --stop` stops either.
+`pvm desktop dev1 --legacy` opens the same desktop in a browser tab through noVNC on a loopback URL (`--open` opens the browser; `--public` listens on all interfaces and still requires the VNC password). `pvm desktop dev1 --stop` stops either.
 
 Snap apps, such as Ubuntu's Firefox, cannot start in either desktop; trying shows a dialog that names the `pvm app` command to use instead.
 

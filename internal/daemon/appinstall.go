@@ -352,5 +352,127 @@ func (s *Server) installCatalogAppScript(ctx context.Context, spec *vm.Spec, ac 
 	}
 	st.Installed = append(st.Installed, a.ID)
 	slices.Sort(st.Installed)
-	return s.saveAppState(spec.Name, st)
+	if err := s.saveAppState(spec.Name, st); err != nil {
+		return err
+	}
+	s.notifyState("app_install")
+	return nil
+}
+
+// handleAppUninstall removes catalog apps in the VM one after another and
+// clears each from the VM's recorded installed list.
+func (s *Server) handleAppUninstall(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IDs []string `json:"ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, 400, fmt.Errorf("bad request: %v", err))
+		return
+	}
+	if len(req.IDs) == 0 {
+		writeErr(w, 400, fmt.Errorf("give at least one app id"))
+		return
+	}
+	var list []apps.App
+	for _, id := range req.IDs {
+		a, ok := catalogApp(id)
+		if !ok {
+			writeErr(w, 400, fmt.Errorf("unknown app %q; see `pvm app catalog`", id))
+			return
+		}
+		if !slices.ContainsFunc(list, func(b apps.App) bool { return b.ID == id }) {
+			list = append(list, a)
+		}
+	}
+	spec, ok := s.appVM(w, r.PathValue("name"))
+	if !ok {
+		return
+	}
+	v, _ := s.apps.installs.LoadOrStore(spec.Name, &sync.Mutex{})
+	installs := v.(*sync.Mutex)
+	installs.Lock()
+	defer installs.Unlock()
+	ac, err := s.agentClientContext(r.Context(), spec.Name)
+	if err != nil {
+		writeErr(w, 502, fmt.Errorf("agent of %s: %w", spec.Name, err))
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.WriteHeader(http.StatusOK)
+	rc := http.NewResponseController(w)
+	enc := json.NewEncoder(w)
+	var mu sync.Mutex
+	send := func(f appInstallFrame) {
+		mu.Lock()
+		defer mu.Unlock()
+		if enc.Encode(f) == nil {
+			_ = rc.Flush()
+		}
+	}
+	var removed []string
+	for i, a := range list {
+		send(appInstallFrame{App: a.ID, State: "uninstalling"})
+		err := s.uninstallCatalogAppScript(r.Context(), spec, ac, a, func(l string) {
+			if strings.HasPrefix(l, "[pvm:") {
+				return
+			}
+			send(appInstallFrame{App: a.ID, Out: l})
+		})
+		if err != nil {
+			msg := fmt.Sprintf("uninstall %s in %s: %v", a.ID, spec.Name, err)
+			if rest := list[i+1:]; len(rest) > 0 {
+				var ids []string
+				for _, b := range rest {
+					ids = append(ids, b.ID)
+				}
+				msg += "; not attempted: " + strings.Join(ids, ", ")
+			}
+			send(appInstallFrame{Done: true, Installed: removed, Error: msg})
+			return
+		}
+		removed = append(removed, a.ID)
+		send(appInstallFrame{App: a.ID, State: "uninstalled"})
+	}
+	send(appInstallFrame{Done: true, Installed: removed})
+}
+
+func (s *Server) uninstallCatalogAppScript(ctx context.Context, spec *vm.Spec, ac *agent.Client, a apps.App, out func(string)) error {
+	lock := s.appLock(spec.Name)
+	sctx, cancel := context.WithTimeout(ctx, appInstallTimeout)
+	defer cancel()
+	stdout, stderr := lineWriter(out), lineWriter(out)
+	res, err := ac.ExecStreamContext(sctx, []string{"env", "PVM_USER=" + spec.User, "bash", "-s"}, strings.NewReader(a.UninstallScript), int(appInstallTimeout/time.Second)+60, func(f *agent.Frame) {
+		data, derr := base64.StdEncoding.DecodeString(f.DataB64)
+		if derr != nil {
+			return
+		}
+		switch f.Stream {
+		case agent.StreamStdout:
+			stdout.Write(data)
+		case agent.StreamStderr:
+			stderr.Write(data)
+		}
+	})
+	stdout.Close()
+	stderr.Close()
+	switch {
+	case err != nil && ctx.Err() == nil && errors.Is(sctx.Err(), context.DeadlineExceeded):
+		return fmt.Errorf("timed out after %s", appInstallTimeout)
+	case err != nil:
+		return fmt.Errorf("result unknown; the uninstall script was not run again: %w", err)
+	case res.ExitCode != 0:
+		return fmt.Errorf("the uninstall script failed with exit status %d", res.ExitCode)
+	}
+	lock.Lock()
+	defer lock.Unlock()
+	st, err := s.loadAppState(spec.Name)
+	if err != nil {
+		return err
+	}
+	st.Installed = slices.DeleteFunc(st.Installed, func(id string) bool { return id == a.ID })
+	if err := s.saveAppState(spec.Name, st); err != nil {
+		return err
+	}
+	s.notifyState("app_uninstall")
+	return nil
 }

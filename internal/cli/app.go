@@ -130,6 +130,8 @@ func CmdApp(args []string) int {
 		return 0
 	case "install":
 		return cmdAppInstall(p, args[1:])
+	case "uninstall":
+		return cmdAppUninstall(p, args[1:])
 	case "stop":
 		fs := newFlagSet("app stop", "[<vm>] [<id> | --all]")
 		all := fs.Bool("all", false, "stop every app in the vm")
@@ -344,10 +346,10 @@ func CmdApp(args []string) int {
 		if out.DesktopAttached {
 			var att appAttach
 			if err := c.Post("/v1/vms/"+vmName+"/desktop/xpra?force=1", nil, &att); err != nil {
-				return fatalf("the setting is saved, but opening the desktop again failed: %v; run pvm desktop %s --modern", err, vmName)
+				return fatalf("the setting is saved, but opening the desktop again failed: %v; run pvm desktop %s", err, vmName)
 			}
 			if err := startXpraClient(vmName, att); err != nil {
-				return fatalf("the setting is saved, but opening the desktop again failed: %v; run pvm desktop %s --modern", err, vmName)
+				return fatalf("the setting is saved, but opening the desktop again failed: %v; run pvm desktop %s", err, vmName)
 			}
 			fmt.Printf("opened the desktop of %s again, so it applies there now\n", vmName)
 		}
@@ -371,6 +373,8 @@ func CmdApp(args []string) int {
 		return 0
 	case "__clipboard":
 		return cmdAppClipboardBridge(p, args[1:])
+	case "__drop":
+		return cmdAppDrop(p, args[1:])
 	}
 	return cmdAppStart(p, args)
 }
@@ -748,7 +752,13 @@ func startXpraClientAt(vm, client string, att appAttach) error {
 		args = append(args, "--opengl=no")
 	}
 	c := exec.Command(client, args...)
-	if env := xpraClientEnv(runtime.GOOS, att.Scale, att.Drop); len(env) > 0 {
+	env := xpraClientEnv(runtime.GOOS, att.Scale, att.Drop)
+	if att.Drop {
+		if self, err := os.Executable(); err == nil && self != "" {
+			env = append(env, "PVM_DROP_VM="+vm, "PVM_DROP_BIN="+self)
+		}
+	}
+	if len(env) > 0 {
 		c.Env = append(os.Environ(), env...)
 	}
 	logPath := filepath.Join(filepath.Dir(att.PasswordFile), "client.log")
@@ -834,6 +844,35 @@ func cmdAppClipboardBridge(p *paths.Paths, args []string) int {
 	}
 	if err := runClipboardBridge(args[0], pid, args[2], b); err != nil {
 		return fatalf("%v", err)
+	}
+	return 0
+}
+
+// cmdAppDrop uploads host files and folders dropped on a VM window into
+// ~/Downloads in the VM over pvm.stream.
+func cmdAppDrop(p *paths.Paths, args []string) int {
+	if len(args) < 2 {
+		return fatalf("usage: pvm app __drop <vm> <path>...")
+	}
+	vmName := args[0]
+	dropPaths := args[1:]
+	if err := checkClipFiles(dropPaths); err != nil {
+		return fatalf("%v", err)
+	}
+	c := daemon.NewClient(p)
+	s, err := c.Upgrade("/v1/vms/" + vmName + "/stream?target=drop:files")
+	if err != nil {
+		return fatalf("open drop stream for %s: %v", vmName, err)
+	}
+	defer s.Close()
+	if err := writeClipFiles(s, dropPaths); err != nil {
+		return fatalf("send dropped files to %s: %v", vmName, err)
+	}
+	if cw, ok := s.(interface{ CloseWrite() error }); ok {
+		_ = cw.CloseWrite()
+	}
+	if _, err := io.Copy(io.Discard, s); err != nil {
+		return fatalf("finish drop to %s: %v", vmName, err)
 	}
 	return 0
 }
@@ -1101,6 +1140,81 @@ func installApp(c *daemon.Client, vm, id string) error {
 			return nil
 		}
 	}
+}
+
+// uninstallApp removes one catalog app in the VM, streaming script output.
+func uninstallApp(c *daemon.Client, vm, id string) error {
+	resp, err := c.PostStream("/v1/vms/"+vm+"/apps/uninstall", map[string]any{"ids": []string{id}})
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if !jsonOutput {
+		fmt.Fprintf(os.Stderr, "uninstalling %s from %s...\n", id, vm)
+	}
+	dec := json.NewDecoder(resp.Body)
+	for {
+		var f struct {
+			Out   string `json:"out"`
+			Done  bool   `json:"done"`
+			Error string `json:"error"`
+		}
+		if err := dec.Decode(&f); err != nil {
+			return fmt.Errorf("uninstall %s from %s: %w", id, vm, err)
+		}
+		if f.Out != "" && !jsonOutput {
+			fmt.Fprintf(os.Stderr, "        | %s\n", f.Out)
+		}
+		if f.Done {
+			if f.Error != "" {
+				return fmt.Errorf("%s", f.Error)
+			}
+			return nil
+		}
+	}
+}
+
+func cmdAppUninstall(p *paths.Paths, args []string) int {
+	args = scanJSONFlag(args)
+	fs := newFlagSet("app uninstall", "[<vm>] <id>... [-y|--yes] [--json]")
+	yes := fs.Bool("y", false, "start a stopped vm without asking")
+	yesLong := fs.Bool("yes", false, "start a stopped vm without asking")
+	if err := fs.Parse(partitionFlags(args)); err != nil {
+		return 2
+	}
+	if fs.NArg() == 0 {
+		return failErr(fmt.Errorf("usage: pvm app uninstall [<vm>] <id>... [-y|--yes] [--json]"))
+	}
+	c, err := ensureDaemon(p)
+	if err != nil {
+		return failErr(err)
+	}
+	var catalog []catalogApp
+	if err := c.Get("/v1/apps/catalog", &catalog); err != nil {
+		return failErr(err)
+	}
+	vmName, list, err := splitInstallArgs(fs.Args(), catalog)
+	if err != nil {
+		return failErr(err)
+	}
+	if vmName, _, _, err = resolveVM(c, p, vmName); err != nil {
+		return failErr(err)
+	}
+	if err := vmUp(c, vmName, *yes || *yesLong); err != nil {
+		return failErr(err)
+	}
+	var removed []string
+	for _, a := range list {
+		if err := uninstallApp(c, vmName, a.ID); err != nil {
+			return failErr(err)
+		}
+		removed = append(removed, a.ID)
+	}
+	if jsonOutput {
+		return failErr(writeJSONOut(map[string]any{"status": "completed", "data": map[string]any{"vm": vmName, "uninstalled": removed}}))
+	}
+	fmt.Printf("uninstalled %s from %s\n", strings.Join(removed, ", "), vmName)
+	return 0
 }
 
 // prepareApp installs Xpra in the VM on first use, showing the

@@ -50,6 +50,8 @@ type daemonReader interface {
 	Exec(vm string, argv []string) (string, error)
 	// JobEvents streams progress.Event frames from GET /v1/jobs/{id}/events.
 	JobEvents(ctx context.Context, id string, fn func(progress.Event)) error
+	// Events streams state-change notifications from GET /v1/events.
+	Events(ctx context.Context, fn func()) error
 }
 
 // clientReader bounds every read: daemon.Client alone waits 20 minutes.
@@ -79,6 +81,10 @@ func (r clientReader) JobEvents(ctx context.Context, id string, fn func(progress
 		}
 		fn(ev)
 	}
+}
+
+func (r clientReader) Events(ctx context.Context, fn func()) error {
+	return r.c.Events(ctx, fn)
 }
 
 func (r clientReader) Exec(vm string, argv []string) (string, error) {
@@ -133,6 +139,8 @@ type Options struct {
 	// Card turns the window into a shortcut's launch card; nil where
 	// there is no such window.
 	Card CardWindow
+	// Quit closes the Desktop window (used after launching a Windows installer).
+	Quit func()
 }
 
 // App is bound to the frontend as window.go.desktop.App. Every exported
@@ -169,9 +177,12 @@ type App struct {
 
 	links        LinkSystem
 	card         CardWindow
+	quit         func()
 	shortcutMu   sync.Mutex // guards shortcuts.json
 	launchMu     sync.Mutex
 	launches     []Launch // what shortcuts asked for, not yet taken by the page
+	workspaceMu  sync.Mutex
+	pendingWS    string // host directory passed via --workspace, not yet taken by the page
 	createAppsMu sync.Mutex
 	createApps   map[string][]string // remembers requested catalog apps for CreateTemplate
 }
@@ -188,6 +199,7 @@ func New(p *paths.Paths, o Options) *App {
 		saveFile:       o.SaveFile,
 		links:          o.Links,
 		card:           o.Card,
+		quit:           o.Quit,
 		detectOfficial: qemu.DetectOfficial,
 		locateCLI:      func() (string, bool, error) { return defaultCLILocator().find() },
 		xpraAvailable:  hostXpraAvailable,
@@ -299,9 +311,10 @@ type State struct {
 	NativeTitlebar  string `json:"native_titlebar"`  // "" on windows (custom buttons), "inset" on darwin, "system" on linux
 	PowerScheduling bool   `json:"power_scheduling"` // qemu.PowerSupported()
 	AppMenuLabel    string `json:"app_menu_label"`   // "Start menu" / "Applications" / "Applications menu"
-	CLIPath         string `json:"cli_path"`         // resolved pvm binary path, "" if not found
-	BundledCLI      bool   `json:"bundled_cli"`      // true when pvm sits next to the desktop executable
-	XpraAvailable   bool   `json:"xpra_available"`   // host Xpra client found (/Applications/Xpra.app on darwin, xpra on PATH for linux, bundled on windows)
+	CLIPath               string `json:"cli_path"`                // resolved pvm binary path, "" if not found
+	BundledCLI            bool   `json:"bundled_cli"`             // true when pvm sits next to the desktop executable
+	XpraAvailable         bool   `json:"xpra_available"`          // host Xpra client found (/Applications/Xpra.app on darwin, xpra on PATH for linux, bundled on windows)
+	ExplorerMenuSupported bool   `json:"explorer_menu_supported"` // true on Windows where Explorer context menu is supported
 }
 
 // daemonStatus is the part of /v1/status the app reads.
@@ -332,8 +345,9 @@ func (a *App) State() (State, error) {
 		Marker:          buildinfo.DesktopQEMUMarker,
 		Platform:        runtime.GOOS,
 		NativeTitlebar:  nativeTitlebar(runtime.GOOS),
-		PowerScheduling: qemu.PowerSupported(),
-		AppMenuLabel:    appMenuLabel(runtime.GOOS),
+		PowerScheduling:       qemu.PowerSupported(),
+		AppMenuLabel:          appMenuLabel(runtime.GOOS),
+		ExplorerMenuSupported: runtime.GOOS == "windows",
 	}
 	if path, bundled, err := a.locateCLI(); err == nil {
 		st.CLIPath, st.BundledCLI = path, bundled
@@ -362,4 +376,91 @@ func (a *App) State() (State, error) {
 	st.DaemonVersion, st.Accel, st.TCGFallback = status.Version, status.Accel, status.TCGFallback
 	st.QEMU = a.readQEMU(&status)
 	return st, nil
+}
+
+// WatchDaemon subscribes to the daemon's /v1/events stream with automatic
+// reconnect and forwards each state-change notification as a Wails "state"
+// event so the UI can refresh without blind polling.
+func WatchDaemon(ctx context.Context, a *App) {
+	if a == nil || a.daemon == nil {
+		return
+	}
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		if a.daemon.Healthy() {
+			_ = a.daemon.Events(ctx, func() {
+				if a.emit != nil {
+					a.emit("state", nil)
+				}
+			})
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+// WorkspaceFlag is passed by Windows Explorer's "Create PVM workspace" menu.
+const WorkspaceFlag = "--workspace"
+
+// WorkspaceArg extracts and cleans --workspace <dir> (or --workspace=<dir>)
+// from process arguments.
+func WorkspaceArg(args []string) (string, bool) {
+	raw := ""
+	for i, a := range args {
+		if a == WorkspaceFlag && i+1 < len(args) {
+			raw = args[i+1]
+			break
+		}
+		if v, ok := hasPrefix(a, WorkspaceFlag+"="); ok {
+			raw = v
+			break
+		}
+	}
+	if raw == "" {
+		return "", false
+	}
+	cleaned := filepath.Clean(raw)
+	if abs, err := filepath.Abs(cleaned); err == nil {
+		cleaned = abs
+	}
+	return cleaned, true
+}
+
+func hasPrefix(s, prefix string) (string, bool) {
+	if len(s) >= len(prefix) && s[:len(prefix)] == prefix {
+		return s[len(prefix):], true
+	}
+	return "", false
+}
+
+// QueueWorkspace stores a host directory passed via --workspace and notifies
+// the frontend via the "workspace" event so the Workspaces modal pre-fills it.
+func QueueWorkspace(a *App, dir string) {
+	if a == nil || dir == "" {
+		return
+	}
+	a.workspaceMu.Lock()
+	a.pendingWS = dir
+	a.workspaceMu.Unlock()
+	if a.emit != nil {
+		a.emit("workspace", dir)
+	}
+}
+
+// PendingWorkspace returns and clears any host directory passed via --workspace
+// on cold start or second-instance handoff.
+func (a *App) PendingWorkspace() (string, error) {
+	if err := a.native(); err != nil {
+		return "", err
+	}
+	a.workspaceMu.Lock()
+	dir := a.pendingWS
+	a.pendingWS = ""
+	a.workspaceMu.Unlock()
+	return dir, nil
 }

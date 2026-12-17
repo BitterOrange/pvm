@@ -24,7 +24,7 @@ import (
 // with such a name cannot be named there.
 var (
 	routeWords = []string{"ls", "add", "rm", "default", "explain"}
-	appWords   = []string{"ls", "list", "stop", "attach", "config", "catalog", "install"}
+	appWords   = []string{"ls", "list", "stop", "attach", "config", "catalog", "install", "uninstall"}
 )
 
 func checkVM(name string) error { return vm.ValidateName(name) }
@@ -860,6 +860,15 @@ func (a *App) AddWarpExit(name string) (Task, error) {
 	return a.runTask("Add exit "+name, one("exit", "add-warp", name)), nil
 }
 
+// ExitTestRequest configures `pvm exit test` beyond the simple speed toggle.
+type ExitTestRequest struct {
+	Speed       bool   `json:"speed"`
+	Transport   string `json:"transport"` // "", "configured", "udp", "tcp", "both"
+	Node        string `json:"node"`
+	ChainOnly   bool   `json:"chain_only"`
+	Concurrency int    `json:"concurrency"`
+}
+
 func (a *App) TestExit(name string, speed bool) (Task, error) {
 	if err := a.native(); err != nil {
 		return Task{}, err
@@ -872,6 +881,58 @@ func (a *App) TestExit(name string, speed bool) (Task, error) {
 		argv = append(argv, "--speed")
 	}
 	return a.runTask("Test exit "+name, one(argv...)), nil
+}
+
+func (a *App) TestExitWith(name string, req ExitTestRequest) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if err := checkExit(name); err != nil {
+		return Task{}, err
+	}
+	argv := []string{"exit", "test", name}
+	if req.Speed {
+		argv = append(argv, "--speed")
+	}
+	if req.Transport != "" {
+		switch req.Transport {
+		case "configured", "udp", "tcp", "both":
+			argv = append(argv, "--transport", req.Transport)
+		default:
+			return Task{}, fmt.Errorf("invalid transport %q (want configured, udp, tcp or both)", req.Transport)
+		}
+	}
+	if req.Node != "" {
+		if strings.HasPrefix(req.Node, "-") || strings.ContainsAny(req.Node, "\n\r") {
+			return Task{}, fmt.Errorf("%q is not a node name", req.Node)
+		}
+		argv = append(argv, "--node", req.Node)
+	}
+	if req.ChainOnly {
+		argv = append(argv, "--chain-only")
+	}
+	if req.Concurrency > 0 {
+		if req.Concurrency > 32 {
+			req.Concurrency = 32
+		}
+		argv = append(argv, "--concurrency", strconv.Itoa(req.Concurrency))
+	}
+	return a.runTask("Test exit "+name, one(argv...)), nil
+}
+
+func (a *App) SetExitTransport(name, transport string) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if err := checkExit(name); err != nil {
+		return Task{}, err
+	}
+	switch transport {
+	case "auto", "udp", "tcp":
+	default:
+		return Task{}, fmt.Errorf("invalid transport %q (want auto, udp or tcp)", transport)
+	}
+	return a.runTask("Change transport of "+name+" to "+transport, one("exit", "set", name, "--transport", transport)), nil
 }
 
 // RemoveExit removes exit name. `pvm exit rm` does not look at who uses
@@ -1201,4 +1262,106 @@ func (a *App) EnableVirgl(name string) (Task, error) {
 		return Task{}, err
 	}
 	return a.runTask("Give "+name+" the virgl GPU", one("qemu", "use", "--vm", name, "--virgl")), nil
+}
+
+func (a *App) BakeImage(spec string, fresh bool) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if _, err := image.Resolve(spec); err != nil {
+		return Task{}, err
+	}
+	argv := []string{"image", "build", spec}
+	if fresh {
+		argv = append(argv, "--fresh")
+	}
+	return a.runTask("Bake image "+spec, one(argv...)), nil
+}
+
+func (a *App) FetchImage(spec string) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if _, err := image.Resolve(spec); err != nil {
+		return Task{}, err
+	}
+	return a.runTask("Fetch base image "+spec, one("image", "fetch", spec)), nil
+}
+
+func (a *App) SetDefaultImage(spec string) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if spec == "" {
+		return a.runTask("Clear default image", one("image", "default", "--clear")), nil
+	}
+	if _, err := image.Resolve(spec); err != nil {
+		return Task{}, err
+	}
+	return a.runTask("Set default image to "+spec, one("image", "default", spec)), nil
+}
+
+func (a *App) RemoveImage(spec string, version int, base bool, confirmed bool) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if !confirmed {
+		return Task{}, fmt.Errorf("removing image %s was not confirmed", spec)
+	}
+	if _, err := image.Resolve(spec); err != nil {
+		return Task{}, err
+	}
+	argv := []string{"image", "rm", spec}
+	if base {
+		argv = append(argv, "--base")
+	} else if version > 0 {
+		argv = append(argv, fmt.Sprintf("v%d", version))
+	}
+	argv = append(argv, "-y")
+	return a.runTask("Remove image "+spec, one(argv...)), nil
+}
+
+func (a *App) PruneImages(confirmed bool) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if !confirmed {
+		return Task{}, errors.New("pruning images was not confirmed")
+	}
+	return a.runTask("Prune unused images", one("image", "prune", "-y")), nil
+}
+
+// UninstallApp removes one catalog app from a VM without deleting user data
+// under ~. It starts the VM first when start is set.
+func (a *App) UninstallApp(vmName, id string, start, confirmed bool) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if err := checkVMNot(vmName, "app", appWords); err != nil {
+		return Task{}, err
+	}
+	if !apps.ValidID(id) {
+		return Task{}, fmt.Errorf("invalid app id %q", id)
+	}
+	if !confirmed {
+		return Task{}, fmt.Errorf("uninstalling %s from %s was not confirmed", id, vmName)
+	}
+	steps, err := a.upSteps(vmName, start)
+	if err != nil {
+		return Task{}, err
+	}
+	steps = append(steps, one("app", "uninstall", vmName, id, "-y")...)
+	return a.runTask("Uninstall "+id+" from "+vmName, steps), nil
+}
+
+// SetExplorerMenu enables or disables the Windows Explorer "Create PVM workspace"
+// context menu entry under HKCU.
+func (a *App) SetExplorerMenu(on bool) error {
+	if err := a.native(); err != nil {
+		return err
+	}
+	if a.sys.setExplorerMenu == nil {
+		return errors.New("Windows Explorer integration is only supported on Windows")
+	}
+	return a.sys.setExplorerMenu(on)
 }

@@ -440,10 +440,11 @@ func Bake(o *BakeOptions) (result *GoldenEntry, retErr error) {
 	}
 	entry := GoldenEntry{
 		Version: version, Distro: ref.Distro, ImageVersion: ref.Version,
-		File:       goldenFileName(ref.Distro, ref.Version, version),
-		BaseDigest: digest, BuiltAt: time.Now(),
-		Packages:   append(append(goldenPackages(ref.Distro), DesktopPackages...), XpraPackages...),
-		KernelArgs: spec.KernelArgs,
+		File:          goldenFileName(ref.Distro, ref.Version, version),
+		BaseDigest:    digest, BuiltAt: time.Now(),
+		Packages:      append(append(goldenPackages(ref.Distro), DesktopPackages...), XpraPackages...),
+		KernelArgs:    spec.KernelArgs,
+		RecipeVersion: CurrentRecipeVersion,
 	}
 	if o.TC != nil && o.TC.Build != nil {
 		entry.QEMUBuild = o.TC.Build.String()

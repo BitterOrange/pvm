@@ -84,6 +84,14 @@ func streamTarget(target string) (io.ReadWriteCloser, error) {
 		}
 		return clipFilesSource(n, display)
 	}
+	if uid, ok := strings.CutPrefix(target, "drop:"); ok {
+		uid, ok = strings.CutSuffix(uid, ":files")
+		n, err := strconv.Atoi(uid)
+		if !ok || err != nil || strconv.Itoa(n) != uid {
+			return nil, fmt.Errorf("bad drop target %q", target)
+		}
+		return dropFilesSink(n)
+	}
 	for prefix, socket := range map[string]string{"xpra:": xpraSocket, "xpradesk:": xpraDesktopSocket} {
 		if uid, ok := strings.CutPrefix(target, prefix); ok {
 			n, err := strconv.Atoi(uid)

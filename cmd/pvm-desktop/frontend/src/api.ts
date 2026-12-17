@@ -23,6 +23,7 @@ export interface State {
   cli_path: string;
   bundled_cli: boolean;
   xpra_available: boolean;
+  explorer_menu_supported: boolean;
 }
 
 // QEMUState is read without the daemon. ready is false until a default
@@ -176,9 +177,20 @@ export interface Subscription {
 export interface NodeHealth {
   reachable: boolean;
   latency_ms: number;
+  udp: boolean;
+  udp_error: string;
   error: string;
   mbps: number; // measured at speed_at
   speed_at: string; // RFC 3339; "" when bandwidth was never measured
+}
+
+// Options for TestExitWith (protocol/transport selection, Mihomo subset, concurrency).
+export interface ExitTestRequest {
+  speed: boolean;
+  transport: string;
+  node: string;
+  chain_only: boolean;
+  concurrency: number;
 }
 
 // The last test of a mihomo exit's nodes; tested_at is "" before the first.
@@ -211,11 +223,39 @@ export interface Settings {
   daemon_at_login_old: boolean; // the login task predates autostart
   app_at_login: boolean;
   power: "auto" | "off";
+  explorer_menu: boolean;
+}
+
+export interface DesktopUpgradeInfo {
+  current: string;
+  latest: string;
+  available: boolean;
+  installer_kind: string;
+  asset_name: string;
+  downloaded_path: string;
+  can_auto_apply: boolean;
 }
 
 export interface Image {
   spec: string;
   golden: boolean;
+}
+
+export interface ImageRecord {
+  spec: string;
+  distro: string;
+  image_version: string;
+  kind: "golden" | "base";
+  version: number;
+  file: string;
+  size_bytes: number;
+  built_at: string;
+  qemu_build: string;
+  recipe_version: number;
+  outdated: boolean;
+  latest: boolean;
+  default: boolean;
+  used_by: string[];
 }
 
 export interface CreateDefaults {
@@ -399,6 +439,12 @@ export interface Backend {
   Workspaces(): Promise<Workspace[]>;
   Settings(): Promise<Settings>;
   Images(): Promise<Image[]>;
+  ImageRecords(): Promise<ImageRecord[]>;
+  BakeImage(spec: string, fresh: boolean): Promise<Task>;
+  FetchImage(spec: string): Promise<Task>;
+  SetDefaultImage(spec: string): Promise<Task>;
+  RemoveImage(spec: string, version: number, base: boolean, confirmed: boolean): Promise<Task>;
+  PruneImages(confirmed: boolean): Promise<Task>;
   CreateDefaults(): Promise<CreateDefaults>;
   PickFolder(): Promise<string>;
   QEMUBuilds(): Promise<QEMUBuild[]>;
@@ -442,6 +488,8 @@ export interface Backend {
   AddExit(request: AddExitRequest): Promise<Task>;
   AddWarpExit(name: string): Promise<Task>;
   TestExit(name: string, speed: boolean): Promise<Task>;
+  TestExitWith(name: string, request: ExitTestRequest): Promise<Task>;
+  SetExitTransport(name: string, transport: string): Promise<Task>;
   // moveTo is where the default route, VMs and rules using it go first
   RemoveExit(name: string, moveTo: string, confirmed: boolean): Promise<Task>;
   DeployExit(name: string, ssh: string, transport: string): Promise<Task>;
@@ -490,6 +538,13 @@ export interface Backend {
   AuditVM(vm: string): Promise<Task>;
   ExportDiag(path: string, offline: boolean): Promise<Task>;
   CheckForUpgrade(): Promise<Task>;
+  DesktopUpgrade(): Promise<DesktopUpgradeInfo>;
+  UpgradeCLI(): Promise<Task>;
+  DownloadDesktopUpgrade(): Promise<Task>;
+  ApplyDesktopUpgrade(): Promise<void>;
+  UninstallApp(vm: string, id: string, start: boolean, confirmed: boolean): Promise<Task>;
+  SetExplorerMenu(on: boolean): Promise<void>;
+  PendingWorkspace(): Promise<string>;
 
   // StopTask lets the running step end and skips the steps after it
   StopTask(id: number): Promise<void>;
@@ -529,6 +584,10 @@ export interface Bridge {
   windowIsMinimised(): Promise<boolean>;
   // onLaunch hears that a shortcut asked for a program
   onLaunch(callback: () => void): void;
+  // onState hears that daemon state changed (from GET /v1/events)
+  onState(callback: () => void): void;
+  // onWorkspace hears that Windows Explorer invoked --workspace <dir>
+  onWorkspace(callback: (dir: string) => void): void;
   // showWindow brings a minimised window back, as when a shortcut needs
   // to ask or failed
   showWindow(): void;
@@ -558,6 +617,8 @@ let bridge: Bridge = {
   onTaskOutput: (callback) => void window.runtime.EventsOn("task-output", callback),
   windowIsMinimised: () => window.runtime.WindowIsMinimised(),
   onLaunch: (callback) => void window.runtime.EventsOn("launch", callback),
+  onState: (callback) => void window.runtime.EventsOn("state", callback),
+  onWorkspace: (callback) => void window.runtime.EventsOn("workspace", callback),
   showWindow: () => {
     window.runtime.WindowUnminimise();
     window.runtime.WindowShow();
@@ -583,6 +644,8 @@ export function connect(other: Bridge): void {
 export const backend = (): Backend => bridge.backend();
 export const planned = (): Planned | undefined => bridge.planned;
 export const onLaunch = (callback: () => void): void => bridge.onLaunch(callback);
+export const onState = (callback: () => void): void => bridge.onState(callback);
+export const onWorkspace = (callback: (dir: string) => void): void => bridge.onWorkspace(callback);
 export const showWindow = (): void => bridge.showWindow();
 export const minimiseWindow = (): void => bridge.minimiseWindow();
 export const toggleMaximised = (): void => bridge.toggleMaximised();

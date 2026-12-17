@@ -128,6 +128,9 @@ type Server struct {
 
 	// syncForwards replaces syncGatewayForwardsQMP in tests.
 	syncForwards func(clusterID int) error
+
+	eventsOnce sync.Once
+	events     *eventHub
 	// applyWait replaces waitGatewayApplied in tests without a gateway agent.
 	applyWait func(ctx context.Context, gw *vm.Spec, sum string) error
 
@@ -408,6 +411,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/vms/{name}/apps/prepare", s.handleAppPrepare)
 	mux.HandleFunc("GET /v1/apps/catalog", s.handleAppCatalog)
 	mux.HandleFunc("POST /v1/vms/{name}/apps/install", s.handleAppInstall)
+	mux.HandleFunc("POST /v1/vms/{name}/apps/uninstall", s.handleAppUninstall)
 	mux.HandleFunc("GET /v1/vms/{name}/console", s.handleConsole)
 	mux.HandleFunc("GET /v1/vms/{name}/stream", s.handleStream)
 	mux.HandleFunc("GET /v1/vms/{name}/audit", s.handleVMAudit)
@@ -428,8 +432,9 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/workspaces/{id}/mount", s.handleWorkspaceMountGet)
 	mux.HandleFunc("POST /v1/workspaces/{id}/mount", s.handleWorkspaceMountStart)
 	mux.HandleFunc("DELETE /v1/workspaces/{id}/mount", s.handleWorkspaceMountStop)
+	mux.HandleFunc("GET /v1/events", s.handleEvents)
 	mux.HandleFunc("POST /v1/shutdown", s.handleShutdown)
-	return mux
+	return s.stateNotifyMiddleware(mux)
 }
 
 func (s *Server) jsonOK(v any) http.HandlerFunc {

@@ -266,6 +266,8 @@ func checkNode(node string) error {
 type NodeHealth struct {
 	Reachable bool   `json:"reachable"`
 	LatencyMS int    `json:"latency_ms"`
+	UDP       bool   `json:"udp"`
+	UDPError  string `json:"udp_error"`
 	Error     string `json:"error"`
 	// Mbps is the bandwidth measured at SpeedAt (RFC 3339), "" when it
 	// never was.
@@ -296,6 +298,8 @@ func (a *App) MihomoNodeHealth(name string) (MihomoHealth, error) {
 		Name      string    `json:"name"`
 		Reachable bool      `json:"reachable"`
 		LatencyMS int       `json:"latency_ms"`
+		UDP       bool      `json:"udp"`
+		UDPError  string    `json:"udp_error"`
 		Error     string    `json:"error"`
 		Mbps      float64   `json:"mbps"`
 		SpeedAt   time.Time `json:"speed_at"`
@@ -314,7 +318,7 @@ func (a *App) MihomoNodeHealth(name string) (MihomoHealth, error) {
 		return res, nil
 	}
 	view := func(h health) NodeHealth {
-		v := NodeHealth{Reachable: h.Reachable, LatencyMS: h.LatencyMS, Error: h.Error, Mbps: h.Mbps}
+		v := NodeHealth{Reachable: h.Reachable, LatencyMS: h.LatencyMS, UDP: h.UDP, UDPError: h.UDPError, Error: h.Error, Mbps: h.Mbps}
 		if !h.SpeedAt.IsZero() {
 			v.SpeedAt = h.SpeedAt.UTC().Format(time.RFC3339)
 		}

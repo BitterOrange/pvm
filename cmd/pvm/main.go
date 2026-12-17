@@ -28,13 +28,13 @@ vm:
   exec          run a command via the guest agent (no network needed): pvm exec [--yes] [dev1] cmd...
   logs          stream a vm console: pvm logs [dev1] [--follow] [--tail N]
   desktop       open the vm's xfce desktop: pvm desktop [dev1] [--legacy|--modern] [--open] [--stop] [--size WxH] [--public] [--yes]
-                (--legacy, the default: a noVNC page; --modern: an xpra window with the vm's app settings)
+                (default / --modern: an xpra window with the vm's app settings; --legacy: a noVNC page in a browser)
   app           show one vm app as a host window (xpra): pvm app [dev1] -- gedit | pvm app [dev1] https://example.com
                 [--name ID] [--kiosk] [--no-attach] [--yes]; pvm app ls [vm] | stop [dev1] <id>|--all | attach [dev1]
                 pvm app config [dev1] [--clipboard off|to-guest|to-host|both] [--drop on|off] [--audio off|out|both] [--motion default|system|reduce|full]
                 [--gpu off|gl] [--scale 1|1.25|1.5|2] [--keyring off|host] [--audio-silence skip|send] [--render-cpus N]
                 inside a workspace a command starts in the matching directory
-                pvm app catalog | pvm app install [dev1] <id>... [--yes]: install built-in catalog apps in the vm
+                pvm app catalog | pvm app install [dev1] <id>... [--yes] | pvm app uninstall [dev1] <id>... [-y]: manage built-in catalog apps in the vm
   default       show or set the default vm: pvm default [<vm>|--clear]; pvm image default [<distro:version>|--clear]
   autostart     vms that start when the daemon starts at login: pvm autostart [<vm> on|off]
   power         schedule vms by load (windows): pvm power [auto|off]; idle vms run in eco on efficiency
@@ -86,7 +86,9 @@ image:
   image fetch   download a base image (ubuntu:26.04, debian:13)
   image build   bake a golden image (docker + firefox + xfce desktop preinstalled; ubuntu/debian only)
                 flags: --keep-vm --fresh --cpus N --mem MB --disk GB
-  image list    list base and golden images
+  image list    list base and golden images with size, recipe state and dependent VMs
+  image rm      remove golden or base images not used by any VM: <distro:version> [vN] [--base] [-y]
+  image prune   reclaim unreferenced old golden versions and orphan image files [--dry-run] [-y]
   image default show, set or clear the image pvm create uses without --image: [<distro:version>|--clear]
 
 qemu:
@@ -107,7 +109,7 @@ other:
   version       print version
   skill         print the embedded pvm skill doc (install into agent skills)
   security      print the embedded security boundaries and verification guide
-  upgrade       self-upgrade and restart the daemon: pvm upgrade [--check] [--to <tag>] [--no-restart] [--no-backup] [-y] | pvm upgrade --rollback [-y]
+  upgrade       self-upgrade and restart the daemon: pvm upgrade [--check] [--to <tag>] [--no-restart] [--no-backup] [-y] | pvm upgrade --desktop [--installer exe|msi|dmg|deb|tar.gz] [--check] [-y] | pvm upgrade --rollback [-y]
 
 common choices:
   images        ubuntu:26.04 | ubuntu:24.04 | debian:13 | debian:12
@@ -132,6 +134,11 @@ create options:
   --smbios-spoof  spoof dmi as a dell optiplex desktop
   --share MODE  private (default), global, or none
   --qemu BUILD  pin the vm to a QEMU build: a pvm-qemu tag or official (default: follow the default build)
+  --clipboard M app clipboard sharing: off, to-guest, to-host, or both
+  --drop M      app file drag-and-drop into ~/Downloads: off or on
+  --audio M     app audio: out (speakers), both (speakers + mic), or off
+  --keyring M   app login keyring: off or host (auto-unlocked from host password)
+  -y, --yes     skip interactive functional settings prompts and accept defaults
   --no-start    create disk and metadata without starting the vm
   --no-wait     return before cloud-init finishes
 

@@ -113,7 +113,7 @@ func parseImageBuildArgs(args []string) (imageBuildOptions, bool) {
 
 func CmdImage(args []string) int {
 	if len(args) == 0 {
-		return fatalf("usage: pvm image fetch <distro:version> | pvm image build <distro:version> [--keep-vm] | pvm image list")
+		return fatalf("usage: pvm image <fetch|build|list|rm|prune|default> [args]")
 	}
 	p, err := mustPaths()
 	if err != nil {
@@ -174,47 +174,12 @@ func CmdImage(args []string) int {
 		return cmdImageBuild(p, opts.spec, opts.keep, opts.fresh, opts.cpus, opts.mem, opts.disk)
 	case "default":
 		return cmdImageDefault(p, args[1:])
-	case "list":
-		rest := scanJSONFlag(args[1:])
-		if len(rest) != 0 {
-			return 2
-		}
-		imgs, err := image.List(p.Images)
-		if err != nil {
-			return fatalf("%v", err)
-		}
-		goldens, err := image.ListGolden(p.Images)
-		if err != nil {
-			return fatalf("golden catalog: %v", err)
-		}
-		if jsonOutput {
-			if imgs == nil {
-				imgs = []image.LocalImage{}
-			}
-			if goldens == nil {
-				goldens = []image.GoldenEntry{}
-			}
-			return failErr(writeJSONOut(map[string]any{"status": "completed", "data": map[string]any{"base": imgs, "golden": goldens}}))
-		}
-		if len(imgs) == 0 && len(goldens) == 0 {
-			fmt.Println("no images; run `pvm image fetch ubuntu:26.04`")
-			return 0
-		}
-		tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-		fmt.Fprintln(tw, "NAME\tKIND\tSIZE")
-		for _, im := range imgs {
-			fmt.Fprintf(tw, "%s\tbase\t%d MB\n", im.Name, im.Size>>20)
-		}
-		for _, g := range goldens {
-			path := p.Images + "/golden/" + g.File
-			var size int64
-			if fi, err := os.Stat(path); err == nil {
-				size = fi.Size()
-			}
-			fmt.Fprintf(tw, "%s\tgolden\t%d MB\n", g.File, size>>20)
-		}
-		tw.Flush()
-		return 0
+	case "list", "ls":
+		return cmdImageList(p, args[1:])
+	case "rm", "del":
+		return cmdImageRm(p, args[1:])
+	case "prune":
+		return cmdImagePrune(p, args[1:])
 	}
 	return fatalf("unknown image subcommand %q", args[0])
 }
@@ -302,7 +267,7 @@ func createStepSpecs(noStart bool) []progress.StepSpec {
 	return specs
 }
 
-func formatCreateRetryCmd(name, spec, user string, cpus, mem, disk int, noStart, noWait, bare bool, tz, locale, gitEmail, gitName, share string, smbiosSpoof bool, qemuBuild string, virgl bool) string {
+func formatCreateRetryCmd(name, spec, user string, cpus, mem, disk int, noStart, noWait, bare bool, tz, locale, gitEmail, gitName, share string, smbiosSpoof bool, qemuBuild string, virgl bool, clipboard, drop, audio, keyring string) string {
 	parts := []string{"pvm", "create", "--name", name, "--image", spec, "--user", user}
 	if cpus > 0 {
 		parts = append(parts, "--cpus", strconv.Itoa(cpus))
@@ -345,6 +310,18 @@ func formatCreateRetryCmd(name, spec, user string, cpus, mem, disk int, noStart,
 	}
 	if virgl {
 		parts = append(parts, "--virgl")
+	}
+	if clipboard != "" {
+		parts = append(parts, "--clipboard", clipboard)
+	}
+	if drop != "" {
+		parts = append(parts, "--drop", drop)
+	}
+	if audio != "" {
+		parts = append(parts, "--audio", audio)
+	}
+	if keyring != "" {
+		parts = append(parts, "--keyring", keyring)
 	}
 	for i, a := range parts {
 		if strings.ContainsAny(a, " \t") {
@@ -399,6 +376,12 @@ func CmdCreate(args []string) int {
 	smbiosSpoof := fs.Bool("smbios-spoof", false, "present commodity PC hardware in DMI instead of QEMU defaults")
 	qemuBuild := fs.String("qemu", "", "pin the VM to a QEMU build: a pvm-qemu tag or official (default: follow the default build)")
 	virgl := fs.Bool("virgl", false, "give the VM a virgl GPU, which renders OpenGL on the host's GPU (a QEMU build with virgl; no RAM snapshots)")
+	clipboard := fs.String("clipboard", "", "app clipboard sharing: off, to-guest, to-host or both")
+	drop := fs.String("drop", "", "app file drag-and-drop into ~/Downloads: off or on")
+	audio := fs.String("audio", "", "app audio: out (speakers), both (speakers + host mic) or off")
+	keyring := fs.String("keyring", "", "app login keyring: off or host (unlocked automatically from host password)")
+	yes := fs.Bool("y", false, "skip interactive functional settings prompts and accept defaults")
+	yesLong := fs.Bool("yes", false, "skip interactive functional settings prompts and accept defaults")
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
 		return 2
@@ -423,11 +406,18 @@ func CmdCreate(args []string) int {
 	if err := vm.ValidateName(*name); err != nil {
 		return failErr(err)
 	}
+	if err := validateCreateAppConfig(*clipboard, *drop, *audio, *keyring); err != nil {
+		return failErr(err)
+	}
 	if *user == "" {
 		if !stdinIsTTY() {
 			return failErr(errors.New("--user is required when stdin is not interactive"))
 		}
 		*user = promptUsername()
+	}
+	skipPrompt := *yes || *yesLong
+	if stdinIsTTY() && !jsonOutput && !skipPrompt && *clipboard == "" && *drop == "" && *audio == "" && *keyring == "" {
+		*clipboard, *drop, *audio, *keyring = promptCreateAppSettings(os.Stdin, os.Stdout)
 	}
 
 	p, err := mustPaths()
@@ -440,7 +430,7 @@ func CmdCreate(args []string) int {
 			return failErr(err)
 		}
 	}
-	retryCmd := formatCreateRetryCmd(*name, spec, *user, *cpus, *mem, *disk, *noStart, *noWait, *bare, *tz, *locale, *gitEmail, *gitName, *share, *smbiosSpoof, *qemuBuild, *virgl)
+	retryCmd := formatCreateRetryCmd(*name, spec, *user, *cpus, *mem, *disk, *noStart, *noWait, *bare, *tz, *locale, *gitEmail, *gitName, *share, *smbiosSpoof, *qemuBuild, *virgl, *clipboard, *drop, *audio, *keyring)
 	renderer := NewProgressRenderer("Create "+*name, jsonOutput)
 	hist := progress.NewHistory(p.StepTimes(), p.StepTimesLock())
 	tr := progress.NewTracker("create", *name, createStepSpecs(*noStart), hist, renderer.Emit)
@@ -556,6 +546,9 @@ func CmdCreate(args []string) int {
 			detail = fmt.Sprintf("cached %s golden v%d (%.1f GB)", spec, golden.Version, float64(fi.Size())/1e9)
 		}
 		tr.Done("image", detail, false)
+		if golden.Outdated() && !jsonOutput {
+			fmt.Fprintf(os.Stderr, "note: golden image %s v%d predates the current image recipe; run 'pvm image build %s --fresh' when convenient\n", spec, golden.Version, spec)
+		}
 	default:
 		tc, err := resolveQEMU(p)
 		if err != nil {
@@ -696,6 +689,13 @@ func CmdCreate(args []string) int {
 	}
 
 	if finalEv != nil {
+		if appBody := createAppConfigBody(*clipboard, *drop, *audio, *keyring); len(appBody) > 0 {
+			if err := c.Put("/v1/vms/"+*name+"/apps/config", appBody, nil); err != nil {
+				if !jsonOutput {
+					fmt.Fprintf(os.Stderr, "warning: vm %s was created, but applying app settings failed: %v\n", *name, err)
+				}
+			}
+		}
 		tr.Complete(finalEv.Status, finalEv.Data)
 		if !jsonOutput {
 			if *noStart {
@@ -709,6 +709,115 @@ func CmdCreate(args []string) int {
 		return 0
 	}
 	return failCreate(tr.ActiveStep(), "create_failed", "daemon closed create stream without result", "restart", c.Get("/v1/vms/"+*name, &vmInfoView{}) == nil)
+}
+
+func validateCreateAppConfig(clipboard, drop, audio, keyring string) error {
+	switch clipboard {
+	case "", "off", "to-guest", "to-host", "both":
+	default:
+		return fmt.Errorf("invalid --clipboard %q (want off, to-guest, to-host or both)", clipboard)
+	}
+	switch drop {
+	case "", "off", "on":
+	default:
+		return fmt.Errorf("invalid --drop %q (want off or on)", drop)
+	}
+	switch audio {
+	case "", "off", "out", "both":
+	default:
+		return fmt.Errorf("invalid --audio %q (want off, out or both)", audio)
+	}
+	switch keyring {
+	case "", "off", "host":
+	default:
+		return fmt.Errorf("invalid --keyring %q (want off or host)", keyring)
+	}
+	return nil
+}
+
+func createAppConfigBody(clipboard, drop, audio, keyring string) map[string]any {
+	body := map[string]any{}
+	if clipboard != "" && clipboard != "off" {
+		body["clipboard"] = clipboard
+	}
+	if drop == "on" {
+		body["drop"] = true
+	}
+	if audio != "" && audio != "out" {
+		body["audio"] = audio
+	}
+	if keyring != "" && keyring != "off" {
+		body["keyring"] = keyring
+	}
+	return body
+}
+
+// promptCreateAppSettings interactively asks for common VM app settings
+// (clipboard, file drop, audio, keyring) with explanations and recommendations.
+func promptCreateAppSettings(in io.Reader, out io.Writer) (clipboard, drop, audio, keyring string) {
+	r := bufio.NewReader(in)
+	ask := func(prompt string) string {
+		fmt.Fprint(out, prompt)
+		line, _ := r.ReadString('\n')
+		return strings.ToLower(strings.TrimSpace(line))
+	}
+	fmt.Fprintln(out)
+	fmt.Fprintln(out, "Functional settings (can be changed later with `pvm app config`):")
+	fmt.Fprintln(out, "  [1] Recommended desktop  clipboard=both, drop=on, audio=out, keyring=host")
+	fmt.Fprintln(out, "      (copy/paste, drag-and-drop to ~/Downloads, VM speakers only, auto-unlocked keyring)")
+	fmt.Fprintln(out, "  [2] Strict isolation     clipboard=off, drop=off, audio=out, keyring=off  (CLI default)")
+	fmt.Fprintln(out, "      (no shared clipboard, file drop, microphone, or host-stored keyring)")
+	fmt.Fprintln(out, "  [3] Customize each setting")
+	choice := ask("Choose preset [1/2/3, Enter=2]: ")
+	switch choice {
+	case "1":
+		return "both", "on", "out", "host"
+	case "", "2":
+		return "", "", "", ""
+	}
+
+	fmt.Fprintln(out)
+	fmt.Fprintln(out, "1) Clipboard sharing between host and VM windows:")
+	fmt.Fprintln(out, "   off (isolated) | to-guest (paste into VM only) | to-host | both (recommended for daily use)")
+	switch v := ask("   Clipboard [off/to-guest/to-host/both, Enter=both]: "); v {
+	case "":
+		clipboard = "both"
+	case "off", "to-guest", "to-host", "both":
+		clipboard = v
+	default:
+		clipboard = "off"
+	}
+
+	fmt.Fprintln(out, "2) File drag-and-drop into VM windows (uploads into ~/Downloads):")
+	fmt.Fprintln(out, "   on (recommended for daily use) | off (isolated)")
+	switch v := ask("   File drop [on/off, Enter=on]: "); v {
+	case "", "y", "yes", "on":
+		drop = "on"
+	default:
+		drop = "off"
+	}
+
+	fmt.Fprintln(out, "3) Audio forwarding:")
+	fmt.Fprintln(out, "   out (VM speakers only, recommended) | both (also exposes host mic to VM) | off (muted)")
+	switch v := ask("   Audio [out/both/off, Enter=out]: "); v {
+	case "":
+		audio = "out"
+	case "out", "both", "off":
+		audio = v
+	default:
+		audio = "out"
+	}
+
+	fmt.Fprintln(out, "4) Login keyring for GUI apps (e.g. Claude Desktop, browsers):")
+	fmt.Fprintln(out, "   host (password kept on host & auto-unlocked so apps stay signed in; recommended)")
+	fmt.Fprintln(out, "   off  (left to the VM; apps may prompt for keyring password or sign out after reboot)")
+	switch v := ask("   Keyring [host/off, Enter=host]: "); v {
+	case "", "y", "yes", "host":
+		keyring = "host"
+	default:
+		keyring = "off"
+	}
+	return clipboard, drop, audio, keyring
 }
 
 func promptUsername() string {

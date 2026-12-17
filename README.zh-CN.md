@@ -82,7 +82,7 @@ pvm exit add-warp my-warp
 pvm route dev1 --via my-warp
 ```
 
-`pvm list` 把每台虚拟机显示为 `stopped`、`starting`（附当前阶段）、`ready` 或 `failed`。`pvm image default ubuntu:26.04` 之后，创建时可以省略 `--image`。
+`pvm list` 把每台虚拟机显示为 `stopped`、`starting`（附当前阶段）、`ready` 或 `failed`。`pvm image default ubuntu:26.04` 之后，创建时可以省略 `--image`；`pvm image list`、`pvm image rm` 与 `pvm image prune` 用于查看并清理缓存的基础镜像和 golden 镜像，并在仍有虚拟机依赖该镜像时拒绝删除。
 
 ## 功能
 
@@ -95,7 +95,7 @@ pvm exit add my-exit --server vps.example.com:18443 --token YOUR_TOKEN   # 自�
 pvm exit add-warp my-warp                                                # Cloudflare WARP，无需部署
 pvm exit import my-sub --file clash.yaml --select NODE                   # Clash/Mihomo/Surge 节点
 pvm exit import my-sub --subscription - --select NODE < link.txt         # 来自订阅链接，每天更新
-pvm exit test my-sub                                                     # 每个节点：能否连通、延迟、带宽
+pvm exit test my-sub                                                     # 每个节点：TCP 延迟与 UDP（加 --speed 测带宽）
 pvm exit set my-sub --chain RELAY,NODE                                   # 切换节点或链路
 pvm route dev1 --via my-exit
 pvm route default --via my-exit                       # 所有没有单独设置路由的虚拟机
@@ -141,9 +141,9 @@ pvm app stop dev1 --all
 
 ### 桌面
 
-`pvm desktop dev1` 通过 noVNC 在浏览器标签页里打开虚拟机的 XFCE 桌面，地址只在本机回环上。`--public` 监听所有网卡，仍需要 VNC 密码。
+`pvm desktop dev1` 默认通过 Xpra 把虚拟机的 XFCE 桌面作为宿主机上的一个窗口打开（`--modern` 保留为同义参数），沿用该虚拟机 `pvm app config` 的剪贴板、文件拖放和声音设置，并支持宿主机输入法。调整窗口大小时桌面随之改变；在工作区目录下运行时还会在桌面中直接打开对应工作区文件夹。
 
-`pvm desktop dev1 --modern` 把同一个桌面作为宿主机上的一个窗口打开，和 `pvm app` 一样经由 Xpra，沿用该虚拟机 `pvm app config` 的剪贴板、文件拖放和声音设置，并支持宿主机输入法。调整窗口大小时桌面随之改变。目前需要显式选择；`--legacy` 表示 noVNC 页面，`--modern` 目前仍需显式选择。`pvm desktop dev1 --stop` 停止任一种。
+`pvm desktop dev1 --legacy` 通过 noVNC 在浏览器标签页里打开同一个桌面（回环地址；`--open` 自动打开浏览器，`--public` 监听所有网卡且仍需 VNC 密码）。`pvm desktop dev1 --stop` 停止任一种。
 
 snap 应用（例如 Ubuntu 的 Firefox）在两种桌面里都无法启动；尝试启动时会弹窗说明，并给出改用的 `pvm app` 命令。
 

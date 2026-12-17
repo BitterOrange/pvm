@@ -196,7 +196,7 @@ let workspaces: Workspace[] = empty
       { id: "site", vm: "apptest", mode: "copy", host_path: "C:\\Users\\me\\site", guest_path: "/workspace/site", read_only: false, last_transfer: new Date(Date.now() - 26 * 3600000).toISOString() },
     ];
 
-const settings: Settings = { default_vm: empty ? "" : "dev1", daemon_at_login: true, daemon_at_login_old: false, app_at_login: false, power: "auto" };
+const settings: Settings = { default_vm: empty ? "" : "dev1", daemon_at_login: true, daemon_at_login_old: false, app_at_login: false, power: "auto", explorer_menu: true };
 
 const noQEMU = scene === "noqemu" || scene === "installing";
 const tag = "11.1.3-pvm1";
@@ -255,6 +255,7 @@ const state: State = {
   cli_path: "pvm",
   bundled_cli: true,
   xpra_available: scene !== "noxpra",
+  explorer_menu_supported: true,
 };
 
 // setDefault makes a build the default, as pvm qemu use does.
@@ -1087,6 +1088,54 @@ const backend: Backend = {
   Workspaces: async () => structuredClone(workspaces),
   Settings: async () => ({ ...settings }),
   Images: async () => images,
+  ImageRecords: async () => [
+    {
+      spec: "ubuntu:26.04",
+      distro: "ubuntu",
+      image_version: "26.04",
+      kind: "golden",
+      version: 2,
+      file: "ubuntu-26.04-v2.qcow2",
+      size_bytes: 2_800_000_000,
+      built_at: hoursAgo(48),
+      qemu_build: "v9.2.3-pvm.1",
+      recipe_version: 1,
+      outdated: false,
+      latest: true,
+      default: true,
+      used_by: ["dev1"],
+    },
+    {
+      spec: "ubuntu:24.04",
+      distro: "ubuntu",
+      image_version: "24.04",
+      kind: "golden",
+      version: 1,
+      file: "ubuntu-24.04-v1.qcow2",
+      size_bytes: 2_600_000_000,
+      built_at: hoursAgo(240),
+      qemu_build: "v9.2.3-pvm.1",
+      recipe_version: 0,
+      outdated: true,
+      latest: true,
+      default: false,
+      used_by: [],
+    },
+  ],
+  BakeImage: (spec, fresh) =>
+    one("Bake image " + spec, "pvm image build " + spec + (fresh ? " --fresh" : ""), ["flattening disk", "built golden " + spec + " v2"]),
+  FetchImage: (spec) => one("Fetch base image " + spec, "pvm image fetch " + spec, ["downloaded " + spec]),
+  SetDefaultImage: (spec) =>
+    one(spec ? "Set default image to " + spec : "Clear default image", spec ? "pvm image default " + spec : "pvm image default --clear", [spec ? "default image set to " + spec : "cleared default image"]),
+  RemoveImage: (spec, version, base, confirmed) => {
+    if (!confirmed) return refuse("removing image " + spec + " was not confirmed");
+    const cmd = ["pvm image rm", spec, ...(base ? ["--base"] : version > 0 ? ["v" + version] : []), "-y"].join(" ");
+    return one("Remove image " + spec, cmd, ["removed image " + spec]);
+  },
+  PruneImages: (confirmed) => {
+    if (!confirmed) return refuse("pruning images was not confirmed");
+    return one("Prune unused images", "pvm image prune -y", ["pruned 1 file(s) (2.6 GB reclaimed)"]);
+  },
   CreateDefaults: async () => ({ user: "pvm", cpus: 4, mem_mb: 4096, disk_gb: 20, exit: defaultExit }),
   PickFolder: async () => "C:\\Users\\me\\projects\\my-project",
   QEMUBuilds: async () => structuredClone(qemuBuilds),
@@ -1285,8 +1334,25 @@ const backend: Backend = {
     ),
   TestExit: (name, speed) =>
     exitNode(name)?.kind === "mihomo"
-      ? one("Test exit " + name, "pvm exit test " + name, ["probing " + name + " through its Mihomo core on the gateway...", "egress=ok: public exit ip=203.0.113.30 via cloudflare country=JP tz=Asia/Tokyo"])
-      : one("Test exit " + name, "pvm exit test " + name + (speed ? " --speed" : ""), ["handshake: ok", "dns: ok", ...(speed ? ["down 182 Mbit/s, up 41 Mbit/s"] : []), name + ": ok"]),
+      ? one("Test exit " + name, "pvm exit test " + name + (speed ? " --speed" : ""), ["probing " + name + " through its Mihomo core on the gateway...", "egress=ok: public exit ip=203.0.113.30 via cloudflare country=JP tz=Asia/Tokyo"])
+      : one("Test exit " + name, "pvm exit test " + name + (speed ? " --speed" : ""), ["wireguard handshake: ok (18 ms)", "tcp /ping: ok (22 ms)", "udp probe: ok (24 ms)", "icmp probe: ok (21 ms)", ...(speed ? ["avg: 18.2 MB/s, rtt 22ms"] : []), name + ": ok"]),
+  TestExitWith: (name, req) => {
+    const flags = [
+      req.speed ? "--speed" : "",
+      req.transport ? "--transport " + req.transport : "",
+      req.node ? "--node " + req.node : "",
+      req.chain_only ? "--chain-only" : "",
+      req.concurrency > 0 ? "--concurrency " + req.concurrency : "",
+    ].filter(Boolean);
+    return one("Test exit " + name, ["pvm exit test", name, ...flags].join(" "), ["wireguard handshake: ok (18 ms)", "tcp /ping: ok (22 ms)", "udp probe: ok (24 ms)", "icmp probe: ok (21 ms)", ...(req.speed ? ["avg: 18.2 MB/s, rtt 22ms"] : [])]);
+  },
+  SetExitTransport: (name, transport) =>
+    one("Change transport of " + name + " to " + transport, "pvm exit set " + name + " --transport " + transport, ["exit " + JSON.stringify(name) + " transport: " + (transport === "auto" ? "udp" : transport)], () => {
+      const n = exitNode(name);
+      if (n && n.kind === "agent") {
+        n.transport = transport === "auto" ? "udp" : transport;
+      }
+    }),
   RemoveExit: (name, moveTo, confirmed) => {
     const own = machines.filter((m) => m.route === name);
     const first = routeRules.findIndex((r) => r.action === "proxy" && r.exit === name);
@@ -1502,9 +1568,10 @@ const backend: Backend = {
     const nodes: Record<string, NodeHealth> = {};
     (n.pool ?? []).forEach((x, i) => {
       const reachable = i % 5 !== 4;
-      nodes[x] = { reachable, latency_ms: reachable ? 90 + ((i * 137) % 900) : 0, error: reachable ? "" : "timed out", mbps: reachable && i % 2 === 0 ? 20 + ((i * 31) % 180) : 0, speed_at: reachable && i % 2 === 0 ? hoursAgo(2) : "" };
+      const udp = reachable && i % 3 !== 2;
+      nodes[x] = { reachable, latency_ms: reachable ? 90 + ((i * 137) % 900) : 0, udp, udp_error: reachable && !udp ? "udp associate rejected" : "", error: reachable ? "" : "timed out", mbps: reachable && i % 2 === 0 ? 20 + ((i * 31) % 180) : 0, speed_at: reachable && i % 2 === 0 ? hoursAgo(2) : "" };
     });
-    const chain = (n.chain?.length ?? 0) > 1 ? { reachable: true, latency_ms: 420, error: "", mbps: 0, speed_at: "" } : null;
+    const chain = (n.chain?.length ?? 0) > 1 ? { reachable: true, latency_ms: 420, udp: true, udp_error: "", error: "", mbps: 0, speed_at: "" } : null;
     return { tested_at: hoursAgo(0.2), nodes, chain };
   },
   UpdateMihomoExit: (name) => {
@@ -1541,6 +1608,28 @@ const backend: Backend = {
   AuditVM: (vm) => one("Audit " + vm, "pvm audit " + vm + " --privacy", ["ports: 2 maps on 127.0.0.1", "clipboard: off", "tz: Asia/Tokyo matches the exit"]),
   ExportDiag: (path, offline) => one("Export diagnostics", "pvm diag " + path + (offline ? " --offline" : ""), ["wrote " + path]),
   CheckForUpgrade: () => one("Check for updates", "pvm upgrade --check", ["pvm is up to date"]),
+  DesktopUpgrade: async () => ({
+    current: "v1.6.0",
+    latest: "",
+    available: false,
+    installer_kind: "exe",
+    asset_name: "pvm_windows_amd64_setup.exe",
+    downloaded_path: "",
+    can_auto_apply: true,
+  }),
+  UpgradeCLI: () => one("Upgrade pvm CLI", "pvm upgrade -y", ["already up to date"]),
+  DownloadDesktopUpgrade: () => one("Download PVM Desktop update", "pvm upgrade --desktop -y", ["verified and saved pvm_windows_amd64_setup.exe"]),
+  ApplyDesktopUpgrade: async () => undefined,
+  UninstallApp: (vm, id, _start, confirmed) => {
+    if (!confirmed) return refuse("uninstalling " + id + " from " + vm + " was not confirmed");
+    return one("Uninstall " + id + " from " + vm, "pvm app uninstall " + vm + " " + id + " -y", ["uninstalled " + id + " from " + vm], () => {
+      installed[vm] = (installed[vm] ?? []).filter((x) => x !== id);
+    });
+  },
+  SetExplorerMenu: async (on) => {
+    settings.explorer_menu = on;
+  },
+  PendingWorkspace: async () => "",
 };
 
 interface Past {
@@ -1678,6 +1767,8 @@ export function install(): void {
     onTaskOutput: (callback) => void outputListeners.push(callback),
     windowIsMinimised: async () => document.hidden,
     onLaunch: () => undefined,
+    onState: () => undefined,
+    onWorkspace: () => undefined,
     showWindow: () => undefined,
     minimiseWindow: () => undefined,
     toggleMaximised: () => undefined,
