@@ -84,6 +84,14 @@ func streamTarget(target string) (io.ReadWriteCloser, error) {
 		}
 		return clipFilesSource(n, display)
 	}
+	if uid, ok := strings.CutPrefix(target, "notify:"); ok {
+		uid, display := clipDisplay(uid)
+		n, err := strconv.Atoi(uid)
+		if err != nil || strconv.Itoa(n) != uid {
+			return nil, fmt.Errorf("bad notify target %q", target)
+		}
+		return notifySource(n, display)
+	}
 	if uid, ok := strings.CutPrefix(target, "drop:"); ok {
 		uid, ok = strings.CutSuffix(uid, ":files")
 		n, err := strconv.Atoi(uid)

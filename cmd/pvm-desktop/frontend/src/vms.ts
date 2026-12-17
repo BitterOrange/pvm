@@ -217,7 +217,7 @@ export function qemuDialog(vm: VM): void {
 
 // The settings chosen from a list; render_cpus is a number and scale a
 // slider of its own.
-type ChoiceSetting = Exclude<keyof AppConfig, "render_cpus" | "scale" | ReadOnly>;
+type ChoiceSetting = Exclude<keyof AppConfig, "render_cpus" | "scale" | "notifications" | ReadOnly>;
 // what AppSettings reports but `pvm app config` does not set
 type ReadOnly = "motion_mode" | "virgl" | "virgl_next" | "virgl_ok";
 
@@ -242,9 +242,9 @@ export function appConfigChoices(): Record<ChoiceSetting, { value: string; label
 
 // What the Create form starts from: the app settings of a VM that
 // `pvm app config` has not been run for.
-export const newAppConfig: AppConfig = { clipboard: "off", drop: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off", gpu: "off", motion: "default", motion_mode: "", virgl: false, virgl_next: false, virgl_ok: false };
+export const newAppConfig: AppConfig = { clipboard: "off", drop: "off", notifications: "off", audio: "out", audio_silence: "skip", render_cpus: "2", scale: "1", keyring: "off", gpu: "off", motion: "default", motion_mode: "", virgl: false, virgl_next: false, virgl_ok: false };
 
-type Setting = Exclude<keyof AppConfig, ReadOnly>;
+type Setting = Exclude<keyof AppConfig, ReadOnly | "notifications">;
 
 // When a change takes effect: at once, for programs started afterwards,
 // or at the next start of an app.

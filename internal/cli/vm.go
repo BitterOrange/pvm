@@ -267,7 +267,7 @@ func createStepSpecs(noStart bool) []progress.StepSpec {
 	return specs
 }
 
-func formatCreateRetryCmd(name, spec, user string, cpus, mem, disk int, noStart, noWait, bare bool, tz, locale, gitEmail, gitName, share string, smbiosSpoof bool, qemuBuild string, virgl bool, clipboard, drop, audio, keyring string) string {
+func formatCreateRetryCmd(name, spec, user string, cpus, mem, disk int, noStart, noWait, bare bool, tz, locale, gitEmail, gitName, share string, smbiosSpoof bool, qemuBuild string, virgl bool, clipboard, drop, notifications, audio, keyring string) string {
 	parts := []string{"pvm", "create", "--name", name, "--image", spec, "--user", user}
 	if cpus > 0 {
 		parts = append(parts, "--cpus", strconv.Itoa(cpus))
@@ -316,6 +316,9 @@ func formatCreateRetryCmd(name, spec, user string, cpus, mem, disk int, noStart,
 	}
 	if drop != "" {
 		parts = append(parts, "--drop", drop)
+	}
+	if notifications != "" {
+		parts = append(parts, "--notifications", notifications)
 	}
 	if audio != "" {
 		parts = append(parts, "--audio", audio)
@@ -378,6 +381,7 @@ func CmdCreate(args []string) int {
 	virgl := fs.Bool("virgl", false, "give the VM a virgl GPU, which renders OpenGL on the host's GPU (a QEMU build with virgl; no RAM snapshots)")
 	clipboard := fs.String("clipboard", "", "app clipboard sharing: off, to-guest, to-host or both")
 	drop := fs.String("drop", "", "app file drag-and-drop into ~/Downloads: off or on")
+	notifications := fs.String("notifications", "", "app notifications forwarded to host OS: off or on")
 	audio := fs.String("audio", "", "app audio: out (speakers), both (speakers + host mic) or off")
 	keyring := fs.String("keyring", "", "app login keyring: off or host (unlocked automatically from host password)")
 	yes := fs.Bool("y", false, "skip interactive functional settings prompts and accept defaults")
@@ -406,7 +410,7 @@ func CmdCreate(args []string) int {
 	if err := vm.ValidateName(*name); err != nil {
 		return failErr(err)
 	}
-	if err := validateCreateAppConfig(*clipboard, *drop, *audio, *keyring); err != nil {
+	if err := validateCreateAppConfig(*clipboard, *drop, *notifications, *audio, *keyring); err != nil {
 		return failErr(err)
 	}
 	if *user == "" {
@@ -416,8 +420,8 @@ func CmdCreate(args []string) int {
 		*user = promptUsername()
 	}
 	skipPrompt := *yes || *yesLong
-	if stdinIsTTY() && !jsonOutput && !skipPrompt && *clipboard == "" && *drop == "" && *audio == "" && *keyring == "" {
-		*clipboard, *drop, *audio, *keyring = promptCreateAppSettings(os.Stdin, os.Stdout)
+	if stdinIsTTY() && !jsonOutput && !skipPrompt && *clipboard == "" && *drop == "" && *notifications == "" && *audio == "" && *keyring == "" {
+		*clipboard, *drop, *notifications, *audio, *keyring = promptCreateAppSettings(os.Stdin, os.Stdout)
 	}
 
 	p, err := mustPaths()
@@ -430,7 +434,7 @@ func CmdCreate(args []string) int {
 			return failErr(err)
 		}
 	}
-	retryCmd := formatCreateRetryCmd(*name, spec, *user, *cpus, *mem, *disk, *noStart, *noWait, *bare, *tz, *locale, *gitEmail, *gitName, *share, *smbiosSpoof, *qemuBuild, *virgl, *clipboard, *drop, *audio, *keyring)
+	retryCmd := formatCreateRetryCmd(*name, spec, *user, *cpus, *mem, *disk, *noStart, *noWait, *bare, *tz, *locale, *gitEmail, *gitName, *share, *smbiosSpoof, *qemuBuild, *virgl, *clipboard, *drop, *notifications, *audio, *keyring)
 	renderer := NewProgressRenderer("Create "+*name, jsonOutput)
 	hist := progress.NewHistory(p.StepTimes(), p.StepTimesLock())
 	tr := progress.NewTracker("create", *name, createStepSpecs(*noStart), hist, renderer.Emit)
@@ -689,7 +693,7 @@ func CmdCreate(args []string) int {
 	}
 
 	if finalEv != nil {
-		if appBody := createAppConfigBody(*clipboard, *drop, *audio, *keyring); len(appBody) > 0 {
+		if appBody := createAppConfigBody(*clipboard, *drop, *notifications, *audio, *keyring); len(appBody) > 0 {
 			if err := c.Put("/v1/vms/"+*name+"/apps/config", appBody, nil); err != nil {
 				if !jsonOutput {
 					fmt.Fprintf(os.Stderr, "warning: vm %s was created, but applying app settings failed: %v\n", *name, err)
@@ -711,7 +715,7 @@ func CmdCreate(args []string) int {
 	return failCreate(tr.ActiveStep(), "create_failed", "daemon closed create stream without result", "restart", c.Get("/v1/vms/"+*name, &vmInfoView{}) == nil)
 }
 
-func validateCreateAppConfig(clipboard, drop, audio, keyring string) error {
+func validateCreateAppConfig(clipboard, drop, notifications, audio, keyring string) error {
 	switch clipboard {
 	case "", "off", "to-guest", "to-host", "both":
 	default:
@@ -721,6 +725,11 @@ func validateCreateAppConfig(clipboard, drop, audio, keyring string) error {
 	case "", "off", "on":
 	default:
 		return fmt.Errorf("invalid --drop %q (want off or on)", drop)
+	}
+	switch notifications {
+	case "", "off", "on":
+	default:
+		return fmt.Errorf("invalid --notifications %q (want off or on)", notifications)
 	}
 	switch audio {
 	case "", "off", "out", "both":
@@ -735,13 +744,16 @@ func validateCreateAppConfig(clipboard, drop, audio, keyring string) error {
 	return nil
 }
 
-func createAppConfigBody(clipboard, drop, audio, keyring string) map[string]any {
+func createAppConfigBody(clipboard, drop, notifications, audio, keyring string) map[string]any {
 	body := map[string]any{}
 	if clipboard != "" && clipboard != "off" {
 		body["clipboard"] = clipboard
 	}
 	if drop == "on" {
 		body["drop"] = true
+	}
+	if notifications == "on" {
+		body["notifications"] = true
 	}
 	if audio != "" && audio != "out" {
 		body["audio"] = audio
@@ -753,8 +765,8 @@ func createAppConfigBody(clipboard, drop, audio, keyring string) map[string]any 
 }
 
 // promptCreateAppSettings interactively asks for common VM app settings
-// (clipboard, file drop, audio, keyring) with explanations and recommendations.
-func promptCreateAppSettings(in io.Reader, out io.Writer) (clipboard, drop, audio, keyring string) {
+// (clipboard, file drop, notifications, audio, keyring) with explanations and recommendations.
+func promptCreateAppSettings(in io.Reader, out io.Writer) (clipboard, drop, notifications, audio, keyring string) {
 	r := bufio.NewReader(in)
 	ask := func(prompt string) string {
 		fmt.Fprint(out, prompt)
@@ -763,17 +775,17 @@ func promptCreateAppSettings(in io.Reader, out io.Writer) (clipboard, drop, audi
 	}
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "Functional settings (can be changed later with `pvm app config`):")
-	fmt.Fprintln(out, "  [1] Recommended desktop  clipboard=both, drop=on, audio=out, keyring=host")
-	fmt.Fprintln(out, "      (copy/paste, drag-and-drop to ~/Downloads, VM speakers only, auto-unlocked keyring)")
-	fmt.Fprintln(out, "  [2] Strict isolation     clipboard=off, drop=off, audio=out, keyring=off  (CLI default)")
-	fmt.Fprintln(out, "      (no shared clipboard, file drop, microphone, or host-stored keyring)")
+	fmt.Fprintln(out, "  [1] Recommended desktop  clipboard=both, drop=on, notifications=on, audio=out, keyring=host")
+	fmt.Fprintln(out, "      (copy/paste, drag-and-drop to ~/Downloads, host notifications, VM speakers only, auto-unlocked keyring)")
+	fmt.Fprintln(out, "  [2] Strict isolation     clipboard=off, drop=off, notifications=off, audio=out, keyring=off  (CLI default)")
+	fmt.Fprintln(out, "      (no shared clipboard, file drop, notifications, microphone, or host-stored keyring)")
 	fmt.Fprintln(out, "  [3] Customize each setting")
 	choice := ask("Choose preset [1/2/3, Enter=2]: ")
 	switch choice {
 	case "1":
-		return "both", "on", "out", "host"
+		return "both", "on", "on", "out", "host"
 	case "", "2":
-		return "", "", "", ""
+		return "", "", "", "", ""
 	}
 
 	fmt.Fprintln(out)
@@ -797,7 +809,16 @@ func promptCreateAppSettings(in io.Reader, out io.Writer) (clipboard, drop, audi
 		drop = "off"
 	}
 
-	fmt.Fprintln(out, "3) Audio forwarding:")
+	fmt.Fprintln(out, "3) App notifications on the host (prefixed with [<vm>]):")
+	fmt.Fprintln(out, "   on (recommended for daily use) | off (isolated)")
+	switch v := ask("   Notifications [on/off, Enter=on]: "); v {
+	case "", "y", "yes", "on":
+		notifications = "on"
+	default:
+		notifications = "off"
+	}
+
+	fmt.Fprintln(out, "4) Audio forwarding:")
 	fmt.Fprintln(out, "   out (VM speakers only, recommended) | both (also exposes host mic to VM) | off (muted)")
 	switch v := ask("   Audio [out/both/off, Enter=out]: "); v {
 	case "":
@@ -808,7 +829,7 @@ func promptCreateAppSettings(in io.Reader, out io.Writer) (clipboard, drop, audi
 		audio = "out"
 	}
 
-	fmt.Fprintln(out, "4) Login keyring for GUI apps (e.g. Claude Desktop, browsers):")
+	fmt.Fprintln(out, "5) Login keyring for GUI apps (e.g. Claude Desktop, browsers):")
 	fmt.Fprintln(out, "   host (password kept on host & auto-unlocked so apps stay signed in; recommended)")
 	fmt.Fprintln(out, "   off  (left to the VM; apps may prompt for keyring password or sign out after reboot)")
 	switch v := ask("   Keyring [host/off, Enter=host]: "); v {
@@ -817,7 +838,7 @@ func promptCreateAppSettings(in io.Reader, out io.Writer) (clipboard, drop, audi
 	default:
 		keyring = "off"
 	}
-	return clipboard, drop, audio, keyring
+	return clipboard, drop, notifications, audio, keyring
 }
 
 func promptUsername() string {
