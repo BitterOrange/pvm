@@ -19,7 +19,20 @@ import (
 
 func newMockDaemonForCreateCLI(t *testing.T, handler http.HandlerFunc) *daemon.Client {
 	t.Helper()
-	p := paths.New(t.TempDir())
+	var home string
+	if runtime.GOOS == "windows" {
+		home = t.TempDir()
+	} else {
+		// macOS limits Unix socket paths to 104 bytes; t.TempDir() includes the
+		// full test name under /var/folders/... and can exceed that limit.
+		dir, err := os.MkdirTemp("/tmp", "pvmc-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		home = dir
+	}
+	p := paths.New(home)
 	if err := p.Ensure(); err != nil {
 		t.Fatal(err)
 	}
