@@ -29,7 +29,9 @@ import {
   type CatalogApp,
   type CreateRequest,
   type Exit,
+  type ExitTestRequest,
   type Image,
+  type ImageRecord,
   type MihomoSource,
   type NodeHealth,
   type Mount,
@@ -255,7 +257,7 @@ const state: State = {
   cli_path: "pvm",
   bundled_cli: true,
   xpra_available: scene !== "noxpra",
-  explorer_menu_supported: true,
+  explorer_menu_supported: mockPlatform !== "darwin" && mockPlatform !== "linux",
 };
 
 // setDefault makes a build the default, as pvm qemu use does.
@@ -307,6 +309,65 @@ const images: Image[] = [
   { spec: "debian:13", golden: true },
   { spec: "debian:12", golden: true },
 ];
+
+// The images on disk, as pvm image ls shows them. The VMs on each are the
+// ones whose disks are overlays on it; a golden image has no backing file.
+const recipe = 3;
+const imageRecord = (spec: string, kind: "golden" | "base", version: number, more: Partial<ImageRecord>): ImageRecord => {
+  const [distro, ver] = spec.split(":");
+  return {
+    spec,
+    distro,
+    image_version: ver,
+    kind,
+    version,
+    file: kind === "golden" ? distro + "-" + ver + "-v" + version + ".qcow2" : distro + "-" + ver + "-cloudimg.qcow2",
+    size_bytes: kind === "golden" ? 3_100_000_000 : 620 << 20,
+    built_at: "",
+    qemu_build: "",
+    recipe_version: kind === "golden" ? recipe : 0,
+    outdated: false,
+    latest: kind === "golden",
+    default: false,
+    used_by: [],
+    ...more,
+  };
+};
+let imageRecords: ImageRecord[] = empty
+  ? []
+  : [
+      imageRecord("ubuntu:26.04", "golden", 3, { built_at: hoursAgo(6 * 24), qemu_build: "11.1.3-pvm1", default: true, used_by: ["dev1", "stuck", "gateway-default"] }),
+      imageRecord("ubuntu:26.04", "golden", 2, { built_at: hoursAgo(41 * 24), qemu_build: "11.0.2-pvm1", size_bytes: 2_900_000_000, recipe_version: 2, outdated: true, latest: false, default: true }),
+      imageRecord("ubuntu:26.04", "base", 0, { default: true }),
+      imageRecord("ubuntu:24.04", "base", 0, { size_bytes: 590 << 20 }),
+      imageRecord("debian:13", "golden", 1, { built_at: hoursAgo(93 * 24), qemu_build: "11.0.2-pvm1", size_bytes: 2_400_000_000, recipe_version: 2, outdated: true, used_by: ["dev2"] }),
+      imageRecord("debian:12", "golden", 1, { built_at: hoursAgo(120 * 24), qemu_build: "11.0.2-pvm1", size_bytes: 2_200_000_000, used_by: ["broken"] }),
+    ];
+
+// goldenMade adds the version a bake made, the newest from now on.
+function goldenMade(spec: string): void {
+  const made = images.find((i) => i.spec === spec);
+  if (made) {
+    made.golden = true;
+  }
+  const versions = imageRecords.filter((r) => r.spec === spec && r.kind === "golden");
+  versions.forEach((r) => (r.latest = false));
+  const version = Math.max(0, ...versions.map((r) => r.version)) + 1;
+  const isDefault = imageRecords.some((r) => r.spec === spec && r.default);
+  imageRecords.push(imageRecord(spec, "golden", version, { built_at: new Date().toISOString(), qemu_build: tag, default: isDefault }));
+}
+
+// imageGone removes a record; the newest version left of its spec is the
+// latest, and an image with no golden version left is not prepared.
+function imageGone(r: ImageRecord): void {
+  imageRecords = imageRecords.filter((x) => x !== r);
+  const left = imageRecords.filter((x) => x.spec === r.spec && x.kind === "golden").sort((a, b) => b.version - a.version);
+  left.forEach((x, i) => (x.latest = i === 0));
+  const made = images.find((i) => i.spec === r.spec);
+  if (made) {
+    made.golden = left.length > 0;
+  }
+}
 
 const catalog: CatalogApp[] = [
   { id: "claude-code", name: "Claude Code", description: "Anthropic's coding agent for the terminal", homepage: "", source: "official", window: false, start: "claude" },
@@ -519,6 +580,16 @@ async function transfer(p: Progress, report: Report, path: string, total: number
 
 const publish = (task: Task): void => taskListeners.forEach((f) => f(structuredClone(task)));
 
+// The daemon's /v1/events: it tells of a change once a request that changes
+// something has run, a little later, many in a row as one. The stages of a
+// VM that starts are not told.
+const stateListeners: (() => void)[] = [];
+let telling = 0;
+function tellState(): void {
+  window.clearTimeout(telling);
+  telling = window.setTimeout(() => stateListeners.forEach((f) => f()), 150);
+}
+
 // runTask runs the steps in order and stops at the first that fails, as
 // runTask in internal/desktop does. create is the name of the VM a create
 // makes: such a task says whether the VM exists once it failed.
@@ -563,6 +634,7 @@ async function playTask(task: Task, steps: Step[], create: string): Promise<Task
     const now = task.steps[i];
     now.state = "running";
     publish(task);
+    tellState();
     const began = performance.now();
     try {
       await step.play(
@@ -600,10 +672,21 @@ async function playTask(task: Task, steps: Step[], create: string): Promise<Task
   task.done = task.ok = true;
   task.eta_sec = null;
   publish(task);
+  tellState();
   return structuredClone(task);
 }
 
 // said is a step that prints its lines over a while, then takes effect.
+// failing is a step that fails with pvm's words.
+const failing = (command: string, error: string): Step => ({
+  command,
+  async play(say) {
+    await sleep(400);
+    say("error: " + error);
+    throw new Error(error);
+  },
+});
+
 function said(command: string, lines: string[], effect: () => void = () => {}, ms = 500): Step {
   return {
     command,
@@ -907,10 +990,7 @@ async function bake(image: string, p: Progress, say: Say, report: Report, fails:
   p.done(at("flatten"), "100%");
   p.done("bake");
   keptBuilds.delete(image);
-  const made = images.find((i) => i.spec === image);
-  if (made) {
-    made.golden = true;
-  }
+  goldenMade(image);
   say("prepared " + image);
 }
 
@@ -959,6 +1039,105 @@ function createSteps(r: CreateRequest): Step[] {
 }
 
 const one = (title: string, command: string, lines: string[] = [], effect?: () => void): Promise<Task> => runTask(title, [said(command, lines, effect)]);
+
+// When each Mihomo exit's nodes were last tested, and which were measured.
+const mihomoTested = new Map<string, string>();
+const mihomoSpeed = new Map<string, Set<string>>();
+function nodeHealth(exit: string, i: number): NodeHealth {
+  const n = exitNode(exit);
+  const reachable = i % 5 !== 4;
+  const udp = reachable && i % 3 !== 2;
+  const measured = reachable && (i % 2 === 0 || (mihomoSpeed.get(exit)?.has(n?.pool?.[i] ?? "") ?? false));
+  return {
+    reachable,
+    latency_ms: reachable ? 90 + ((i * 137) % 900) : 0,
+    udp,
+    udp_error: reachable && !udp ? "udp associate: general SOCKS server failure" : "",
+    error: reachable ? "" : "dial tcp: i/o timeout",
+    mbps: measured ? 20 + ((i * 31) % 180) : 0,
+    speed_at: measured ? (mihomoTested.get(exit) ?? hoursAgo(2)) : "",
+  };
+}
+
+// exitTest plays pvm exit test: reachability through the tunnel or the
+// proxy, and the speed when asked.
+function exitTest(name: string, req: ExitTestRequest): Promise<Task> {
+  const n = exitNode(name);
+  if (!n) {
+    return refuse("exit " + name + " does not exist");
+  }
+  const flags = [
+    req.speed ? "--speed" : "",
+    req.transport ? "--transport " + req.transport : "",
+    req.node ? "--node " + JSON.stringify(req.node) : "",
+    req.chain_only ? "--chain-only" : "",
+    req.concurrency > 0 ? "--concurrency " + req.concurrency : "",
+  ].filter(Boolean);
+  const command = ["pvm exit test", name, ...flags].join(" ");
+  if (n.kind === "mihomo") {
+    const all = n.pool ?? [];
+    const picked = req.node ? req.node.split(",") : req.chain_only ? (n.chain ?? []) : all;
+    const what = "reachability (TCP + UDP) and latency" + (req.speed ? ", then bandwidth one node at a time (up to about 15 s each)" : "");
+    const desc = req.chain_only ? "the active chain of " + name : req.node ? picked.length + " selected node(s) of " + name : "the " + all.length + " nodes of " + name;
+    const health = picked.map((x) => ({ x, h: nodeHealth(name, all.indexOf(x)) }));
+    const lines = [
+      "testing " + desc + " through a test core on the gateway: " + what + "...",
+      ...health.map(({ x, h }) =>
+        h.reachable ? "  " + x.padEnd(6) + " ok  " + h.latency_ms + " ms  udp=" + (h.udp ? "ok" : "fail (" + h.udp_error + ")") + (req.speed && h.reachable ? "  " + (20 + ((all.indexOf(x) * 31) % 180)).toFixed(1) + " Mbit/s" : "") : "  " + x.padEnd(6) + " fail  " + h.error,
+      ),
+      health.filter(({ h }) => h.reachable).length + " of " + health.length + " nodes reachable (UDP: " + health.filter(({ h }) => h.udp).length + "/" + health.length + ")",
+      "icmp: not supported by proxy protocol",
+    ];
+    return runTask("Test exit " + name, [
+      said(command, lines, () => {
+        mihomoTested.set(name, new Date().toISOString());
+        if (req.speed) {
+          mihomoSpeed.set(name, new Set([...(mihomoSpeed.get(name) ?? []), ...picked]));
+        }
+      }, req.speed ? 500 : 250),
+    ]);
+  }
+  const own = n.kind === "agent" ? n.transport || "udp" : "udp";
+  const over = req.transport === "both" ? ["udp", "tcp"] : req.transport !== "" && req.transport !== "configured" && req.transport !== own ? [req.transport] : [];
+  const speedOf = (tr: string) => (tr === "tcp" ? "  speed=11.6 MB/s (rtt 35ms)" : "  speed=18.2 MB/s (rtt 22ms)");
+  const lines =
+    over.length > 0
+      ? ["testing " + name + " over " + over.join(" and ") + " in parallel...", ...over.map((tr) => "  " + tr.padEnd(4) + (tr === "tcp" ? " handshake=31ms  tcp=35ms  udp=37ms  icmp=34ms" : " handshake=18ms  tcp=22ms  udp=24ms  icmp=21ms") + (req.speed ? speedOf(tr) : ""))]
+      : [
+          "dialing " + name + " (" + own + " " + n.endpoint + ")...",
+          "wireguard handshake: ok (18 ms)",
+          "tcp /ping: ok (22 ms)",
+          "udp probe: ok (24 ms)",
+          "icmp probe: ok (21 ms)",
+          ...(req.speed ? ["avg: 18.2 MB/s, rtt 22ms"] : []),
+          "egress=ok: public exit ip=" + n.endpoint.replace(/:\d+$/, "") + " via ipinfo country=JP tz=Asia/Tokyo",
+        ];
+  return runTask("Test exit " + name, [said(command, lines, () => {}, req.speed ? 700 : 350)]);
+}
+
+// The update of this app: ?mock=upgrade has a newer release in pvm's update
+// cache, as Upgrade says, and ?installer=dmg (or deb, tar.gz) is a Mac's or
+// Linux's installer.
+const installerKind = new URLSearchParams(location.search).get("installer") ?? "exe";
+const installerAsset: Record<string, string> = {
+  exe: "pvm_windows_amd64_setup.exe",
+  msi: "pvm_windows_amd64_setup.msi",
+  dmg: "pvm_desktop_darwin_arm64.dmg",
+  deb: "pvm_desktop_linux_amd64.deb",
+  "tar.gz": "pvm_desktop_linux_amd64.tar.gz",
+};
+let desktopLatest = scene === "upgrade" ? "v1.5.12" : "";
+let desktopDownloaded = false;
+const cliVersion = scene === "upgrade" ? "v1.5.12" : "v1.5.11";
+
+// A folder Windows Explorer sent: ?workspace=C:\Users\me\notes as the
+// app opens, or window.pvmMock.sendWorkspace(dir) while it runs.
+let pendingWorkspace = new URLSearchParams(location.search).get("workspace") ?? "";
+const workspaceListeners: ((dir: string) => void)[] = [];
+function sendWorkspace(dir: string): void {
+  pendingWorkspace = dir;
+  workspaceListeners.forEach((f) => f(dir));
+}
 
 const refuse = (text: string): Promise<never> => Promise.reject(text);
 
@@ -1088,53 +1267,54 @@ const backend: Backend = {
   Workspaces: async () => structuredClone(workspaces),
   Settings: async () => ({ ...settings }),
   Images: async () => images,
-  ImageRecords: async () => [
-    {
-      spec: "ubuntu:26.04",
-      distro: "ubuntu",
-      image_version: "26.04",
-      kind: "golden",
-      version: 2,
-      file: "ubuntu-26.04-v2.qcow2",
-      size_bytes: 2_800_000_000,
-      built_at: hoursAgo(48),
-      qemu_build: "v9.2.3-pvm.1",
-      recipe_version: 1,
-      outdated: false,
-      latest: true,
-      default: true,
-      used_by: ["dev1"],
-    },
-    {
-      spec: "ubuntu:24.04",
-      distro: "ubuntu",
-      image_version: "24.04",
-      kind: "golden",
-      version: 1,
-      file: "ubuntu-24.04-v1.qcow2",
-      size_bytes: 2_600_000_000,
-      built_at: hoursAgo(240),
-      qemu_build: "v9.2.3-pvm.1",
-      recipe_version: 0,
-      outdated: true,
-      latest: true,
-      default: false,
-      used_by: [],
-    },
-  ],
+  ImageRecords: async () => structuredClone(imageRecords),
   BakeImage: (spec, fresh) =>
-    one("Bake image " + spec, "pvm image build " + spec + (fresh ? " --fresh" : ""), ["flattening disk", "built golden " + spec + " v2"]),
-  FetchImage: (spec) => one("Fetch base image " + spec, "pvm image fetch " + spec, ["downloaded " + spec]),
+    runTask("Bake image " + spec, [
+      said(
+        "pvm image build " + spec + (fresh ? " --fresh" : ""),
+        [
+          ...(fresh ? ["--fresh: discarding the build VM kept for " + spec] : []),
+          "downloading the base image of " + spec,
+          "upgrading and installing 615 packages",
+          "installing the Firefox snap",
+          "flattening disk",
+          "built golden " + spec + " v" + (Math.max(0, ...imageRecords.filter((r) => r.spec === spec && r.kind === "golden").map((r) => r.version)) + 1),
+        ],
+        () => goldenMade(spec),
+        700,
+      ),
+    ]),
+  FetchImage: (spec) =>
+    one("Fetch base image " + spec, "pvm image fetch " + spec, ["downloading " + spec, "verified the checksum", "downloaded " + spec], () => {
+      if (!imageRecords.some((r) => r.spec === spec && r.kind === "base")) {
+        imageRecords.push(imageRecord(spec, "base", 0, { default: imageRecords.some((r) => r.spec === spec && r.default) }));
+      }
+    }),
   SetDefaultImage: (spec) =>
-    one(spec ? "Set default image to " + spec : "Clear default image", spec ? "pvm image default " + spec : "pvm image default --clear", [spec ? "default image set to " + spec : "cleared default image"]),
+    one(spec ? "Set default image to " + spec : "Clear default image", spec ? "pvm image default " + spec : "pvm image default --clear", [spec ? "default image set to " + spec : "cleared default image"], () =>
+      imageRecords.forEach((r) => (r.default = spec !== "" && r.spec === spec)),
+    ),
   RemoveImage: (spec, version, base, confirmed) => {
-    if (!confirmed) return refuse("removing image " + spec + " was not confirmed");
-    const cmd = ["pvm image rm", spec, ...(base ? ["--base"] : version > 0 ? ["v" + version] : []), "-y"].join(" ");
-    return one("Remove image " + spec, cmd, ["removed image " + spec]);
+    if (!confirmed) {
+      return refuse("removing image " + spec + " was not confirmed");
+    }
+    const r = imageRecords.find((x) => x.spec === spec && (base ? x.kind === "base" : x.kind === "golden" && x.version === version));
+    if (!r) {
+      return refuse("no such image: " + spec + (base ? " (base)" : " v" + version));
+    }
+    const cmd = ["pvm image rm", spec, base ? "--base" : "v" + version, "-y"].join(" ");
+    if (r.used_by.length > 0) {
+      return runTask("Remove image " + spec, [failing(cmd, "image " + r.file + " is used by " + r.used_by.join(", ") + "; delete those VMs first")]);
+    }
+    return one("Remove image " + spec, cmd, ["removed " + r.file], () => imageGone(r));
   },
   PruneImages: (confirmed) => {
-    if (!confirmed) return refuse("pruning images was not confirmed");
-    return one("Prune unused images", "pvm image prune -y", ["pruned 1 file(s) (2.6 GB reclaimed)"]);
+    if (!confirmed) {
+      return refuse("pruning images was not confirmed");
+    }
+    const gone = imageRecords.filter((r) => r.kind === "golden" && !r.latest && r.used_by.length === 0);
+    const freed = gone.reduce((sum, r) => sum + r.size_bytes, 0);
+    return one("Prune unused images", "pvm image prune -y", [...gone.map((r) => "removed " + r.file), "pruned " + gone.length + " file(s) (" + (freed / 1e9).toFixed(1) + " GB reclaimed)"], () => gone.forEach(imageGone));
   },
   CreateDefaults: async () => ({ user: "pvm", cpus: 4, mem_mb: 4096, disk_gb: 20, exit: defaultExit }),
   PickFolder: async () => "C:\\Users\\me\\projects\\my-project",
@@ -1336,16 +1516,7 @@ const backend: Backend = {
     exitNode(name)?.kind === "mihomo"
       ? one("Test exit " + name, "pvm exit test " + name + (speed ? " --speed" : ""), ["probing " + name + " through its Mihomo core on the gateway...", "egress=ok: public exit ip=203.0.113.30 via cloudflare country=JP tz=Asia/Tokyo"])
       : one("Test exit " + name, "pvm exit test " + name + (speed ? " --speed" : ""), ["wireguard handshake: ok (18 ms)", "tcp /ping: ok (22 ms)", "udp probe: ok (24 ms)", "icmp probe: ok (21 ms)", ...(speed ? ["avg: 18.2 MB/s, rtt 22ms"] : []), name + ": ok"]),
-  TestExitWith: (name, req) => {
-    const flags = [
-      req.speed ? "--speed" : "",
-      req.transport ? "--transport " + req.transport : "",
-      req.node ? "--node " + req.node : "",
-      req.chain_only ? "--chain-only" : "",
-      req.concurrency > 0 ? "--concurrency " + req.concurrency : "",
-    ].filter(Boolean);
-    return one("Test exit " + name, ["pvm exit test", name, ...flags].join(" "), ["wireguard handshake: ok (18 ms)", "tcp /ping: ok (22 ms)", "udp probe: ok (24 ms)", "icmp probe: ok (21 ms)", ...(req.speed ? ["avg: 18.2 MB/s, rtt 22ms"] : [])]);
-  },
+  TestExitWith: (name, req) => exitTest(name, req),
   SetExitTransport: (name, transport) =>
     one("Change transport of " + name + " to " + transport, "pvm exit set " + name + " --transport " + transport, ["exit " + JSON.stringify(name) + " transport: " + (transport === "auto" ? "udp" : transport)], () => {
       const n = exitNode(name);
@@ -1566,13 +1737,9 @@ const backend: Backend = {
       return refuse("exit " + name + " is not a Mihomo exit");
     }
     const nodes: Record<string, NodeHealth> = {};
-    (n.pool ?? []).forEach((x, i) => {
-      const reachable = i % 5 !== 4;
-      const udp = reachable && i % 3 !== 2;
-      nodes[x] = { reachable, latency_ms: reachable ? 90 + ((i * 137) % 900) : 0, udp, udp_error: reachable && !udp ? "udp associate rejected" : "", error: reachable ? "" : "timed out", mbps: reachable && i % 2 === 0 ? 20 + ((i * 31) % 180) : 0, speed_at: reachable && i % 2 === 0 ? hoursAgo(2) : "" };
-    });
+    (n.pool ?? []).forEach((x, i) => (nodes[x] = nodeHealth(name, i)));
     const chain = (n.chain?.length ?? 0) > 1 ? { reachable: true, latency_ms: 420, udp: true, udp_error: "", error: "", mbps: 0, speed_at: "" } : null;
-    return { tested_at: hoursAgo(0.2), nodes, chain };
+    return { tested_at: mihomoTested.get(name) ?? hoursAgo(0.2), nodes, chain };
   },
   UpdateMihomoExit: (name) => {
     const n = exitNode(name);
@@ -1607,29 +1774,46 @@ const backend: Backend = {
   CheckVM: (vm) => one("Check " + vm, "pvm check " + vm, ["isolation: ok", "egress via exit: ok", "kill switch: ok"]),
   AuditVM: (vm) => one("Audit " + vm, "pvm audit " + vm + " --privacy", ["ports: 2 maps on 127.0.0.1", "clipboard: off", "tz: Asia/Tokyo matches the exit"]),
   ExportDiag: (path, offline) => one("Export diagnostics", "pvm diag " + path + (offline ? " --offline" : ""), ["wrote " + path]),
-  CheckForUpgrade: () => one("Check for updates", "pvm upgrade --check", ["pvm is up to date"]),
+  CheckForUpgrade: () => one("Check for updates", "pvm upgrade --check", ["current: " + cliVersion + ", target: " + cliVersion, "already up to date"]),
   DesktopUpgrade: async () => ({
-    current: "v1.6.0",
-    latest: "",
-    available: false,
-    installer_kind: "exe",
-    asset_name: "pvm_windows_amd64_setup.exe",
-    downloaded_path: "",
-    can_auto_apply: true,
+    current: state.app_version,
+    latest: desktopLatest,
+    available: desktopLatest !== "",
+    installer_kind: installerKind,
+    asset_name: installerAsset[installerKind] ?? installerAsset.exe,
+    downloaded_path: desktopDownloaded && desktopLatest !== "" ? "C:\\Users\\me\\.pvm\\downloads\\" + desktopLatest + "\\" + (installerAsset[installerKind] ?? "") : "",
+    can_auto_apply: installerKind === "exe" || installerKind === "msi",
   }),
-  UpgradeCLI: () => one("Upgrade pvm CLI", "pvm upgrade -y", ["already up to date"]),
-  DownloadDesktopUpgrade: () => one("Download PVM Desktop update", "pvm upgrade --desktop -y", ["verified and saved pvm_windows_amd64_setup.exe"]),
-  ApplyDesktopUpgrade: async () => undefined,
-  UninstallApp: (vm, id, _start, confirmed) => {
-    if (!confirmed) return refuse("uninstalling " + id + " from " + vm + " was not confirmed");
-    return one("Uninstall " + id + " from " + vm, "pvm app uninstall " + vm + " " + id + " -y", ["uninstalled " + id + " from " + vm], () => {
-      installed[vm] = (installed[vm] ?? []).filter((x) => x !== id);
-    });
+  UpgradeCLI: () =>
+    one("Upgrade pvm CLI", "pvm upgrade -y", ["current: " + cliVersion + ", target: " + cliVersion, "already up to date"]),
+  DownloadDesktopUpgrade: () =>
+    desktopLatest === ""
+      ? refuse("no newer release is known; check for updates first")
+      : one("Download PVM Desktop update", "pvm upgrade --desktop -y", ["downloading " + installerAsset[installerKind] + "...", "verified and saved ~/.pvm/downloads/" + desktopLatest + "/" + installerAsset[installerKind]], () => (desktopDownloaded = true)),
+  ApplyDesktopUpgrade: async () => {
+    if (!desktopDownloaded) {
+      return refuse("no verified Desktop update is downloaded yet; download it first");
+    }
+  },
+  UninstallApp: (vm, id, start, confirmed) => {
+    if (!confirmed) {
+      return refuse("uninstalling " + id + " from " + vm + " was not confirmed");
+    }
+    return runTask("Uninstall " + id + " from " + vm, [
+      ...startFirst(vm, start),
+      said("pvm app uninstall " + vm + " " + id + " -y", ["removing the packages of " + id, "kept the files under ~", "uninstalled " + id + " from " + vm], () => {
+        installed[vm] = (installed[vm] ?? []).filter((x) => x !== id);
+      }),
+    ]);
   },
   SetExplorerMenu: async (on) => {
     settings.explorer_menu = on;
   },
-  PendingWorkspace: async () => "",
+  PendingWorkspace: async () => {
+    const dir = pendingWorkspace;
+    pendingWorkspace = "";
+    return dir;
+  },
 };
 
 interface Past {
@@ -1755,6 +1939,7 @@ function seed(): void {
 }
 
 export function install(): void {
+  (window as unknown as { pvmMock: unknown }).pvmMock = { sendWorkspace };
   connect({
     backend: () => backend,
     onTask: (callback) => {
@@ -1767,8 +1952,8 @@ export function install(): void {
     onTaskOutput: (callback) => void outputListeners.push(callback),
     windowIsMinimised: async () => document.hidden,
     onLaunch: () => undefined,
-    onState: () => undefined,
-    onWorkspace: () => undefined,
+    onState: (callback) => void stateListeners.push(callback),
+    onWorkspace: (callback) => void workspaceListeners.push(callback),
     showWindow: () => undefined,
     minimiseWindow: () => undefined,
     toggleMaximised: () => undefined,

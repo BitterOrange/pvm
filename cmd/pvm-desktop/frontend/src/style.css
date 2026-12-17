@@ -5209,3 +5209,129 @@ label.node {
 .card-mode .lcard + .lcard {
   border-top: 1px solid var(--border);
 }
+
+/* An exit's test: what the next test does, and what it checks. A choice
+   is kept until the next test; the controls are not drawn again for it. */
+.test-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.test-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-small);
+}
+.test-opt-name {
+  color: var(--text-2);
+}
+.test-text {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.test-protos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+/* a check the proxy cannot do */
+.tag--off {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text-3);
+}
+
+/* The Images screen: one panel per image, its versions as rows. */
+.image-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.image-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.image-head > .grow {
+  flex: 1 1 0;
+}
+.image-spec {
+  font: 600 var(--fs-body) / 1.4 var(--font-mono);
+}
+.image-rows {
+  display: flex;
+  flex-direction: column;
+}
+.image-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.image-row:first-child {
+  border-top: 0;
+}
+.image-icon {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-md);
+  background: var(--neutral-soft);
+  color: var(--text-2);
+}
+.image-row[data-kind="golden"] .image-icon {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.image-row > .grow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.image-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-weight: 600;
+}
+.image-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  overflow-wrap: anywhere;
+}
+.image-users {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.image-note {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  background: var(--warn-soft);
+}
+.image-note .hint {
+  color: var(--warn-text);
+}
+
+/* Settings: the buttons of an update, under what it found */
+.update-actions {
+  margin-top: 4px;
+}

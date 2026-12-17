@@ -35,7 +35,25 @@ const absolute = (path: string): boolean => (isWindows() ? windowsAbsolute.test(
 
 const modes = ["mount", "sync", "copy"] as const;
 
-function createDialog(): void {
+// createFor opens the form for a folder sent by Windows Explorer's "Create
+// PVM workspace": the folder is filled in, with an id made from its name.
+export function createFor(dir: string): void {
+  createDialog(dir);
+}
+
+// idFor makes a workspace id from a folder's name, one no workspace has.
+function idFor(dir: string): string {
+  const name = dir.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
+  const base = name.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "workspace";
+  const taken = new Set((data.workspaces ?? []).map((w) => w.id));
+  let id = base;
+  for (let n = 2; taken.has(id); n++) {
+    id = base + "-" + n;
+  }
+  return id;
+}
+
+function createDialog(folder = ""): void {
   const id = input({ class: "input input--mono", placeholder: "my-project" });
   const vm = select((data.vms ?? []).map((v) => ({ value: v.name, label: v.name })), data.settings?.default_vm ?? "");
   if (vm.value === "") {
@@ -101,6 +119,11 @@ function createDialog(): void {
   for (const el of [id, vm, path, readOnly.box, confirmed.box, ...radios.map((r) => r.box)]) {
     el.addEventListener("input", showCommand);
     el.addEventListener("change", showCommand);
+  }
+  if (folder !== "") {
+    path.value = folder;
+    id.value = idFor(folder);
+    id.dispatchEvent(new Event("input", { bubbles: true }));
   }
   showCommand();
 

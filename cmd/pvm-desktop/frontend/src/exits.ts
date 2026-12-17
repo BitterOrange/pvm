@@ -1,4 +1,4 @@
-import { backend, errorText, planned, type Exit, type ExitOptions, type MihomoHealth, type MihomoSource, type NodeHealth, type Task } from "./api";
+import { backend, errorText, type Exit, type ExitOptions, type ExitTestRequest, type MihomoHealth, type MihomoSource, type NodeHealth, type Task } from "./api";
 import { output, type Output } from "./diag";
 import { badge, banner, button, callout, command, contextMenu, dialog, field, h, iconButton, input, loading, mono, part, redraw, select, setFieldError, tag, type Child, type MenuItem } from "./dom";
 import { language, t } from "./i18n";
@@ -652,9 +652,37 @@ function testOut(name: string): Output {
   return out;
 }
 
-function test(exit: Exit): void {
+// What the next test of each exit is set to: the transport of a pvm-exit,
+// and for a Mihomo exit which nodes and how many at a time.
+interface TestChoice {
+  transport: "configured" | "udp" | "tcp" | "both";
+  scope: "all" | "chain";
+  concurrency: number;
+}
+const choices = new Map<string, TestChoice>();
+function choiceOf(name: string): TestChoice {
+  let c = choices.get(name);
+  if (!c) {
+    c = { transport: "configured", scope: "all", concurrency: 0 };
+    choices.set(name, c);
+  }
+  return c;
+}
+
+// test runs pvm exit test. Reachability is the quick default; speed also
+// downloads through the tunnel, or through each node, and takes longer.
+// node tests that one node of a Mihomo exit.
+function test(exit: Exit, speed = false, node = ""): void {
+  const c = choiceOf(exit.name);
+  const request: ExitTestRequest = {
+    speed,
+    transport: exit.kind === "agent" && c.transport !== "configured" ? c.transport : "",
+    node,
+    chain_only: exit.kind === "mihomo" && node === "" && c.scope === "chain",
+    concurrency: exit.kind === "mihomo" ? c.concurrency : 0,
+  };
   void testOut(exit.name)
-    .run(["exit:" + exit.name], "Test exit " + exit.name, () => backend().TestExit(exit.name, exit.kind === "agent"))
+    .run(["exit:" + exit.name], "Test exit " + exit.name, () => backend().TestExitWith(exit.name, request))
     .then(() => exit.kind === "mihomo" && forget(exit.name));
 }
 
@@ -700,10 +728,16 @@ function nodeStat(hh: NodeHealth | undefined): HTMLElement | false {
   if (hh.error !== "") {
     lat.title = hh.error;
   }
+  // UDP goes through SOCKS5 UDP ASSOCIATE: a node without it carries TCP only
+  const udp = hh.reachable && (hh.udp ? badge("UDP", "ok") : badge(t.exits.tcpOnly, "warn"));
+  if (udp) {
+    udp.title = hh.udp ? t.exits.udpOk : hh.udp_error || t.exits.tcpOnly;
+  }
   return h(
     "span",
     { class: "node-stat" },
     lat,
+    udp,
     hh.speed_at !== "" && hh.mbps > 0 && h("span", { class: "hint", "data-tip": at(hh.speed_at) }, t.exits.bandwidth(hh.mbps)),
   );
 }
@@ -859,24 +893,84 @@ function driftBlock(exit: Exit): HTMLElement {
 // is drawn again: the output in it is not taken out of the page while the
 // rest of the detail changes around it, so it keeps where it is scrolled
 // to.
-const testBlocks = new Map<string, { el: HTMLElement; head: HTMLElement; text: HTMLElement }>();
+const testBlocks = new Map<string, { el: HTMLElement; head: HTMLElement; opts: HTMLElement; text: HTMLElement }>();
 function testBlock(exit: Exit): HTMLElement {
   let b = testBlocks.get(exit.name);
   if (!b) {
     const head = h("div", { class: "block-head" });
-    const text = h("p", { class: "hint" });
-    const el = h("section", { class: "panel panel--pad" }, head, text, testOut(exit.name).el);
+    const opts = h("div", { class: "test-opts" });
+    const text = h("div", { class: "test-text" });
+    const el = h("section", { class: "panel panel--pad" }, head, opts, text, testOut(exit.name).el);
     el.dataset.block = "test";
-    b = { el, head, text };
+    b = { el, head, opts, text };
     testBlocks.set(exit.name, b);
   }
   const working = busy.has("exit:" + exit.name);
   redraw(b.head, [exit.kind, working], () => [
     h("h3", { class: "block-title" }, t.exits.testTitle),
-    button(exit.kind === "agent" ? t.exits.testSpeed : exit.kind === "mihomo" ? t.exits.testNodes : t.exits.testConn, () => test(exit), { size: "sm", icon: "pulse", disabled: working, key: "exit:test" }),
+    h(
+      "div",
+      { class: "row-gap" },
+      button(exit.kind === "mihomo" ? t.exits.testNodes : t.exits.testReach, () => test(exit), { size: "sm", icon: "pulse", disabled: working, key: "exit:test" }),
+      button(t.exits.testSpeed, () => test(exit, true), { size: "sm", kind: "ghost", icon: "bolt", disabled: working, key: "exit:speed" }),
+    ),
   ]);
-  redraw(b.text, exit.kind, () => [exit.kind === "agent" ? t.exits.testAgentText : exit.kind === "warp" ? t.exits.testWarpText : t.exits.testMihomoText]);
+  const nodes = exit.kind === "mihomo" ? pools.get(exit.name) : null;
+  const count = Array.isArray(nodes) ? nodes.length : 0;
+  // A choice changes only what the next test does: the controls are not
+  // drawn again for it, so the one in use keeps the focus.
+  part(b.opts, [exit.kind, working, exit.transport, count], () => testOptions(exit, working, count));
+  redraw(b.text, exit.kind, () => testText(exit));
   return b.el;
+}
+
+// labelled is a control with its name before it.
+const labelled = (name: string, control: HTMLElement): HTMLElement => h("label", { class: "test-opt" }, h("span", { class: "test-opt-name" }, name), control);
+
+function testOptions(exit: Exit, working: boolean, count: number): Child[] {
+  const c = choiceOf(exit.name);
+  const small = (key: string, onchange: (value: string) => void) => ({ class: "select select--sm select--fit", disabled: working, "data-key": key, onchange: (e: Event) => onchange((e.target as HTMLSelectElement).value) });
+  if (exit.kind === "agent") {
+    const options = [
+      { value: "configured", label: t.exits.testConfigured((exit.transport || "udp").toUpperCase()) },
+      { value: "udp", label: "UDP" },
+      { value: "tcp", label: "TCP" },
+      { value: "both", label: t.exits.testBoth },
+    ];
+    return [labelled(t.exits.testTransport, select(options, c.transport, small("exit:test-transport", (v) => (c.transport = v as TestChoice["transport"]))))];
+  }
+  if (exit.kind === "mihomo") {
+    const scope = [
+      { value: "all", label: t.exits.testAll(count) },
+      { value: "chain", label: t.exits.testChain },
+    ];
+    const many = [{ value: "0", label: t.exits.concDefault }, ...[1, 4, 16, 32].map((n) => ({ value: String(n), label: t.exits.concOf(n) }))];
+    return [
+      labelled(t.exits.testScope, select(scope, c.scope, small("exit:test-scope", (v) => (c.scope = v as TestChoice["scope"])))),
+      labelled(t.exits.testConcurrency, select(many, String(c.concurrency), small("exit:test-many", (v) => (c.concurrency = Number(v))))),
+    ];
+  }
+  return [];
+}
+
+// testText names what a test checks, inside the tunnel or through the
+// proxy, and says what the speed test adds.
+function testText(exit: Exit): Child[] {
+  const proxy = exit.kind === "mihomo";
+  return [
+    h(
+      "p",
+      { class: "test-protos" },
+      h("span", { class: "hint" }, t.exits.testChecks),
+      !proxy && tag("WireGuard"),
+      tag("TCP"),
+      tag("UDP"),
+      !proxy && tag("ICMP"),
+      proxy && h("span", { class: "tag tag--off", title: t.exits.noIcmp }, h("s", null, "ICMP")),
+    ),
+    h("p", { class: "hint" }, exit.kind === "agent" ? t.exits.testAgentText : exit.kind === "warp" ? t.exits.testWarpText : t.exits.testMihomoText),
+    proxy && h("p", { class: "hint" }, t.exits.noIcmp),
+  ];
 }
 
 // testFromHead runs the test from the button at the top of the detail and
@@ -901,7 +995,8 @@ function deviceRow(glyph: IconName, title: string, text: Child[], action: HTMLEl
 
 function agentDetail(exit: Exit): Child[] {
   const working = busy.has("exit:" + exit.name);
-  const p = planned();
+  // Auto probes UDP and TCP again and keeps the faster; the exit then
+  // shows the one it kept.
   const transport = select(
     [
       { value: "auto", label: t.exits.transportAuto },
@@ -913,16 +1008,15 @@ function agentDetail(exit: Exit): Child[] {
       class: "select select--sm select--fit",
       "aria-label": t.exits.transport,
       "data-key": "exit:transport",
-      disabled: working || !p,
-      title: p ? undefined : t.exits.planned,
-      onchange: () => p && void act(["exit:" + exit.name], () => p.SetExitTransport(exit.name, transport.value)),
+      disabled: working,
+      onchange: () => void act(["exit:" + exit.name], () => backend().SetExitTransport(exit.name, transport.value)),
     },
   );
   return [
     block(
       t.exits.connection,
       null,
-      kv([t.exits.server, mono(exit.server)], [t.exits.endpoint, mono(exit.endpoint)], [t.exits.transport, h("span", { class: "row-gap" }, transport, !p && h("span", { class: "hint" }, t.exits.planned))]),
+      kv([t.exits.server, mono(exit.server)], [t.exits.endpoint, mono(exit.endpoint)], [t.exits.transport, h("span", { class: "row-gap" }, transport, h("span", { class: "hint" }, t.exits.transportHint))]),
     ),
     tzBlock(exit),
     driftBlock(exit),
@@ -962,6 +1056,7 @@ function nodeList(exit: Exit, nodes: string[]): HTMLElement {
       { class: "node" + (exit.chain.includes(n) ? " node--current" : ""), role: "listitem", "data-node": n.toLowerCase() },
       h("span", { class: "grow" }, h("b", { lang: "en" }, n), role(n) !== "" && " ", role(n) !== "" && badge(role(n), "accent")),
       nodeStat(tested?.nodes[n]),
+      iconButton("pulse", t.exits.testNode(n), () => test(exit, false, n), { small: true, disabled: working, key: "exit:test:" + n }),
       !(exit.chain.length === 1 && exit.chain[0] === n) &&
         button(t.exits.useOnly, () => void act(["exit:" + exit.name], () => backend().SetMihomoChain(exit.name, [n])).then(() => forget(exit.name)), {
           size: "sm",

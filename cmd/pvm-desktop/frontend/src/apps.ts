@@ -3,14 +3,14 @@
 // the VM's file manager, or a command the user opened before. Favorites,
 // the recent list and the order are the window's own, kept by prefs.
 
-import { backend, errorText, planned, showWindow, type CatalogApp, type Launch, type Shortcut, type Task, type VM } from "./api";
+import { backend, errorText, showWindow, type CatalogApp, type Launch, type Shortcut, type Task, type VM } from "./api";
 import { banner, button, checkbox, command, contextMenu, dialog, empty, field, h, input, loading, menuButton, mono, moreButton, redraw, type Child, type MenuItem } from "./dom";
 import { t } from "./i18n";
 import { icon, iconSVG } from "./icons";
 import * as launches from "./launch";
 import * as prefs from "./prefs";
 import { desktopCommand, menuPlace } from "./shell";
-import { act, data, nav, ready, toast, touched } from "./store";
+import { act, actStart, data, nav, ready, toast, touched } from "./store";
 import { whenStopped } from "./theme";
 import { appDialog, installDialog, openTerminal, readiness, runIn, settingsDialog, startDialog, strong } from "./vms";
 
@@ -169,22 +169,27 @@ function shortcutDialog(e: AppEntry, place: "desktop" | "start"): void {
   });
 }
 
-// uninstallDialog removes a catalog app from its VM: a command pvm does
-// not have yet, so only the mock offers it.
-function uninstallDialog(e: AppEntry): void {
-  const p = planned();
-  if (!p) {
-    return;
-  }
+// uninstallDialog removes a catalog program from its VM: its program files
+// and packages go, the user's files under ~ in the VM stay. A VM that is
+// not running starts first, as for opening a program; asking here is the
+// consent. after runs once the program is gone, as for the VM's page.
+export function uninstallDialog(e: AppEntry, after?: () => void): void {
+  const need = readiness(data.vms?.find((v) => v.name === e.vm));
   dialog({
     title: t.apps.uninstallTitle(mono(e.name)),
-    content: [h("p", null, t.apps.uninstallText(e.name, e.vm)), command("pvm app uninstall " + e.vm + " " + e.id)],
-    submit: t.apps.uninstallSubmit,
+    content: [
+      h("p", null, t.apps.uninstallText(e.name, e.vm)),
+      h("p", { class: "hint" }, t.apps.uninstallKeeps),
+      need !== "now" && h("p", { class: "hint" }, ...(need === "start" ? t.apps.uninstallStarts(strong(e.vm)) : t.apps.uninstallWaits(strong(e.vm)))),
+      command("pvm app uninstall " + e.vm + " " + e.id + " -y"),
+    ],
+    submit: need === "start" ? t.apps.uninstallStartSubmit(e.vm) : t.apps.uninstallSubmit,
     submitIcon: "trash",
     danger: true,
     narrow: true,
-    onSubmit: () =>
-      void act(["vm:" + e.vm], () => p.UninstallApp(e.vm, e.id)).then(async (o) => {
+    onSubmit: () => {
+      const call = (start: boolean) => backend().UninstallApp(e.vm, e.id, start, true);
+      void (need === "now" ? act(["vm:" + e.vm], () => call(false)) : actStart(e.vm, () => call(true))).then(async (o) => {
         if (o.task?.ok) {
           forget(e);
           const there = (["desktop", "start"] as const).filter((place) => hasShortcut(e, place));
@@ -192,8 +197,10 @@ function uninstallDialog(e: AppEntry): void {
             await removeShortcuts(e.key, [...there]);
           }
           await reload();
+          after?.();
         }
-      }),
+      });
+    },
   });
 }
 
@@ -561,7 +568,7 @@ export function appMenu(e: AppEntry, from: "tile" | "vm" = "tile"): MenuItem[] {
       action: () => openTerminal(vm, vm.name, () => t.vms.startTerminal(strong(vm.name)), () => backend().OpenTerminal(vm.name)),
     },
     from === "tile" && { label: t.apps.toVM(e.vm), icon: "server", action: () => nav.go("vm", e.vm) },
-    e.kind === "catalog" && { label: t.apps.uninstallFrom(e.vm), icon: "trash", action: () => uninstallDialog(e), danger: true, divided: true, disabled: !planned() },
+    e.kind === "catalog" && { label: t.apps.uninstallFrom(e.vm), icon: "trash", action: () => uninstallDialog(e), danger: true, divided: true },
     e.kind === "command" && { label: t.apps.forget, icon: "trash", action: () => forget(e), divided: true },
   ];
   return items.filter(Boolean) as MenuItem[];
