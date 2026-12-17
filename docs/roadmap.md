@@ -12,10 +12,6 @@ Next in line, each written to be picked up on its own.
 
   Measure delivered fps as the window's `total_pixels` delta divided by its size (`xpra info`), never Chromium's own frame counter. Check GPU paths with `xpra screenshot`. Keep only proposals that gain and record numbers in [docs/design/app.md](design/app.md).
 
-- **Named exit groups (failover + 60s failback) and named split-rule groups.**
-  - Named exit groups (`pvm exit group set us-pool exit1 exit2 ...`) act as ordered failover targets usable by the cluster default, individual VMs, and split-rule entries. When the primary drops, traffic moves to the next healthy exit; once the primary passes 60 seconds of continuous health checks, traffic fails back automatically without churning running VM timezones; if every exit in the group is down, the kill-switch stays fail-closed (`noexit`).
-  - Named split-rule groups (`pvm route group ...`) replace the single cluster-global flat rule list. Each rule group is a first-class route target (`pvm route dev1 --via work-rules`) evaluated strictly top-to-bottom (`domain-suffix`, `domain-prefix`, `domain-keyword`, `cidr`, and optional `any` `*`) with an immutable terminal `noexit` fallback at the bottom. Reserved names, exits, exit groups, and rule groups share one collision-free namespace, and rule groups cannot nest other rule groups.
-
 - **Resumable VM creation pipeline.** Move multi-step VM creation (image fetch/bake, disk creation, route binding, app config, VM start/readiness, app installs) into a daemon-owned background pipeline decoupled from the PVM Desktop process:
   - Closing PVM Desktop leaves the creation pipeline running in the daemon; reopening PVM Desktop re-attaches to the live progress stream automatically.
   - Stopping `pvm create` in the CLI (`Ctrl+C`) explicitly cancels the job.

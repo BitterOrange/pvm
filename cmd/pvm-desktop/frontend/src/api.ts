@@ -408,6 +408,22 @@ export interface Task {
   remaining: string[];
 }
 
+export interface ExitGroup {
+  name: string;
+  members: string[];
+  active: string;
+  default: boolean;
+  vms: string[];
+  rules: string[];
+}
+
+export interface RouteGroup {
+  name: string;
+  rules: RouteRule[];
+  default: boolean;
+  vms: string[];
+}
+
 export interface TaskOutput {
   id: number;
   step: number;
@@ -461,6 +477,8 @@ export interface Backend {
   Ports(vm: string): Promise<PortMap[]>;
   Mounts(vm: string): Promise<Mount[]>;
   RouteRules(): Promise<RouteRule[]>;
+  RouteGroups(): Promise<RouteGroup[]>;
+  ExitGroups(): Promise<ExitGroup[]>;
   PickMihomoFile(): Promise<string>;
   // name is the file name the dialog suggests; "" when cancelled
   PickSaveFile(name: string): Promise<string>;
@@ -518,6 +536,11 @@ export interface Backend {
   RemoveMount(vm: string, guest: string): Promise<Task>;
   // was is the list the page read; a list changed since is refused
   SaveRouteRules(was: RouteRule[], want: RouteRule[]): Promise<Task>;
+  CreateRouteGroup(name: string): Promise<Task>;
+  SaveRouteGroup(name: string, was: RouteRule[], want: RouteRule[]): Promise<Task>;
+  RemoveRouteGroup(name: string, moveTo: string, confirmed: boolean): Promise<Task>;
+  SetExitGroup(name: string, members: string[]): Promise<Task>;
+  RemoveExitGroup(name: string, moveTo: string, confirmed: boolean): Promise<Task>;
   ExplainRoute(vm: string, target: string): Promise<Task>;
   SetExitOptions(name: string, options: ExitOptions): Promise<Task>;
   ExportClientConfig(name: string, path: string): Promise<Task>;

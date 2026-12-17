@@ -26,10 +26,23 @@ type routeRuleRequest struct {
 
 func (s *Server) handleRouteList(w http.ResponseWriter, r *http.Request) {
 	cl := s.Clusters.Get(cluster.DefaultClusterID)
-	out := map[string]any{"rules": []rules.Rule{}, "vm_exits": map[string]string{}, "default_exit": "", "paused": map[string]bool{}}
+	out := map[string]any{
+		"rules":        []rules.Rule{},
+		"rule_groups":  map[string][]rules.Rule{},
+		"exit_groups":  []exit.Group{},
+		"vm_exits":     map[string]string{},
+		"default_exit": "",
+		"paused":       map[string]bool{},
+	}
+	if groups, err := exit.LoadGroups(s.P.ExitGroupsFile()); err == nil && groups != nil {
+		out["exit_groups"] = groups
+	}
 	if cl != nil {
 		if cl.Rules != nil {
 			out["rules"] = cl.Rules
+		}
+		if cl.RuleGroups != nil {
+			out["rule_groups"] = cl.RuleGroups
 		}
 		if cl.VMExits != nil {
 			out["vm_exits"] = cl.VMExits
@@ -180,13 +193,12 @@ type vmRouteRequest struct {
 	Via string `json:"via"`
 }
 
-// checkRouteTarget accepts a registered exit or a route target that names
-// no exit; an empty via is refused, so a missing field never changes a
-// route.
+// checkRouteTarget accepts a registered exit, exit group, split-rule group,
+// or a reserved route target; an empty via is refused.
 func (s *Server) checkRouteTarget(via string) error {
 	switch via {
 	case "":
-		return fmt.Errorf("via is required: a registered exit, %s, %s or %s", exit.RouteDirect, exit.RouteNoExit, exit.RouteDefault)
+		return fmt.Errorf("via is required: a registered exit, exit group, rule group, %s, %s or %s", exit.RouteDirect, exit.RouteNoExit, exit.RouteDefault)
 	case exit.RouteNoExit, exit.RouteDefault:
 		// An exit saved under the name before it was reserved: refuse
 		// rather than guess which one was meant.
@@ -197,32 +209,49 @@ func (s *Server) checkRouteTarget(via string) error {
 	case exit.RouteDirect:
 		return nil
 	}
-	if _, err := exit.LoadEntry(filepath.Join(s.P.Home, "exits"), via); err != nil {
-		return fmt.Errorf("exit %q is not registered (see `pvm exit ls`); other routes: %s, %s, %s", via, exit.RouteDirect, exit.RouteNoExit, exit.RouteDefault)
+	if _, err := exit.LoadEntry(filepath.Join(s.P.Home, "exits"), via); err == nil {
+		return nil
 	}
-	return nil
+	if s.isExitGroup(via) || s.isRuleGroup(via) {
+		return nil
+	}
+	return fmt.Errorf("route target %q is not a registered exit, exit group, or rule group (see `pvm exit ls`, `pvm exit group ls`, `pvm route group ls`); other routes: %s, %s, %s", via, exit.RouteDirect, exit.RouteNoExit, exit.RouteDefault)
 }
 
 // checkRuleExit accepts what a proxy rule may send traffic to: a
-// registered exit, or noexit to block the matched destinations.
+// registered exit, a named exit group, or noexit to block. Rule groups
+// cannot be nested inside another rule group.
 func (s *Server) checkRuleExit(via string) error {
 	switch via {
 	case exit.RouteDirect:
-		return fmt.Errorf("a proxy rule needs an exit; for host egress add a direct rule (pvm route add direct ...)")
+		return fmt.Errorf("a proxy rule needs an exit or exit group; for host egress add a direct rule")
 	case exit.RouteDefault, "":
-		return fmt.Errorf("a proxy rule needs --via <exit> or --via %s", exit.RouteNoExit)
+		return fmt.Errorf("a proxy rule needs --via <exit|exit-group> or --via %s", exit.RouteNoExit)
+	case exit.RouteNoExit:
+		return s.checkRouteTarget(via)
 	}
-	if err := s.checkRouteTarget(via); err != nil {
-		return err
+	if s.isRuleGroup(via) {
+		return fmt.Errorf("rule group %q cannot be nested inside another rule group", via)
 	}
-	return nil
+	if _, err := exit.LoadEntry(filepath.Join(s.P.Home, "exits"), via); err == nil {
+		return nil
+	}
+	if s.isExitGroup(via) {
+		return nil
+	}
+	return fmt.Errorf("exit or exit group %q is not registered (see `pvm exit ls` or `pvm exit group ls`)", via)
 }
 
 // regionExit is the exit whose timezone and locale a VM routed via takes,
-// or "" when it keeps its own: following the default, direct and noexit.
-func regionExit(via string) string {
-	if via == exit.RouteDirect || via == exit.RouteNoExit {
+// or "" when it keeps its own (direct, noexit, or a split-rule group).
+// For an exit group, its primary member supplies the initial region profile
+// so live failover/failback inside the gateway never churns running VM timezones.
+func (s *Server) regionExit(via string) string {
+	if via == "" || via == exit.RouteDirect || via == exit.RouteNoExit || s.isRuleGroup(via) {
 		return ""
+	}
+	if g, err := exit.GetGroup(s.P.ExitGroupsFile(), via); err == nil && len(g.Members) > 0 {
+		return g.Members[0]
 	}
 	return via
 }
@@ -360,7 +389,7 @@ func (s *Server) switchVMRoute(spec *vm.Spec, via, previousExit string, ops vmRo
 	if err != nil {
 		return none, err
 	}
-	regionVia := regionExit(via)
+	regionVia := s.regionExit(via)
 	toExit := regionVia != ""
 	regionDeferred := !wasRunning && (toExit || spec.PrevTZ != "" || spec.PrevLocale != "")
 	if wasRunning {

@@ -23,7 +23,7 @@ import (
 // Words the CLI reads as a subcommand where a VM name may stand, so a VM
 // with such a name cannot be named there.
 var (
-	routeWords = []string{"ls", "add", "rm", "default", "explain"}
+	routeWords = []string{"ls", "add", "rm", "default", "explain", "group", "pause", "resume", "require-check"}
 	appWords   = []string{"ls", "list", "stop", "attach", "config", "catalog", "install", "uninstall"}
 )
 
@@ -46,9 +46,13 @@ func checkExit(name string) error {
 	return nil
 }
 
-// checkVia accepts a registered exit, direct or noexit, and, for a VM
-// (followable), default; anything else, "" included, is refused.
+// checkVia accepts a registered exit, exit group, split-rule group, direct or
+// noexit, and, for a VM (followable), default; anything else, "" included, is refused.
 func (a *App) checkVia(via string, followable bool) error {
+	return a.checkViaTarget(via, followable, true)
+}
+
+func (a *App) checkViaTarget(via string, followable, allowRuleGroup bool) error {
 	switch {
 	case via == exit.RouteDirect || via == exit.RouteNoExit:
 		return nil
@@ -62,10 +66,21 @@ func (a *App) checkVia(via string, followable bool) error {
 	if err := checkExit(via); err != nil {
 		return err
 	}
-	if _, err := exit.LoadEntry(a.exitsDir(), via); err != nil {
-		return fmt.Errorf("exit %q is not registered", via)
+	if _, err := exit.LoadEntry(a.exitsDir(), via); err == nil {
+		return nil
 	}
-	return nil
+	if _, err := exit.GetGroup(a.p.ExitGroupsFile(), via); err == nil {
+		return nil
+	}
+	if rt, err := a.readRoutes(); err == nil {
+		if _, ok := rt.RuleGroups[via]; ok {
+			if !allowRuleGroup {
+				return fmt.Errorf("rule group %q cannot be nested inside another rule group", via)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("exit %q is not registered", via)
 }
 
 func one(argv ...string) []step {

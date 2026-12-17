@@ -88,8 +88,9 @@ func vmState(in vmInfo) (state, stage, hint string) {
 
 // routes is the routing state of GET /v1/clusters.
 type routes struct {
-	VMExits     map[string]string `json:"vm_exits"`
-	DefaultExit string            `json:"default_exit"`
+	VMExits     map[string]string       `json:"vm_exits"`
+	DefaultExit string                  `json:"default_exit"`
+	RuleGroups  map[string][]RouteRule  `json:"rule_groups"`
 	Rules       []struct {
 		Type    string `json:"type"`
 		Pattern string `json:"pattern"`
@@ -544,6 +545,18 @@ func exitView(e *exit.Entry, infos []vmInfo, rt routes) Exit {
 	for _, r := range rt.Rules {
 		if r.Exit == e.Name {
 			v.Rules = append(v.Rules, r.Type+" "+r.Pattern)
+		}
+	}
+	var rgNames []string
+	for g := range rt.RuleGroups {
+		rgNames = append(rgNames, g)
+	}
+	sort.Strings(rgNames)
+	for _, g := range rgNames {
+		for _, r := range rt.RuleGroups[g] {
+			if r.Action == "proxy" && r.Exit == e.Name {
+				v.Rules = append(v.Rules, g+": "+r.Type+" "+r.Pattern)
+			}
 		}
 	}
 	return v

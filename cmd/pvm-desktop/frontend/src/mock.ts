@@ -1690,6 +1690,8 @@ const backend: Backend = {
   Ports: async (vm) => structuredClone(detail(machine(vm).name).ports),
   Mounts: async (vm) => structuredClone(detail(machine(vm).name).mounts),
   RouteRules: async () => structuredClone(routeRules),
+  RouteGroups: async () => [],
+  ExitGroups: async () => [],
   PickMihomoFile: async () => "C:\\Users\\me\\Downloads\\sub.yaml",
   PickSaveFile: async (name) => "C:\\Users\\me\\Downloads\\" + name,
   Upgrade: async () => (scene === "upgrade" ? "v1.5.12" : ""),
@@ -1724,6 +1726,13 @@ const backend: Backend = {
     one("Mount a folder in " + vm, "pvm mount " + vm + (readOnly ? " --read-only " : " ") + host + ":" + guest, ["mounted " + guest], () => detail(vm).mounts.push({ host, guest, read_only: readOnly })),
   RemoveMount: (vm, guest) => one("Unmount " + guest, "pvm mount rm " + vm + " " + guest, ["unmounted"], () => (detail(vm).mounts = detail(vm).mounts.filter((m) => m.guest !== guest))),
   SaveRouteRules: (_was, want) => runTask("Save the routing rules", [said("pvm route ...", ["saved " + want.length + " rules"], () => (routeRules = structuredClone(want)))]),
+  CreateRouteGroup: (name) => one("Create rule group " + name, "pvm route group create " + name, ["created rule group " + name]),
+  SaveRouteGroup: (name, _was, want) => runTask("Save rule group " + name, [said("pvm route group ...", ["saved " + want.length + " rules"])]),
+  RemoveRouteGroup: (name, _moveTo, confirmed) =>
+    confirmed ? one("Remove rule group " + name, "pvm route group rm " + name, ["removed rule group " + name]) : refuse("removing rule group was not confirmed"),
+  SetExitGroup: (name, members) => one("Save exit group " + name, "pvm exit group set " + name + " " + members.join(" "), ["exit group " + name + " -> " + members.join(" -> ")]),
+  RemoveExitGroup: (name, _moveTo, confirmed) =>
+    confirmed ? one("Remove exit group " + name, "pvm exit group rm " + name, ["removed exit group " + name]) : refuse("removing exit group was not confirmed"),
   ExplainRoute: (vm, target) =>
     one("Where " + vm + " sends " + target, "pvm route explain " + vm + " " + target, [
       target + " -> " + (target.endsWith("example.com") ? "rule 1: proxy via my-exit" : "no rule matches; the route of " + vm + ": " + defaultExit),
