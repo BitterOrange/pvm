@@ -269,6 +269,7 @@ ufw route allow in on pvmexit1 out on eth0
 
 近期版本（全部版本见 [docs/release-notes](docs/release-notes)，每个版本的中文版为 `vX.Y.Z.zh-CN.md`）：
 
+- **v1.6.0**：按虚拟机隔离的通行密钥 / WebAuthn（`--passkeys host`，经 `/dev/uhid` 与 `pvm.stream` 提供虚拟 USB FIDO2 设备 `1209:F1D0`，宿主机生物识别/弹窗验证与加密保险库）；应用桌面通知转发至宿主机（`--notifications on|off`）；`pvm app` 支持多文件与文件夹拖放/复制；`pvm image list`/`rm`/`prune` 与 `pvm app uninstall`；并行 `pvm exit test`（WireGuard/TCP/UDP/ICMP 可达性，`--only` 筛选）并与 `--speed` 带宽测速分离；PVM Desktop 界面升级（创建向导功能设置、镜像管理页、分步进度/剩余时间/失败恢复、无抖动出口分协议与测速、可靠的 Desktop 自更新下载，以及跨 NSIS/MSI 升级保留的 Windows 资源管理器右键开关）。
 - **v1.5.11**：`11.1.3-pvm3` 上的 Windows 虚拟机在空闲后再次分配内存时不再卡死（daemon 在 Windows 上不再主动调整 balloon 目标，同时保持 `free-page-reporting=on`）；耗时操作（`image fetch`、`image build`、`create`、`start`、`app install`、`qemu install`、`job --follow`）显示每一步、步内进度与剩余时间，支持 `--json` 事件流，并在创建失败时给出对应的重试或恢复命令；Ubuntu golden 镜像烘焙 Firefox 所需的内容 snap，`pvm app` 在启动前检查 snap 插槽。
 - **v1.5.10**：设置为用虚拟机 GPU 绘制的 Chromium 和 Electron 应用，在虚拟机没有 virgl GPU 时改用软件绘制照常启动，不再拒绝；`pvm qemu use --vm --virgl` 让运行中的虚拟机从下次启动起获得 GPU，PVM Desktop 和 `pvm app config --gpu gl` 会在需要时询问。
 - **v1.5.9**：`pvm app config --motion` 设置虚拟机里的程序是否播放动画（在 Windows 的兼容 CPU 上默认减少），PVM Desktop 也有自己的“动画”设置；从程序快捷方式启动时 PVM Desktop 保持自己的任务栏图标；运行中的虚拟机显示它实际运行的 qemu 构建，而不是之后更改的默认构建；虚拟机列表和虚拟机页面的应用设置保持同步。
@@ -288,12 +289,10 @@ ufw route allow in on pvmexit1 out on eth0
 高优先级：
 
 - `pvm app`：窗口更快（在客户机里缩放而不是在客户端缩放、共享内存、合成滚动）
-- PVM Desktop 界面适配：展示耗时操作的分步进度与剩余时间，以及创建失败后的重试与恢复操作（CLI、daemon 事件流与 Desktop 后端已实现）
 
 接下来：
 
-- 镜像管理：`pvm image rm` 和 `prune`、标出过时的镜像，以及 PVM Desktop 里的镜像页面
-- PVM Desktop：从安装包完整测试、自行更新、托盘图标、应用的桌面快捷方式，以及卸载目录应用
+- PVM Desktop：托盘图标
 - `pvm desktop --modern`（桌面作为宿主机窗口）成为默认（1.6.x）
 - WSL2 上的 `pvm app`
 - WHPX 上的 PerfVM：在 AMD 主机上做长时间测试

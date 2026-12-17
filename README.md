@@ -269,6 +269,7 @@ Update checks are off by default; set `update_check: true` in `~/.pvm/config.yam
 
 Recent releases (all versions are in [docs/release-notes](docs/release-notes), each with a Simplified Chinese translation):
 
+- **v1.6.0**: per-VM Passkeys / WebAuthn (`--passkeys host`, virtual USB FIDO2 `1209:F1D0` over `/dev/uhid` + `pvm.stream` with host biometric/dialog verification and encrypted per-VM vault); app desktop notification forwarding (`--notifications on|off`); multi-file and folder copy/drop for `pvm app`; `pvm image list`/`rm`/`prune` and `pvm app uninstall`; parallel `pvm exit test` across WireGuard, TCP, UDP and ICMP (`--only`) separated from `--speed` throughput tests; PVM Desktop updates (interactive Create functional settings guide, Images screen, step-by-step progress/ETA/recovery views, Exit protocol/speed tests without polling jitter, reliable Desktop self-update download, and persistent Windows Explorer menu toggle across NSIS/MSI updates).
 - **v1.5.11**: Windows VMs on `11.1.3-pvm3` no longer freeze when apps allocate memory after idle (the daemon leaves the balloon target alone on Windows while keeping `free-page-reporting=on`); long operations (`image fetch`, `image build`, `create`, `start`, `app install`, `qemu install`, `job --follow`) show every step, its own progress and time left, stream NDJSON under `--json`, and print the exact retry or recovery command on a failed create; Ubuntu golden images bake Firefox's content snaps and `pvm app` checks snap plugs before launch.
 - **v1.5.10**: Chromium and Electron apps set to draw on the VM's GPU start in software when the VM has no virgl GPU, instead of refusing; `pvm qemu use --vm --virgl` gives a running VM the GPU from its next start, and PVM Desktop and `pvm app config --gpu gl` offer it when it is needed.
 - **v1.5.9**: `pvm app config --motion` sets whether programs in a VM animate (reduced by default on the compatible CPU of Windows), and PVM Desktop has its own Animations setting; PVM Desktop keeps its own taskbar icon when started from a program's shortcut; a running VM shows the qemu build it runs, not a default changed since; App settings stay in step between the VM list and the VM page.
@@ -288,12 +289,10 @@ Recent releases (all versions are in [docs/release-notes](docs/release-notes), e
 High priority:
 
 - `pvm app`: faster windows (scaling in the guest instead of the client, shared memory, composited scrolling)
-- PVM Desktop UI for step-by-step long-operation progress, time left, and retrying or recovering a failed create (CLI, daemon event stream, and Desktop backend are implemented)
 
 Next:
 
-- image management: `pvm image rm` and `prune`, outdated images flagged, and an Images page in PVM Desktop
-- PVM Desktop: tested from the installers, updating itself, a tray icon, desktop shortcuts for apps, and uninstalling catalog apps
+- PVM Desktop: a tray icon
 - `pvm desktop --modern`, the desktop as a host window, by default (1.6.x)
 - `pvm app` on WSL2
 - PerfVM on WHPX: a long soak on an AMD host

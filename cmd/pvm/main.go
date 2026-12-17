@@ -31,8 +31,8 @@ vm:
                 (default / --modern: an xpra window with the vm's app settings; --legacy: a noVNC page in a browser)
   app           show one vm app as a host window (xpra): pvm app [dev1] -- gedit | pvm app [dev1] https://example.com
                 [--name ID] [--kiosk] [--no-attach] [--yes]; pvm app ls [vm] | stop [dev1] <id>|--all | attach [dev1]
-                pvm app config [dev1] [--clipboard off|to-guest|to-host|both] [--drop on|off] [--audio off|out|both] [--motion default|system|reduce|full]
-                [--gpu off|gl] [--scale 1|1.25|1.5|2] [--keyring off|host] [--audio-silence skip|send] [--render-cpus N]
+                pvm app config [dev1] [--clipboard off|to-guest|to-host|both] [--drop on|off] [--notifications on|off] [--audio off|out|both] [--motion default|system|reduce|full]
+                [--gpu off|gl] [--scale 1|1.25|1.5|2] [--keyring off|host] [--passkeys off|host] [--audio-silence skip|send] [--render-cpus N]
                 inside a workspace a command starts in the matching directory
                 pvm app catalog | pvm app install [dev1] <id>... [--yes] | pvm app uninstall [dev1] <id>... [-y]: manage built-in catalog apps in the vm
   default       show or set the default vm: pvm default [<vm>|--clear]; pvm image default [<distro:version>|--clear]
@@ -75,7 +75,7 @@ network:
                 split rules: pvm route add direct|proxy|internal [--domain-suffix|--domain-prefix|--domain-keyword|--cidr] <v> [--via <exit|noexit>] [--dns <srv>]
                 inspect: pvm route ls | pvm route explain dev1 example.com | pvm route rm <index>
   dns           inspect fake-ip mappings: pvm dns ls
-  exit          manage exit nodes: add (--transport auto=probe&pick fastest) | add-warp | set | ls | rm | test [--speed]
+  exit          manage exit nodes: add (--transport auto=probe&pick fastest) | add-warp | set | ls | rm | test [--only P,...] [--speed]
                 add cloudflare warp: pvm exit add-warp my-warp
                 set up a vps over ssh and add it: pvm exit deploy my-exit --ssh root@vps.example.com [--user-mode]
                 join an exit with an invite: pvm exit add my-exit --invite <pvmx1:...|->
@@ -109,7 +109,7 @@ other:
   version       print version
   skill         print the embedded pvm skill doc (install into agent skills)
   security      print the embedded security boundaries and verification guide
-  upgrade       self-upgrade and restart the daemon: pvm upgrade [--check] [--to <tag>] [--no-restart] [--no-backup] [-y] | pvm upgrade --desktop [--installer exe|msi|dmg|deb|tar.gz] [--check] [-y] | pvm upgrade --rollback [-y]
+  upgrade       self-upgrade and restart the daemon: pvm upgrade [--check] [--to <tag>] [--no-restart] [--no-backup] [-y] | pvm upgrade --desktop [--installer exe|msi|dmg|deb|tar.gz] [--to <tag>] [--check] [-y] | pvm upgrade --rollback [-y]
 
 common choices:
   images        ubuntu:26.04 | ubuntu:24.04 | debian:13 | debian:12
@@ -136,8 +136,10 @@ create options:
   --qemu BUILD  pin the vm to a QEMU build: a pvm-qemu tag or official (default: follow the default build)
   --clipboard M app clipboard sharing: off, to-guest, to-host, or both
   --drop M      app file drag-and-drop into ~/Downloads: off or on
+  --notifications M app desktop notifications forwarded to host: on or off
   --audio M     app audio: out (speakers), both (speakers + mic), or off
   --keyring M   app login keyring: off or host (auto-unlocked from host password)
+  --passkeys M  app virtual FIDO2 passkey device: off or host (host-verified vault)
   -y, --yes     skip interactive functional settings prompts and accept defaults
   --no-start    create disk and metadata without starting the vm
   --no-wait     return before cloud-init finishes
