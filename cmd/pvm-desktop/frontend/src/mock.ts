@@ -196,7 +196,7 @@ let workspaces: Workspace[] = empty
       { id: "site", vm: "apptest", mode: "copy", host_path: "C:\\Users\\me\\site", guest_path: "/workspace/site", read_only: false, last_transfer: new Date(Date.now() - 26 * 3600000).toISOString() },
     ];
 
-const settings: Settings = { default_vm: empty ? "" : "dev1", daemon_at_login: true, daemon_at_login_old: false, app_at_login: false, power: "auto" };
+const settings: Settings = { default_vm: empty ? "" : "dev1", daemon_at_login: true, daemon_at_login_old: false, app_at_login: false, power: "auto", explorer_menu: true };
 
 const noQEMU = scene === "noqemu" || scene === "installing";
 const tag = "11.1.3-pvm1";
@@ -255,6 +255,7 @@ const state: State = {
   cli_path: "pvm",
   bundled_cli: true,
   xpra_available: scene !== "noxpra",
+  explorer_menu_supported: true,
 };
 
 // setDefault makes a build the default, as pvm qemu use does.
@@ -1603,6 +1604,28 @@ const backend: Backend = {
   AuditVM: (vm) => one("Audit " + vm, "pvm audit " + vm + " --privacy", ["ports: 2 maps on 127.0.0.1", "clipboard: off", "tz: Asia/Tokyo matches the exit"]),
   ExportDiag: (path, offline) => one("Export diagnostics", "pvm diag " + path + (offline ? " --offline" : ""), ["wrote " + path]),
   CheckForUpgrade: () => one("Check for updates", "pvm upgrade --check", ["pvm is up to date"]),
+  DesktopUpgrade: async () => ({
+    current: "v1.6.0",
+    latest: "",
+    available: false,
+    installer_kind: "exe",
+    asset_name: "pvm_windows_amd64_setup.exe",
+    downloaded_path: "",
+    can_auto_apply: true,
+  }),
+  UpgradeCLI: () => one("Upgrade pvm CLI", "pvm upgrade -y", ["already up to date"]),
+  DownloadDesktopUpgrade: () => one("Download PVM Desktop update", "pvm upgrade --desktop -y", ["verified and saved pvm_windows_amd64_setup.exe"]),
+  ApplyDesktopUpgrade: async () => undefined,
+  UninstallApp: (vm, id, _start, confirmed) => {
+    if (!confirmed) return refuse("uninstalling " + id + " from " + vm + " was not confirmed");
+    return one("Uninstall " + id + " from " + vm, "pvm app uninstall " + vm + " " + id + " -y", ["uninstalled " + id + " from " + vm], () => {
+      installed[vm] = (installed[vm] ?? []).filter((x) => x !== id);
+    });
+  },
+  SetExplorerMenu: async (on) => {
+    settings.explorer_menu = on;
+  },
+  PendingWorkspace: async () => "",
 };
 
 interface Past {
@@ -1740,6 +1763,8 @@ export function install(): void {
     onTaskOutput: (callback) => void outputListeners.push(callback),
     windowIsMinimised: async () => document.hidden,
     onLaunch: () => undefined,
+    onState: () => undefined,
+    onWorkspace: () => undefined,
     showWindow: () => undefined,
     minimiseWindow: () => undefined,
     toggleMaximised: () => undefined,

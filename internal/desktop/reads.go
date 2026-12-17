@@ -589,6 +589,9 @@ type Settings struct {
 	// Power is config.yaml's power: auto schedules VMs by load, off runs
 	// them at full speed.
 	Power string `json:"power"`
+	// ExplorerMenu is whether the Windows Explorer "Create PVM workspace"
+	// context menu is registered under HKCU.
+	ExplorerMenu bool `json:"explorer_menu"`
 }
 
 func (a *App) Settings() (Settings, error) {
@@ -609,6 +612,11 @@ func (a *App) Settings() (Settings, error) {
 	s.DaemonAtLoginOld = s.DaemonAtLogin && a.sys.daemonTaskOld()
 	if s.AppAtLogin, err = a.sys.appAtLogin(); err != nil {
 		return Settings{}, err
+	}
+	if a.sys.explorerMenu != nil {
+		if on, err := a.sys.explorerMenu(); err == nil {
+			s.ExplorerMenu = on
+		}
 	}
 	return s, nil
 }

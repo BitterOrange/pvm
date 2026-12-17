@@ -34,7 +34,7 @@ vm:
                 pvm app config [dev1] [--clipboard off|to-guest|to-host|both] [--drop on|off] [--audio off|out|both] [--motion default|system|reduce|full]
                 [--gpu off|gl] [--scale 1|1.25|1.5|2] [--keyring off|host] [--audio-silence skip|send] [--render-cpus N]
                 inside a workspace a command starts in the matching directory
-                pvm app catalog | pvm app install [dev1] <id>... [--yes]: install built-in catalog apps in the vm
+                pvm app catalog | pvm app install [dev1] <id>... [--yes] | pvm app uninstall [dev1] <id>... [-y]: manage built-in catalog apps in the vm
   default       show or set the default vm: pvm default [<vm>|--clear]; pvm image default [<distro:version>|--clear]
   autostart     vms that start when the daemon starts at login: pvm autostart [<vm> on|off]
   power         schedule vms by load (windows): pvm power [auto|off]; idle vms run in eco on efficiency
@@ -109,7 +109,7 @@ other:
   version       print version
   skill         print the embedded pvm skill doc (install into agent skills)
   security      print the embedded security boundaries and verification guide
-  upgrade       self-upgrade and restart the daemon: pvm upgrade [--check] [--to <tag>] [--no-restart] [--no-backup] [-y] | pvm upgrade --rollback [-y]
+  upgrade       self-upgrade and restart the daemon: pvm upgrade [--check] [--to <tag>] [--no-restart] [--no-backup] [-y] | pvm upgrade --desktop [--installer exe|msi|dmg|deb|tar.gz] [--check] [-y] | pvm upgrade --rollback [-y]
 
 common choices:
   images        ubuntu:26.04 | ubuntu:24.04 | debian:13 | debian:12

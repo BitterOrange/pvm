@@ -241,6 +241,17 @@ Section "pvm"
   ${If} ${Errors}
     Abort "cannot create the Start menu shortcut ${DESKTOP_LNK}"
   ${EndIf}
+
+  ; Explorer context menu: "Create PVM workspace" on folders and folder background.
+  ; %V\. prevents drive roots (e.g. C:\) from escaping the closing quote.
+  WriteRegStr HKCU "Software\Classes\Directory\shell\pvm.workspace" "" "Create PVM workspace"
+  WriteRegStr HKCU "Software\Classes\Directory\shell\pvm.workspace" "MUIVerb" "Create PVM workspace"
+  WriteRegStr HKCU "Software\Classes\Directory\shell\pvm.workspace" "Icon" "$INSTDIR\pvm-desktop.exe,0"
+  WriteRegStr HKCU "Software\Classes\Directory\shell\pvm.workspace\command" "" '"$INSTDIR\pvm-desktop.exe" --workspace "%V\."'
+  WriteRegStr HKCU "Software\Classes\Directory\Background\shell\pvm.workspace" "" "Create PVM workspace"
+  WriteRegStr HKCU "Software\Classes\Directory\Background\shell\pvm.workspace" "MUIVerb" "Create PVM workspace"
+  WriteRegStr HKCU "Software\Classes\Directory\Background\shell\pvm.workspace" "Icon" "$INSTDIR\pvm-desktop.exe,0"
+  WriteRegStr HKCU "Software\Classes\Directory\Background\shell\pvm.workspace\command" "" '"$INSTDIR\pvm-desktop.exe" --workspace "%V\."'
 SectionEnd
 
 ; Removes only what the installer placed, and the value PVM Desktop writes
@@ -257,6 +268,8 @@ Section "Uninstall"
 
   Delete "${DESKTOP_LNK}"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "pvm-desktop"
+  DeleteRegKey HKCU "Software\Classes\Directory\shell\pvm.workspace"
+  DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\pvm.workspace"
   Delete "$INSTDIR\pvm-desktop.exe"
   Delete "$INSTDIR\pvm.exe"
   RMDir /r "$INSTDIR\xpra"

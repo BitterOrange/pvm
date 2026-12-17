@@ -254,6 +254,33 @@ func (c *Client) GetStreamContext(ctx context.Context, path string) (*http.Respo
 	return resp, nil
 }
 
+// Events subscribes to GET /v1/events until ctx is cancelled or the stream
+// closes, calling onEvent for each state-change event.
+func (c *Client) Events(ctx context.Context, onEvent func()) error {
+	req, err := http.NewRequestWithContext(ctx, "GET", "http://d/v1/events", nil)
+	if err != nil {
+		return err
+	}
+	c.setAuthHeader(req)
+	streamClient := &http.Client{Transport: c.http.Transport}
+	resp, err := streamClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return decodeResp(resp, nil)
+	}
+	sc := bufio.NewScanner(resp.Body)
+	for sc.Scan() {
+		var ev stateEvent
+		if json.Unmarshal(sc.Bytes(), &ev) == nil && ev.Type == "state" && onEvent != nil {
+			onEvent()
+		}
+	}
+	return sc.Err()
+}
+
 func (c *Client) getCtx(ctx context.Context, path string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, "GET", "http://d"+path, nil)
 	if err != nil {

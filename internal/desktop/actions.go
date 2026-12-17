@@ -24,7 +24,7 @@ import (
 // with such a name cannot be named there.
 var (
 	routeWords = []string{"ls", "add", "rm", "default", "explain"}
-	appWords   = []string{"ls", "list", "stop", "attach", "config", "catalog", "install"}
+	appWords   = []string{"ls", "list", "stop", "attach", "config", "catalog", "install", "uninstall"}
 )
 
 func checkVM(name string) error { return vm.ValidateName(name) }
@@ -1329,4 +1329,39 @@ func (a *App) PruneImages(confirmed bool) (Task, error) {
 		return Task{}, errors.New("pruning images was not confirmed")
 	}
 	return a.runTask("Prune unused images", one("image", "prune", "-y")), nil
+}
+
+// UninstallApp removes one catalog app from a VM without deleting user data
+// under ~. It starts the VM first when start is set.
+func (a *App) UninstallApp(vmName, id string, start, confirmed bool) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if err := checkVMNot(vmName, "app", appWords); err != nil {
+		return Task{}, err
+	}
+	if !apps.ValidID(id) {
+		return Task{}, fmt.Errorf("invalid app id %q", id)
+	}
+	if !confirmed {
+		return Task{}, fmt.Errorf("uninstalling %s from %s was not confirmed", id, vmName)
+	}
+	steps, err := a.upSteps(vmName, start)
+	if err != nil {
+		return Task{}, err
+	}
+	steps = append(steps, one("app", "uninstall", vmName, id, "-y")...)
+	return a.runTask("Uninstall "+id+" from "+vmName, steps), nil
+}
+
+// SetExplorerMenu enables or disables the Windows Explorer "Create PVM workspace"
+// context menu entry under HKCU.
+func (a *App) SetExplorerMenu(on bool) error {
+	if err := a.native(); err != nil {
+		return err
+	}
+	if a.sys.setExplorerMenu == nil {
+		return errors.New("Windows Explorer integration is only supported on Windows")
+	}
+	return a.sys.setExplorerMenu(on)
 }

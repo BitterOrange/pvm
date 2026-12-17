@@ -16,7 +16,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-//go:embed prologue.sh */app.yaml */install.sh
+//go:embed prologue.sh */app.yaml */install.sh */uninstall.sh
 var files embed.FS
 
 // idRe is the daemon's app id rule.
@@ -38,6 +38,9 @@ type App struct {
 	// Script installs the app. It runs as root under bash in the VM, with
 	// PVM_USER set to the VM user, and leaves an installed app as it is.
 	Script string `yaml:"-" json:"-"`
+	// UninstallScript removes the app's system packages/binaries without
+	// deleting the VM user's personal data under ~.
+	UninstallScript string `yaml:"-" json:"-"`
 }
 
 var catalog = sync.OnceValue(func() []App {
@@ -145,6 +148,14 @@ func load(fsys fs.FS) ([]App, error) {
 		}
 		// a checkout that converts line endings must not reach bash
 		a.Script = strings.ReplaceAll(string(prologue)+string(script), "\r", "")
+		unscript, err := fs.ReadFile(fsys, a.ID+"/uninstall.sh")
+		if err != nil {
+			return nil, err
+		}
+		if len(bytes.TrimSpace(unscript)) == 0 {
+			return nil, fmt.Errorf("%s/uninstall.sh is empty", a.ID)
+		}
+		a.UninstallScript = strings.ReplaceAll(string(prologue)+string(unscript), "\r", "")
 		list = append(list, a)
 	}
 	return list, nil
