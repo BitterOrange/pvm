@@ -377,6 +377,7 @@ function request(): CreateRequest {
       audio: changed("audio"),
       audio_silence: changed("audio_silence"),
       keyring: changed("keyring"),
+      passkeys: "",
       gpu: changed("gpu"),
       motion: changed("motion"),
       motion_mode: "",

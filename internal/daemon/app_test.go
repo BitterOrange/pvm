@@ -413,16 +413,16 @@ func TestAppConfigRoutes(t *testing.T) {
 		}
 		return strings.TrimSpace(rr.Body.String())
 	}
-	if got, want := call("GET", ""), `{"audio":"out","audio_silence":"skip","clipboard":"off","drop":false,"gpu":"off","keyring":"off","motion":"default","motion_mode":"system","notifications":false,"render_cpus":2,"scale":1,"virgl":false,"virgl_next":false}`; got != want {
+	if got, want := call("GET", ""), `{"audio":"out","audio_silence":"skip","clipboard":"off","drop":false,"gpu":"off","keyring":"off","motion":"default","motion_mode":"system","notifications":false,"passkeys":"off","render_cpus":2,"scale":1,"virgl":false,"virgl_next":false}`; got != want {
 		t.Errorf("a vm without app state: %s, want %s", got, want)
 	}
 	// PUT also says whether a client, or pvm desktop's, is attached, to
 	// attach it again; with none, a new scale moves no window
-	set := call("PUT", `{"clipboard":"both","drop":true,"notifications":true,"audio":"off","audio_silence":"send","render_cpus":0,"scale":1.25,"keyring":"host","gpu":"gl"}`)
-	if got := call("GET", ""); set != `{"attached":false,"audio":"off","audio_silence":"send","clipboard":"both","desktop_attached":false,"drop":true,"gpu":"gl","keyring":"host","motion":"default","motion_mode":"system","notifications":true,"render_cpus":0,"scale":1.25,"virgl":false,"virgl_next":false}` || got != `{"audio":"off","audio_silence":"send","clipboard":"both","drop":true,"gpu":"gl","keyring":"host","motion":"default","motion_mode":"system","notifications":true,"render_cpus":0,"scale":1.25,"virgl":false,"virgl_next":false}` {
+	set := call("PUT", `{"clipboard":"both","drop":true,"notifications":true,"audio":"off","audio_silence":"send","render_cpus":0,"scale":1.25,"keyring":"host","passkeys":"host","gpu":"gl"}`)
+	if got := call("GET", ""); set != `{"attached":false,"audio":"off","audio_silence":"send","clipboard":"both","desktop_attached":false,"drop":true,"gpu":"gl","keyring":"host","motion":"default","motion_mode":"system","notifications":true,"passkeys":"host","render_cpus":0,"scale":1.25,"virgl":false,"virgl_next":false}` || got != `{"audio":"off","audio_silence":"send","clipboard":"both","drop":true,"gpu":"gl","keyring":"host","motion":"default","motion_mode":"system","notifications":true,"passkeys":"host","render_cpus":0,"scale":1.25,"virgl":false,"virgl_next":false}` {
 		t.Errorf("after the change: GET %s, PUT answered %s", got, set)
 	}
-	if got := call("PUT", `{"render_cpus":4}`); got != `{"attached":false,"audio":"off","audio_silence":"send","clipboard":"both","desktop_attached":false,"drop":true,"gpu":"gl","keyring":"host","motion":"default","motion_mode":"system","notifications":true,"render_cpus":4,"scale":1.25,"virgl":false,"virgl_next":false}` {
+	if got := call("PUT", `{"render_cpus":4}`); got != `{"attached":false,"audio":"off","audio_silence":"send","clipboard":"both","desktop_attached":false,"drop":true,"gpu":"gl","keyring":"host","motion":"default","motion_mode":"system","notifications":true,"passkeys":"host","render_cpus":4,"scale":1.25,"virgl":false,"virgl_next":false}` {
 		t.Errorf("render cpus 4: %s", got)
 	}
 	if got := call("PUT", `{"motion":"reduce"}`); !strings.Contains(got, `"motion":"reduce","motion_mode":"reduce"`) {
@@ -432,11 +432,11 @@ func TestAppConfigRoutes(t *testing.T) {
 		t.Errorf("motion default: %s", got)
 	}
 	// the defaults are not stored
-	if got := call("PUT", `{"notifications":false,"audio_silence":"skip","scale":1,"gpu":"off"}`); !strings.Contains(got, `"notifications":false`) || !strings.Contains(got, `"audio_silence":"skip"`) || !strings.Contains(got, `"scale":1,`) || !strings.Contains(got, `"gpu":"off"`) {
-		t.Errorf("notifications false, audio silence skip, scale 1, gpu off: %s", got)
+	if got := call("PUT", `{"notifications":false,"passkeys":"off","audio_silence":"skip","scale":1,"gpu":"off"}`); !strings.Contains(got, `"notifications":false`) || !strings.Contains(got, `"passkeys":"off"`) || !strings.Contains(got, `"audio_silence":"skip"`) || !strings.Contains(got, `"scale":1,`) || !strings.Contains(got, `"gpu":"off"`) {
+		t.Errorf("notifications false, passkeys off, audio silence skip, scale 1, gpu off: %s", got)
 	}
-	if st, err := s.loadAppState("dev1"); err != nil || st.Notifications || st.AudioSilence != "" || st.Scale != 0 || st.GPU != "" {
-		t.Errorf("stored notifications %v, audio silence %q, scale %v, gpu %q, %v; want the defaults left out", st.Notifications, st.AudioSilence, st.Scale, st.GPU, err)
+	if st, err := s.loadAppState("dev1"); err != nil || st.Notifications || st.Passkeys != "" || st.AudioSilence != "" || st.Scale != 0 || st.GPU != "" {
+		t.Errorf("stored notifications %v, passkeys %q, audio silence %q, scale %v, gpu %q, %v; want the defaults left out", st.Notifications, st.Passkeys, st.AudioSilence, st.Scale, st.GPU, err)
 	}
 	if got := call("PUT", `{"scale":2}`); !strings.Contains(got, `"scale":2,`) {
 		t.Errorf("scale 2: %s", got)
@@ -447,7 +447,7 @@ func TestAppConfigRoutes(t *testing.T) {
 	if st, err := s.loadAppState("dev1"); err != nil || st.Keyring != "off" {
 		t.Errorf("stored keyring %q, %v; want off kept", st.Keyring, err)
 	}
-	for body, flag := range map[string]string{`{"render_cpus":-1}`: "--render-cpus", `{"render_cpus":257}`: "--render-cpus", `{"audio_silence":"loud"}`: "--audio-silence", `{"scale":1.75}`: "--scale must be 1, 1.25, 1.5 or 2", `{"scale":0}`: "--scale", `{"scale":"2"}`: "bad request", `{"keyring":"plain"}`: "--keyring must be one of off, host", `{"gpu":"vulkan"}`: "--gpu must be one of off, gl", `{"motion":"slow"}`: "--motion must be one of default, system, reduce, full"} {
+	for body, flag := range map[string]string{`{"render_cpus":-1}`: "--render-cpus", `{"render_cpus":257}`: "--render-cpus", `{"audio_silence":"loud"}`: "--audio-silence", `{"scale":1.75}`: "--scale must be 1, 1.25, 1.5 or 2", `{"scale":0}`: "--scale", `{"scale":"2"}`: "bad request", `{"keyring":"plain"}`: "--keyring must be one of off, host", `{"passkeys":"usb"}`: "--passkeys must be one of off, host", `{"gpu":"vulkan"}`: "--gpu must be one of off, gl", `{"motion":"slow"}`: "--motion must be one of default, system, reduce, full"} {
 		rr := httptest.NewRecorder()
 		s.handler().ServeHTTP(rr, httptest.NewRequest("PUT", "/v1/vms/dev1/apps/config", strings.NewReader(body)))
 		if rr.Code != 400 || !strings.Contains(rr.Body.String(), flag) {

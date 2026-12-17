@@ -175,6 +175,7 @@ pvm_snap_watch_pid=$!
 `)
 	b.WriteString("snap install firefox\n")
 	b.WriteString(SnapContentFunc + "snap_content firefox\n")
+	b.WriteString("snap connect firefox:u2f-devices || true\n")
 	b.WriteString("pvm_stop_snap_watch\ntrap - EXIT\n")
 	return b.String()
 }
@@ -312,6 +313,10 @@ echo "[provision] configuring sshd admission limits..."
 install -d -m 0755 /etc/ssh/sshd_config.d
 printf 'MaxStartups 64:30:128\n' > /etc/ssh/sshd_config.d/10-pvm-max-startups.conf
 chmod 0644 /etc/ssh/sshd_config.d/10-pvm-max-startups.conf
+
+install -d -m 0755 /etc/modules-load.d
+printf 'uhid\n' > /etc/modules-load.d/pvm-uhid.conf
+chmod 0644 /etc/modules-load.d/pvm-uhid.conf
 
 echo "[provision] cleaning up and preparing image for cloning..."
 # scrub machine-specific state so clones re-run cloud-init cleanly

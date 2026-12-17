@@ -267,7 +267,7 @@ func createStepSpecs(noStart bool) []progress.StepSpec {
 	return specs
 }
 
-func formatCreateRetryCmd(name, spec, user string, cpus, mem, disk int, noStart, noWait, bare bool, tz, locale, gitEmail, gitName, share string, smbiosSpoof bool, qemuBuild string, virgl bool, clipboard, drop, notifications, audio, keyring string) string {
+func formatCreateRetryCmd(name, spec, user string, cpus, mem, disk int, noStart, noWait, bare bool, tz, locale, gitEmail, gitName, share string, smbiosSpoof bool, qemuBuild string, virgl bool, clipboard, drop, notifications, audio, keyring, passkeys string) string {
 	parts := []string{"pvm", "create", "--name", name, "--image", spec, "--user", user}
 	if cpus > 0 {
 		parts = append(parts, "--cpus", strconv.Itoa(cpus))
@@ -325,6 +325,9 @@ func formatCreateRetryCmd(name, spec, user string, cpus, mem, disk int, noStart,
 	}
 	if keyring != "" {
 		parts = append(parts, "--keyring", keyring)
+	}
+	if passkeys != "" {
+		parts = append(parts, "--passkeys", passkeys)
 	}
 	for i, a := range parts {
 		if strings.ContainsAny(a, " \t") {
@@ -384,6 +387,7 @@ func CmdCreate(args []string) int {
 	notifications := fs.String("notifications", "", "app notifications forwarded to host OS: off or on")
 	audio := fs.String("audio", "", "app audio: out (speakers), both (speakers + host mic) or off")
 	keyring := fs.String("keyring", "", "app login keyring: off or host (unlocked automatically from host password)")
+	passkeys := fs.String("passkeys", "", "app passkeys (WebAuthn / FIDO2): off or host (per-VM host vault with host verification)")
 	yes := fs.Bool("y", false, "skip interactive functional settings prompts and accept defaults")
 	yesLong := fs.Bool("yes", false, "skip interactive functional settings prompts and accept defaults")
 	pos, err := parseInterleaved(fs, args)
@@ -410,7 +414,7 @@ func CmdCreate(args []string) int {
 	if err := vm.ValidateName(*name); err != nil {
 		return failErr(err)
 	}
-	if err := validateCreateAppConfig(*clipboard, *drop, *notifications, *audio, *keyring); err != nil {
+	if err := validateCreateAppConfig(*clipboard, *drop, *notifications, *audio, *keyring, *passkeys); err != nil {
 		return failErr(err)
 	}
 	if *user == "" {
@@ -420,8 +424,8 @@ func CmdCreate(args []string) int {
 		*user = promptUsername()
 	}
 	skipPrompt := *yes || *yesLong
-	if stdinIsTTY() && !jsonOutput && !skipPrompt && *clipboard == "" && *drop == "" && *notifications == "" && *audio == "" && *keyring == "" {
-		*clipboard, *drop, *notifications, *audio, *keyring = promptCreateAppSettings(os.Stdin, os.Stdout)
+	if stdinIsTTY() && !jsonOutput && !skipPrompt && *clipboard == "" && *drop == "" && *notifications == "" && *audio == "" && *keyring == "" && *passkeys == "" {
+		*clipboard, *drop, *notifications, *audio, *keyring, *passkeys = promptCreateAppSettings(os.Stdin, os.Stdout)
 	}
 
 	p, err := mustPaths()
@@ -434,7 +438,7 @@ func CmdCreate(args []string) int {
 			return failErr(err)
 		}
 	}
-	retryCmd := formatCreateRetryCmd(*name, spec, *user, *cpus, *mem, *disk, *noStart, *noWait, *bare, *tz, *locale, *gitEmail, *gitName, *share, *smbiosSpoof, *qemuBuild, *virgl, *clipboard, *drop, *notifications, *audio, *keyring)
+	retryCmd := formatCreateRetryCmd(*name, spec, *user, *cpus, *mem, *disk, *noStart, *noWait, *bare, *tz, *locale, *gitEmail, *gitName, *share, *smbiosSpoof, *qemuBuild, *virgl, *clipboard, *drop, *notifications, *audio, *keyring, *passkeys)
 	renderer := NewProgressRenderer("Create "+*name, jsonOutput)
 	hist := progress.NewHistory(p.StepTimes(), p.StepTimesLock())
 	tr := progress.NewTracker("create", *name, createStepSpecs(*noStart), hist, renderer.Emit)
@@ -693,7 +697,7 @@ func CmdCreate(args []string) int {
 	}
 
 	if finalEv != nil {
-		if appBody := createAppConfigBody(*clipboard, *drop, *notifications, *audio, *keyring); len(appBody) > 0 {
+		if appBody := createAppConfigBody(*clipboard, *drop, *notifications, *audio, *keyring, *passkeys); len(appBody) > 0 {
 			if err := c.Put("/v1/vms/"+*name+"/apps/config", appBody, nil); err != nil {
 				if !jsonOutput {
 					fmt.Fprintf(os.Stderr, "warning: vm %s was created, but applying app settings failed: %v\n", *name, err)
@@ -715,7 +719,7 @@ func CmdCreate(args []string) int {
 	return failCreate(tr.ActiveStep(), "create_failed", "daemon closed create stream without result", "restart", c.Get("/v1/vms/"+*name, &vmInfoView{}) == nil)
 }
 
-func validateCreateAppConfig(clipboard, drop, notifications, audio, keyring string) error {
+func validateCreateAppConfig(clipboard, drop, notifications, audio, keyring, passkeys string) error {
 	switch clipboard {
 	case "", "off", "to-guest", "to-host", "both":
 	default:
@@ -741,10 +745,15 @@ func validateCreateAppConfig(clipboard, drop, notifications, audio, keyring stri
 	default:
 		return fmt.Errorf("invalid --keyring %q (want off or host)", keyring)
 	}
+	switch passkeys {
+	case "", "off", "host":
+	default:
+		return fmt.Errorf("invalid --passkeys %q (want off or host)", passkeys)
+	}
 	return nil
 }
 
-func createAppConfigBody(clipboard, drop, notifications, audio, keyring string) map[string]any {
+func createAppConfigBody(clipboard, drop, notifications, audio, keyring, passkeys string) map[string]any {
 	body := map[string]any{}
 	if clipboard != "" && clipboard != "off" {
 		body["clipboard"] = clipboard
@@ -761,12 +770,15 @@ func createAppConfigBody(clipboard, drop, notifications, audio, keyring string) 
 	if keyring != "" && keyring != "off" {
 		body["keyring"] = keyring
 	}
+	if passkeys != "" && passkeys != "off" {
+		body["passkeys"] = passkeys
+	}
 	return body
 }
 
 // promptCreateAppSettings interactively asks for common VM app settings
-// (clipboard, file drop, notifications, audio, keyring) with explanations and recommendations.
-func promptCreateAppSettings(in io.Reader, out io.Writer) (clipboard, drop, notifications, audio, keyring string) {
+// (clipboard, file drop, notifications, audio, keyring, passkeys) with explanations and recommendations.
+func promptCreateAppSettings(in io.Reader, out io.Writer) (clipboard, drop, notifications, audio, keyring, passkeys string) {
 	r := bufio.NewReader(in)
 	ask := func(prompt string) string {
 		fmt.Fprint(out, prompt)
@@ -775,17 +787,17 @@ func promptCreateAppSettings(in io.Reader, out io.Writer) (clipboard, drop, noti
 	}
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "Functional settings (can be changed later with `pvm app config`):")
-	fmt.Fprintln(out, "  [1] Recommended desktop  clipboard=both, drop=on, notifications=on, audio=out, keyring=host")
-	fmt.Fprintln(out, "      (copy/paste, drag-and-drop to ~/Downloads, host notifications, VM speakers only, auto-unlocked keyring)")
-	fmt.Fprintln(out, "  [2] Strict isolation     clipboard=off, drop=off, notifications=off, audio=out, keyring=off  (CLI default)")
-	fmt.Fprintln(out, "      (no shared clipboard, file drop, notifications, microphone, or host-stored keyring)")
+	fmt.Fprintln(out, "  [1] Recommended desktop  clipboard=both, drop=on, notifications=on, audio=out, keyring=host, passkeys=host")
+	fmt.Fprintln(out, "      (copy/paste, drag-and-drop to ~/Downloads, host notifications, VM speakers only, auto-unlocked keyring, per-VM passkeys)")
+	fmt.Fprintln(out, "  [2] Strict isolation     clipboard=off, drop=off, notifications=off, audio=out, keyring=off, passkeys=off  (CLI default)")
+	fmt.Fprintln(out, "      (no shared clipboard, file drop, notifications, microphone, host-stored keyring, or passkeys)")
 	fmt.Fprintln(out, "  [3] Customize each setting")
 	choice := ask("Choose preset [1/2/3, Enter=2]: ")
 	switch choice {
 	case "1":
-		return "both", "on", "on", "out", "host"
+		return "both", "on", "on", "out", "host", "host"
 	case "", "2":
-		return "", "", "", "", ""
+		return "", "", "", "", "", ""
 	}
 
 	fmt.Fprintln(out)
@@ -838,7 +850,17 @@ func promptCreateAppSettings(in io.Reader, out io.Writer) (clipboard, drop, noti
 	default:
 		keyring = "off"
 	}
-	return clipboard, drop, notifications, audio, keyring
+
+	fmt.Fprintln(out, "6) Passkeys (WebAuthn / FIDO2 sign-in in guest browsers, isolated per VM on host):")
+	fmt.Fprintln(out, "   host (per-VM encrypted vault on host with host verification on every use; recommended)")
+	fmt.Fprintln(out, "   off  (no virtual passkey device exposed to the VM)")
+	switch v := ask("   Passkeys [host/off, Enter=host]: "); v {
+	case "", "y", "yes", "host":
+		passkeys = "host"
+	default:
+		passkeys = "off"
+	}
+	return clipboard, drop, notifications, audio, keyring, passkeys
 }
 
 func promptUsername() string {

@@ -281,6 +281,11 @@ Measured: dev1 moved to `host` with its keyring items and Claude's sign-in intac
 
 The synchronous OSCrypt is also what Electron's `safeStorage` uses, and with `BASIC_TEXT` it reports itself unavailable. Claude Desktop then logged `safeStorage not available, tokens will not persist`, could not keep its allowlist cache or its link signing key, and fetched new tokens at every start. The server script therefore puts `XDG_CURRENT_DESKTOP=XFCE`, the VM's desktop, in the user manager's environment, where the app units take it from; for Xfce Chromium selects the Secret Service. Measured in dev1 with `host`: the `login` keyring got a `Claude Safe Storage` item, the errors were gone, and the next start loaded the token cache without a new authorization.
 
+### Notifications and Passkeys
+
+- **Notifications (`--notifications on|off`)**: Xpra keeps `--notifications=no` so guest notifications never bypass policy. When enabled, the host Xpra attach process opens `notify` (or `notify:desktop`) over `pvm.stream`, and the guest agent spawns a minimal `org.freedesktop.Notifications` D-Bus service on the display's session bus that emits newline-delimited JSON alerts. The host sanitizes, truncates, rate-limits, prefixes `[<vm>]`, and delivers them via the host OS notification API.
+- **Passkeys (`--passkeys off|host`)**: When enabled, the daemon opens `fido:<uid>` over `pvm.stream` directly (not exposed on the HTTP stream endpoint) and runs a pure-Go CTAP 2.0 (`FIDO_2_0`) authenticator (`internal/fido2`) backed by a per-VM AES-256-GCM vault (`passkeys.enc` + `passkeys.secret`). The guest agent creates a `/dev/uhid` FIDO HID device (`1209:F1D0`), writes `/etc/udev/rules.d/69-pvm-passkey.rules`, grants `/dev/hidraw*` to the VM user (`0600`), and connects `firefox:u2f-devices` for Ubuntu's Firefox snap. While waiting for host OS user verification (Windows Hello / macOS LocalAuthentication / Linux dialog), `ServeHID` sends `CTAPHID_KEEPALIVE` (`UPNEEDED`) every 200ms so guest browsers do not time out.
+
 ### Launch time
 
 `pvm app` took 6 seconds to show Thunar and 9 to show Firefox with the client running, and 16 to 19 seconds when it had to start the Xpra server and client (e2e img2 on WHPX, Windows host). Where it went, and what changed:

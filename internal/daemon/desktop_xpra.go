@@ -163,6 +163,7 @@ func (s *Server) handleDesktopXpra(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, fmt.Errorf("start xpra desktop server in %s: %v%s", spec.Name, err, indentOutput(out)))
 		return
 	}
+	s.syncPasskeyBridge(spec)
 	if cwd != "" {
 		if out, err := s.guestRunCtx(ctx, spec, desktopWorkspaceFilesScript(cwd, cwdRoot)); err != nil {
 			log.Printf("desktop %s: open workspace folder %s: %v%s", spec.Name, cwd, err, indentOutput(out))

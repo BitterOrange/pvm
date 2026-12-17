@@ -93,6 +93,10 @@ type appState struct {
 	// next server start moves pvm's earlier empty-password keyring to
 	// host, and records off for a VM without one.
 	Keyring string `json:"keyring,omitempty"`
+	// Passkeys is off (the default) or host (exposes a per-VM virtual
+	// FIDO2/WebAuthn token backed by an encrypted vault on the host with
+	// host OS user verification on every operation).
+	Passkeys string `json:"passkeys,omitempty"`
 	// GPU is how Chromium and Electron apps draw: off (the default, in
 	// software) or gl (on the virgl GPU).
 	GPU string `json:"gpu,omitempty"`
@@ -117,6 +121,15 @@ func (st *appState) keyring() string {
 		return "off"
 	}
 	return st.Keyring
+}
+
+var passkeyModes = []string{"off", "host"}
+
+func (st *appState) passkeys() string {
+	if st.Passkeys == "" {
+		return "off"
+	}
+	return st.Passkeys
 }
 
 // appScales are the window scales offered. At 1.25 the VM draws its
@@ -209,7 +222,7 @@ done
 
 // policy is the answer of the app config routes, with the defaults named.
 func (st *appState) policy() map[string]any {
-	return map[string]any{"clipboard": st.clipboard(), "drop": st.Drop, "notifications": st.Notifications, "audio": st.audio(), "audio_silence": st.audioSilence(), "render_cpus": st.renderCPUs(), "scale": st.scale(), "keyring": st.keyring(), "gpu": st.gpu()}
+	return map[string]any{"clipboard": st.clipboard(), "drop": st.Drop, "notifications": st.Notifications, "audio": st.audio(), "audio_silence": st.audioSilence(), "render_cpus": st.renderCPUs(), "scale": st.scale(), "keyring": st.keyring(), "passkeys": st.passkeys(), "gpu": st.gpu()}
 }
 
 // clipToGuest reports whether host clipboard content may enter the VM.
@@ -1007,6 +1020,7 @@ func (s *Server) ensureAppServer(ctx context.Context, spec *vm.Spec, st *appStat
 	if err != nil {
 		return fmt.Errorf("start xpra server in %s: %v%s", spec.Name, err, indentOutput(out))
 	}
+	s.syncPasskeyBridge(spec)
 	return nil
 }
 
@@ -1051,6 +1065,7 @@ func (s *Server) stopAppForward(name string) {
 // would otherwise keep reconnecting to a VM that is gone, with a window
 // left on the host.
 func (s *Server) closeAppClients(spec *vm.Spec) {
+	s.stopPasskeyBridge(spec.Name)
 	s.closeDesktopXpra(spec)
 	s.apps.mu.Lock()
 	f := s.apps.fwd[spec.Name]
@@ -1072,6 +1087,7 @@ func (s *Server) closeAppClients(spec *vm.Spec) {
 // recorded ports, so attached clients reconnect after a daemon restart.
 func (s *Server) recoverAppForwards(specs []*vm.Spec) {
 	for _, spec := range specs {
+		s.syncPasskeyBridge(spec)
 		st, err := s.loadAppState(spec.Name)
 		if err != nil || st.Port == 0 || len(st.Apps) == 0 {
 			continue
@@ -1436,6 +1452,7 @@ func (s *Server) handleAppStop(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
+	s.syncPasskeyBridge(spec)
 	if len(st.Apps) == 0 {
 		// the last app is gone: the server and its client go too
 		if vmUp {
@@ -1519,6 +1536,7 @@ func (s *Server) handleAppConfig(w http.ResponseWriter, r *http.Request) {
 		RenderCPUs    *int     `json:"render_cpus"`
 		Scale         *float64 `json:"scale"`
 		Keyring       string   `json:"keyring"`
+		Passkeys      string   `json:"passkeys"`
 		GPU           string   `json:"gpu"`
 		Motion        string   `json:"motion"`
 	}
@@ -1600,6 +1618,16 @@ func (s *Server) handleAppConfig(w http.ResponseWriter, r *http.Request) {
 		// off is kept too: a decided VM is never moved to host
 		st.Keyring = req.Keyring
 	}
+	if req.Passkeys != "" {
+		if !slices.Contains(passkeyModes, req.Passkeys) {
+			writeErr(w, 400, fmt.Errorf("--passkeys must be one of %s", strings.Join(passkeyModes, ", ")))
+			return
+		}
+		st.Passkeys = req.Passkeys
+		if st.Passkeys == "off" {
+			st.Passkeys = ""
+		}
+	}
 	if req.GPU != "" {
 		if !slices.Contains(gpuModes, req.GPU) {
 			writeErr(w, 400, fmt.Errorf("--gpu must be one of %s", strings.Join(gpuModes, ", ")))
@@ -1624,6 +1652,7 @@ func (s *Server) handleAppConfig(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
+	s.syncPasskeyBridge(spec)
 	out := st.policy()
 	for k, v := range s.motionView(spec, st) {
 		out[k] = v

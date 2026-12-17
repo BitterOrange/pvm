@@ -32,7 +32,7 @@ const appUsage = `[<vm>] <url> [--name ID] [--kiosk] [--no-attach] [--yes]
        pvm app install [<vm>] <id>... [--yes]
        pvm app stop [<vm>] [<id> | --all]
        pvm app attach [<vm>] [--yes]
-       pvm app config [<vm>] [--clipboard off|to-guest|to-host|both] [--drop on|off] [--notifications on|off] [--audio off|out|both] [--audio-silence skip|send] [--render-cpus N] [--gpu off|gl] [--scale 1|1.25|1.5|2] [--keyring off|host] [--motion default|system|reduce|full]`
+       pvm app config [<vm>] [--clipboard off|to-guest|to-host|both] [--drop on|off] [--notifications on|off] [--audio off|out|both] [--audio-silence skip|send] [--render-cpus N] [--gpu off|gl] [--scale 1|1.25|1.5|2] [--keyring off|host] [--passkeys off|host] [--motion default|system|reduce|full]`
 
 type appView struct {
 	VM    string   `json:"vm"`
@@ -220,6 +220,7 @@ func CmdApp(args []string) int {
 		renderCPUs := fs.Int("render-cpus", -1, "vCPUs the renderers of Chromium and Electron apps may use (default 2; 0: no limit)")
 		gpu := fs.String("gpu", "", "how Chromium and Electron apps draw: off (default: in software, which reaches the host at more frames a second) or gl (on the vm's virgl GPU, which takes less cpu)")
 		keyring := fs.String("keyring", "", "off (default: pvm leaves the vm's keyring alone) or host (the login keyring is encrypted with a password kept on this host and unlocked before apps start)")
+		passkeys := fs.String("passkeys", "", "off (default) or host (per-vm encrypted passkey vault on this host, exposed as a virtual FIDO2 token with host user verification)")
 		motion := fs.String("motion", "", "whether apps in the vm animate: system (follow this host's setting), reduce, full, or default (reduce on the compatible cpu of windows, else system)")
 		scale := fs.String("scale", "", "how much the host enlarges the vm's windows: 1 (default), 1.25, 1.5 or 2; the vm draws them at fewer pixels, which is faster and softer")
 		if err := fs.Parse(flagsFirst(fs, args[1:])); err != nil {
@@ -259,6 +260,9 @@ func CmdApp(args []string) int {
 		if *keyring != "" {
 			body["keyring"] = *keyring
 		}
+		if *passkeys != "" {
+			body["passkeys"] = *passkeys
+		}
 		if *gpu != "" {
 			body["gpu"] = *gpu
 		}
@@ -282,6 +286,7 @@ func CmdApp(args []string) int {
 			RenderCPUs   int     `json:"render_cpus"`
 			Scale        float64 `json:"scale"`
 			Keyring      string  `json:"keyring"`
+			Passkeys     string  `json:"passkeys"`
 			GPU          string  `json:"gpu"`
 			Motion       string  `json:"motion"`
 			MotionMode   string  `json:"motion_mode"`
@@ -314,7 +319,7 @@ func CmdApp(args []string) int {
 		if out.Motion == "default" {
 			motionS += " (" + out.MotionMode + ")"
 		}
-		fmt.Printf("%s: clipboard %s, drop %s, notifications %s, audio %s, audio silence %s, render cpus %s, gpu %s, scale %s, keyring %s, motion %s\n", vmName, out.Clipboard, dropS, notifS, out.Audio, out.AudioSilence, renderS, out.GPU, strconv.FormatFloat(out.Scale, 'f', -1, 64), out.Keyring, motionS)
+		fmt.Printf("%s: clipboard %s, drop %s, notifications %s, audio %s, audio silence %s, render cpus %s, gpu %s, scale %s, keyring %s, passkeys %s, motion %s\n", vmName, out.Clipboard, dropS, notifS, out.Audio, out.AudioSilence, renderS, out.GPU, strconv.FormatFloat(out.Scale, 'f', -1, 64), out.Keyring, out.Passkeys, motionS)
 		if out.Clipboard == "to-guest" || out.Clipboard == "both" {
 			fmt.Println("host clipboard content enters the vm when one of its windows comes to the front, and when you copy while it is there")
 		}
@@ -351,6 +356,14 @@ func CmdApp(args []string) int {
 				fmt.Println("pvm no longer unlocks the keyring in the vm: once the vm restarts, apps that kept secrets in it, such as Claude Desktop, ask for its password or must sign in again")
 			}
 			delete(body, "keyring")
+		}
+		if _, ok := body["passkeys"]; ok {
+			if out.Passkeys == "host" {
+				fmt.Printf("passkeys for %s are stored in an encrypted vault on this host and require host verification on every registration and sign-in\n", vmName)
+			} else {
+				fmt.Printf("virtual passkey device disabled for %s; existing passkeys remain stored on this host\n", vmName)
+			}
+			delete(body, "passkeys")
 		}
 		if len(body) == 0 {
 			return 0
