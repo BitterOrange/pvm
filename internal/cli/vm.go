@@ -113,7 +113,7 @@ func parseImageBuildArgs(args []string) (imageBuildOptions, bool) {
 
 func CmdImage(args []string) int {
 	if len(args) == 0 {
-		return fatalf("usage: pvm image fetch <distro:version> | pvm image build <distro:version> [--keep-vm] | pvm image list")
+		return fatalf("usage: pvm image <fetch|build|list|rm|prune|default> [args]")
 	}
 	p, err := mustPaths()
 	if err != nil {
@@ -174,47 +174,12 @@ func CmdImage(args []string) int {
 		return cmdImageBuild(p, opts.spec, opts.keep, opts.fresh, opts.cpus, opts.mem, opts.disk)
 	case "default":
 		return cmdImageDefault(p, args[1:])
-	case "list":
-		rest := scanJSONFlag(args[1:])
-		if len(rest) != 0 {
-			return 2
-		}
-		imgs, err := image.List(p.Images)
-		if err != nil {
-			return fatalf("%v", err)
-		}
-		goldens, err := image.ListGolden(p.Images)
-		if err != nil {
-			return fatalf("golden catalog: %v", err)
-		}
-		if jsonOutput {
-			if imgs == nil {
-				imgs = []image.LocalImage{}
-			}
-			if goldens == nil {
-				goldens = []image.GoldenEntry{}
-			}
-			return failErr(writeJSONOut(map[string]any{"status": "completed", "data": map[string]any{"base": imgs, "golden": goldens}}))
-		}
-		if len(imgs) == 0 && len(goldens) == 0 {
-			fmt.Println("no images; run `pvm image fetch ubuntu:26.04`")
-			return 0
-		}
-		tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-		fmt.Fprintln(tw, "NAME\tKIND\tSIZE")
-		for _, im := range imgs {
-			fmt.Fprintf(tw, "%s\tbase\t%d MB\n", im.Name, im.Size>>20)
-		}
-		for _, g := range goldens {
-			path := p.Images + "/golden/" + g.File
-			var size int64
-			if fi, err := os.Stat(path); err == nil {
-				size = fi.Size()
-			}
-			fmt.Fprintf(tw, "%s\tgolden\t%d MB\n", g.File, size>>20)
-		}
-		tw.Flush()
-		return 0
+	case "list", "ls":
+		return cmdImageList(p, args[1:])
+	case "rm", "del":
+		return cmdImageRm(p, args[1:])
+	case "prune":
+		return cmdImagePrune(p, args[1:])
 	}
 	return fatalf("unknown image subcommand %q", args[0])
 }
@@ -581,6 +546,9 @@ func CmdCreate(args []string) int {
 			detail = fmt.Sprintf("cached %s golden v%d (%.1f GB)", spec, golden.Version, float64(fi.Size())/1e9)
 		}
 		tr.Done("image", detail, false)
+		if golden.Outdated() && !jsonOutput {
+			fmt.Fprintf(os.Stderr, "note: golden image %s v%d predates the current image recipe; run 'pvm image build %s --fresh' when convenient\n", spec, golden.Version, spec)
+		}
 	default:
 		tc, err := resolveQEMU(p)
 		if err != nil {

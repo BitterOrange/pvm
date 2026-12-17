@@ -86,7 +86,9 @@ image:
   image fetch   download a base image (ubuntu:26.04, debian:13)
   image build   bake a golden image (docker + firefox + xfce desktop preinstalled; ubuntu/debian only)
                 flags: --keep-vm --fresh --cpus N --mem MB --disk GB
-  image list    list base and golden images
+  image list    list base and golden images with size, recipe state and dependent VMs
+  image rm      remove golden or base images not used by any VM: <distro:version> [vN] [--base] [-y]
+  image prune   reclaim unreferenced old golden versions and orphan image files [--dry-run] [-y]
   image default show, set or clear the image pvm create uses without --image: [<distro:version>|--clear]
 
 qemu:

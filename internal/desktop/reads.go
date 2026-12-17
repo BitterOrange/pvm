@@ -637,6 +637,115 @@ func (a *App) Images() ([]Image, error) {
 	return list, nil
 }
 
+// ImageRecord is one cached golden or base image on disk, with dependency and
+// recipe-freshness metadata for the Images management page.
+type ImageRecord struct {
+	Spec          string   `json:"spec"`
+	Distro        string   `json:"distro"`
+	ImageVersion  string   `json:"image_version"`
+	Kind          string   `json:"kind"` // "golden" or "base"
+	Version       int      `json:"version"`
+	File          string   `json:"file"`
+	SizeBytes     int64    `json:"size_bytes"`
+	BuiltAt       string   `json:"built_at"`
+	QEMUBuild     string   `json:"qemu_build"`
+	RecipeVersion int      `json:"recipe_version"`
+	Outdated      bool     `json:"outdated"`
+	Latest        bool     `json:"latest"`
+	Default       bool     `json:"default"`
+	UsedBy        []string `json:"used_by"`
+}
+
+func (a *App) defaultImageSpec() string {
+	raw, err := os.ReadFile(filepath.Join(a.p.Home, "defaults.json"))
+	if err != nil {
+		return ""
+	}
+	var st struct {
+		DefaultImage string `json:"default_image"`
+	}
+	if json.Unmarshal(raw, &st) != nil {
+		return ""
+	}
+	return st.DefaultImage
+}
+
+func (a *App) ImageRecords() ([]ImageRecord, error) {
+	if err := a.native(); err != nil {
+		return nil, err
+	}
+	imgs, err := image.List(a.p.Images)
+	if err != nil {
+		return nil, err
+	}
+	goldens, err := image.ListGolden(a.p.Images)
+	if err != nil {
+		return nil, fmt.Errorf("read golden image catalog: %w", err)
+	}
+	users, err := image.FindImageUsers(a.p.VMs)
+	if err != nil {
+		return nil, fmt.Errorf("scan vm backing files: %w", err)
+	}
+	defImg := a.defaultImageSpec()
+	latestVer := map[string]int{}
+	for _, g := range goldens {
+		key := g.Distro + ":" + g.ImageVersion
+		if g.Version > latestVer[key] {
+			latestVer[key] = g.Version
+		}
+	}
+	list := make([]ImageRecord, 0, len(goldens)+len(imgs))
+	for _, g := range goldens {
+		spec := g.Distro + ":" + g.ImageVersion
+		full := filepath.Join(image.GoldenDir(a.p.Images), g.File)
+		var size int64
+		if fi, err := os.Stat(full); err == nil {
+			size = fi.Size()
+		}
+		builtAt := ""
+		if !g.BuiltAt.IsZero() {
+			builtAt = g.BuiltAt.UTC().Format(time.RFC3339)
+		}
+		list = append(list, ImageRecord{
+			Spec:          spec,
+			Distro:        g.Distro,
+			ImageVersion:  g.ImageVersion,
+			Kind:          "golden",
+			Version:       g.Version,
+			File:          g.File,
+			SizeBytes:     size,
+			BuiltAt:       builtAt,
+			QEMUBuild:     g.QEMUBuild,
+			RecipeVersion: g.RecipeVersion,
+			Outdated:      g.Outdated(),
+			Latest:        g.Version == latestVer[spec],
+			Default:       defImg != "" && spec == defImg,
+			UsedBy:        nonNil(image.ImageUsersForPath(users, full)),
+		})
+	}
+	for _, im := range imgs {
+		stem := strings.TrimSuffix(im.Name, ".qcow2")
+		parts := strings.Split(stem, "-")
+		distro, ver, spec := "", "", stem
+		if len(parts) >= 3 {
+			distro = parts[0]
+			ver = strings.Join(parts[1:len(parts)-1], "-")
+			spec = distro + ":" + ver
+		}
+		list = append(list, ImageRecord{
+			Spec:         spec,
+			Distro:       distro,
+			ImageVersion: ver,
+			Kind:         "base",
+			File:         im.Name,
+			SizeBytes:    im.Size,
+			Default:      defImg != "" && spec == defImg,
+			UsedBy:       nonNil(image.ImageUsersForPath(users, im.Path)),
+		})
+	}
+	return list, nil
+}
+
 // CreateDefaults fills the Create form.
 type CreateDefaults struct {
 	User   string `json:"user"`
