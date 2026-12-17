@@ -12,11 +12,6 @@ Next in line, each written to be picked up on its own.
 
   Measure delivered fps as the window's `total_pixels` delta divided by its size (`xpra info`), never Chromium's own frame counter. Check GPU paths with `xpra screenshot`. Keep only proposals that gain and record numbers in [docs/design/app.md](design/app.md).
 
-- **Pluginized in-VM app installation.**
-  - Keep `firefox`, `gedit`, and `thunar` as `builtin` catalog entries in the `pvm` binary; move vendor-specific apps (`pvm-app-claude-code`, `pvm-app-claude-desktop`, `pvm-app-codex`) into separate official plugin repositories aggregated by `BitterOrange/pvm-apps` (`index.json` + `index.json.sig`).
-  - Store installed plugins under `~/.pvm/apps/` using `.pvmapp` archives embedding `manifest.json` (versioned spec in `docs/plugin-spec/v1.md`), `install.sh`, `uninstall.sh`, optional `upgrade.sh`, optional `icon.png`, and optional `files/` payload, plus per-VM install receipts under `~/.pvm/vms/<vm>/apps/<id>/`.
-  - Verify remote index and package signatures in pure Go using OpenSSH `SSHSIG` (defaulting to `ecdsa-sha2-nistp384`, also accepting `ecdsa-sha2-nistp521` and `ssh-ed25519`) and SHA256; require explicit `--override` when replacing a built-in or existing ID; separate host recipe replacement from user-triggered in-VM `pvm app upgrade`.
-
 ## Planned
 
 - **`pvm app` beyond native Windows, and input method text in programs without ibus.** WSL2 support, and the clipboard bridge on Linux hosts, which carries text only, sends guest text back to the guest and ignores password managers' markers (the macOS bridge was run end to end and fixed in v1.5.1; see [docs/design/app.md](design/app.md#clipboard)). Input method text now goes in through an ibus engine in the Xpra server; the `xdotool` fallback for programs without ibus could still lose a character from the first word. See [docs/design/app.md](design/app.md#input-methods).

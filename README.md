@@ -125,7 +125,9 @@ pvm route ls
 pvm app dev1 -- gedit
 pvm app dev1 https://mail.example.com --kiosk
 pvm app config dev1 --clipboard both --drop on --audio both
+pvm app source sync
 pvm app install dev1 claude-code codex claude-desktop
+pvm app upgrade dev1 --all
 pvm app ls
 pvm app stop dev1 --all
 ```
@@ -137,7 +139,7 @@ pvm app stop dev1 --all
 - **Keyring**: `--keyring host` encrypts the VM's login keyring with a password kept on the host, so apps such as Claude Desktop stay signed in. The default, `off`, leaves it to the VM.
 - **Notifications**: `--notifications on` forwards guest desktop notifications to the host OS notification center, prefixed with `[<vm>]` (default `off`).
 - **Passkeys**: `--passkeys host` exposes a per-VM virtual FIDO2/WebAuthn authenticator backed by an encrypted vault on the host, requiring host OS verification (Windows Hello, Touch ID, or confirmation dialog) on every registration and sign-in. Default is `off`.
-- **Catalog**: `pvm app catalog` lists Claude Code, Codex CLI, Claude Desktop and Firefox. `pvm app install` runs a built-in script in the VM; downloads leave through the VM's exit.
+- **Catalog & plugins**: `firefox`, `gedit`, and `thunar` are built into `pvm`; vendor apps (`claude-code`, `claude-desktop`, `codex`, and third-party plugins) are distributed as signed `.pvmapp` plugins from subscribed index sources (`official` by default, verified with OpenSSH `SSHSIG` ECDSA P-384 + SHA-256). Manage sources and plugins with `pvm app source` / `pvm app plugin`, install with `pvm app install`, and explicitly upgrade inside a VM with `pvm app upgrade`; all guest package downloads leave strictly through the VM's exit. See [docs/plugin-spec/v1.md](docs/plugin-spec/v1.md).
 
 Changes made with `pvm app config` apply to open windows at once. See [docs/design/app.md](docs/design/app.md).
 

@@ -98,9 +98,24 @@ func (p *Paths) DaemonStopMark() string   { return filepath.Join(p.Run, "daemon.
 func (p *Paths) DaemonLog() string        { return filepath.Join(p.Run, "daemon.log") }
 func (p *Paths) QEMUState() string          { return filepath.Join(p.Home, "qemu.json") }
 func (p *Paths) ExitGroupsFile() string     { return filepath.Join(p.Home, "exit-groups.json") }
-func (p *Paths) CreateJobsDir() string      { return filepath.Join(p.Home, "create-jobs") }
+func (p *Paths) CreateJobsDir() string { return filepath.Join(p.Home, "create-jobs") }
 func (p *Paths) CreateJobFile(name string) string {
 	return filepath.Join(p.CreateJobsDir(), name+".json")
+}
+func (p *Paths) AppsDir() string        { return filepath.Join(p.Home, "apps") }
+func (p *Paths) AppSourcesFile() string { return filepath.Join(p.AppsDir(), "sources.json") }
+func (p *Paths) AppSourceCacheDir(name string) string {
+	return filepath.Join(p.AppsDir(), "cache", name)
+}
+func (p *Paths) InstalledPluginsDir() string { return filepath.Join(p.AppsDir(), "installed") }
+func (p *Paths) InstalledPluginDir(id string) string {
+	return filepath.Join(p.InstalledPluginsDir(), id)
+}
+func (p *Paths) VMAppReceiptsDir(vmName string) string {
+	return filepath.Join(p.VMDir(vmName), "apps")
+}
+func (p *Paths) VMAppReceiptDir(vmName, appID string) string {
+	return filepath.Join(p.VMAppReceiptsDir(vmName), appID)
 }
 func (p *Paths) QEMULock() string         { return filepath.Join(p.Run, "qemu.lock") }
 func (p *Paths) QEMUBuilds() string       { return filepath.Join(p.Runtime, "qemu", "builds") }

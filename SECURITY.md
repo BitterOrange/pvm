@@ -73,11 +73,12 @@ The Secret Service keyring of the app display is set per VM with `pvm app config
 - `host`: the VM's `login` keyring is encrypted with a random password that pvm keeps on the host, in `keyring.secret` in the VM's app directory under `~/.pvm`, and sends over SSH stdin to unlock the keyring before any app starts. The secrets in the VM, such as Claude Desktop's sign-in, are encrypted at rest. Anyone who can read the host's `~/.pvm` can read the password. While the keyring is unlocked, the VM user and root in the VM can read its secrets. pvm never replaces the password, and never changes a keyring that has a password pvm did not set: `pvm app` then refuses to start apps.
 - Opting into `host` on a VM whose `login` keyring is still stored unencrypted (an empty password, as a passwordless desktop login creates) encrypts it with the `host` password so its existing secrets are kept. VMs without `--keyring host` are never changed.
 
-`pvm app install` runs an install script as root inside the VM through the guest agent:
+`pvm app install` and `pvm app upgrade` run catalog and plugin scripts as root inside the VM through the guest agent:
 
-- The scripts are built into the pvm binary, one per app in the catalog that `pvm app catalog` lists. The daemon accepts only catalog ids and takes no script, path or URL from the caller.
-- Every download happens inside the VM and leaves through the VM's route and exit, under the same kill-switch as its other traffic; the host daemon downloads nothing.
-- Claude Code and Claude Desktop come from Anthropic's APT repositories, and the script refuses a signing key whose fingerprint differs from the pinned one. Codex has no signed repository: its installer is fetched from the vendor over HTTPS and run as the VM user, so that install rests on TLS and the installer's own checksum check.
+- Built-in apps (`firefox`, `gedit`, `thunar`) are compiled into the `pvm` binary. Vendor and third-party apps (`claude-code`, `claude-desktop`, `codex`, and community plugins) are packaged as `.pvmapp` archives under `~/.pvm/apps/` (spec in `docs/plugin-spec/v1.md`).
+- Remote plugin index sources (`index.json` + `index.json.sig`) and standalone `.pvmapp` archives are verified in pure Go with OpenSSH `SSHSIG` (defaulting to `ecdsa-sha2-nistp384`, also accepting `ecdsa-sha2-nistp521` and `ssh-ed25519`, rejecting `ssh-rsa`/`ssh-dss`) and per-archive SHA-256. The default `official` source pins its ECDSA P-384 public key in `pvm` (`SHA256:Z3HUI0D1YUwiVvCMDedn80FjovmbhvsYJMXRfNpEGc4`). Installing an unsigned local archive requires explicit `--allow-unsigned`, and replacing a built-in app or an existing plugin from another origin requires explicit `--override`.
+- Host-side `pvm app source sync` and `pvm app plugin install` fetch only small `.pvmapp` recipe metadata and scripts. Every actual application package download happens inside the VM and leaves through the VM's route and exit, under the same fail-closed kill-switch as its other traffic.
+- Syncing host recipes never silently modifies existing VMs; in-VM upgrades run only when the user invokes `pvm app upgrade`. Official Anthropic plugins (`claude-code`, `claude-desktop`) pin Anthropic's APT key fingerprint inside their plugin scripts; `codex` fetches OpenAI's installer over HTTPS and runs it as the VM user.
 
 ## Shared files and cache consistency
 

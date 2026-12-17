@@ -25,6 +25,8 @@
 import {
   connect,
   type AppConfig,
+  type AppPlugin,
+  type AppSource,
   type Backend,
   type CatalogApp,
   type CreateRequest,
@@ -1865,6 +1867,61 @@ const backend: Backend = {
       said("pvm app uninstall " + vm + " " + id + " -y", ["removing the packages of " + id, "kept the files under ~", "uninstalled " + id + " from " + vm], () => {
         installed[vm] = (installed[vm] ?? []).filter((x) => x !== id);
       }),
+    ]);
+  },
+  AppSources: async (): Promise<AppSource[]> => [
+    {
+      name: "official",
+      url: "https://raw.githubusercontent.com/BitterOrange/pvm-apps/master/index.json",
+      public_key: "ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBIp+MZGiIvBIldsf8fXd69cHci4rGD3Fm7JrqBMkgaZWJ+JXn4tdJ764S74J/D18QQvJ0ZHPvFDIlOmiBhI65vSkxTRVb89ELAjZ3MlOaA6T2xqXcXaKCz69BrIK/voyHw== pvm-apps-official@v1",
+      fingerprint: "SHA256:Z3HUI0D1YUwiVvCMDedn80FjovmbhvsYJMXRfNpEGc4",
+      builtin: true,
+      synced_at: new Date().toISOString(),
+      app_count: 3,
+      last_error: "",
+    },
+  ],
+  AddAppSource: (name, indexURL, _publicKey) =>
+    one("Add app source " + name, "pvm app source add " + name + " " + indexURL + " --key <pub>", ["added source " + name]),
+  RemoveAppSource: (name, confirmed) =>
+    confirmed ? one("Remove app source " + name, "pvm app source rm " + name, ["removed source " + name]) : refuse("removing source " + name + " was not confirmed"),
+  SyncAppSources: (name) =>
+    one(name ? "Sync app source " + name : "Sync app sources", name ? "pvm app source sync " + name : "pvm app source sync", ["synced " + (name || "official") + " (3 apps)"]),
+  AppPlugins: async (): Promise<AppPlugin[]> => {
+    const emptyRec = { clipboard: "", drop: "", notifications: "", audio: "", keyring: "", passkeys: "", gpu: "" };
+    return [
+      { id: "firefox", name: "Firefox", description: "Mozilla's web browser", homepage: "https://www.mozilla.org/firefox/", source: "official", origin: "builtin", version: "builtin", installed: true, overridden: "", window: true, start: "firefox", icon: "", distros: ["ubuntu", "debian"], arches: ["amd64", "arm64"], recommended: emptyRec },
+      { id: "gedit", name: "gedit", description: "GNOME text editor", homepage: "https://gedit-text-editor.org", source: "official", origin: "builtin", version: "builtin", installed: true, overridden: "", window: true, start: "gedit", icon: "", distros: ["ubuntu", "debian"], arches: ["amd64", "arm64"], recommended: emptyRec },
+      { id: "thunar", name: "Thunar", description: "Xfce file manager", homepage: "https://docs.xfce.org/xfce/thunar/start", source: "official", origin: "builtin", version: "builtin", installed: true, overridden: "", window: true, start: "thunar", icon: "", distros: ["ubuntu", "debian"], arches: ["amd64", "arm64"], recommended: emptyRec },
+      { id: "claude-code", name: "Claude Code", description: "Anthropic's coding agent for the terminal", homepage: "https://code.claude.com/docs/en/setup", source: "official", origin: "source:official", version: "1.0.0", installed: true, overridden: "", window: false, start: "claude", icon: "", distros: ["ubuntu", "debian"], arches: ["amd64", "arm64"], recommended: emptyRec },
+      { id: "claude-desktop", name: "Claude Desktop", description: "Anthropic's desktop app (Linux beta)", homepage: "https://code.claude.com/docs/en/desktop-linux", source: "official", origin: "source:official", version: "1.0.0", installed: true, overridden: "", window: true, start: "claude-desktop", icon: "", distros: ["ubuntu", "debian"], arches: ["amd64", "arm64"], recommended: { ...emptyRec, keyring: "host" } },
+      { id: "codex", name: "Codex CLI", description: "OpenAI's coding agent for the terminal", homepage: "https://github.com/openai/codex", source: "official", origin: "source:official", version: "1.0.0", installed: false, overridden: "", window: false, start: "codex", icon: "", distros: ["ubuntu", "debian"], arches: ["amd64", "arm64"], recommended: emptyRec },
+    ];
+  },
+  PickPluginPackage: async () => "C:\\Users\\me\\Downloads\\demo_1.0.0.pvmapp",
+  InstallAppPlugin: (target, _publicKey, allowUnsigned, override) => {
+    const flags = [allowUnsigned ? "--allow-unsigned" : "", override ? "--override" : ""].filter(Boolean).join(" ");
+    return one("Install app plugin " + target, "pvm app plugin install " + target + (flags ? " " + flags : ""), ["installed plugin " + target]);
+  },
+  RemoveAppPlugin: (id, confirmed) =>
+    confirmed ? one("Remove app plugin " + id, "pvm app plugin rm " + id, ["removed plugin " + id]) : refuse("removing plugin " + id + " was not confirmed"),
+  VMInstalledApps: async (vm) =>
+    (installed[vm] ?? []).map((id) => ({
+      id,
+      name: catalog.find((c) => c.id === id)?.name ?? id,
+      origin: id === "firefox" || id === "gedit" || id === "thunar" ? "builtin" : "source:official",
+      plugin_version: id === "firefox" || id === "gedit" || id === "thunar" ? "builtin" : "1.0.0",
+      app_version: "1.0.0",
+      window: catalog.find((c) => c.id === id)?.window ?? false,
+      start: catalog.find((c) => c.id === id)?.start ?? id,
+      needs_migration: vm === "dev1" && id === "claude-desktop",
+      can_upgrade: true,
+    })),
+  UpgradeApps: (vm, ids, all, start) => {
+    const target = all ? "--all" : ids.join(" ");
+    return runTask(all ? "Upgrade all apps in " + vm : "Upgrade apps in " + vm, [
+      ...startFirst(vm, start),
+      said("pvm app upgrade " + vm + " " + target + " -y", ["upgrading " + target + " in " + vm, "upgraded " + target]),
     ]);
   },
   SetExplorerMenu: async (on) => {

@@ -310,7 +310,7 @@ func (s *Server) validateCreatePipeline(req *CreatePipelineRequest, isResume boo
 		seen := map[string]bool{}
 		dedup := make([]string, 0, len(req.Apps))
 		for _, id := range req.Apps {
-			if _, ok := catalogApp(id); !ok {
+			if _, ok := s.lookupCatalogApp(id); !ok {
 				return 400, classifyError(400, fmt.Errorf("unknown app %q; see `pvm app catalog`", id))
 			}
 			if !seen[id] {
@@ -1046,7 +1046,7 @@ func (s *Server) pipelineStartAndWait(ctx context.Context, spec *vm.Spec, tr *pr
 func (s *Server) pipelineInstallApps(ctx context.Context, spec *vm.Spec, ids []string, tr *progress.Tracker) error {
 	var list []apps.App
 	for _, id := range ids {
-		a, ok := catalogApp(id)
+		a, ok := s.lookupCatalogApp(id)
 		if !ok {
 			return fmt.Errorf("unknown app %q", id)
 		}
@@ -1082,7 +1082,7 @@ func (s *Server) pipelineInstallApps(ctx context.Context, spec *vm.Spec, ids []s
 	tr.Start("apps", "")
 	tr.SetNested("apps", subSpecs)
 	for _, a := range list {
-		tr.SetNested("apps/"+a.ID, apps.Steps(a.ID))
+		tr.SetNested("apps/"+a.ID, a.ProgressSteps())
 	}
 
 	if needXpra {
@@ -1123,7 +1123,7 @@ func (s *Server) pipelineInstallApps(ctx context.Context, spec *vm.Spec, ids []s
 			continue
 		}
 		tr.Start("apps/"+a.ID, "")
-		appSteps := apps.Steps(a.ID)
+		appSteps := a.ProgressSteps()
 		curSub := ""
 		if len(appSteps) > 0 {
 			curSub = appSteps[0].ID
