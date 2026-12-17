@@ -4,7 +4,7 @@
 
 import { backend, errorText, type RouteRule } from "./api";
 import { output } from "./diag";
-import { banner, button, command, fold, h, iconButton, input, loading, select, setFieldError, type Child } from "./dom";
+import { banner, button, command, fold, h, iconButton, input, loading, redraw, select, setFieldError } from "./dom";
 import { t } from "./i18n";
 import { icon } from "./icons";
 import { act, busy, data, touched } from "./store";
@@ -112,6 +112,9 @@ function row(r: RouteRule, i: number): HTMLElement {
     "aria-label": t.rules.typeOf(i + 1),
     onchange: () => {
       r.type = type.value as RouteRule["type"];
+      // the buttons and the commands follow at once; the row is drawn
+      // again when the choice lets go of the focus
+      drawFoot();
       touched();
     },
   });
@@ -135,6 +138,7 @@ function row(r: RouteRule, i: number): HTMLElement {
     "aria-label": t.rules.targetOf(i + 1),
     onchange: () => {
       setTarget(r, target.value);
+      drawFoot();
       touched();
     },
   });
@@ -223,37 +227,34 @@ const saveButtons = h("div", { class: "row-gap" });
 const cmds = h("div", { class: "cmd-list" });
 
 // drawFoot follows the draft as it is typed: the buttons, the state and
-// the commands saving runs.
+// the commands saving runs. A button that did not change stays, with the
+// focus it has.
 function drawFoot(): void {
   const from = was ?? [];
   const dirty = draft.length !== from.length || draft.some((r, i) => !same(r, from[i]));
   const bad = draft.findIndex((r) => problem(r) !== "");
   const working = busy.has("rules");
-  status.textContent = bad >= 0 ? t.rules.ruleBad(bad + 1, problem(draft[bad])) : dirty ? t.rules.dirty : t.rules.saved;
+  const said = bad >= 0 ? t.rules.ruleBad(bad + 1, problem(draft[bad])) : dirty ? t.rules.dirty : t.rules.saved;
+  if (status.textContent !== said) {
+    status.textContent = said;
+  }
   status.classList.toggle("err-text", bad >= 0);
-  saveButtons.replaceChildren(
+  redraw(saveButtons, [dirty, bad >= 0, working], () => [
     button(working ? t.rules.saving : t.rules.save, save, { kind: "primary", disabled: !dirty || bad >= 0 || working, key: "rules:save" }),
-    ...(dirty
-      ? [
-          button(
-            t.rules.discard,
-            () => {
-              draft = from.map((r) => ({ ...r }));
-              touched();
-            },
-            { kind: "ghost", disabled: working, key: "rules:discard" },
-          ),
-        ]
-      : []),
+    dirty &&
+      button(
+        t.rules.discard,
+        () => {
+          draft = (was ?? []).map((r) => ({ ...r }));
+          touched();
+        },
+        { kind: "ghost", disabled: working, key: "rules:discard" },
+      ),
     status,
-  );
+  ]);
   const list = bad >= 0 ? [] : commands(from, draft);
-  cmds.replaceChildren(
-    ...(bad >= 0
-      ? [h("p", { class: "hint" }, t.rules.fixFirst)]
-      : list.length === 0
-        ? [h("p", { class: "hint" }, t.rules.unchanged)]
-        : [...list.map((c) => command(c)), h("p", { class: "hint" }, t.rules.appendNote)]),
+  redraw(cmds, [bad >= 0, list], () =>
+    bad >= 0 ? [h("p", { class: "hint" }, t.rules.fixFirst)] : list.length === 0 ? [h("p", { class: "hint" }, t.rules.unchanged)] : [...list.map((c) => command(c)), h("p", { class: "hint" }, t.rules.appendNote)],
   );
 }
 
@@ -263,100 +264,121 @@ function save(): void {
   void act(["rules"], () => backend().SaveRouteRules(from, want)).then(load);
 }
 
+// The tester stays as it is built: its output keeps where it is scrolled
+// to, and the VM choice and the target what was put in.
 const tryOut = output();
 const tryTarget = input({ class: "input input--mono", placeholder: "www.example.org", "data-key": "rules:try" });
 let tryVM = "";
+const tryPick = select([], "", { class: "select select--fit", "data-key": "rules:try-vm", onchange: () => (tryVM = tryPick.value) });
+const tryHead = h("div", { class: "block-head" });
+const tryButton = h("div", { class: "slot" });
+const trySection = h(
+  "section",
+  { class: "panel panel--pad" },
+  tryHead,
+  h("div", { class: "field" }, h("div", { class: "inline-form" }, tryPick, tryTarget, tryButton), h("p", { class: "field-error", role: "alert" })),
+  tryOut.el,
+);
 
-function tester(): HTMLElement | false {
+function tryIt(): void {
+  const target = tryTarget.value.trim();
+  if (target === "" || /[\s/]/.test(target)) {
+    setFieldError(tryTarget, t.rules.tryBad);
+    return;
+  }
+  setFieldError(tryTarget, "");
+  tryOut.run(["rules:try"], "Where " + tryVM + " sends " + target, () => backend().ExplainRoute(tryVM, target));
+}
+tryTarget.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    tryIt();
+  }
+});
+// a complaint goes as the target is put right
+tryTarget.addEventListener("input", () => {
+  if (tryTarget.hasAttribute("aria-invalid")) {
+    setFieldError(tryTarget, "");
+  }
+});
+
+function drawTester(): void {
   const vms = data.vms ?? [];
+  trySection.hidden = vms.length === 0;
   if (vms.length === 0) {
-    return false;
+    return;
   }
   if (!vms.some((vm) => vm.name === tryVM)) {
     tryVM = vms.find((vm) => vm.default)?.name ?? vms[0].name;
   }
-  const pick = select(
-    vms.map((vm) => ({ value: vm.name, label: vm.name })),
-    tryVM,
-    { class: "select select--fit", "data-key": "rules:try-vm", "aria-label": t.rules.tryVM, onchange: () => (tryVM = pick.value) },
-  );
+  redraw(tryHead, null, () => [h("h3", { class: "block-title" }, t.rules.tryTitle), h("code", { class: "flag" }, "pvm route explain")]);
+  redraw(tryPick, vms.map((vm) => vm.name), () => vms.map((vm) => h("option", { value: vm.name }, vm.name)));
+  if (tryPick.value !== tryVM) {
+    tryPick.value = tryVM;
+  }
+  tryPick.setAttribute("aria-label", t.rules.tryVM);
   tryTarget.setAttribute("aria-label", t.rules.tryTarget);
-  const go = (): void => {
-    const target = tryTarget.value.trim();
-    if (target === "" || /[\s/]/.test(target)) {
-      setFieldError(tryTarget, t.rules.tryBad);
-      return;
-    }
-    setFieldError(tryTarget, "");
-    tryOut.run(["rules:try"], "Where " + tryVM + " sends " + target, () => backend().ExplainRoute(tryVM, target));
-  };
-  // a handler property that returns false cancels the key, so this one
-  // returns nothing
-  tryTarget.onkeydown = (e) => {
-    if (e.key === "Enter") {
-      go();
-    }
-  };
-  return h(
-    "section",
-    { class: "panel panel--pad" },
-    h("div", { class: "block-head" }, h("h3", { class: "block-title" }, t.rules.tryTitle), h("code", { class: "flag" }, "pvm route explain")),
-    h("div", { class: "field" }, h("div", { class: "inline-form" }, pick, tryTarget, button(t.rules.tryRun, go, { size: "sm", disabled: busy.has("rules:try"), key: "rules:try-run" })), h("p", { class: "field-error", role: "alert" })),
-    tryOut.el,
-  );
+  redraw(tryButton, busy.has("rules:try"), () => [button(t.rules.tryRun, tryIt, { size: "sm", disabled: busy.has("rules:try"), key: "rules:try-run" })]);
 }
 
+// The page of rules is built once, and its parts are drawn again when
+// what they show changes: the table by the draft and the exits it can
+// name.
+const intro = h("p", { class: "hint" });
+const unread = h("div", { class: "slot" });
+const card = h("div", { class: "panel rules-card" });
+const willRun = h("div", { class: "slot" });
+const root = h("div", { class: "rules-page" }, intro, unread, card, saveButtons, willRun, trySection);
+
 export function render(): HTMLElement {
-  const parts: Child[] = [h("p", { class: "hint" }, t.rules.text)];
-  if (readError !== "") {
-    parts.push(banner(t.rules.readError, readError));
-  } else if (!was) {
-    parts.push(loading());
-  } else {
+  const listed = readError === "" && was !== null;
+  redraw(intro, null, () => [t.rules.text]);
+  redraw(unread, [readError, was === null], () => [readError !== "" ? banner(t.rules.readError, readError) : !was && loading()]);
+  card.hidden = saveButtons.hidden = !listed;
+  redraw(card, listed && [draft, (data.exits ?? []).map((e) => e.name)], () => {
+    if (!listed) {
+      return [];
+    }
     const head = (label: string, cls = "", hidden = false) => h("th", { class: cls || undefined, scope: "col" }, hidden ? h("span", { class: "sr-only" }, label) : label);
-    parts.push(
+    return [
+      draft.length > 0
+        ? h(
+            "table",
+            { class: "rules" },
+            h(
+              "thead",
+              null,
+              h(
+                "tr",
+                null,
+                head(t.rules.colDrag, "rules-grip", true),
+                head("#", "rules-n"),
+                head(t.rules.colType),
+                head(t.rules.colValue),
+                head(t.rules.colTarget),
+                head(t.rules.colActions, "rules-ops", true),
+              ),
+            ),
+            h("tbody", null, ...draft.map(row)),
+          )
+        : h("p", { class: "hint rules-none" }, t.rules.none),
       h(
         "div",
-        { class: "panel rules-card" },
-        draft.length > 0
-          ? h(
-              "table",
-              { class: "rules" },
-              h(
-                "thead",
-                null,
-                h(
-                  "tr",
-                  null,
-                  head(t.rules.colDrag, "rules-grip", true),
-                  head("#", "rules-n"),
-                  head(t.rules.colType),
-                  head(t.rules.colValue),
-                  head(t.rules.colTarget),
-                  head(t.rules.colActions, "rules-ops", true),
-                ),
-              ),
-              h("tbody", null, ...draft.map(row)),
-            )
-          : h("p", { class: "hint rules-none" }, t.rules.none),
-        h(
-          "div",
-          { class: "rules-add" },
-          button(
-            t.rules.add,
-            () => {
-              draft.push({ type: "domain-suffix", pattern: "", action: "direct", exit: "", dns: "" });
-              touched();
-            },
-            { size: "sm", icon: "plus", key: "rules:add" },
-          ),
+        { class: "rules-add" },
+        button(
+          t.rules.add,
+          () => {
+            draft.push({ type: "domain-suffix", pattern: "", action: "direct", exit: "", dns: "" });
+            touched();
+          },
+          { size: "sm", icon: "plus", key: "rules:add" },
         ),
       ),
-      saveButtons,
-      fold("rules:commands", t.rules.willRun, "", [cmds], { flat: true }),
-    );
+    ];
+  });
+  redraw(willRun, listed, () => (listed ? [fold("rules:commands", t.rules.willRun, "", [cmds], { flat: true })] : []));
+  if (listed) {
     drawFoot();
   }
-  parts.push(tester());
-  return h("div", { class: "rules-page" }, ...(parts.filter(Boolean) as Node[]));
+  drawTester();
+  return root;
 }

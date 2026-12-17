@@ -37,15 +37,41 @@ export const mono = (text: string): HTMLElement => h("span", { class: "mono", la
 // The words are part of what a piece of the page shows.
 const signed = (shows: unknown): string => JSON.stringify([language(), shows]);
 
+// place makes el hold these children, in this order. A node that stays is
+// not taken out and put back: that would lose where it and the boxes in
+// it are scrolled to, and its focus.
+export function place(el: HTMLElement, children: Child[]): void {
+  const nodes = children.filter((c): c is Node | string => c !== null && c !== undefined && c !== false).map((c) => (typeof c === "string" ? document.createTextNode(c) : c));
+  const stay = new Set(nodes);
+  for (const child of [...el.childNodes]) {
+    if (!stay.has(child)) {
+      child.remove();
+    }
+  }
+  nodes.forEach((node, i) => {
+    if (el.childNodes[i] !== node) {
+      el.insertBefore(node, el.childNodes[i] ?? null);
+    }
+  });
+}
+
 // redraw fills el again only when what it shows has changed, so a control
-// that did not change keeps its focus and the pointer over it.
+// that did not change keeps its focus and the pointer over it. A node the
+// new filling has too stays where it is.
 export function redraw(el: HTMLElement, shows: unknown, build: () => Child[]): void {
   const signature = signed(shows);
   if (el.dataset.shows === signature) {
     return;
   }
   el.dataset.shows = signature;
-  el.replaceChildren(...build().filter((c): c is Node | string => c !== null && c !== undefined && c !== false));
+  place(el, build());
+}
+
+// part is redraw for a box that may have nothing to show: it is hidden
+// then, so that it takes no room between its neighbours.
+export function part(el: HTMLElement, shows: unknown, build: () => Child[]): void {
+  redraw(el, shows, build);
+  el.hidden = el.childNodes.length === 0;
 }
 
 // keyed makes list show one row per item, in order. A row whose item did
@@ -160,9 +186,42 @@ export function iconButton(name: IconName, label: string, onclick: () => void, o
 }
 
 // wanted is the key of the control that should have the focus but is
-// disabled or gone for now, as while its action runs.
+// disabled or gone for now, as while its action runs. It holds until the
+// user does something else: the focus goes elsewhere, the pointer is
+// pressed anywhere but on that control, the wheel turns, a key is pressed
+// while nothing has the focus, or another screen opens
+// (clearFocusWanted). The focus does not follow a control the user has
+// left: a key meant to scroll the page would press it again. A press on a
+// blank part of the page, the wheel and such a key move no focus, so
+// focusin alone would miss them.
 let wanted: string | undefined;
 document.addEventListener("focusin", () => (wanted = undefined));
+document.addEventListener("wheel", () => (wanted = undefined), { capture: true, passive: true });
+document.addEventListener(
+  "pointerdown",
+  (e) => {
+    if (wanted !== undefined && !(e.target instanceof Element && e.target.closest<HTMLElement>("[data-key]")?.dataset.key === wanted)) {
+      wanted = undefined;
+    }
+  },
+  true,
+);
+document.addEventListener(
+  "keydown",
+  (e) => {
+    // a key held down still belongs to the press that started the action
+    if (wanted !== undefined && document.activeElement === document.body && !e.repeat && !["Shift", "Control", "Alt", "Meta"].includes(e.key)) {
+      wanted = undefined;
+    }
+  },
+  true,
+);
+
+// clearFocusWanted forgets the control the focus was to return to, as
+// when its screen is left.
+export function clearFocusWanted(): void {
+  wanted = undefined;
+}
 
 // focusKey moves the focus to the control with that key, now or once
 // refocus finds it enabled again.

@@ -18,6 +18,7 @@ import {
   loading,
   mono,
   moreButton,
+  place,
   select,
   setFieldError,
   since,
@@ -25,7 +26,7 @@ import {
 } from "./dom";
 import { t } from "./i18n";
 import { icon, type IconName } from "./icons";
-import { appIcon, appMenu, entryOf, launch, readIcons, iconsOf } from "./apps";
+import { appIcon, appMenu, entryOf, launch, readIcons, iconsOf, uninstallDialog } from "./apps";
 import { act, actStart, appSettingsVersion, busy, data, memory, nav } from "./store";
 import {
   appSettingsForm,
@@ -737,6 +738,11 @@ function appsTab(vm: VM): Child[] {
                       () => openTerminal(vm, vm.name, () => t.vms.startTerminal(strong(vm.name)), () => backend().OpenTerminal(vm.name)),
                       { size: "sm", disabled: working, key: "vmpage:term:" + app.id },
                     ),
+                  !app.window &&
+                    moreButton(t.common.moreFor(app.name), [{ label: t.apps.uninstallFrom(vm.name), icon: "trash", action: () => uninstallDialog(entry, reload), danger: true }], {
+                      disabled: working,
+                      key: "vmpage:app-more:" + app.id,
+                    }),
                 ),
               );
               if (app.window) {
@@ -864,7 +870,15 @@ function draw(): void {
   panel.setAttribute("aria-labelledby", "vmtab-" + tab);
   const top = h("div", { class: "vm-top" }, head(vm), tabList(vm));
   panel.replaceChildren(...([recovery(vm), ...panels[tab](vm)].filter(Boolean) as (Node | string)[]));
-  page.replaceChildren(top, panel);
+  // the panel stays in the page, so it keeps where it is scrolled to while
+  // the same tab of the same VM is drawn again, as when an action
+  // elsewhere starts or ends
+  place(page, [top, panel]);
+  const at = vm.name + "/" + tab;
+  if (panel.dataset.at !== at) {
+    panel.dataset.at = at;
+    panel.scrollTop = 0;
+  }
 }
 
 export function render(): HTMLElement {

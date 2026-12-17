@@ -52,6 +52,7 @@ const SCENES = [
   ['normal', '正常使用', 'Normal use', '双击桌面快捷方式，或点标题栏左上角的应用菜单。', 'Double-click a desktop shortcut, or open the app menu at the top left of the window.'],
   ['fail', '虚拟机启动失败', 'VM fails to start', '双击“Claude Desktop (dev1)”看失败的启动卡片。', 'Double-click “Claude Desktop (dev1)” to see a failed launch.'],
   ['nodegone', '订阅节点消失', 'Subscription node gone', '打开“出口” → my-sub。', 'Open Exits → my-sub.'],
+  ['errors', '出错与恢复', 'Errors and recovery', '新建一台虚拟机，看失败、重试和恢复；dev2 和 apptest 没有完成启动。', 'Create a VM to see a failure, a retry and recovery; dev2 and apptest did not finish starting.'],
 ];
 function effectiveTheme() {
   const pv = document.documentElement.getAttribute('data-pvm');
@@ -100,6 +101,7 @@ const NAV = [
   ['exits', 'globe', '出口', 'Exits'],
   ['ws', 'folder', '工作区', 'Workspaces'],
   null,
+  ['images', 'drive', '镜像', 'Images'],
   ['qemu', 'cpu', 'QEMU', 'QEMU'],
   ['diag', 'pulse', '诊断', 'Diagnostics'],
   ['settings', 'gear', '设置', 'Settings'],
@@ -107,7 +109,7 @@ const NAV = [
 function navBadge(id) {
   const d = D();
   if (id === 'exits' && d.exits.some((e) => e.missing)) return L('有出口需要处理', 'An exit needs attention');
-  if (id === 'vms' && d.vms.some((v) => v.err)) return L('有虚拟机启动失败', 'A VM failed to start');
+  if (id === 'vms' && d.vms.some((v) => v.err || v.state === 'failed' || (v.rec && v.state === 'stopped'))) return L('有虚拟机启动失败', 'A VM failed to start');
   if (id === 'qemu' && (!d.builds.length || d.vms.some((v) => !buildOk(vmBuild(v))))) return L('需要安装 QEMU 构建', 'A QEMU build is needed');
   return '';
 }
@@ -146,11 +148,22 @@ function objChip(t) {
   return `<span class="chip chip--line">${esc(id)}</span>`;
 }
 function termHtml(t) {
+  if (t.trees) {
+    const parts = [];
+    t.cmds.forEach((cmd, c) => {
+      if (cmdState(t, c) === 'pending') return;
+      parts.push(`<span class="d">$ ${esc(cmd)}</span>`);
+      cmdOut(t, c).forEach((o) => parts.push(`<span class="${o.k || ''}">${esc(o.s)}</span>`));
+    });
+    if (t.state === 'run') parts.push('<span class="d">…</span>');
+    return parts.join('\n');
+  }
   const lines = t.cmds.map((c) => `<span class="d">$ ${esc(c)}</span>`).concat(t.out.map((o) => `<span class="${o.k || ''}">${esc(o.s)}</span>`));
   if (t.state === 'run') lines.push('<span class="d">…</span>');
   return lines.join('\n');
 }
 function taskNode(t) {
+  if (t.trees) return steppedTaskNode(t);
   const open = S.ui.openTask === t.id;
   return `<div class="task" id="task-${t.id}">
     <button type="button" class="task-head" data-a="task-toggle" data-id="${t.id}" aria-expanded="${open}">
@@ -171,25 +184,12 @@ function patchTask(t) {
   if (el) {
     const a = document.activeElement;
     const had = a && el.contains(a) ? focusKey(a) : null;
-    const pre = el.querySelector('.term');
-    const scroll = pre ? pre.scrollTop : 0;
     el.outerHTML = taskNode(t);
     const nu = $(`#task-${t.id}`);
-    const term = nu && nu.querySelector('.term');
-    if (term) term.scrollTop = term.scrollHeight > scroll ? term.scrollHeight : scroll;
+    $$('.term', nu).forEach((term) => { term.scrollTop = term.scrollHeight; });
     if (had) { const f = findKey(nu, had); if (f) f.focus({ preventScroll: true }); }
   }
-  $$(`[data-steps="${t.id}"]`).forEach((box) => { box.innerHTML = stepItems(t); });
-}
-function stepItems(t) {
-  return t.steps.map((s, i) => {
-    let cls = '';
-    let icn = '<span class="ring"></span>';
-    if (i < t.i || t.state === 'done') { cls = 'done'; icn = ic('check'); }
-    else if (i === t.i && t.state === 'run') { cls = 'now'; icn = '<span class="spinner" aria-hidden="true"></span>'; }
-    else if (i === t.i && t.state === 'fail') { cls = 'fail'; icn = ic('cross'); }
-    return `<li class="${cls}"><span class="si">${icn}</span>${esc(P(s.label))}</li>`;
-  }).join('');
+  if (t.trees) patchRun(t);
 }
 function renderDrawer() {
   const el = $('#drawer');
@@ -232,6 +232,7 @@ function tileState(id) {
   if (l && l.state === 'fail') return { html: `<span class="state" style="color:var(--danger)">${ic('alert')}${L('启动失败', 'Failed')}</span>`, say: L('启动失败', 'failed') };
   if (S.appWins.some((w) => w.app === id)) return { html: `<span class="state"><span class="dot dot--ok"></span>${L('已打开', 'Open')}</span>`, say: L('已打开', 'open') };
   if (v.state === 'starting') return { html: `<span class="state"><span class="dot dot--busy"></span>${L('启动中', 'Starting')}</span>`, say: L(`${v.name} 启动中`, `${v.name} starting`) };
+  if (v.state === 'failed') return { html: `<span class="state" style="color:var(--danger)">${ic('alert')}${L('没有完成启动', 'Didn’t finish starting')}</span>`, say: L(`${v.name} 没有完成启动`, `${v.name} didn’t finish starting`) };
   if (v.state !== 'running') return { html: `<span class="state"><span class="dot"></span>${L('未运行', 'Not running')}</span>`, say: L(`${v.name} 未运行，会先启动`, `${v.name} is not running and starts first`) };
   return { html: '<span class="state"></span>', say: '' };
 }
@@ -289,6 +290,7 @@ function vmChip(v) {
     starting: `<span class="chip chip--info">${L('启动中', 'Starting')}</span>`,
     stopping: `<span class="chip">${L('正在停止', 'Stopping')}</span>`,
     stopped: `<span class="chip">${L('已停止', 'Stopped')}</span>`,
+    failed: `<span class="chip chip--danger">${ic('alert')}${L('启动失败', 'Failed to start')}</span>`,
   }[v.state];
 }
 function vApps() {
@@ -337,6 +339,7 @@ function renderLauncher() {
 function vmStatus(v) {
   const t = taskFor('vm', v.name);
   if (v.err) return `<span class="vm-status err">${ic('alert')}${esc(P(v.err.msg))} <button type="button" class="linkbtn" data-a="show-task" data-id="${v.err.task}">${L('查看详情', 'Details')}</button></span>`;
+  if (v.state === 'failed') return `<span class="vm-status err"><span class="dot dot--danger"></span>${L('启动失败', 'Failed to start')}</span>`;
   if (v.state === 'running') return `<span class="vm-status"><span class="dot dot--ok"></span>${L('运行中', 'Running')} · ${L('已运行', 'up')} ${fmtUp(v.up)}</span>`;
   if (v.state === 'starting') return `<span class="vm-status"><span class="dot dot--busy"></span>${L('启动中', 'Starting')}${t ? ` · <span data-ts="${t.id}">${esc(P(t.steps[t.i].label))}</span>` : ''}</span>`;
   if (v.state === 'stopping') return `<span class="vm-status"><span class="dot dot--busy"></span>${L('正在停止', 'Stopping')}</span>`;
@@ -354,13 +357,39 @@ function vmMeta(v) {
 }
 function vmActions(v, compact) {
   const busy = v.state === 'starting' || v.state === 'stopping';
-  const main = v.state === 'running'
+  const main = v.state === 'running' || v.state === 'failed'
     ? btn(L('停止', 'Stop'), 'vm-stop', { vm: v.name, cls: 'btn--sm', icon: 'stop' })
     : btn(L('启动', 'Start'), 'vm-start', { vm: v.name, cls: 'btn--sm', icon: 'play', dis: busy });
   return `${main}
     ${btn(L('终端', 'Terminal'), 'vm-term', { vm: v.name, cls: 'btn--sm', icon: 'terminal', dis: busy })}
     ${compact ? '' : btn(L('文件', 'Files'), 'vm-files', { vm: v.name, cls: 'btn--sm', icon: 'files', dis: busy })}
     <button type="button" class="btn btn--sm btn--icon" data-a="vm-menu" data-vm="${esc(v.name)}" aria-haspopup="menu" aria-label="${esc(L(`${v.name} 的更多操作`, `More for ${v.name}`))}">${ic('more')}</button>`;
+}
+/* vmNote is what a VM that did not finish starting says in the list, and the one
+   thing to do about it; a stopped one that a start repairs has its Start button */
+const recKind = (v) => (v.rec.kind === 'recreate' ? 'recreate' : v.state === 'failed' ? 'restart' : 'start');
+function vmNote(v) {
+  if (!v.rec || (v.state !== 'failed' && v.state !== 'stopped')) return '';
+  const kind = recKind(v);
+  const busy = !!taskFor('vm', v.name);
+  const fix = kind === 'recreate' ? btn(L('删除并重新创建', 'Delete and create again'), 'dlg', { id: 'recreate', vm: v.name, cls: 'btn--sm', dis: busy, aria: L(`删除并重新创建 ${v.name}`, `Delete ${v.name} and create it again`) })
+    : kind === 'restart' ? btn(L('重新启动', 'Start again'), 'vm-again', { vm: v.name, cls: 'btn--sm', icon: 'refresh', dis: busy, aria: L(`重新启动 ${v.name}`, `Start ${v.name} again`) }) : '';
+  const said = v.state === 'failed' ? `<span lang="en">${esc(v.rec.hint.split('\n')[0])}</span>`
+    : kind === 'recreate' ? `<span>${L('首次启动时的初始化失败了，重新启动修不好。', 'The setup of its first boot failed. Starting it again does not repair it.')}</span>` : '';
+  return fix || said ? `<div class="vm-note" role="status">${ic('alert')}${said}${fix}</div>` : '';
+}
+/* recoveryNotice stands above the tabs of such a VM: what the daemon said, and what fits */
+function recoveryNotice(v) {
+  if (!v.rec || (v.state !== 'failed' && v.state !== 'stopped')) return '';
+  const kind = recKind(v);
+  const failed = v.state === 'failed';
+  const nm = `<b>${esc(v.name)}</b>`;
+  const words = kind === 'recreate' ? L(`重新启动修不好 ${nm}：它首次启动时的初始化失败了，不会再次运行。请删除后按同样的设置重新创建。`, `Starting ${nm} again does not repair it: the setup of its first boot failed and does not run again. Delete it and create it again with the same settings.`)
+    : kind === 'restart' ? L(`${nm} 在运行，但没有完成启动。可以重新启动，也可以删除后按同样的设置重新创建。`, `${nm} is running but did not finish starting. Start it again, or delete it and create it again with the same settings.`)
+      : L(`${nm} 上次没有完成启动。可以重新启动，也可以删除后按同样的设置重新创建。`, `${nm} did not finish starting the last time. Start it again, or delete it and create it again with the same settings.`);
+  const busy = !!taskFor('vm', v.name);
+  const acts = `${kind !== 'recreate' ? btn(L('重新启动', 'Start again'), 'vm-again', { vm: v.name, cls: 'btn--sm btn--primary', icon: 'refresh', dis: busy }) : ''}${btn(L('删除并重新创建', 'Delete and create again'), 'dlg', { id: 'recreate', vm: v.name, cls: `btn--sm ${kind === 'recreate' ? 'btn--primary' : ''}`, dis: busy })}`;
+  return notice(failed ? 'danger' : 'warn', failed ? 'alert' : 'warning', `${failed ? `<p class="rec-hint" lang="en">${esc(v.rec.hint)}</p>` : ''}<p>${words}</p>`, acts);
 }
 function vVms() {
   const d = D();
@@ -374,9 +403,9 @@ function vVms() {
   const head = pageHead(L('虚拟机', 'Virtual machines'), L(`${d.vms.length} 台，${run} 台在运行`, `${d.vms.length} VMs, ${run} running`), right);
   const title = (v) => `<div class="vm-title"><button type="button" class="name" data-a="vm-open" data-vm="${esc(v.name)}">${esc(v.name)}</button>${d.defaultVm === v.name ? `<span class="chip chip--accent">${L('默认', 'Default')}</span>` : ''}${vmStatus(v)}</div>`;
   if (S.ui.vmLayout === 'cards') {
-    return `<div class="page page--wide">${head}<div class="vm-cards">${d.vms.map((v) => `<div class="card">${title(v)}${vmMeta(v)}<div class="acts">${vmActions(v, true)}</div>${progressBar(taskFor('vm', v.name), 'edge-progress')}</div>`).join('')}</div></div>`;
+    return `<div class="page page--wide">${head}<div class="vm-cards">${d.vms.map((v) => `<div class="card">${title(v)}${vmMeta(v)}${vmNote(v)}<div class="acts">${vmActions(v, true)}</div>${progressBar(taskFor('vm', v.name), 'edge-progress')}</div>`).join('')}</div></div>`;
   }
-  return `<div class="page page--wide">${head}<div class="list">${d.vms.map((v) => `<div class="li vmrow"><div>${title(v)}${vmMeta(v)}</div><div class="acts">${vmActions(v)}</div>${progressBar(taskFor('vm', v.name), 'edge-progress')}</div>`).join('')}</div></div>`;
+  return `<div class="page page--wide">${head}<div class="list">${d.vms.map((v) => `<div class="li vmrow"><div>${title(v)}${vmMeta(v)}</div><div class="acts">${vmActions(v)}</div>${vmNote(v)}${progressBar(taskFor('vm', v.name), 'edge-progress')}</div>`).join('')}</div></div>`;
 }
 
 /* ===== VM detail ===== */
@@ -394,6 +423,7 @@ function vVm() {
     <div class="page-head"><div><h1 class="title" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${esc(v.name)} ${vmChip(v)} ${d.defaultVm === v.name ? `<span class="chip chip--accent">${L('默认', 'Default')}</span>` : ''}</h1><p class="lede">${esc(v.image)} · ${L('用户', 'user')} ${esc(v.user)}</p></div><div class="row-gap">${vmActions(v)}</div></div>
     ${t ? `<div style="margin:-6px 0 12px">${progressBar(t)}<div class="hint" style="margin-top:4px">${esc(P(t.title))} · <span data-ts="${t.id}">${esc(P(t.steps[t.i].label))}</span></div></div>` : ''}
     ${errBox}
+    ${recoveryNotice(v)}
     ${tabs}
     <div id="panel" role="tabpanel" aria-labelledby="tab-${S.ui.vmTab}">${VM_PANELS[S.ui.vmTab](v)}</div>
   </div>`;
@@ -403,7 +433,7 @@ const VM_PANELS = {
     const e = getExit(vmExit(v));
     const usedPct = Math.round((v.used / v.disk) * 100);
     return `<div class="stat-grid">
-      <div class="stat"><div class="k">${ic('power')}${L('状态', 'State')}</div><div class="v">${v.state === 'running' ? L('运行中', 'Running') : v.state === 'starting' ? L('启动中', 'Starting') : L('已停止', 'Stopped')}</div></div>
+      <div class="stat"><div class="k">${ic('power')}${L('状态', 'State')}</div><div class="v">${P({ running: ['运行中', 'Running'], starting: ['启动中', 'Starting'], stopping: ['正在停止', 'Stopping'], failed: ['启动失败', 'Failed to start'] }[v.state] || ['已停止', 'Stopped'])}</div></div>
       <div class="stat"><div class="k">${ic('clock')}${L('运行时长', 'Uptime')}</div><div class="v">${v.state === 'running' ? fmtUp(v.up) : '—'}</div></div>
       <div class="stat"><div class="k">${ic('cpu')}CPU · ${L('内存', 'Memory')}</div><div class="v">${v.cpus} <small>CPU</small> · ${v.mem} <small>GB</small></div></div>
       <div class="stat"><div class="k">${ic('drive')}${L('磁盘', 'Disk')}</div><div class="v">${v.used} <small>/ ${v.disk} GB</small></div><div class="meter" role="meter" aria-label="${L('磁盘已用', 'Disk used')}" aria-valuenow="${usedPct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${usedPct}%"></i></div></div>
@@ -453,14 +483,14 @@ const VM_PANELS = {
       <div class="list">${progs.map((pid) => {
         const p = prog(pid);
         const id = `${v.name}/${pid}`;
-        return `<div class="li">${appIcon(pid, 'appicon--sm')}<div class="grow"><div class="name">${esc(p.name)}</div><div class="sub">${p.gui ? L('图形程序', 'Graphical') : L('命令行程序，在终端里用', 'Command line, used in a terminal')}</div></div><div class="acts">${p.gui ? `${btn(L('打开', 'Open'), 'launch', { app: id, cls: 'btn--sm', extra: 'data-src="detail"' })}<button type="button" class="btn btn--sm btn--icon" data-a="app-menu" data-app="${esc(id)}" data-src="detail" aria-haspopup="menu" aria-label="${esc(L(`${p.name} 的更多操作`, `More for ${p.name}`))}">${ic('more')}</button>` : btn(L('在终端里打开', 'Open in a terminal'), 'vm-term', { vm: v.name, cls: 'btn--sm' })}</div></div>`;
+        return `<div class="li">${appIcon(pid, 'appicon--sm')}<div class="grow"><div class="name">${esc(p.name)}</div><div class="sub">${p.gui ? L('图形程序', 'Graphical') : L('命令行程序，在终端里用', 'Command line, used in a terminal')}</div></div><div class="acts">${p.gui ? `${btn(L('打开', 'Open'), 'launch', { app: id, cls: 'btn--sm', extra: 'data-src="detail"' })}<button type="button" class="btn btn--sm btn--icon" data-a="app-menu" data-app="${esc(id)}" data-src="detail" aria-haspopup="menu" aria-label="${esc(L(`${p.name} 的更多操作`, `More for ${p.name}`))}">${ic('more')}</button>` : `${btn(L('在终端里打开', 'Open in a terminal'), 'vm-term', { vm: v.name, cls: 'btn--sm' })}<button type="button" class="btn btn--sm btn--icon" data-a="cli-menu" data-app="${esc(id)}" aria-haspopup="menu" aria-label="${esc(L(`${p.name} 的更多操作`, `More for ${p.name}`))}">${ic('more')}</button>`}</div></div>`;
       }).join('')}</div>
       <div class="section"><h2 class="h2">${L('应用设置', 'App settings')}</h2>${(() => {
         const dr = vmSetDraft(v);
         const flags = setFlags(v.set, dr.set);
         return `${appSettingsForm(dr.set, 'vmset', v.name)}
       ${flags.length ? `<div class="cmdline" style="margin-top:12px"><code>${esc(`pvm app config ${v.name} ${flags.join(' ')}`)}</code></div>` : ''}
-      <div class="row-gap" style="margin-top:12px">${btn(L('保存设置', 'Save settings'), 'appset-save', { vm: v.name, cls: 'btn--primary', id: 'vmset', dis: !flags.length })}<span class="hint">${L('剪贴板、缩放和静音立即生效；其他的对之后打开的程序生效。', 'Clipboard, scale and silence apply now; the rest apply to programs opened later.')}</span></div>`;
+      <div class="row-gap" style="margin-top:12px">${btn(L('保存设置', 'Save settings'), 'appset-save', { vm: v.name, cls: 'btn--primary', id: 'vmset', dis: !flags.length })}<span class="hint">${L('剪贴板、拖放、通知、音频、缩放、静音和通行密钥立即生效；GPU 绘制、动画和渲染进程 CPU 对之后打开的程序生效，密钥环在下次启动应用时生效。', 'Clipboard, drop, notifications, audio, scale, silence and passkeys apply now; GPU drawing, animations and renderer CPUs apply to programs opened later, the keyring at the next app start.')}</span></div>`;
       })()}</div>`;
   },
   adv(v) {
@@ -484,46 +514,86 @@ function vmSetDraft(v) {
   if (!S.ui.setDraft || S.ui.setDraft.vm !== v.name) S.ui.setDraft = { vm: v.name, set: { ...v.set } };
   return S.ui.setDraft;
 }
-/* app settings form: common first, advanced folded */
-function appSettingsForm(s, scope, vmName) {
-  const sel = (key, label, opts, hint) => `<div class="setrow"><div class="k"><b id="${scope}-${key}-l">${label}</b>${hint ? `<span class="hint">${hint}</span>` : ''}</div><div class="v"><select class="select" data-c="set" data-scope="${scope}" data-key="${key}" ${vmName ? `data-vm="${esc(vmName)}"` : ''} aria-labelledby="${scope}-${key}-l">${opts.map(([v2, zh, en]) => opt(v2, L(zh, en), s[key])).join('')}</select></div></div>`;
-  return `<div class="setrows">
-      ${sel('clipboard', L('剪贴板', 'Clipboard'), [['both', '双向', 'Both ways'], ['to-guest', '主机到虚拟机', 'Host to VM'], ['to-host', '虚拟机到主机', 'VM to host'], ['off', '关闭', 'Off']])}
-      ${sel('drop', L('拖放文件', 'Drop files'), [['on', '开启，上传到虚拟机的 ~/Downloads', 'On, uploads to ~/Downloads in the VM'], ['off', '关闭', 'Off']])}
-      ${sel('audio', L('音频', 'Audio'), [['out', '虚拟机声音从主机扬声器播放', 'VM sound on the host speakers'], ['both', '扬声器和主机麦克风', 'Speakers and the host microphone'], ['off', '关闭', 'Off']])}
-      ${sel('scale', L('窗口缩放', 'Window scale'), [['1', '不缩放', 'None'], ['1.25', '1.25×', '1.25×'], ['1.5', '1.5×', '1.5×'], ['2', '2×', '2×']], L('虚拟机用更少的像素绘制窗口，再由主机放大显示，画得更快，略显模糊。', 'The VM draws windows at fewer pixels and the host enlarges them: faster, slightly softer.'))}
-    </div>
-    <details class="fold flat" style="margin-top:10px" ${S.ui.appsFold ? 'open' : ''} data-fold="appsFold"><summary>${ic('chev', 'chev')}${L('高级', 'Advanced')}<span class="hint">${L('渲染进程 CPU、静音、密钥环', 'Render CPUs, silence, keyring')}</span></summary>
-      <div class="fold-body" style="padding:10px 0 0;border:0"><div class="setrows">
-        ${sel('renderCpus', L('渲染进程 CPU 数', 'Render process CPUs'), [[2, '2 个 vCPU（默认）', '2 vCPUs (default)'], [1, '1 个 vCPU', '1 vCPU'], [4, '4 个 vCPU', '4 vCPUs'], [0, '不限制', 'No limit']], L('只限制 Chromium 和 Electron 程序（比如 Claude Desktop）的渲染进程。', 'Limits only the renderers of Chromium and Electron programs such as Claude Desktop.'))}
-        ${sel('silence', L('静音', 'Silence'), [['skip', '不发送，节省 CPU', 'Not sent, saves CPU'], ['send', '和其他声音一样发送', 'Sent like any other sound']])}
-        ${sel('keyring', L('密钥环', 'Keyring'), [['off', '交给虚拟机', 'Left to the VM'], ['host', '密码保存在本机', 'Password kept on this host']], L('密码保存在本机时，pvm 在应用启动前解锁 login 密钥环，Claude Desktop 等应用因此保持登录。', 'With the password on this host, pvm unlocks the login keyring before apps start, so apps like Claude Desktop stay signed in.'))}
-      </div></div>
-    </details>`;
+/* ===== App settings: one row per setting, in the groups of the app ===== */
+const SETTINGS = {
+  clipboard: { label: ['剪贴板', 'Clipboard'], opts: [['both', '双向', 'Both ways'], ['to-guest', '主机到虚拟机', 'Host to VM'], ['to-host', '虚拟机到主机', 'VM to host'], ['off', '关闭', 'Off']] },
+  drop: { label: ['拖放文件', 'Drop files'], opts: [['on', '开启，上传到虚拟机的 ~/Downloads', 'On, uploads to ~/Downloads in the VM'], ['off', '关闭', 'Off']] },
+  notifications: { label: ['应用通知', 'Notifications'], opts: [['off', '关闭', 'Off'], ['on', '开启，显示在本机', 'On, shown on this computer']],
+    hint: ['虚拟机里应用的通知显示在本机的通知中心，标题前加上方括号里的虚拟机名；链接和按钮会被去掉。已打开的窗口会重新连接，立即生效。', 'Notifications of apps in the VM show in this computer’s notification center, titled with the VM’s name in brackets; links and buttons are left out. Open windows reconnect to apply it.'] },
+  audio: { label: ['音频', 'Audio'], opts: [['out', '虚拟机声音从主机扬声器播放', 'VM sound on the host speakers'], ['both', '扬声器和主机麦克风', 'Speakers and the host microphone'], ['off', '关闭', 'Off']] },
+  scale: { label: ['窗口缩放', 'Window scale'], opts: [['1', '不缩放', 'None'], ['1.25', '1.25×', '1.25×'], ['1.5', '1.5×', '1.5×'], ['2', '2×', '2×']],
+    hint: ['虚拟机用更少的像素绘制窗口，再由主机放大显示，画得更快，略显模糊。', 'The VM draws windows at fewer pixels and the host enlarges them: faster, slightly softer.'] },
+  gpu: { label: ['GPU 绘制', 'GPU drawing'], opts: [['off', '软件绘制', 'In software'], ['gl', '用虚拟机的 GPU', 'On the VM’s GPU']],
+    hint: ['Chromium 和 Electron 程序的绘制方式。软件绘制时窗口的帧率更高；用虚拟机的 virgl GPU 更省 CPU。对之后启动的程序生效。', 'How Chromium and Electron programs draw. In software their windows get more frames a second; on the VM’s virgl GPU they take less CPU. Applies to programs started afterwards.'] },
+  motion: { label: ['动画', 'Animations'], opts: [['default', '默认', 'Default'], ['system', '跟随主机', 'Follow the host'], ['reduce', '减少', 'Reduce'], ['full', '完整', 'Full']],
+    hint: ['虚拟机里的程序是否播放动画。减少会去掉滑动和缩放效果，较慢的虚拟机用起来更利索。对之后启动的程序生效。', 'Whether programs in the VM animate. Reduce stops sliding and zooming, which makes a slower VM feel quicker. Applies to programs started afterwards.'] },
+  renderCpus: { label: ['渲染进程 CPU 数', 'Render process CPUs'], opts: [[2, '2 个 vCPU（默认）', '2 vCPUs (default)'], [1, '1 个 vCPU', '1 vCPU'], [4, '4 个 vCPU', '4 vCPUs'], [0, '不限制', 'No limit']],
+    hint: ['只限制 Chromium 和 Electron 程序（比如 Claude Desktop）的渲染进程。', 'Limits only the renderers of Chromium and Electron programs such as Claude Desktop.'] },
+  silence: { label: ['静音', 'Silence'], opts: [['skip', '不发送，节省 CPU', 'Not sent, saves CPU'], ['send', '和其他声音一样发送', 'Sent like any other sound']] },
+  keyring: { label: ['密钥环', 'Keyring'], opts: [['off', '交给虚拟机', 'Left to the VM'], ['host', '密码保存在本机', 'Password kept on this host']],
+    hint: ['密码保存在本机时，pvm 在应用启动前解锁 login 密钥环，Claude Desktop 等应用因此保持登录。', 'With the password on this host, pvm unlocks the login keyring before apps start, so apps like Claude Desktop stay signed in.'] },
+  passkeys: { label: ['通行密钥', 'Passkeys'], opts: [['off', '关闭', 'Off'], ['host', '保存在本机，每次使用时验证', 'Kept on this computer, verified on each use']],
+    hint: ['虚拟机里的浏览器和应用用一把免插件的安全密钥注册和登录通行密钥。密钥只为这台虚拟机加密保存在本机，每次使用都先在本机核验。关闭后已保存的通行密钥仍然保留。', 'Browsers and apps in the VM sign up and sign in with passkeys through a security key with no add-on. The keys are kept on this computer for this VM alone, and each use is confirmed here first. Turned off, the saved passkeys stay.'] },
+};
+function setRow(s, scope, vmName, key) {
+  const def = SETTINGS[key];
+  return `<div class="setrow"><div class="k"><b id="${scope}-${key}-l">${P(def.label)}</b>${def.hint ? `<span class="hint">${P(def.hint)}</span>` : ''}</div><div class="v"><select class="select" data-c="set" data-scope="${scope}" data-key="${key}" ${vmName ? `data-vm="${esc(vmName)}"` : ''} aria-labelledby="${scope}-${key}-l">${def.opts.map(([v2, zh, en]) => opt(v2, L(zh, en), s[key])).join('')}</select></div></div>`;
 }
+/* two columns where there is room: interaction and security, then performance */
+function appSettingsForm(s, scope, vmName) {
+  const group = (zh, en, keys) => `<section class="set-group" aria-labelledby="${scope}-g-${en}"><h3 class="h3" id="${scope}-g-${en}">${L(zh, en)}</h3><div class="setrows">${keys.map((k) => setRow(s, scope, vmName, k)).join('')}</div></section>`;
+  return `<div class="set-groups"><div class="set-col">${group('交互', 'Interaction', ['clipboard', 'drop', 'notifications', 'audio'])}${group('安全', 'Security', ['keyring', 'passkeys'])}</div><div class="set-col">${group('性能', 'Performance', ['scale', 'gpu', 'motion', 'renderCpus', 'silence'])}</div></div>`;
+}
+/* setFlags lists what differs, in the order pvm app config takes it */
 function setFlags(a, b) {
-  const map = { clipboard: '--clipboard', drop: '--drop', audio: '--audio', scale: '--scale', renderCpus: '--render-cpus', silence: '--audio-silence', keyring: '--keyring' };
+  const map = { clipboard: '--clipboard', drop: '--drop', notifications: '--notifications', audio: '--audio', silence: '--audio-silence', scale: '--scale', keyring: '--keyring', passkeys: '--passkeys', gpu: '--gpu', motion: '--motion', renderCpus: '--render-cpus' };
   return Object.keys(map).filter((k) => String(a[k]) !== String(b[k])).map((k) => `${map[k]} ${b[k]}`);
 }
 
 /* ===== Create ===== */
+/* The guide of App settings: ways to work set six settings together. The form
+   starts from the everyday desktop; only what differs from what pvm create
+   leaves a VM becomes a pvm app config step. */
+const GUIDE_KEYS = ['clipboard', 'drop', 'notifications', 'audio', 'keyring', 'passkeys'];
+const PRESETS = {
+  desktop: { clipboard: 'both', drop: 'on', notifications: 'on', audio: 'out', keyring: 'host', passkeys: 'host' },
+  pvm: { clipboard: 'off', drop: 'off', notifications: 'off', audio: 'out', keyring: 'off', passkeys: 'off' },
+  strict: { clipboard: 'off', drop: 'off', notifications: 'off', audio: 'off', keyring: 'off', passkeys: 'off' },
+};
+/* the catalog's browsers: sites ask for passkeys there */
+const BROWSERS = ['firefox'];
+/* guideMissed is what the hint suggests for the programs ticked: the keyring
+   and the clipboard for a graphical program, passkeys for a browser */
+function guideMissed(f) {
+  const gui = CATALOG.some((p) => f.progs[p] && prog(p).gui);
+  const web = BROWSERS.some((p) => f.progs[p]);
+  return [...(gui ? ['keyring', 'clipboard'] : []), ...(web ? ['passkeys'] : [])].filter((k) => f.set[k] === 'off' && !f.kept.includes(k));
+}
+/* the settings of display and performance, folded under the six */
+const FOLDED = ['scale', 'motion', 'gpu', 'renderCpus', 'silence'];
+const presetOf = (set) => Object.keys(PRESETS).find((p) => GUIDE_KEYS.every((k) => PRESETS[p][k] === set[k])) || 'custom';
 function createDefaults() {
-  const names = D().vms.map((v) => v.name);
+  const d = D();
+  const names = d.vms.map((v) => v.name);
   let n = 1;
   while (names.includes(`dev${n}`)) n += 1;
-  return { name: `dev${n}`, image: 'ubuntu:26.04', user: 'dev', cpus: 4, mem: 8, disk: 40, exit: 'default', progs: { 'claude-desktop': true, firefox: false, 'claude-code': false, codex: false }, set: APPSET(), qemu: 'default', avx: true, showSet: false };
+  /* a prepared image first: it creates without a bake */
+  const img = d.images.find((i) => i.ready && i.spec === d.defaultImage) || d.images.find((i) => i.ready) || d.images[0];
+  return { name: `dev${n}`, image: img.spec, user: 'dev', cpus: 4, mem: 8, disk: 40, exit: 'default', progs: { 'claude-desktop': true, firefox: false, 'claude-code': false, codex: false }, set: { ...PVMSET(), ...PRESETS.desktop }, mode: 'desktop', own: null, kept: [], qemu: 'default', filledFrom: null };
 }
+/* createCmd lists the commands a create runs, in their order */
 function createCmd(f) {
-  const parts = [`pvm create --image ${f.image} --name ${f.name || '…'} --user ${f.user || '…'}`];
-  parts.push(`--cpus ${f.cpus} --mem ${f.mem * 1024} --disk ${f.disk}`);
+  const n = f.name || '…';
+  const parts = [`pvm create --name ${n} --image ${f.image} --user ${f.user || '…'} --cpus ${f.cpus} --mem ${f.mem * 1024} --disk ${f.disk} --no-start`];
   if (f.qemu !== 'default') parts.push(`--qemu ${f.qemu}`);
-  if (f.avx) parts.push('--avx');
+  if (f.set.gpu === 'gl') parts.push('--virgl');
   const cmds = [parts.join(' ')];
-  const pr = Object.keys(f.progs).filter((k) => f.progs[k]);
-  if (pr.length) cmds.push(`pvm app install ${f.name} ${pr.join(' ')}`);
-  if (f.exit !== 'default') cmds.push(`pvm route ${f.name} --via ${f.exit}`);
-  const flags = setFlags(APPSET(), f.set);
-  if (flags.length) cmds.push(`pvm app config ${f.name} ${flags.join(' ')}`);
+  if (f.exit !== 'default') cmds.push(`pvm route ${n} --via ${f.exit}`);
+  const flags = setFlags(PVMSET(), f.set);
+  if (flags.length) cmds.push(`pvm app config ${n} ${flags.join(' ')}`);
+  cmds.push(`pvm start ${n}`);
+  const pr = CATALOG.filter((k) => f.progs[k]);
+  if (pr.length) cmds.push(`pvm app install ${n} ${pr.join(' ')}`);
   return cmds;
 }
 function nameError(n) {
@@ -532,28 +602,88 @@ function nameError(n) {
   if (getVm(n)) return L(`已经有一台叫 ${n} 的虚拟机。`, `There is already a VM called ${n}.`);
   return '';
 }
+function guideHtml(f) {
+  const s = f.set;
+  const recommended = `<span class="chip chip--accent">${L('推荐', 'Recommended')}</span>`;
+  const ways = [
+    ['desktop', 'monitor', L('日常桌面', 'Everyday desktop'), L('双向剪贴板、拖入文件、通知显示在主机、播放声音但不开麦克风，登录状态和通行密钥由主机保管。适合日常使用浏览器、Claude Desktop、编辑器。', 'Clipboard both ways, files dropped in, notifications shown here, sound without the microphone, sign-ins and passkeys kept by this host. For daily work in a browser, Claude Desktop or an editor.')],
+    ['pvm', 'terminal', L('pvm 默认', 'pvm’s defaults'), L('和命令行 pvm create 建出来的一样：剪贴板、拖放、通知、密钥环和通行密钥关闭，只播放声音。', 'As pvm create leaves a VM: clipboard, dropped files, notifications, the keyring and passkeys off, sound played.')],
+    ['strict', 'shield', L('严格隔离', 'Strict isolation'), L('剪贴板、拖放、通知、声音、密钥环和通行密钥全部关闭。适合运行不受信任的代码。', 'Clipboard, dropped files, notifications, sound, the keyring and passkeys all off. For code you do not trust.')],
+    ['custom', 'sliders', L('自定义', 'Custom'), L('下面六项各自按需选择。', 'Your own choice for each of the six below.')],
+  ].map(([m, icn, name, text]) => `<button type="button" class="preset" aria-pressed="${f.mode === m}" data-a="cf-preset" data-id="${m}"><span class="preset-icon" aria-hidden="true">${ic(icn)}</span><span class="preset-words"><span class="preset-name">${name}${m === 'desktop' ? recommended : ''}<span class="preset-check">${ic('check')}</span></span><span class="preset-text">${text}</span></span></button>`).join('');
+  const feature = (key, icn, title, text, options, note = '') => `<section class="feature" role="radiogroup" aria-labelledby="cf-g-${key}" aria-describedby="cf-g-${key}-t">
+      <div class="feature-head"><span class="feature-icon" aria-hidden="true">${ic(icn)}</span><div><h4 class="feature-title" id="cf-g-${key}">${title}</h4><p class="hint" id="cf-g-${key}-t">${text}</p></div></div>
+      <div class="feature-options" data-count="${options.length}">${options.map(([v, name, hint]) => `<label class="radio-card feature-option"><input type="radio" name="cf-g-${key}" value="${v}" data-c="cf-guide" data-key="${key}" ${s[key] === v ? 'checked' : ''}><span><span class="feature-option-name">${name}${PRESETS.desktop[key] === v ? recommended : ''}</span><span class="hint">${hint}</span></span></label>`).join('')}</div>${note}</section>`;
+  const off = L('关闭', 'Off');
+  const mic = `<div class="feature-note" role="status">${s.audio === 'both' ? `<div class="notice notice--warn">${ic('warning')}<div class="notice-body">${L('主机的麦克风将对虚拟机里的程序可见。', 'This host’s microphone will be open to the programs in the VM.')}</div></div>` : ''}</div>`;
+  const features = [
+    feature('clipboard', 'copy', L('剪贴板', 'Clipboard'), L('主机和虚拟机窗口之间，复制的内容可以往哪边粘贴。', 'Which way copied text may travel between this host and the VM’s windows.'), [
+      ['off', off, L('两边互不相通，敏感内容不会经剪贴板泄漏。', 'Nothing crosses, so nothing sensitive leaks through the clipboard.')],
+      ['to-guest', L('主机到虚拟机', 'Host to VM'), L('在主机复制，到虚拟机里粘贴；虚拟机里复制的内容到不了主机。适合只往隔离环境里贴东西。', 'Copy here, paste in the VM. What is copied in the VM does not reach this host: for pasting into a VM kept apart.')],
+      ['to-host', L('虚拟机到主机', 'VM to host'), L('在虚拟机里复制，到主机粘贴；虚拟机拿不到主机复制的内容。', 'Copy in the VM, paste here. The VM does not get what is copied on this host.')],
+      ['both', L('双向', 'Both ways'), L('两边可以互相复制粘贴。适合日常使用。', 'Copy and paste freely between the two. For daily use.')],
+    ]),
+    feature('drop', 'upload', L('拖放文件', 'Drop files'), L('把主机上的文件拖到虚拟机的应用窗口上，文件会传进虚拟机的 ~/Downloads。', 'A file dropped from this host on one of the VM’s windows is uploaded to ~/Downloads in the VM.'), [
+      ['off', off, L('不能拖入文件。高隔离的虚拟机保持关闭。', 'Files cannot be dropped in. Keep it off for a VM kept apart.')],
+      ['on', L('开启', 'On'), L('可以拖入文件。适合日常桌面工作。', 'Files can be dropped in. For daily desktop work.')],
+    ]),
+    feature('notifications', 'bell', L('应用通知', 'Notifications'), L('虚拟机里应用发出的通知（比如网页提醒、Claude Desktop 的消息）是否显示在主机上。', 'Whether the notifications of apps in the VM, such as a web page’s alerts or Claude Desktop’s, show on this host.'), [
+      ['off', off, L('通知留在虚拟机里，不打扰主机。', 'Notifications stay in the VM and do not disturb this host.')],
+      ['on', L('开启', 'On'), L('显示在主机的通知中心，标题前加上虚拟机名；链接和按钮会被去掉。适合日常使用。', 'They show in this host’s notification center, each title starting with the VM’s name; links and buttons are left out. For daily use.')],
+    ]),
+    feature('audio', 'volume', L('声音和麦克风', 'Sound and microphone'), L('在主机上播放虚拟机的声音是一回事，让虚拟机听到主机的麦克风是另一回事。', 'Playing the VM’s sound on this host is one thing; letting the VM hear this host’s microphone is another.'), [
+      ['out', L('只播放声音', 'Sound only'), L('虚拟机的声音从主机扬声器播放，麦克风不给虚拟机用。', 'The VM’s sound plays on this host’s speakers. The microphone stays closed to the VM.')],
+      ['both', L('声音和麦克风', 'Sound and microphone'), L('虚拟机里的程序还能听到主机的麦克风。只在需要语音输入或开会时选。', 'Programs in the VM also hear this host’s microphone. Only for voice input or calls.')],
+      ['off', off, L('不播放声音，也不开麦克风。', 'No sound either way.')],
+    ], mic),
+    feature('keyring', 'key', L('登录密钥环', 'Sign-in keyring'), L('虚拟机里的图形应用（比如 Claude Desktop、Chromium）把登录凭证存在虚拟机的密钥环里。这里决定密钥环的密码由谁保管。', 'Graphical apps in the VM, such as Claude Desktop and Chromium, keep their sign-ins in the VM’s keyring. This decides who holds its password.'), [
+      ['off', L('交给虚拟机', 'Left to the VM'), L('pvm 不碰密钥环，主机上也不保存密码。应用可能要你输入密钥环密码，或在虚拟机重启后重新登录。', 'pvm leaves the keyring alone and keeps no password on this host. Apps may ask for the keyring’s password, or sign in again after the VM restarts.')],
+      ['host', L('密码保存在本机', 'Password kept on this host'), L('密钥环用保存在主机上的密码加密，pvm 在应用启动前自动解锁。重启虚拟机后应用仍保持登录，不用手动输密码。', 'The keyring is encrypted with a password kept on this host, and pvm unlocks it before apps start. Apps stay signed in after a restart, with no password to type.')],
+    ]),
+    feature('passkeys', 'fingerprint', L('通行密钥', 'Passkeys'), L('虚拟机里的浏览器和应用可以用通行密钥注册和登录网站，密钥由 pvm 在主机上为这台虚拟机单独保管。', 'Browsers and apps in the VM can sign up and sign in with passkeys, through a security key pvm keeps on this host for this VM alone.'), [
+      ['off', off, L('虚拟机里没有安全密钥，网站只能用密码或其他方式登录。', 'No security key in the VM: sites fall back to passwords or other ways to sign in.')],
+      ['host', L('保存在本机，每次使用时验证', 'Kept on this computer, verified on each use'), L('每次注册或登录都先在主机上核验（Windows Hello 或确认框），并写明虚拟机、网站和账号。密钥不会写入虚拟机磁盘。', 'Each sign-up or sign-in asks on this host first (Windows Hello or a confirmation), naming the VM, the site and the account. The keys never reach the VM’s disk.')],
+    ]),
+  ].join('');
+  const gui = CATALOG.filter((p) => f.progs[p] && prog(p).gui).map((p) => prog(p).name);
+  const web = BROWSERS.filter((p) => f.progs[p]).map((p) => prog(p).name);
+  const missed = guideMissed(f);
+  const words = {
+    keyring: [L('密钥环交给了虚拟机：应用可能要你输入密钥环密码，或在虚拟机重启后重新登录。', 'With the keyring left to the VM, apps may ask for its password or be signed out after the VM restarts.'), L('改为密码保存在本机', 'Keep the password on this host')],
+    clipboard: [L('剪贴板是关闭的：没法在主机和虚拟机窗口之间复制粘贴。', 'With the clipboard off, nothing can be copied between the VM’s windows and this host.'), L('改为双向剪贴板', 'Turn the clipboard on both ways')],
+    passkeys: [L(`通行密钥是关闭的：${esc(web.join('、'))} 不能用通行密钥注册或登录网站。`, `With passkeys off, ${esc(web.join(', '))} cannot sign up or sign in to sites with a passkey.`), L('开启通行密钥', 'Turn passkeys on')],
+  };
+  const line = (k) => `<li><div class="guide-hint-line"><span>${words[k][0]}</span>${btn(words[k][1], 'cf-adopt', { id: k, cls: 'btn--sm' })}</div></li>`;
+  const hint = missed.length ? `<div class="notice notice--info">${ic('info')}<div class="notice-body"><p>${L(`你选了图形程序 ${esc(gui.join('、'))}，会作为窗口显示在主机上。`, `You picked ${esc(gui.join(', '))}, which ${gui.length === 1 ? 'opens as a window' : 'open as windows'} on this host.`)}</p><ul class="guide-lines">${missed.map(line).join('')}</ul>${btn(L('保持现在这样', 'Keep it as it is'), 'cf-keep', { cls: 'btn--sm btn--ghost' })}</div></div>` : '';
+  const more = `<details class="fold flat" ${S.ui.cfMore ? 'open' : ''} data-fold="cfMore"><summary>${ic('chev', 'chev')}${L('更多显示与性能设置', 'More display and performance settings')}<span class="hint">${L('窗口缩放、动画、GPU 绘制、渲染进程 CPU、静音', 'Window scale, animations, GPU drawing, renderer CPUs, silence')}</span></summary>
+    <div class="fold-body" style="padding:10px 0 0;border:0"><div class="setrows">${FOLDED.map((k) => setRow(s, 'cf', '', k)).join('')}</div></div></details>`;
+  return `<div class="guide"><p class="hint" style="margin:0">${L('主机和虚拟机窗口之间可以互通什么。先选一种用法，下面每一项都还能单独改。', 'What may pass between this host and the VM’s windows. Pick a way to work, then change any part of it.')}</p>
+    <div class="guide-presets" role="group" aria-label="${L('用法', 'Way to work')}">${ways}</div>
+    <div class="guide-hint" role="status">${hint}</div>
+    <div class="guide-features">${features}</div>${more}</div>`;
+}
 function vCreate() {
   const d = D();
   const head = pageHead(L('新建虚拟机', 'New VM'), L('填好名称和镜像就能创建，其他都有默认值，创建后还能改。', 'A name and an image are enough; everything else has a default and can change later.'));
-  const c = S.ui.create;
-  if (c) {
-    const t = d.tasks.find((x) => x.id === c.task);
-    const done = t && t.state === 'done';
-    const failed = t && t.state === 'fail';
-    return `<div class="page">${head}<div class="block"><div class="block-head"><h3>${done ? L(`${esc(c.name)} 已创建，正在运行`, `${esc(c.name)} is created and running`) : L(`正在创建 ${esc(c.name)}`, `Creating ${esc(c.name)}`)}</h3>${t && t.state === 'run' ? `<span class="hint">${L('可以离开这一页，进度在任务面板里。', 'You can leave this page; progress stays in the task panel.')}</span>` : ''}</div>
-      ${t ? `${t.state === 'run' ? progressBar(t) : ''}<ol class="steps" style="margin-top:12px" data-steps="${t.id}">${stepItems(t)}</ol>` : ''}
-      <div class="row-gap" style="margin-top:16px">${done ? `${btn(L(`打开 ${esc(c.name)}`, `Open ${esc(c.name)}`), 'vm-open', { vm: c.name, cls: 'btn--primary' })}${btn(L('去“应用”页', 'Go to Apps'), 'nav', { id: 'apps' })}${btn(L('再建一台', 'Create another'), 'create-again', { cls: 'btn--ghost' })}` : failed ? btn(L('返回修改', 'Back to the form'), 'create-again') : btn(L('查看命令和输出', 'Show command and output'), 'show-task', { id: t && t.id, cls: 'btn--ghost' })}</div></div></div>`;
-  }
+  const run = S.ui.create && d.tasks.find((x) => x.id === S.ui.create.task);
+  if (run) return `<div class="page">${head}${createRun(run)}</div>`;
+  S.ui.create = null;
   const f = S.ui.createForm || (S.ui.createForm = createDefaults());
   const noQemu = !d.builds.length;
   const exits = [['default', L(`跟随默认（${exitLabel(d.defaultExit)}）`, `Default (${exitLabel(d.defaultExit)})`)]].concat(d.exits.map((e) => [e.name, `${e.name} · ${kindLabel(e.kind)}`]), [['direct', L('直连', 'direct')], ['noexit', L('不联网', 'noexit')]]);
   const ne = nameError(f.name);
+  const img = d.images.find((i) => i.spec === f.image);
+  const raw = img && !img.ready;
+  const notes = [
+    noQemu ? notice('warn', 'warning', `<b>${L('还没有安装 QEMU', 'QEMU is not installed yet')}</b><br>${L('装好 QEMU 才能创建虚拟机。', 'Install QEMU before creating a VM.')}`, btn(L('去安装 QEMU', 'Install QEMU'), 'nav', { id: 'qemu', cls: 'btn--sm btn--primary' })) : '',
+    f.filledFrom ? notice('info', 'info', L(`已按刚删除的 <b>${esc(f.filledFrom)}</b> 的设置填好。核对后再创建。`, `Filled in with the settings of <b>${esc(f.filledFrom)}</b>, which was deleted. Check them, then create it again.`)) : '',
+  ].filter(Boolean);
   return `<div class="page">${head}
-    ${noQemu ? notice('warn', 'warning', `<b>${L('还没有安装 QEMU', 'QEMU is not installed yet')}</b><br>${L('装好 QEMU 才能创建虚拟机。', 'Install QEMU before creating a VM.')}`, btn(L('去安装 QEMU', 'Install QEMU'), 'nav', { id: 'qemu', cls: 'btn--sm btn--primary' })) : ''}
-    <form id="createForm" class="form-stack" style="margin-top:${noQemu ? 14 : 0}px" novalidate>
+    ${notes.length ? `<div class="form-stack" style="margin-bottom:14px">${notes.join('')}</div>` : ''}
+    <form id="createForm" class="form-stack" novalidate>
       <div class="block"><div class="form-grid">
         <div class="field"><label for="cf-name">${L('名称', 'Name')}</label><input id="cf-name" class="input" data-i="cf" data-key="name" value="${esc(f.name)}" autocomplete="off" spellcheck="false" aria-describedby="cf-name-err" aria-invalid="${!!ne}"><span class="err" id="cf-name-err">${esc(ne)}</span></div>
-        <div class="field"><label for="cf-image">${L('镜像', 'Image')}</label><select id="cf-image" class="select" data-c="cf" data-key="image">${['ubuntu:26.04', 'ubuntu:24.04', 'debian:13'].map((x) => opt(x, x, f.image)).join('')}</select></div>
+        <div class="field"><label for="cf-image">${L('镜像', 'Image')}</label><select id="cf-image" class="select" data-c="cf" data-key="image" ${raw ? 'aria-describedby="cf-image-h"' : ''}>${d.images.map((x) => opt(x.spec, x.ready ? x.spec : L(`${x.spec}（尚未准备）`, `${x.spec} (not prepared yet)`), f.image)).join('')}</select>${raw ? `<span class="hint" id="cf-image-h">${L(`${esc(f.image)} 还没有准备好的镜像：第一次创建时会下载并制作一份，需要几分钟。`, `${esc(f.image)} has no prepared image yet: the first create downloads and bakes one, which takes a few minutes.`)}</span>` : ''}</div>
         <div class="field"><label for="cf-user">${L('用户名', 'User name')}</label><input id="cf-user" class="input" data-i="cf" data-key="user" value="${esc(f.user)}" autocomplete="off" spellcheck="false"></div>
       </div></div>
       <div class="block"><div class="block-head"><h3>${L('资源', 'Resources')}</h3><span class="hint">${L('这台电脑有 12 个逻辑处理器、32 GB 内存。', 'This host has 12 logical processors and 32 GB of memory.')}</span></div>
@@ -567,17 +697,78 @@ function vCreate() {
       </div></div>
       <div class="block"><div class="block-head"><h3>${L('程序', 'Programs')}</h3><span class="hint">${L('创建时一起装好，之后也能装。', 'Installed with the VM; more can be added later.')}</span></div>
         <div class="form-grid">${CATALOG.map((pid) => `<label class="check"><input type="checkbox" data-c="cf-prog" data-key="${pid}" ${f.progs[pid] ? 'checked' : ''}><span>${esc(prog(pid).name)}<small>${prog(pid).gui ? L('图形程序', 'Graphical') : L('命令行', 'Command line')}</small></span></label>`).join('')}</div></div>
-      <div class="block"><div class="block-head"><h3>${L('应用设置', 'App settings')}</h3><button type="button" class="btn btn--sm btn--ghost" data-a="cf-showset" aria-expanded="${f.showSet}">${f.showSet ? L('收起', 'Hide') : L('展开', 'Show')}</button></div>
-        <p class="hint" style="margin:0">${L('使用默认设置，创建后可以在虚拟机的“应用”标签里修改。', 'Uses the defaults; change them later on the VM’s Apps tab.')}</p>
-        ${f.showSet ? `<div style="margin-top:12px">${appSettingsForm(f.set, 'cf', '')}</div>` : ''}</div>
-      <details class="fold" ${S.ui.cfAdv ? 'open' : ''} data-fold="cfAdv"><summary>${ic('chev', 'chev')}${L('高级', 'Advanced')}<span class="hint">QEMU ${esc(f.qemu === 'default' ? d.defaultBuild || '—' : f.qemu)}${f.avx ? ' · AVX' : ''}</span></summary>
+      <div class="block"><div class="block-head"><h3>${L('应用设置', 'App settings')}</h3><span class="hint">${L('创建后可以在虚拟机的“应用”标签里修改。', 'They can change later on the VM’s Apps tab.')}</span></div>${guideHtml(f)}</div>
+      <details class="fold" ${S.ui.cfAdv ? 'open' : ''} data-fold="cfAdv"><summary>${ic('chev', 'chev')}${L('高级', 'Advanced')}<span class="hint">QEMU ${esc(f.qemu === 'default' ? d.defaultBuild || '—' : f.qemu)}</span></summary>
         <div class="fold-body"><div class="form-grid" style="margin-top:10px">
-          <div class="field"><label for="cf-qemu">${L('QEMU 构建', 'QEMU build')}</label><select id="cf-qemu" class="select" data-c="cf" data-key="qemu">${opt('default', L(`默认（${d.defaultBuild || '—'}）`, `Default (${d.defaultBuild || '—'})`), f.qemu)}${d.builds.map((b) => opt(b.tag, `QEMU ${b.tag}`, f.qemu)).join('')}</select></div>
-          <div class="field"><span class="flabel">${L('WHPX 下启用 AVX', 'AVX on WHPX')}</span><label class="switch"><input type="checkbox" role="switch" data-c="cf" data-key="avx" ${f.avx ? 'checked' : ''}><span class="hint">${L('让虚拟机使用主机的 AVX', 'Give the VM the host’s AVX')}</span></label></div>
+          <div class="field"><label for="cf-qemu">${L('QEMU 构建', 'QEMU build')}</label><select id="cf-qemu" class="select" data-c="cf" data-key="qemu">${opt('default', L(`默认（${d.defaultBuild || '—'}）`, `Default (${d.defaultBuild || '—'})`), f.qemu)}${d.builds.map((b) => opt(b.tag, `QEMU ${b.tag}`, f.qemu)).join('')}</select><span class="hint">${L('除非这台虚拟机需要别的构建，否则保持默认构建。', 'Keep the default build unless this VM needs another.')}</span></div>
         </div></div></details>
       <div class="block" style="background:var(--bg-sunken)"><div class="block-head"><h3>${L('将要运行', 'Will run')}</h3></div><div id="cf-cmd">${createCmd(f).map((c) => `<div class="cmdline" style="margin-bottom:6px"><code>${esc(c)}</code></div>`).join('')}</div></div>
       <div class="row-gap"><button type="submit" class="btn btn--primary" data-a="create" ${noQemu ? 'disabled' : ''}>${L(`创建 ${esc(f.name || '虚拟机')}`, `Create ${esc(f.name || 'the VM')}`)}</button><button type="button" class="btn btn--ghost" data-a="cf-reset">${L('恢复默认', 'Reset')}</button></div>
     </form></div>`;
+}
+/* stepName says what a command of the create does; the command shows with its output */
+function stepName(cmd) {
+  const [, verb, sub] = cmd.split(' ');
+  if (verb === 'app') return sub === 'config' ? L('写入应用设置', 'Apply the app settings') : sub === 'install' ? L('安装程序', 'Install the programs') : esc(cmd);
+  return verb === 'create' ? L('创建虚拟机', 'Create the VM') : verb === 'route' ? L('设置出口', 'Set its exit') : verb === 'start' ? L('启动并等待就绪', 'Start and wait until it is ready') : esc(cmd);
+}
+function runRows(t) {
+  return t.cmds.map((cmd, c) => {
+    const state = cmdState(t, c);
+    return `<li class="cstep" data-state="${state}"><span class="cstep-mark" aria-hidden="true">${cmdSign(state)}</span><div class="cstep-body"><div class="cstep-line"><span class="cstep-name">${stepName(cmd)}</span><span class="cstep-state" data-cs="${t.id}:${c}">${esc(cmdStateText(t, c))}</span></div>${treeHtml(t, c)}</div></li>`;
+  }).join('');
+}
+/* the bar has a part per command, coloured by how it went */
+function runBar(t) {
+  const done = t.cmds.filter((_, c) => cmdState(t, c) === 'done').length;
+  return `<div class="run-bar" role="progressbar" data-run-bar="${t.id}" aria-label="${esc(L(`创建 ${t.obj.id}：已完成 ${done} / ${t.cmds.length} 步`, `Create ${t.obj.id}: ${done} of ${t.cmds.length} steps done`))}" aria-valuemin="0" aria-valuemax="${t.cmds.length}" aria-valuenow="${done}">${t.cmds.map((_, c) => `<span class="run-seg" data-state="${cmdState(t, c)}"></span>`).join('')}</div>`;
+}
+/* createRun is the view of one create: its steps, how it ended and what is left to do */
+function createRun(t) {
+  const d = D();
+  const f = t.req;
+  const name = f.name;
+  const nm = `<code>${esc(name)}</code>`;
+  const ph = t.state === 'run' ? 'running' : t.state === 'done' ? 'success' : 'failed';
+  const sec = simElapsed(t);
+  const via = f.exit === 'direct' ? L('使用本机网络。', 'It uses this host’s network.') : f.exit === 'noexit' ? L('没有外部网络。', 'It has no external network.')
+    : f.exit === 'default' ? L(`跟随默认出口，当前为 ${esc(exitLabel(d.defaultExit))}。`, `It follows the default exit, now ${esc(exitLabel(d.defaultExit))}.`) : L(`流量从 ${esc(f.exit)} 出去。`, `Its traffic leaves through ${esc(f.exit)}.`);
+  const title = ph === 'success' ? L(`${nm} 已创建，正在运行`, `${nm} is created and running`) : ph === 'failed' ? L(`创建 ${nm} 失败`, `Creating ${nm} failed`) : L(`正在创建 ${nm}`, `Creating ${nm}`);
+  const eta = ph === 'running' ? taskEtaText(t) : '';
+  const hint = ph === 'running' ? `${L('可以离开这一页，进度在任务面板里。', 'You can leave this page; progress stays in the task panel.')}<span class="run-clock">${ic('clock')}<span class="sr-only">${L('已用时', 'Elapsed')}</span><span data-clock="${t.id}">${mmss(sec)}</span></span><span class="run-eta" data-te="${t.id}"${eta ? '' : ' hidden'}>${esc(eta)}</span>`
+    : ph === 'success' ? L(`用时 ${Math.floor(sec / 60)} 分 ${Math.floor(sec % 60)} 秒。${via}`, `Created in ${Math.floor(sec / 60)} min ${Math.floor(sec % 60)} s. ${via}`) : '';
+  const o = createOffer(t);
+  const acts = [
+    ph === 'success' && btn(L(`查看 ${esc(name)}`, `Open ${esc(name)}`), 'vm-open', { vm: name, cls: 'btn--primary' }),
+    ph === 'success' && btn(L('去“应用”页', 'Go to Apps'), 'nav', { id: 'apps' }),
+    ph === 'success' && btn(L('再建一台', 'Create another'), 'create-again', { cls: 'btn--ghost' }),
+    o.retry && btn(L('重试', 'Retry'), 'create-retry', { id: t.id, cls: 'btn--primary', icon: 'refresh', aria: L(`重试创建 ${name}`, `Retry creating ${name}`) }),
+    o.open && btn(L(`查看 ${esc(name)}`, `Open ${esc(name)}`), 'vm-open', { vm: name, cls: 'btn--primary', icon: 'server' }),
+    ph === 'failed' && btn(L('返回修改', 'Back to the form'), 'create-back', { cls: o.retry || o.open ? '' : 'btn--primary' }),
+    btn(S.ui.runOut ? L('收起命令和输出', 'Hide commands and output') : L('查看命令和输出', 'Show commands and output'), 'run-out', { cls: 'btn--ghost', extra: `aria-expanded="${S.ui.runOut}"` }),
+  ].filter(Boolean).join('');
+  return `<section class="block run">
+    <div class="block-head"${ph === 'failed' ? ' role="alert"' : ph === 'success' ? ' role="status"' : ''}><h2 class="run-title">${title}</h2><span class="hint run-hint">${hint}</span></div>
+    ${ph === 'running' && t.firstUse ? `<p class="hint" style="margin:0">${L(`首次使用 ${esc(f.image)} 要下载并制作镜像，这一步会比较久。`, `The first use of ${esc(f.image)} downloads and bakes an image, so this one takes longer.`)}</p>` : ''}
+    ${runBar(t)}
+    <ol class="csteps csteps--run" data-run-steps="${t.id}" aria-label="${L('步骤', 'Steps')}">${runRows(t)}</ol>
+    ${ph === 'failed' ? `<div class="run-note">${failNotice(t)}${offerHtml(t, o)}${remainingHtml(t, o)}</div>` : ''}
+    <div class="row-gap">${acts}</div>
+    ${S.ui.runOut ? `<pre class="term" data-run-out="${t.id}" tabindex="0" lang="en" aria-label="${L('命令和输出', 'Commands and output')}">${termHtml(t)}</pre>` : ''}
+  </section>`;
+}
+/* patchRun follows a create's run on the Create page when a step ends */
+function patchRun(t) {
+  const list = $(`[data-run-steps="${t.id}"]`);
+  if (list) list.innerHTML = runRows(t);
+  const bar = $(`[data-run-bar="${t.id}"]`);
+  if (bar) bar.outerHTML = runBar(t);
+  const out = $(`[data-run-out="${t.id}"]`);
+  if (out) {
+    const atEnd = out.scrollHeight - out.scrollTop - out.clientHeight < 8;
+    out.innerHTML = termHtml(t);
+    if (atEnd) out.scrollTop = out.scrollHeight;
+  }
 }
 function slider(key, label, val, min, max, step, unit) {
   return `<div class="field"><label for="cf-${key}">${label}</label><div class="slider-row"><input id="cf-${key}" type="range" min="${min}" max="${max}" step="${step}" value="${val}" data-i="cf" data-key="${key}" aria-valuetext="${val}${unit}"><output for="cf-${key}" id="cf-${key}-out">${val}${unit}</output></div></div>`;
@@ -652,14 +843,40 @@ function tzRows(e) {
       <div class="field"><label for="loc-${esc(e.name)}">${L('语言区域', 'Locale')}</label><select id="loc-${esc(e.name)}" class="select" data-c="exit-locale" data-id="${esc(e.name)}">${opt('auto', L(`自动（${e.localeAuto}）`, `Auto (${e.localeAuto})`), e.locale)}${locs.map((x) => opt(x, x, e.locale)).join('')}</select></div>
     </div><p class="hint" style="margin:8px 0 0">${L('改动在虚拟机下次连上这个出口时生效。', 'Changes apply the next time a VM connects through this exit.')}</p></div>`;
 }
-function testBlock(e, label, sub) {
+/* The test: reachability, or speed as well. Its options shape the next test
+   only, and are kept per exit while the window is open. */
+const testOpt = (name) => (S.ui.testOpt[name] = S.ui.testOpt[name] || { tr: 'configured', scope: 'all', conc: 0 });
+function testOptions(e) {
+  const o = testOpt(e.name);
+  const sel = (key, label, opts) => `<label class="test-opt"><span>${label}</span><select class="select select--sm" data-c="test-opt" data-id="${esc(e.name)}" data-key="${key}" data-k="test-${key}-${esc(e.name)}">${opts}</select></label>`;
+  if (e.kind === 'pvm') {
+    const own = e.transport === 'auto' ? L('自动', 'auto') : e.transport.toUpperCase();
+    return `<div class="test-opts">${sel('tr', L('传输方式', 'Transport'), opt('configured', L(`按配置（${own}）`, `As configured (${own})`), o.tr) + opt('udp', 'UDP', o.tr) + opt('tcp', 'TCP', o.tr) + opt('both', L('同时比较 UDP 和 TCP', 'UDP and TCP side by side'), o.tr))}</div>`;
+  }
+  if (e.kind === 'mihomo') {
+    return `<div class="test-opts">${sel('scope', L('节点', 'Nodes'), opt('all', L(`全部 ${e.nodes.length} 个节点`, `All ${e.nodes.length} nodes`), o.scope) + opt('chain', L('只测当前链路', 'The active chain only'), o.scope))}${sel('conc', L('同时测', 'At a time'), opt(0, L('默认（8 个）', 'Default (8)'), o.conc) + [1, 4, 16, 32].map((n) => opt(n, String(n), o.conc)).join(''))}</div>`;
+  }
+  return '';
+}
+function testChecks(e) {
+  const tag = (t, off) => `<span class="chip chip--line ${off ? 'chip--off' : ''}">${t}</span>`;
+  if (e.kind === 'mihomo') {
+    return `<p class="hint test-checks">${L('测的是：', 'Checks:')}${tag('TCP')}${tag('UDP')}${tag('ICMP', true)}</p>
+      <p class="hint" style="margin:0">${L('在网关的测试核心里几个节点同时测：可达性、TCP 延迟和 SOCKS5 UDP。测速再逐个测带宽，每个最多约 15 秒。不需要有虚拟机用这个出口；网关运行时 pvm 每 30 分钟自己测一次可达性和延迟。', 'Tests the nodes in a test core on the gateway, several at a time: reachability, TCP latency and SOCKS5 UDP. A speed test then measures bandwidth one node at a time, up to about 15 s each. No VM has to use the exit, and pvm checks reachability and latency by itself every 30 minutes while the gateway runs.')}</p>
+      <p class="hint" style="margin:4px 0 0">${L('代理出口（SOCKS5）不传 ICMP，所以没有 ping 可测。', 'Proxy exits (SOCKS5) carry no ICMP, so there is no ping to test.')}</p>`;
+  }
+  return `<p class="hint test-checks">${L('测的是：', 'Checks:')}${tag('WireGuard')}${tag('TCP')}${tag('UDP')}${tag('ICMP')}</p>
+    <p class="hint" style="margin:0">${e.kind === 'warp' ? L('经 WARP 的 WireGuard 隧道测 TCP、UDP 和 ICMP，再查出口 IP。测速另外下载几 MB。', 'Through WARP’s WireGuard tunnel: TCP, UDP and ICMP, and the exit IP. A speed test also downloads a few MB.') : L('先做 WireGuard 握手，再经隧道测 TCP、UDP 和 ICMP 的往返时间，并查出口 IP 和地区。测速另外经隧道下载几 MB，耗时更久。', 'A WireGuard handshake, then the round trip of TCP, UDP and ICMP through the tunnel, and the exit IP and place. A speed test also downloads a few MB through the tunnel and takes longer.')}</p>`;
+}
+function testBlock(e) {
   const t = taskFor('exit', e.name);
   const running = t && t.kind === 'exittest';
   const r = e.test;
   let res = '';
   if (running) res = `<div class="test-result"><span class="spinner" aria-hidden="true"></span><span data-ts="${t.id}">${esc(P(t.steps[t.i].label))}</span></div>`;
   else if (r) res = `<div class="test-result" role="status">${r.ok ? `<span class="chip chip--ok">${ic('check')}${L('通过', 'Passed')}</span>` : `<span class="chip chip--warn">${ic('warning')}${L('有问题', 'Problem')}</span>`}${r.items.map(([k, v2]) => `<span>${esc(P(k))} <b>${esc(P(v2))}</b></span>`).join('')}</div>`;
-  return `<div class="block"><div class="block-head"><h3>${L('测试', 'Test')}</h3>${btn(label, 'exit-test', { id: e.name, cls: 'btn--sm', icon: 'pulse', dis: running })}</div><p class="hint" style="margin:0">${sub}</p>${res}</div>`;
+  const reach = e.kind === 'mihomo' ? L('测试节点', 'Test nodes') : L('测试连通性', 'Test reachability');
+  return `<div class="block"><div class="block-head"><h3>${L('测试', 'Test')}</h3><div class="row-gap">${btn(reach, 'exit-test', { id: e.name, cls: 'btn--sm', icon: 'pulse', dis: running })}${btn(L('测速', 'Speed test'), 'exit-speed', { id: e.name, cls: 'btn--sm btn--ghost', icon: 'bolt', dis: running })}</div></div>${testOptions(e)}${testChecks(e)}${res}</div>`;
 }
 function exitDetail(e) {
   const head = `<div class="detail-head"><h2>${esc(e.name)} <span class="chip chip--line">${kindLabel(e.kind)}</span>${D().defaultExit === e.name ? `<span class="chip chip--accent">${L('默认', 'Default')}</span>` : ''}</h2>
@@ -674,7 +891,7 @@ function pvmDetail(e) {
   return `<div class="block"><div class="block-head"><h3>${L('连接', 'Connection')}</h3></div><dl class="kv">
       <dt>${L('服务器', 'Server')}</dt><dd><code>${esc(e.server)}</code></dd>
       <dt>${L('端点', 'Endpoint')}</dt><dd><code>${esc(e.endpoint)}</code></dd>
-      <dt>${L('传输方式', 'Transport')}</dt><dd><select class="select select--sm" style="width:auto" data-c="exit-transport" data-id="${esc(e.name)}" aria-label="${L('传输方式', 'Transport')}">${opt('auto', L('自动', 'Auto'), e.transport)}${opt('udp', 'UDP', e.transport)}${opt('tcp', L('TCP（UDP 被挡时用）', 'TCP (when UDP is blocked)'), e.transport)}</select></dd>
+      <dt>${L('传输方式', 'Transport')}</dt><dd><select class="select select--sm" style="width:auto" data-c="exit-transport" data-id="${esc(e.name)}" aria-label="${L('传输方式', 'Transport')}">${opt('auto', L('自动', 'Auto'), e.transport)}${opt('udp', 'UDP', e.transport)}${opt('tcp', L('TCP（UDP 被挡时用）', 'TCP (when UDP is blocked)'), e.transport)}</select><span class="hint">${L('选“自动”会重新探测 UDP 和 TCP，留下更快的那个。', 'Auto probes UDP and TCP again and keeps the faster one.')}</span></dd>
       <dt>${L('隧道 IP', 'Tunnel IP')}</dt><dd><code>${esc(e.tunnel)}</code></dd>
     </dl></div>
     ${tzRows(e)}
@@ -685,7 +902,7 @@ function pvmDetail(e) {
         <div class="field"><label for="ipm-${esc(e.name)}">${L('模式', 'Mode')} <code class="faint">--ip-mode</code></label><select id="ipm-${esc(e.name)}" class="select" data-c="exit-ipmode" data-id="${esc(e.name)}">${opt('static', L('固定：IP 或地区一变就切断', 'Static: cut on any IP or region change'), e.ipMode)}${opt('dynamic', L('动态：IP 可以变，超出范围才切断', 'Dynamic: the IP may change within the scope'), e.ipMode)}${opt('off', L('关闭', 'Off'), e.ipMode)}</select></div>
         <div class="field"><label for="ips-${esc(e.name)}">${L('范围', 'Scope')} <code class="faint">--ip-scope</code></label><select id="ips-${esc(e.name)}" class="select" data-c="exit-ipscope" data-id="${esc(e.name)}" ${e.ipMode !== 'dynamic' ? 'disabled' : ''}>${scopes.map(([v2, zh, en]) => opt(v2, L(zh, en), e.ipScope)).join('')}</select>${e.ipMode !== 'dynamic' ? `<span class="hint">${L('只在动态模式下用。', 'Used in dynamic mode only.')}</span>` : ''}</div>
       </div></div>
-    ${testBlock(e, L('测试连接和速度', 'Test connection and speed'), L('握手、查出口 IP 和位置，再测下载和上传速度。', 'Handshake, look up the exit IP and place, then measure download and upload.'))}
+    ${testBlock(e)}
     <div class="block"><div class="block-head"><h3>${L('其他设备', 'Other devices')}</h3></div>
       <div class="li" style="padding:6px 0;border:0">${ic('qr')}<div class="grow"><div class="name">${L('导出 WireGuard 配置', 'Export a WireGuard config')}</div><div class="sub">${L('标准的 WireGuard 客户端配置，手机扫码就能用这个出口。', 'A standard WireGuard client config; a phone can scan it to use this exit.')}</div></div>${btn(L('导出…', 'Export…'), 'dlg', { id: 'wg', extra: `data-exit="${esc(e.name)}"`, cls: 'btn--sm' })}</div>
       <div class="li" style="padding:6px 0;border-top:1px solid var(--border)">${ic('link')}<div class="grow"><div class="name">${L('生成邀请', 'Create an invite')}</div><div class="sub">${L('另一台电脑上的 pvm 用它加入这个出口。', 'pvm on another computer joins this exit with it.')}</div></div>${btn(L('生成…', 'Create…'), 'dlg', { id: 'invite', extra: `data-exit="${esc(e.name)}"`, cls: 'btn--sm' })}</div>
@@ -698,7 +915,7 @@ function warpDetail(e) {
       <dt>${L('端点', 'Endpoint')}</dt><dd><code>${esc(e.endpoint)}</code></dd>
     </dl></div>
     ${tzRows(e)}
-    ${testBlock(e, L('测试连接', 'Test connection'), L('连上 WARP，查出口 IP 和延迟。', 'Connect through WARP and look up the exit IP and latency.'))}`;
+    ${testBlock(e)}`;
 }
 function nodeRows(e) {
   const q = S.ui.nodeQ.trim().toLowerCase();
@@ -709,7 +926,9 @@ function nodeRows(e) {
     if (e.chain.length === 1) return L('当前节点', 'Current');
     return i === e.chain.length - 1 ? L('当前 · 出口', 'Current · exit') : L('当前 · 中转', 'Current · relay');
   };
-  return nodes.map((n) => `<div class="node ${e.chain.includes(n.n) ? 'cur' : ''}" role="listitem"><span class="grow"><b>${esc(n.n)}</b> ${role(n.n) ? `<span class="chip chip--accent">${role(n.n)}</span>` : ''}</span><span class="lat">${n.ms} ms</span>${e.chain.length === 1 && e.chain[0] === n.n ? '' : btn(L('只用这个', 'Use only this'), 'node-use', { id: n.n, cls: 'btn--sm btn--ghost', extra: `data-exit="${esc(e.name)}"`, aria: L(`只用节点 ${n.n}`, `Use only node ${n.n}`) })}</div>`).join('') || `<p class="hint" style="padding:8px 12px;margin:0">${L('没有匹配的节点。', 'No matching nodes.')}</p>`;
+  const busy = !!taskFor('exit', e.name);
+  const udp = (n) => (n.udp ? `<span class="chip chip--ok" title="${L('UDP 可用（SOCKS5 UDP ASSOCIATE）', 'UDP works (SOCKS5 UDP ASSOCIATE)')}">UDP</span>` : `<span class="chip chip--warn" title="${esc(n.udpErr || '')}">${L('仅 TCP', 'TCP only')}</span>`);
+  return nodes.map((n) => `<div class="node ${e.chain.includes(n.n) ? 'cur' : ''}" role="listitem"><span class="grow"><b>${esc(n.n)}</b> ${role(n.n) ? `<span class="chip chip--accent">${role(n.n)}</span>` : ''}</span><span class="lat">${n.ms} ms</span>${udp(n)}<button type="button" class="btn btn--sm btn--ghost btn--icon" data-a="node-test" data-id="${esc(n.n)}" data-exit="${esc(e.name)}" aria-label="${esc(L(`测试 ${n.n}`, `Test ${n.n}`))}" title="${esc(L(`测试 ${n.n}`, `Test ${n.n}`))}" ${busy ? 'disabled' : ''}>${ic('pulse')}</button>${e.chain.length === 1 && e.chain[0] === n.n ? '' : btn(L('只用这个', 'Use only this'), 'node-use', { id: n.n, cls: 'btn--sm btn--ghost', extra: `data-exit="${esc(e.name)}"`, aria: L(`只用节点 ${n.n}`, `Use only node ${n.n}`) })}</div>`).join('') || `<p class="hint" style="padding:8px 12px;margin:0">${L('没有匹配的节点。', 'No matching nodes.')}</p>`;
 }
 function mihomoDetail(e) {
   const t = taskFor('exit', e.name);
@@ -733,7 +952,7 @@ function mihomoDetail(e) {
       <dt><label for="auto-${esc(e.name)}">${L('自动更新', 'Auto update')}</label></dt><dd><select id="auto-${esc(e.name)}" class="select select--sm" style="width:auto" data-c="sub-auto" data-id="${esc(e.name)}">${[['off', '关闭', 'Off'], ['6h', '每 6 小时', 'Every 6 hours'], ['12h', '每 12 小时', 'Every 12 hours'], ['24h', '每 24 小时', 'Every 24 hours'], ['7d', '每 7 天', 'Every 7 days']].map(([v2, zh, en]) => opt(v2, L(zh, en), e.auto)).join('')}</select></dd></dl>
       <p class="hint" style="margin:10px 0 0">${L('订阅由本机直接下载，服务商会看到本机的公网地址。当前节点从订阅里消失时，出口保留旧节点，不会自动切换。', 'This host downloads the subscription itself, so the provider sees this host’s public address. If the current node leaves the subscription, the exit keeps it and won’t switch on its own.')}</p></div>` : ''}
     ${tzRows(e)}
-    ${testBlock(e, L('测试连接', 'Test connection'), L('经过当前链路连接，查出口 IP 和延迟。', 'Connect through the current chain and look up the exit IP and latency.'))}`;
+    ${testBlock(e)}`;
 }
 
 /* routing rules */
@@ -821,12 +1040,19 @@ function vWs() {
 }
 
 /* ===== QEMU ===== */
+/* taskBlock is a running task on its own page: the bar, the time left and the
+   steps its command reports, or the phase it is at */
+function taskBlock(t) {
+  const eta = t.trees ? taskEtaText(t) : '';
+  return `<div class="block"><div class="block-head"><h3>${esc(P(t.title))}</h3><span class="hint task-eta" data-te="${t.id}"${eta ? '' : ' hidden'}>${esc(eta)}</span></div>${progressBar(t)}
+    ${t.trees ? `<div style="margin-top:12px">${treeHtml(t, 0)}</div>` : `<div class="hint" style="margin-top:6px"><span data-ts="${t.id}">${esc(P(t.steps[t.i].label))}</span></div>`}</div>`;
+}
 function vQemu() {
   const d = D();
   const t = taskFor('qemu', 'install');
   if (!d.builds.length) {
     return `<div class="page">${pageHead(L('安装 QEMU', 'Install QEMU'), L('pvm 用 QEMU 运行虚拟机。先装一个构建，之后可以随时增加或更换。', 'pvm runs VMs on QEMU. Install one build first; you can add or switch builds later.'))}
-      ${t ? `<div class="block"><div class="block-head"><h3>${esc(P(t.title))}</h3></div>${progressBar(t)}<ol class="steps" style="margin-top:12px" data-steps="${t.id}">${stepItems(t)}</ol></div>` : ''}
+      ${t ? taskBlock(t) : ''}
       <div class="choice-grid">
         <div class="choice choice--rec"><span class="chip chip--accent" style="align-self:flex-start">${L('推荐', 'Recommended')}</span><h3>${L('安装推荐构建', 'Install the recommended build')}</h3><p>${L('QEMU 11.1，pvm-qemu 项目的构建，已针对 WHPX 验证（包括 AVX）。约 148 MB。', 'QEMU 11.1 built by the pvm-qemu project, validated on WHPX including AVX. About 148 MB.')}</p><code class="faint">pvm qemu install 11.1 --use</code>${btn(L('安装 QEMU 11.1', 'Install QEMU 11.1'), 'qemu-install', { id: '11.1', cls: 'btn--primary', dis: !!t })}</div>
         <div class="choice"><h3>${L('从文件安装', 'Install from a file')}</h3><p>${L('已经下载好的 pvm-qemu 压缩包，比如在没有网络的电脑上。', 'A pvm-qemu archive you already downloaded, for a machine without internet access.')}</p><code class="faint">pvm qemu install --file …</code>${btn(L('选择文件…', 'Choose a file…'), 'qemu-file', { dis: !!t })}</div>
@@ -836,7 +1062,7 @@ function vQemu() {
   const users = (tag) => d.vms.filter((v) => vmBuild(v) === tag).map((v) => v.name);
   const missing = [...new Set(d.vms.map(vmBuild).filter((tag) => !buildOk(tag)))];
   return `<div class="page">${pageHead('QEMU', L('虚拟机跑在哪个 QEMU 构建上。没有固定构建的虚拟机用默认构建。', 'Which QEMU build each VM runs on. VMs without a pinned build use the default.'), `${btn(L('安装其他构建…', 'Install another build…'), 'dlg', { id: 'qemuMore', icon: 'download' })}${btn(L('清理残留文件', 'Clean up leftovers'), 'qemu-gc', { cls: 'btn--ghost', title: 'pvm qemu gc -y' })}`)}
-    ${t ? `<div class="block"><div class="block-head"><h3>${esc(P(t.title))}</h3></div>${progressBar(t)}<ol class="steps" style="margin-top:12px" data-steps="${t.id}">${stepItems(t)}</ol></div>` : ''}
+    ${t ? taskBlock(t) : ''}
     <div class="list">${missing.map((tag) => `<div class="li">${ic('cpu')}<div class="grow"><div class="name">QEMU ${esc(tag)} <span class="chip chip--danger">${L('缺失', 'Missing')}</span></div><div class="sub">${L(`${esc(users(tag).join('、'))} 固定在这个构建上，但它没有安装。`, `${esc(users(tag).join(', '))} ${users(tag).length > 1 ? 'are' : 'is'} pinned to this build, but it is not installed.`)}</div></div><div class="acts">${btn(L(`安装 QEMU ${esc(tag)}`, `Install QEMU ${esc(tag)}`), 'qemu-install', { id: tag, cls: 'btn--sm btn--primary', dis: !!t })}</div></div>`).join('')}
       ${d.builds.map((b) => {
         const u = users(b.tag);
@@ -906,6 +1132,25 @@ function vDiag() {
 }
 
 /* ===== Settings ===== */
+/* Updates: the newest release from pvm's update cache, the installer of the
+   kind this copy came from, downloaded and checked, then installed */
+function updatesSection() {
+  const d = D();
+  const t = taskFor('update', 'pvm');
+  const busy = !!t;
+  const ready = d.update && d.updateReady;
+  const hint = !d.update ? L('检查更新会向发布页询问有没有更新的版本。命令行、守护进程和 PVM Desktop 来自同一个版本。', 'Checking asks the releases for a newer version. The command line, the daemon and PVM Desktop come from the same release.')
+    : ready ? L('安装包已校验。安装并重启会关闭 PVM Desktop，然后运行安装程序。', 'The installer is verified. Install and restart closes PVM Desktop and runs it.')
+      : L('安装包会一起更新 PVM Desktop、pvm 和守护进程，存到 ~/.pvm/downloads 并按 SHA256SUMS 校验。只升级命令行和守护进程（pvm upgrade -y）不会更新 PVM Desktop。', 'The installer updates PVM Desktop, pvm and the daemon together. It is saved in ~/.pvm/downloads and checked against SHA256SUMS. Upgrading only the CLI and daemon (pvm upgrade -y) leaves PVM Desktop as it is.');
+  return `<div class="section" id="updates"><h2 class="h2">${L('更新', 'Updates')}</h2><div class="block">
+      <dl class="kv">
+        <dt>PVM Desktop</dt><dd>${esc(d.ver.desktop)}</dd>
+        <dt>${L('最新版本', 'Newest release')}</dt><dd>${d.update ? `${esc(d.update)}<span class="chip ${ready ? 'chip--ok' : 'chip--accent'}">${ic(ready ? 'check' : 'sparkle')}${ready ? L('已下载并校验', 'Downloaded and verified') : L('可以更新', 'Available')}</span>` : `<span class="hint">${L('没有发现更新的版本', 'No newer release found')}</span>`}</dd>
+        <dt>${L('安装包', 'Installer')}</dt><dd><code>pvm_windows_amd64_setup.exe</code><span class="chip chip--line">exe</span></dd>
+      </dl>
+      <div class="row-gap" style="margin-top:12px">${btn(L('检查更新', 'Check for updates'), 'upd-check', { cls: 'btn--sm btn--ghost', icon: 'refresh', dis: busy })}${d.update ? (ready ? btn(L('安装并重启', 'Install and restart'), 'dlg', { id: 'installUpd', cls: 'btn--sm btn--primary', icon: 'download', dis: busy }) : btn(L('下载 PVM Desktop 更新', 'Download the PVM Desktop update'), 'upd-download', { cls: 'btn--sm btn--primary', icon: 'download', dis: busy })) + btn(L('升级命令行和守护进程', 'Upgrade the CLI and daemon'), 'upd-cli', { cls: 'btn--sm', dis: busy }) : ''}${t ? `<span class="hint"><span data-ts="${t.id}">${esc(P(t.steps[t.i].label))}</span></span>` : ''}</div>
+      <p class="hint" style="margin:10px 0 0">${hint}</p>${progressBar(t, 'edge-progress')}</div></div>`;
+}
 function vSettings() {
   const d = D();
   const s = d.settings;
@@ -923,14 +1168,18 @@ function vSettings() {
     <div class="section"><h2 class="h2">${L('应用', 'Apps')}</h2><div class="setrows">
       <div class="setrow"><div class="k"><b id="st-ask">${L('打开应用时虚拟机没有运行', 'When an app’s VM isn’t running')}</b><span class="hint">${L('对应用页、应用菜单、托盘和桌面快捷方式都生效。', 'Applies to the Apps page, the app menu, the tray and desktop shortcuts.')}</span></div><div class="v"><select class="select" data-c="st-ask" aria-labelledby="st-ask">${opt('auto', L('先启动虚拟机，再打开（默认）', 'Start the VM, then open (default)'), s.ask ? 'ask' : 'auto')}${opt('ask', L('先询问', 'Ask first'), s.ask ? 'ask' : 'auto')}</select></div></div>
     </div></div>
+    <div class="section"><h2 class="h2">Windows</h2><div class="setrows">
+      ${sw('explorer', L('资源管理器右键菜单里的“创建 PVM 工作区”', '“Create PVM workspace” in the Explorer menu'), L('在资源管理器里右键一个文件夹，选“创建 PVM 工作区”：PVM Desktop 会打开新建工作区，文件夹已经填好。只写入当前用户的注册表。', 'Right-click a folder in Explorer and choose “Create PVM workspace”: PVM Desktop opens New workspace with the folder filled in. Only the current user’s registry is written.'))}
+    </div></div>
     <div class="section"><details class="fold" ${S.ui.setAdv ? 'open' : ''} data-fold="setAdv"><summary>${ic('chev', 'chev')}${L('高级', 'Advanced')}<span class="hint">${L('默认虚拟机', 'Default VM')}</span></summary><div class="fold-body" style="padding-top:12px"><div class="setrows">
       <div class="setrow"><div class="k"><b id="st-dvm">${L('默认虚拟机', 'Default VM')}</b><span class="hint">${L('pvm 命令没有指定虚拟机、当前文件夹也不在任何工作区里时，使用这台虚拟机。', 'The VM that pvm commands use when none is named and the folder is not in a workspace.')}</span></div><div class="v"><select class="select" data-c="st-dvm" aria-labelledby="st-dvm">${opt('', L('无', 'None'), d.defaultVm || '')}${d.vms.map((v) => opt(v.name, v.name, d.defaultVm || '')).join('')}</select></div></div>
     </div></div></details></div>
+    ${updatesSection()}
     <div class="section"><h2 class="h2">${L('关于', 'About')}</h2>
       ${mism ? `<div style="margin-bottom:10px">${notice('warn', 'warning', `<b>${L('守护进程版本和 PVM Desktop 不一致', 'The daemon version differs from PVM Desktop')}</b><br>${L(`守护进程 ${esc(d.ver.daemon)}，PVM Desktop ${esc(d.ver.desktop)}。新功能可能用不了，重启守护进程后一致。`, `Daemon ${esc(d.ver.daemon)}, PVM Desktop ${esc(d.ver.desktop)}. New features may not work until the daemon restarts.`)}`, btn(L('重启守护进程', 'Restart the daemon'), 'daemon-restart', { cls: 'btn--sm btn--primary' }))}</div>` : ''}
       ${d.accel !== 'WHPX' ? `<div style="margin-bottom:10px">${notice('warn', 'warning', `<b>${L('没有硬件加速，虚拟机只能用 TCG', 'No hardware acceleration; VMs fall back to TCG')}</b><br>${L('TCG 是纯软件模拟，会慢很多。在 Windows 功能里打开“Windows 虚拟机监控程序平台”，重启电脑。', 'TCG is pure software emulation and much slower. Turn on “Windows Hypervisor Platform” in Windows features and restart the computer.')}`)}</div>` : ''}
       <div class="block"><dl class="kv">
-        <dt>PVM Desktop</dt><dd>${esc(d.ver.desktop)}${d.update ? `<button type="button" class="linkbtn" data-a="dlg" data-id="release">${L(`${esc(d.update)} 可以更新`, `${esc(d.update)} available`)}</button>` : ''}</dd>
+        <dt>PVM Desktop</dt><dd>${esc(d.ver.desktop)}${d.update ? `<button type="button" class="linkbtn" data-a="dlg" data-id="release">${L(`${esc(d.update)} 有什么新东西`, `What’s new in ${esc(d.update)}`)}</button>` : ''}</dd>
         <dt>pvm</dt><dd>${esc(d.ver.cli)}</dd>
         <dt>${L('守护进程', 'Daemon')}</dt><dd>${esc(d.ver.daemon)}${mism ? `<span class="chip chip--warn">${L('不一致', 'differs')}</span>` : ''}</dd>
         <dt>${L('加速器', 'Accelerator')}</dt><dd>${esc(d.accel)}${d.accel !== 'WHPX' ? `<span class="chip chip--warn">${L('慢', 'slow')}</span>` : ''}</dd>
@@ -939,4 +1188,45 @@ function vSettings() {
   </div>`;
 }
 
-const VIEWS = { apps: vApps, vms: vVms, vm: vVm, create: vCreate, exits: vExits, ws: vWs, qemu: vQemu, diag: vDiag, settings: vSettings };
+/* ===== images ===== */
+const imgUsers = (img, g) => D().vms.filter((v) => v.image === img.spec && v.gv === g.v).map((v) => v.name);
+const imgFile = (img, g) => (g ? `${img.spec.replace(':', '-')}-v${g.v}.qcow2` : `${img.spec.replace(':', '-')}-cloudimg.qcow2`);
+/* the default first, then what is on this computer, then what can be downloaded */
+function imgOrder() {
+  const d = D();
+  const rank = (i) => (i.spec === d.defaultImage ? 0 : i.golden.length || i.base ? 1 : 2);
+  return [...d.images].sort((a, b) => rank(a) - rank(b) || a.spec.localeCompare(b.spec));
+}
+function imgRow(img, g, busy) {
+  const users = g ? imgUsers(img, g) : [];
+  const newest = g && g === img.golden[0];
+  const name = g ? L(`黄金镜像 v${g.v}`, `Golden image v${g.v}`) : L('基础镜像', 'Base image');
+  const chips = g ? `${newest ? `<span class="chip chip--ok">${L('最新', 'Newest')}</span>` : ''}${g.old ? `<span class="chip chip--warn">${L('旧配方', 'Older recipe')}</span>` : ''}` : '';
+  const sub = g ? `${esc(g.size)} · ${L(`制作于 ${esc(P(g.at))}`, `Baked ${esc(P(g.at))}`)} · QEMU ${esc(g.qemu)}` : esc(img.base);
+  const used = users.length ? `<div class="img-users">${L('在用：', 'Used by')}${users.map((u) => `<span class="chip chip--line">${esc(u)}</span>`).join('')}</div>` : `<div class="hint">${L('没有虚拟机在用', 'No VM uses it')}</div>`;
+  const rebake = newest && g.old ? `<div class="notice notice--warn img-note">${ic('warning')}<div class="notice-body">${L('这个黄金镜像是按旧配方制作的：之后 pvm 往镜像里装的软件包或做的设置改了。从头重新制作（--fresh）会做出一个新版本；已经建好的虚拟机继续用原来的，旧版本没有虚拟机在用时可以清理。', 'This golden image was baked from an older recipe: the packages or settings pvm puts in an image have changed since. Baking again from scratch (--fresh) makes a new version; VMs made before keep theirs, and the old version can be cleaned up once no VM uses it.')}<div class="notice-actions">${btn(L('从头重新制作', 'Bake again from scratch'), 'img-rebake', { id: img.spec, cls: 'btn--sm', icon: 'refresh', dis: busy })}</div></div></div>` : '';
+  const what = g ? L(`黄金镜像 v${g.v}`, `golden image v${g.v}`) : L('基础镜像', 'base image');
+  const rm = btn(L('删除…', 'Remove…'), 'dlg', { id: 'imgRm', cls: 'btn--sm btn--ghost btn--danger-text', dis: busy || users.length > 0, title: users.length ? L(`${users.join('、')} 在用，不能删除。`, `Used by ${users.join(', ')}, so it cannot be removed.`) : '', aria: L(`删除 ${img.spec} 的${what}`, `Remove the ${what} of ${img.spec}`), extra: `data-spec="${esc(img.spec)}" data-v="${g ? g.v : 0}"` });
+  return `<div class="li img-row"><span class="img-ic">${ic(g ? 'sparkle' : 'download')}</span><div class="grow"><div class="name">${name}${chips}</div><div class="sub">${sub} · <code>${esc(imgFile(img, g))}</code></div>${used}${rebake}</div><div class="acts">${rm}</div></div>`;
+}
+function vImages() {
+  const d = D();
+  const head = pageHead(L('镜像', 'Images'), L('pvm 新建虚拟机用的镜像，都在这台电脑上。', 'The images pvm makes VMs from, on this computer.'), btn(L('清理不用的镜像…', 'Clean up unused images…'), 'dlg', { id: 'imgPrune', icon: 'trash' }));
+  const intro = `<p class="hint" style="margin:0 0 14px">${L('基础镜像是发行版原样下载的云镜像。黄金镜像是 pvm 在它上面装好需要的程序、做好设置后制作的镜像，按版本保留；新建虚拟机从最新的黄金镜像开始。虚拟机的磁盘叠在它的镜像上，所以虚拟机在用的镜像不能删除。不写 --image 的 pvm create 用默认镜像。', 'A base image is a distribution’s cloud image as downloaded. A golden image is what pvm bakes from it, with the programs and settings a VM needs, kept in numbered versions; a new VM starts from the newest. A VM’s disk is an overlay on its image, so an image a VM uses cannot be removed. pvm create without --image uses the default image.')}</p>`;
+  const panels = imgOrder().map((img) => {
+    const t = taskFor('image', img.spec);
+    const busy = !!t;
+    const isDef = d.defaultImage === img.spec;
+    const acts = [
+      !img.golden.length && btn(L('制作黄金镜像', 'Bake golden image'), 'img-bake', { id: img.spec, cls: 'btn--sm', icon: 'sparkle', dis: busy }),
+      !img.base && btn(L('下载基础镜像', 'Download base image'), 'img-fetch', { id: img.spec, cls: 'btn--sm btn--ghost', icon: 'download', dis: busy }),
+      isDef ? btn(L('取消默认', 'Clear default'), 'img-default', { id: '', cls: 'btn--sm btn--ghost', dis: busy }) : btn(L('设为默认', 'Make default'), 'img-default', { id: img.spec, cls: 'btn--sm btn--ghost', dis: busy }),
+    ].filter(Boolean).join('');
+    const rows = [...img.golden.map((g) => imgRow(img, g, busy)), img.base ? imgRow(img, null, busy) : ''].join('');
+    return `<div class="card img-card"><div class="img-head"><code class="img-spec">${esc(img.spec)}</code>${isDef ? `<span class="chip chip--accent">${L('默认', 'Default')}</span>` : ''}<span class="spacer"></span>${t ? `<span class="hint"><span data-ts="${t.id}">${esc(P(t.steps[t.i].label))}</span></span>` : ''}<div class="row-gap">${acts}</div></div>
+      ${rows ? `<div class="list img-rows">${rows}</div>` : `<p class="hint" style="margin:8px 0 0">${L('这台电脑上还没有。新建用这个镜像的虚拟机时，会自动下载并制作。', 'Not on this computer yet. Creating a VM from it downloads and bakes it.')}</p>`}${progressBar(t, 'edge-progress')}</div>`;
+  }).join('');
+  return `<div class="page">${head}${intro}<div class="form-stack">${panels}</div></div>`;
+}
+
+const VIEWS = { apps: vApps, vms: vVms, vm: vVm, create: vCreate, exits: vExits, ws: vWs, images: vImages, qemu: vQemu, diag: vDiag, settings: vSettings };

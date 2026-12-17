@@ -55,6 +55,9 @@ function closeDlg() {
 const dlgBtn = (label, a, cls = '', extra = '') => `<button type="button" class="btn ${cls}" data-a="${a}" ${extra}>${label}</button>`;
 const cancelBtn = () => dlgBtn(L('取消', 'Cancel'), 'dlg-close', 'btn--ghost');
 const fld = (key, label, val, o = {}) => `<div class="field"><label for="f-${key}">${label}</label><input id="f-${key}" class="input ${o.mono ? 'input--mono' : ''}" ${o.type ? `type="${o.type}"` : ''} data-i="dlg" data-key="${key}" data-k="dlg-${key}" value="${esc(val ?? '')}" ${o.ph ? `placeholder="${esc(o.ph)}"` : ''} autocomplete="off" spellcheck="false" ${o.auto ? 'data-autofocus' : ''} ${o.desc ? `aria-describedby="f-${key}-h"` : ''}>${o.hint ? `<span class="hint" id="f-${key}-h">${o.hint}</span>` : ''}<span class="err" id="f-${key}-e" role="alert"></span></div>`;
+/* pruneList is what pvm image prune removes that the app knows of: the golden
+   versions that are not the newest of their image and that no VM uses */
+const pruneList = () => D().images.flatMap((i) => i.golden.slice(1).filter((g) => !imgUsers(i, g).length).map((g) => [i, g]));
 function confirmDlg(o) {
   return {
     render: (d) => ({ title: o.title(d), icon: o.icon || 'trash', danger: o.danger !== false, size: 'narrow', body: o.body(d), foot: cancelBtn() + dlgBtn(o.ok(d), 'dlg-ok', o.danger === false ? 'btn--primary' : 'btn--danger') }),
@@ -64,6 +67,18 @@ function confirmDlg(o) {
 }
 function quickTask(title, obj, cmds, st, onDone, kind) {
   return startTask({ kind: kind || 'task', title, obj, cmds, steps: steps(st), onDone });
+}
+/* dropVm forgets a deleted VM, with its programs' places in the app */
+function dropVm(name) {
+  const dd = D();
+  dd.vms = dd.vms.filter((v) => v.name !== name);
+  const gone = (id) => appVm(id) === name;
+  dd.order = dd.order.filter((id) => !gone(id));
+  dd.favs = dd.favs.filter((id) => !gone(id));
+  dd.recent = dd.recent.filter((id) => !gone(id));
+  dd.shortcuts = dd.shortcuts.filter((s) => !gone(s.app));
+  S.appWins = S.appWins.filter((w) => !gone(w.app));
+  if (dd.defaultVm === name) dd.defaultVm = null;
 }
 function rmExitCmds(e, to) {
   const cmds = [];
@@ -171,7 +186,7 @@ const DLG = {
   appSettings: {
     init: (d) => { d.form.set = { ...getVm(d.args.vm).set }; },
     render: (d) => ({ title: L(`${esc(d.args.vm)} 的应用设置`, `App settings for ${esc(d.args.vm)}`), icon: 'sliders', size: 'wide',
-      body: `<p class="hint">${L('对这台虚拟机里的所有图形程序生效。常用的放在前面，其余收在“高级”里。', 'For every graphical program in this VM. The common ones come first; the rest are under Advanced.')}</p>${appSettingsForm(d.form.set, 'dlg', d.args.vm)}
+      body: `<p class="hint">${L('对这台虚拟机里的所有图形程序生效，按交互、安全和性能分组。', 'For every graphical program in this VM, in three groups: interaction, security and performance.')}</p>${appSettingsForm(d.form.set, 'dlg', d.args.vm)}
         ${(() => { const f = setFlags(getVm(d.args.vm).set, d.form.set); return f.length ? `<div class="cmdline"><code>${esc(`pvm app config ${d.args.vm} ${f.join(' ')}`)}</code></div>` : ''; })()}`,
       foot: cancelBtn() + dlgBtn(L('保存设置', 'Save settings'), 'dlg-ok', 'btn--primary', setFlags(getVm(d.args.vm).set, d.form.set).length ? '' : 'disabled') }),
     ok: (d) => {
@@ -201,12 +216,14 @@ const DLG = {
     ok: (d) => {
       const v = getVm(d.form.vm);
       const ids = Object.keys(d.form.sel).filter((k) => d.form.sel[k]);
+      const hasWindows = v.apps.some((a) => CATALOG.includes(a) && prog(a).gui);
       closeDlg();
-      quickTask([`安装 ${ids.map((x) => prog(x).name).join('、')}`, `Install ${ids.map((x) => prog(x).name).join(', ')}`], { type: 'vm', id: v.name }, [`pvm app install ${v.name} ${ids.join(' ')}`],
-        ids.map((x) => [`安装 ${prog(x).name}`, `Installing ${prog(x).name}`, 1200, [`${x}: installed`]]), () => {
-          ids.forEach((x) => { if (prog(x).gui) { if (!v.apps.includes(x)) v.apps.push(x); if (!D().order.includes(`${v.name}/${x}`)) D().order.push(`${v.name}/${x}`); } else if (!v.cli.includes(x)) v.cli.push(x); });
-          toast(L('程序装好了', 'Programs installed'));
-        });
+      startTask({
+        kind: 'install', title: [`安装 ${ids.map((x) => prog(x).name).join('、')}`, `Install ${ids.map((x) => prog(x).name).join(', ')}`], obj: { type: 'vm', id: v.name },
+        cmds: [`pvm app install ${v.name} ${ids.join(' ')}`], trees: [installTree(ids)], steps: installPhases(v.name, ids, 0, hasWindows),
+        onDone: () => toast(L('程序装好了', 'Programs installed')),
+      });
+      renderAll();
     },
   },
 
@@ -361,33 +378,62 @@ const DLG = {
       closeDlg();
       if (S.ui.view === 'vm' && S.ui.vm === name) S.ui.view = 'vms';
       quickTask([`删除 ${name}`, `Delete ${name}`], { type: 'vm', id: name }, [`pvm rm ${name} -y`], [['停止', 'Stopping', 500, ['stopped']], ['删除磁盘和快照', 'Deleting disk and snapshots', 1000, ['removed']]], () => {
-        const dd = D();
-        dd.vms = dd.vms.filter((v) => v.name !== name);
-        const gone = (id) => appVm(id) === name;
-        dd.order = dd.order.filter((id) => !gone(id));
-        dd.favs = dd.favs.filter((id) => !gone(id));
-        dd.recent = dd.recent.filter((id) => !gone(id));
-        dd.shortcuts = dd.shortcuts.filter((s) => !gone(s.app));
-        S.appWins = S.appWins.filter((w) => !gone(w.app));
-        if (dd.defaultVm === name) dd.defaultVm = null;
+        dropVm(name);
         toast(L(`${name} 已删除`, `${name} deleted`));
       });
+    },
+  }),
+
+  /* --- delete a VM that did not finish starting, and create it again --- */
+  recreate: confirmDlg({
+    title: (d) => L(`删除 ${esc(d.args.vm)} 并重新创建？`, `Delete ${esc(d.args.vm)} and create it again?`),
+    body: (d) => {
+      const v = getVm(d.args.vm);
+      const nm = `<b>${esc(v.name)}</b>`;
+      const spec = `${esc(v.image)} · ${v.cpus} CPU · ${v.mem} GB · ${v.disk} GB`;
+      return `<p>${L(`将删除虚拟机 ${nm} 和它的磁盘，里面的文件都会丢失。它的设置会保留：删除后会打开按这些设置填好的新建页面，核对后再创建。`, `This deletes the VM ${nm} and its disk, with every file in it. Its settings are kept: the New VM form opens filled in with them, for you to check before it is created again.`)}</p>
+        <p class="hint">${L(`保留：${spec}，以及出口、程序和应用设置。`, `Kept: ${spec}, with its exit, programs and app settings.`)}</p>
+        <div class="cmdline"><code>${esc(`pvm rm ${v.name} -y`)}</code></div>`;
+    },
+    ok: (d) => L(`删除 ${esc(d.args.vm)}`, `Delete ${esc(d.args.vm)}`),
+    /* the settings are read before the delete: once the VM is gone, nothing holds them */
+    run: (d) => {
+      const v = getVm(d.args.vm);
+      const kept = createTemplate(v);
+      closeDlg();
+      quickTask([`删除 ${v.name}`, `Delete ${v.name}`], { type: 'vm', id: v.name }, [`pvm rm ${v.name} -y`],
+        [...(v.state !== 'stopped' ? [['停止', 'Stopping', 500, ['stopped']]] : []), ['删除磁盘', 'Deleting the disk', 800, ['removed']]], () => {
+          dropVm(v.name);
+          prefillCreate(kept);
+          goView('create');
+          toast(L(`${v.name} 已删除，新建页已按它的设置填好`, `${v.name} was deleted; New VM is filled in with its settings`));
+        });
+      renderAll();
     },
   }),
 
   /* --- uninstall a program --- */
   uninstall: confirmDlg({
     title: (d) => L(`从 ${esc(appVm(d.args.appId))} 卸载 ${esc(appName(d.args.appId))}？`, `Uninstall ${esc(appName(d.args.appId))} from ${esc(appVm(d.args.appId))}?`),
-    body: (d) => `<p>${L(`${esc(appName(d.args.appId))} 和它在 ${esc(appVm(d.args.appId))} 里的数据会被删除。收藏、最近使用和快捷方式里的入口一起移除。`, `${esc(appName(d.args.appId))} and its data in ${esc(appVm(d.args.appId))} are removed, along with its favorites, recent and shortcut entries.`)}</p><div class="cmdline"><code>${esc(`pvm app uninstall ${appVm(d.args.appId)} ${d.args.appId.split('/')[1]}`)}</code></div>`,
-    ok: (d) => L(`卸载 ${esc(appName(d.args.appId))}`, `Uninstall ${esc(appName(d.args.appId))}`),
+    body: (d) => {
+      const vmn = appVm(d.args.appId);
+      const name = appName(d.args.appId);
+      const st = getVm(vmn).state;
+      const first = st === 'stopped' ? L(`<b>${esc(vmn)}</b> 没有运行：会先启动它，再卸载。`, `<b>${esc(vmn)}</b> is not running: it starts first, then the program is uninstalled.`) : st === 'starting' ? L(`<b>${esc(vmn)}</b> 正在启动：等它就绪再卸载。`, `<b>${esc(vmn)}</b> is starting: the uninstall waits until it is ready.`) : '';
+      return `<p>${L(`会从 ${esc(vmn)} 删除 ${esc(name)} 的程序文件和系统软件包，收藏、最近使用和快捷方式里的入口也一起移除。`, `This removes the program files and system packages of ${esc(name)} from ${esc(vmn)}, and its favorite, recent and shortcut entries.`)}</p>
+        <p class="hint">${L('你在虚拟机 ~ 下的文件和设置会保留。', 'Your files and settings under ~ in the VM stay.')}</p>${first ? `<p class="hint">${first}</p>` : ''}
+        <div class="cmdline"><code>${esc(`pvm app uninstall ${vmn} ${d.args.appId.split('/')[1]} -y`)}</code></div>`;
+    },
+    ok: (d) => (getVm(appVm(d.args.appId)).state === 'stopped' ? L(`启动 ${esc(appVm(d.args.appId))} 并卸载`, `Start ${esc(appVm(d.args.appId))} and uninstall`) : L(`卸载 ${esc(appName(d.args.appId))}`, `Uninstall ${esc(appName(d.args.appId))}`)),
     run: (d) => {
       const id = d.args.appId;
       const v = getVm(appVm(id));
       const pid = id.split('/')[1];
       closeDlg();
-      quickTask([`卸载 ${appName(id)}`, `Uninstall ${appName(id)}`], { type: 'vm', id: v.name }, [`pvm app uninstall ${v.name} ${pid}`], [['卸载', 'Uninstalling', 1100, [`${pid}: removed`]]], () => {
+      const go = () => quickTask([`从 ${v.name} 卸载 ${appName(id)}`, `Uninstall ${appName(id)} from ${v.name}`], { type: 'vm', id: v.name }, [`pvm app uninstall ${v.name} ${pid} -y`], [['卸载', 'Uninstalling', 1100, [`removed ${pid} and its packages; ~ is kept`]]], () => {
         const dd = D();
         v.apps = v.apps.filter((x) => x !== pid);
+        v.cli = v.cli.filter((x) => x !== pid);
         dd.order = dd.order.filter((x) => x !== id);
         dd.favs = dd.favs.filter((x) => x !== id);
         dd.recent = dd.recent.filter((x) => x !== id);
@@ -395,7 +441,66 @@ const DLG = {
         S.appWins = S.appWins.filter((w) => w.app !== id);
         toast(L(`已从 ${v.name} 卸载 ${appName(id)}`, `Uninstalled ${appName(id)} from ${v.name}`));
       });
+      if (v.state === 'running' || v.state === 'failed') go();
+      else whenRunning(v, go, L('卸载程序', 'uninstall the program'));
+      renderAll();
     },
+  }),
+
+  /* --- images --- */
+  imgRm: confirmDlg({
+    title: (d) => (d.args.v ? L(`删除 ${esc(d.args.spec)} 的黄金镜像 v${d.args.v}？`, `Remove golden image v${d.args.v} of ${esc(d.args.spec)}?`) : L(`删除 ${esc(d.args.spec)} 的基础镜像？`, `Remove the base image of ${esc(d.args.spec)}?`)),
+    body: (d) => {
+      const img = getImg(d.args.spec);
+      const g = img.golden.find((x) => x.v === d.args.v);
+      const newest = g && g === img.golden[0];
+      const what = !g ? L('下次制作这个镜像时会重新下载。', 'The next bake of this image downloads it again.') : newest ? L('这是最新的黄金版本：之后用这个镜像新建虚拟机时会重新制作，要多花几分钟。', 'It is the newest golden version: the next VM made from this image bakes it again, which takes a few minutes.') : L('这是旧版本，新建虚拟机不会再用它。', 'It is an older version: new VMs no longer use it.');
+      return `<p>${L(`将删除文件 ${esc(imgFile(img, g))}（${esc(g ? g.size : img.base)}）。`, `This deletes ${esc(imgFile(img, g))} (${esc(g ? g.size : img.base)}).`)}</p><p class="hint">${what}</p>
+        <div class="cmdline"><code>${esc(`pvm image rm ${img.spec} ${g ? `v${g.v}` : '--base'} -y`)}</code></div>`;
+    },
+    ok: () => L('删除', 'Remove'),
+    run: (d) => {
+      const img = getImg(d.args.spec);
+      const v = d.args.v;
+      closeDlg();
+      quickTask([`删除 ${img.spec} 的镜像`, `Remove image ${img.spec}`], { type: 'image', id: img.spec }, [`pvm image rm ${img.spec} ${v ? `v${v}` : '--base'} -y`], [['删除', 'Removing', 600, ['removed']]], () => {
+        if (v) img.golden = img.golden.filter((x) => x.v !== v);
+        else img.base = null;
+        img.ready = img.golden.length > 0;
+        toast(L(`已删除 ${img.spec} 的${v ? `黄金镜像 v${v}` : '基础镜像'}`, `Removed the ${v ? `golden image v${v}` : 'base image'} of ${img.spec}`));
+      });
+      renderAll();
+    },
+  }),
+  imgPrune: confirmDlg({
+    title: () => L('清理不用的镜像？', 'Clean up unused images?'),
+    body: () => {
+      const old = pruneList();
+      return `<p>${L('将删除没有虚拟机在用的旧黄金版本，以及不属于任何镜像的文件。', 'This deletes the older golden versions that no VM uses, and files that belong to no image.')}</p>
+        <p class="hint">${old.length ? L(`会删除的旧版本：${esc(old.map(([i, g]) => `${i.spec} v${g.v}（${g.size}）`).join('、'))}。`, `Older versions to delete: ${esc(old.map(([i, g]) => `${i.spec} v${g.v} (${g.size})`).join(', '))}.`) : L('没有不用的旧版本：只会删除不属于任何镜像的文件（如果有）。', 'No older version is unused: only files that belong to no image are deleted, if there are any.')}</p>
+        <p class="hint">${L('每个镜像最新的黄金版本，以及虚拟机在用的镜像，都会保留。', 'The newest golden version of each image, and every image a VM uses, are kept.')}</p>
+        <div class="cmdline"><code>pvm image prune -y</code></div>`;
+    },
+    ok: () => L('清理', 'Clean up'),
+    run: () => {
+      const old = pruneList();
+      closeDlg();
+      quickTask(['清理不用的镜像', 'Prune unused images'], { type: 'image', id: '__prune' }, ['pvm image prune -y'], [['删除', 'Removing', 700, old.length ? old.map(([i, g]) => `removed golden/${imgFile(i, g)}`) : ['nothing to prune']]], () => {
+        old.forEach(([i, g]) => { i.golden = i.golden.filter((x) => x !== g); });
+        toast(old.length ? L(`删除了 ${old.length} 个旧版本`, `Removed ${old.length} older version${old.length > 1 ? 's' : ''}`) : L('没有要清理的', 'Nothing to clean up'));
+      });
+      renderAll();
+    },
+  }),
+
+  /* --- install the downloaded update --- */
+  installUpd: confirmDlg({
+    danger: false,
+    icon: 'download',
+    title: () => L(`安装 PVM Desktop ${esc(D().update)}？`, `Install PVM Desktop ${esc(D().update)}?`),
+    body: () => `<p>${L('PVM Desktop 会关闭，让安装程序替换它。装好后重新打开即可。', 'PVM Desktop closes so that the installer can replace it. Open it again once it is installed.')}</p><p class="hint">${L('需要时，安装程序会请你先停止正在运行的虚拟机和守护进程。', 'When it needs to, the installer asks you to stop the running VMs and the daemon first.')}</p>`,
+    ok: () => L('安装并重启', 'Install and restart'),
+    run: () => { closeDlg(); installUpdate(); },
   }),
 
   /* --- add an exit: a small wizard --- */
@@ -611,16 +716,17 @@ const DLG = {
           <li>${L('<b>出口详情</b>：IP 漂移保护、导出 WireGuard 配置、Mihomo 订阅和链路、路由规则编辑。', '<b>Exit details</b>: IP drift protection, WireGuard export, Mihomo subscriptions and chains, a routing rule editor.')}</li>
           <li>${L('<b>虚拟机详情</b>：快照、端口映射、挂载、应用和高级设置分成标签。', '<b>VM details</b>: tabs for snapshots, port maps, mounts, apps and advanced settings.')}</li>
           <li>${L('<b>诊断</b>：一键检查，导出打码的诊断包。', '<b>Diagnostics</b>: one-click checks and a redacted diagnostics bundle.')}</li>
-        </ul><div class="cmdline"><code>pvm upgrade --to v${esc(D().update)}</code></div>`,
-      foot: dlgBtn(L('稍后', 'Later'), 'dlg-close', 'btn--ghost') + dlgBtn(L(`更新到 ${esc(D().update)}`, `Update to ${esc(D().update)}`), 'dlg-ok', 'btn--primary') }),
+          <li>${L('<b>镜像</b>：按版本列出黄金镜像和基础镜像、哪些虚拟机在用，可以重新制作、设为默认、清理不用的版本。', '<b>Images</b>: golden and base images by version with the VMs that use them; bake again, set the default, clean up unused versions.')}</li>
+          <li>${L('<b>从资源管理器新建工作区</b>：右键一个文件夹，选“创建 PVM 工作区”。', '<b>Workspaces from Explorer</b>: right-click a folder and choose “Create PVM workspace”.')}</li>
+        </ul><p class="hint">${L('在“设置 › 更新”里下载这一版的安装包，校验后安装。', 'Download this release’s installer in Settings › Updates, where it is checked and installed.')}</p>`,
+      foot: dlgBtn(L('稍后', 'Later'), 'dlg-close', 'btn--ghost') + dlgBtn(L('去更新', 'Go to Updates'), 'dlg-ok', 'btn--primary') }),
     ok: () => {
-      const to = D().update;
       closeDlg();
-      quickTask([`更新到 ${to}`, `Update to ${to}`], null, [`pvm upgrade --to v${to}`], [['下载', 'Downloading', 1400, [`downloaded v${to}`]], ['校验', 'Verifying', 600, ['signature ok']], ['替换并重启守护进程', 'Replacing and restarting the daemon', 1000, ['daemon restarted']]], () => {
-        D().ver = { desktop: to, cli: to, daemon: to };
-        D().update = null;
-        toast(L(`已更新到 ${to}`, `Updated to ${to}`));
-      });
+      goView('settings');
+      /* scrolls the window's own page, not the desktop around it */
+      const u = $('#updates');
+      const m = $('#main');
+      if (u) m.scrollTop += u.getBoundingClientRect().top - m.getBoundingClientRect().top - 12;
     },
   },
 
@@ -641,7 +747,8 @@ const DLG = {
 
   /* --- workspaces --- */
   ws: {
-    init: (d) => { const vmn = d.args.vm || (D().vms[0] || {}).name; Object.assign(d.form, { id: 'my-docs', vm: vmn, mode: 'mount', host: 'D:\\work\\my-docs' }); },
+    /* a folder from Explorer comes as host, and names the workspace */
+    init: (d) => { const vmn = d.args.vm || (D().vms[0] || {}).name; Object.assign(d.form, { id: d.args.host ? wsIdFor(d.args.host) : 'my-docs', vm: vmn, mode: 'mount', host: d.args.host || 'D:\\work\\my-docs' }); },
     live: true,
     render: (d) => {
       const f = d.form;
@@ -876,6 +983,11 @@ function trayItems() {
 }
 function deskMenuItems(id) {
   if (id === 'pvm') return [{ label: L('打开', 'Open'), icon: 'window', bold: true, run: () => openDesk('pvm') }];
+  /* a folder's menu has "Create PVM workspace" while Settings has it on */
+  if (id === 'folder') {
+    return [{ label: L('打开', 'Open'), icon: 'folder', bold: true, run: () => openDesk('folder') },
+      ...(D().settings.explorer ? [{ sep: true }, { label: L('创建 PVM 工作区', 'Create PVM workspace'), icon: 'plusCircle', run: () => wsFromExplorer(DESK_FOLDER) }] : [])];
+  }
   const sc = D().shortcuts.find((s) => s.id === id);
   return [
     { label: L('打开', 'Open'), icon: 'play', bold: true, run: () => openDesk(id) },
