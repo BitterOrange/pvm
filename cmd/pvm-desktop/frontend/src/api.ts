@@ -277,6 +277,7 @@ export interface AppConfig {
   render_cpus: string; // vCPUs for Chromium renderers, 0 no limit
   scale: string; // 1, 1.25, 1.5 or 2: how much the host enlarges the windows
   keyring: string; // off or host
+  passkeys: string; // off or host
   gpu: string; // off or gl: how Chromium and Electron apps draw
   motion: string; // default, system, reduce or full: whether apps animate
   motion_mode: string; // what default is for this VM; read only

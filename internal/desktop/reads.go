@@ -356,6 +356,7 @@ func (a *App) AppSettings(vm string) (AppConfig, error) {
 		RenderCPUs    int     `json:"render_cpus"`
 		Scale         float64 `json:"scale"`
 		Keyring       string  `json:"keyring"`
+		Passkeys      string  `json:"passkeys"`
 		GPU           string  `json:"gpu"`
 		Motion        string  `json:"motion"`
 		MotionMode    string  `json:"motion_mode"`
@@ -366,7 +367,7 @@ func (a *App) AppSettings(vm string) (AppConfig, error) {
 	if err := a.daemon.Get("/v1/vms/"+url.PathEscape(vm)+"/apps/config", &resp); err != nil {
 		return AppConfig{}, err
 	}
-	c := AppConfig{Clipboard: resp.Clipboard, Drop: "off", Notifications: "off", Audio: resp.Audio, AudioSilence: resp.AudioSilence, RenderCPUs: strconv.Itoa(resp.RenderCPUs), Scale: strconv.FormatFloat(resp.Scale, 'f', -1, 64), Keyring: resp.Keyring, GPU: resp.GPU, Motion: resp.Motion, MotionMode: resp.MotionMode,
+	c := AppConfig{Clipboard: resp.Clipboard, Drop: "off", Notifications: "off", Audio: resp.Audio, AudioSilence: resp.AudioSilence, RenderCPUs: strconv.Itoa(resp.RenderCPUs), Scale: strconv.FormatFloat(resp.Scale, 'f', -1, 64), Keyring: resp.Keyring, Passkeys: resp.Passkeys, GPU: resp.GPU, Motion: resp.Motion, MotionMode: resp.MotionMode,
 		Virgl: resp.Virgl, VirglNext: resp.VirglNext, VirglOK: resp.VirglOK}
 	if resp.Drop {
 		c.Drop = "on"

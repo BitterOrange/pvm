@@ -52,8 +52,8 @@ func TestImageListRmAndPrune(t *testing.T) {
 	}{
 		Entries: []image.GoldenEntry{
 			{Version: 1, Distro: "ubuntu", ImageVersion: "24.04", File: "ubuntu-24.04-v1.qcow2", BuiltAt: time.Now(), RecipeVersion: 0},
-			{Version: 2, Distro: "ubuntu", ImageVersion: "24.04", File: "ubuntu-24.04-v2.qcow2", BuiltAt: time.Now(), RecipeVersion: 1},
-			{Version: 3, Distro: "ubuntu", ImageVersion: "24.04", File: "ubuntu-24.04-v3.qcow2", BuiltAt: time.Now(), RecipeVersion: 1},
+			{Version: 2, Distro: "ubuntu", ImageVersion: "24.04", File: "ubuntu-24.04-v2.qcow2", BuiltAt: time.Now(), RecipeVersion: image.CurrentRecipeVersion},
+			{Version: 3, Distro: "ubuntu", ImageVersion: "24.04", File: "ubuntu-24.04-v3.qcow2", BuiltAt: time.Now(), RecipeVersion: image.CurrentRecipeVersion},
 		},
 	}
 	b, _ := json.Marshal(cat)

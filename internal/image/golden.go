@@ -16,7 +16,7 @@ import (
 
 // CurrentRecipeVersion is bumped when the golden image baking recipe changes
 // in a way that existing golden images would benefit from rebaking.
-const CurrentRecipeVersion = 1
+const CurrentRecipeVersion = 2
 
 // Golden images are immutable assets: old versions are never modified in place.
 type GoldenEntry struct {

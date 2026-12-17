@@ -92,6 +92,13 @@ func streamTarget(target string) (io.ReadWriteCloser, error) {
 		}
 		return notifySource(n, display)
 	}
+	if uid, ok := strings.CutPrefix(target, "fido:"); ok {
+		n, err := strconv.Atoi(uid)
+		if err != nil || n <= 0 || strconv.Itoa(n) != uid {
+			return nil, fmt.Errorf("bad fido target %q", target)
+		}
+		return openFIDODevice(n)
+	}
 	if uid, ok := strings.CutPrefix(target, "drop:"); ok {
 		uid, ok = strings.CutSuffix(uid, ":files")
 		n, err := strconv.Atoi(uid)

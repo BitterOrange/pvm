@@ -61,6 +61,8 @@ PVM Desktop（macOS、Linux 和 Windows 上的 `pvm-desktop`）是同一个 daem
 
 - **剪贴板**：Xpra 客户端即使在自己的窗口都没有焦点时也会发送宿主机剪贴板，所以 pvm 从不让 Xpra 把宿主机内容带进虚拟机。宿主机内容只经 pvm 自己的桥进入，只在该虚拟机的某个窗口位于前台时进入，且从不发送密码管理器标记为 `ExcludeClipboardContentFromMonitorProcessing` 的内容。除非虚拟机的策略允许，daemon 会拒绝剪贴板数据流。
 - **拖放**：开启拖放时，拖到虚拟机窗口上的文件会上传到虚拟机，但不会在里面被打开；虚拟机发给宿主机的文件需要用户在宿主机对话框里确认。关闭拖放时，客户端在两个方向上都拒绝文件传输。
+- **通知**：`--notifications on`（默认 `off`）经由 `pvm.stream` 将虚拟机内的 `org.freedesktop.Notifications` 转发到宿主机系统通知中心。宿主机侧会移除客户机传入的标记、图标与动作按钮，截断标题与正文，限制突发频率，并强制加上 `[<vm>]` 前缀以防冒充宿主机系统提示。除非虚拟机策略允许，daemon 会拒绝通知数据流。
+- **通行密钥**：`--passkeys host`（默认 `off`）在虚拟机内暴露一个由宿主机加密凭据库驱动的虚拟 CTAP2 FIDO2 设备（`/dev/uhid` -> `/dev/hidraw*`，仅虚拟机用户可读写），凭据库以 AES-256-GCM 加密保存在宿主机 `~/.pvm/vms/<vm>/app/passkeys.enc`（密钥位于 `passkeys.secret`，AAD 绑定虚拟机名）。私钥永不进入虚拟机，宿主机自身的通行密钥与其他虚拟机的凭据库也永不互通。每次创建凭据与登录签名都必须经过宿主机系统验证（Windows Hello、macOS Touch ID / 密码或 Linux 确认弹窗），且明确展示 `[<vm>]`、依赖方域名和账号。损坏的密钥或凭据库文件会直接报错拒绝使用，绝不静默覆盖。
 
 应用显示环境的 Secret Service 密钥环用 `pvm app config <vm> --keyring off|host` 按虚拟机设置：
 
