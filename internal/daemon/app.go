@@ -1573,46 +1573,99 @@ func (s *Server) handleAppAttach(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, att)
 }
 
+type appConfigUpdate struct {
+	Clipboard     string   `json:"clipboard,omitempty"`
+	Drop          *bool    `json:"drop,omitempty"`
+	Notifications *bool    `json:"notifications,omitempty"`
+	Audio         string   `json:"audio,omitempty"`
+	AudioSilence  string   `json:"audio_silence,omitempty"`
+	RenderCPUs    *int     `json:"render_cpus,omitempty"`
+	Scale         *float64 `json:"scale,omitempty"`
+	Keyring       string   `json:"keyring,omitempty"`
+	Passkeys      string   `json:"passkeys,omitempty"`
+	GPU           string   `json:"gpu,omitempty"`
+	Motion        string   `json:"motion,omitempty"`
+}
+
+func (req appConfigUpdate) empty() bool {
+	return req.Clipboard == "" &&
+		req.Drop == nil &&
+		req.Notifications == nil &&
+		req.Audio == "" &&
+		req.AudioSilence == "" &&
+		req.RenderCPUs == nil &&
+		req.Scale == nil &&
+		req.Keyring == "" &&
+		req.Passkeys == "" &&
+		req.GPU == "" &&
+		req.Motion == ""
+}
+
+func (req appConfigUpdate) validate() error {
+	if req.Clipboard != "" && !slices.Contains(clipboardModes, req.Clipboard) {
+		return fmt.Errorf("--clipboard must be one of %s", strings.Join(clipboardModes, ", "))
+	}
+	if req.Audio != "" && !slices.Contains(audioModes, req.Audio) {
+		return fmt.Errorf("--audio must be one of %s", strings.Join(audioModes, ", "))
+	}
+	if req.AudioSilence != "" && !slices.Contains(audioSilenceModes, req.AudioSilence) {
+		return fmt.Errorf("--audio-silence must be one of %s", strings.Join(audioSilenceModes, ", "))
+	}
+	if req.RenderCPUs != nil && (*req.RenderCPUs < 0 || *req.RenderCPUs > maxRenderCPUs) {
+		return fmt.Errorf("--render-cpus must be 0 (no limit) to %d", maxRenderCPUs)
+	}
+	if req.Scale != nil && !slices.Contains(appScales, *req.Scale) {
+		return fmt.Errorf("--scale must be %s", scaleList())
+	}
+	if req.Keyring != "" && !slices.Contains(keyringModes, req.Keyring) {
+		return fmt.Errorf("--keyring must be one of %s", strings.Join(keyringModes, ", "))
+	}
+	if req.Passkeys != "" && !slices.Contains(passkeyModes, req.Passkeys) {
+		return fmt.Errorf("--passkeys must be one of %s", strings.Join(passkeyModes, ", "))
+	}
+	if req.GPU != "" && !slices.Contains(gpuModes, req.GPU) {
+		return fmt.Errorf("--gpu must be one of %s", strings.Join(gpuModes, ", "))
+	}
+	if req.Motion != "" && !slices.Contains(motionModes, req.Motion) {
+		return fmt.Errorf("--motion must be one of %s", strings.Join(motionModes, ", "))
+	}
+	return nil
+}
+
 // handleAppConfig sets a VM's app policy. A running client keeps the old
 // one until it is attached again.
 func (s *Server) handleAppConfig(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	spec, err := s.getSpec(name)
-	if err != nil {
-		writeErr(w, 404, err)
-		return
-	}
-	var req struct {
-		Clipboard     string   `json:"clipboard"`
-		Drop          *bool    `json:"drop"`
-		Notifications *bool    `json:"notifications"`
-		Audio         string   `json:"audio"`
-		AudioSilence  string   `json:"audio_silence"`
-		RenderCPUs    *int     `json:"render_cpus"`
-		Scale         *float64 `json:"scale"`
-		Keyring       string   `json:"keyring"`
-		Passkeys      string   `json:"passkeys"`
-		GPU           string   `json:"gpu"`
-		Motion        string   `json:"motion"`
-	}
+	var req appConfigUpdate
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, fmt.Errorf("bad request: %v", err))
 		return
+	}
+	out, code, err := s.applyAppConfig(r.Context(), name, req)
+	if err != nil {
+		writeErr(w, code, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) applyAppConfig(ctx context.Context, name string, req appConfigUpdate) (map[string]any, int, error) {
+	spec, err := s.getSpec(name)
+	if err != nil {
+		return nil, 404, err
+	}
+	if err := req.validate(); err != nil {
+		return nil, 400, err
 	}
 	lock := s.appLock(name)
 	lock.Lock()
 	defer lock.Unlock()
 	st, err := s.loadAppState(name)
 	if err != nil {
-		writeErr(w, 500, err)
-		return
+		return nil, 500, err
 	}
 	oldScale := st.scale()
 	if req.Clipboard != "" {
-		if !slices.Contains(clipboardModes, req.Clipboard) {
-			writeErr(w, 400, fmt.Errorf("--clipboard must be one of %s", strings.Join(clipboardModes, ", ")))
-			return
-		}
 		st.Clipboard = req.Clipboard
 		if st.Clipboard == "off" {
 			st.Clipboard = ""
@@ -1625,20 +1678,12 @@ func (s *Server) handleAppConfig(w http.ResponseWriter, r *http.Request) {
 		st.Notifications = *req.Notifications
 	}
 	if req.Audio != "" {
-		if !slices.Contains(audioModes, req.Audio) {
-			writeErr(w, 400, fmt.Errorf("--audio must be one of %s", strings.Join(audioModes, ", ")))
-			return
-		}
 		st.Audio = req.Audio
 		if st.Audio == "out" {
 			st.Audio = ""
 		}
 	}
 	if req.AudioSilence != "" {
-		if !slices.Contains(audioSilenceModes, req.AudioSilence) {
-			writeErr(w, 400, fmt.Errorf("--audio-silence must be one of %s", strings.Join(audioSilenceModes, ", ")))
-			return
-		}
 		st.AudioSilence = req.AudioSilence
 		if st.AudioSilence == "skip" {
 			st.AudioSilence = ""
@@ -1646,66 +1691,41 @@ func (s *Server) handleAppConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.RenderCPUs != nil {
 		n := *req.RenderCPUs
-		if n < 0 || n > maxRenderCPUs {
-			writeErr(w, 400, fmt.Errorf("--render-cpus must be 0 (no limit) to %d", maxRenderCPUs))
-			return
-		}
 		st.RenderCPUs = &n
 		if n == defaultRenderCPUs {
 			st.RenderCPUs = nil
 		}
 	}
 	if req.Scale != nil {
-		if !slices.Contains(appScales, *req.Scale) {
-			writeErr(w, 400, fmt.Errorf("--scale must be %s", scaleList()))
-			return
-		}
 		st.Scale = *req.Scale
 		if st.Scale == 1 {
 			st.Scale = 0
 		}
 	}
 	if req.Keyring != "" {
-		if !slices.Contains(keyringModes, req.Keyring) {
-			writeErr(w, 400, fmt.Errorf("--keyring must be one of %s", strings.Join(keyringModes, ", ")))
-			return
-		}
 		// off is kept too: a decided VM is never moved to host
 		st.Keyring = req.Keyring
 	}
 	if req.Passkeys != "" {
-		if !slices.Contains(passkeyModes, req.Passkeys) {
-			writeErr(w, 400, fmt.Errorf("--passkeys must be one of %s", strings.Join(passkeyModes, ", ")))
-			return
-		}
 		st.Passkeys = req.Passkeys
 		if st.Passkeys == "off" {
 			st.Passkeys = ""
 		}
 	}
 	if req.GPU != "" {
-		if !slices.Contains(gpuModes, req.GPU) {
-			writeErr(w, 400, fmt.Errorf("--gpu must be one of %s", strings.Join(gpuModes, ", ")))
-			return
-		}
 		st.GPU = req.GPU
 		if st.GPU == "off" {
 			st.GPU = ""
 		}
 	}
 	if req.Motion != "" {
-		if !slices.Contains(motionModes, req.Motion) {
-			writeErr(w, 400, fmt.Errorf("--motion must be one of %s", strings.Join(motionModes, ", ")))
-			return
-		}
 		st.Motion = req.Motion
 		if st.Motion == "default" {
 			st.Motion = ""
 		}
 	}
 	if err := s.saveAppState(name, st); err != nil {
-		writeErr(w, 500, err)
-		return
+		return nil, 500, err
 	}
 	s.syncPasskeyBridge(spec)
 	out := st.policy()
@@ -1721,13 +1741,13 @@ func (s *Server) handleAppConfig(w http.ResponseWriter, r *http.Request) {
 	out["attached"] = attached
 	out["desktop_attached"] = s.desktopXpraAttached(name)
 	if attached && st.scale() != oldScale {
-		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		if msg, err := s.guestRunCtx(ctx, spec, appRescaleScript(oldScale/st.scale())); err != nil {
+		if msg, err := s.guestRunCtx(rctx, spec, appRescaleScript(oldScale/st.scale())); err != nil {
 			out["rescale_error"] = strings.TrimSpace(err.Error() + " " + msg)
 		}
 	}
-	writeJSON(w, 200, out)
+	return out, 200, nil
 }
 
 // handleAppConfigGet reports a VM's app policy.

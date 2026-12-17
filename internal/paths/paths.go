@@ -96,8 +96,12 @@ func (p *Paths) DaemonLock() string       { return filepath.Join(p.Run, "daemon.
 func (p *Paths) DaemonRunLock() string    { return filepath.Join(p.Run, "daemon.run.lock") }
 func (p *Paths) DaemonStopMark() string   { return filepath.Join(p.Run, "daemon.stopped") }
 func (p *Paths) DaemonLog() string        { return filepath.Join(p.Run, "daemon.log") }
-func (p *Paths) QEMUState() string        { return filepath.Join(p.Home, "qemu.json") }
-func (p *Paths) ExitGroupsFile() string   { return filepath.Join(p.Home, "exit-groups.json") }
+func (p *Paths) QEMUState() string          { return filepath.Join(p.Home, "qemu.json") }
+func (p *Paths) ExitGroupsFile() string     { return filepath.Join(p.Home, "exit-groups.json") }
+func (p *Paths) CreateJobsDir() string      { return filepath.Join(p.Home, "create-jobs") }
+func (p *Paths) CreateJobFile(name string) string {
+	return filepath.Join(p.CreateJobsDir(), name+".json")
+}
 func (p *Paths) QEMULock() string         { return filepath.Join(p.Run, "qemu.lock") }
 func (p *Paths) QEMUBuilds() string       { return filepath.Join(p.Runtime, "qemu", "builds") }
 func (p *Paths) StepTimes() string        { return filepath.Join(p.Home, "step-times.json") }

@@ -552,7 +552,7 @@ func (a *App) SetVMQEMU(name, build string, restart bool) (Task, error) {
 	if err != nil {
 		return Task{}, err
 	}
-	at := slices.IndexFunc(infos, func(in vmInfo) bool { return in.Spec.Name == name && in.Spec.Role != "gateway" })
+	at := slices.IndexFunc(infos, func(in vmInfo) bool { return in.Spec.Name == name && in.Spec.Role != "gateway" && in.Spec.Role != "bake" })
 	if at < 0 {
 		return Task{}, fmt.Errorf("vm %s does not exist", name)
 	}
@@ -652,7 +652,7 @@ func (a *App) ResizeVM(name string, r Resources, restart bool) (Task, error) {
 	if err != nil {
 		return Task{}, err
 	}
-	at := slices.IndexFunc(infos, func(in vmInfo) bool { return in.Spec.Name == name && in.Spec.Role != "gateway" })
+	at := slices.IndexFunc(infos, func(in vmInfo) bool { return in.Spec.Name == name && in.Spec.Role != "gateway" && in.Spec.Role != "bake" })
 	if at < 0 {
 		return Task{}, fmt.Errorf("vm %s does not exist", name)
 	}
@@ -683,67 +683,7 @@ func (a *App) ResizeVM(name string, r Resources, restart bool) (Task, error) {
 	return a.runTask("Resize "+name, steps), nil
 }
 
-// CreateVM creates a VM, sets its exit and app settings, waits until it
-// is ready and installs the chosen programs.
-//
-// The VM is created stopped and started only after its exit is set, so
-// it never sends anything through another exit: a failed route step
-// leaves it stopped. A chosen exit is always set on the VM itself, also
-// when it is the default one, so a later change of the default does not
-// move the VM.
-func (a *App) CreateVM(r CreateRequest) (Task, error) {
-	if err := a.native(); err != nil {
-		return Task{}, err
-	}
-	if err := r.check(); err != nil {
-		return Task{}, err
-	}
-	config, err := r.AppConfig.args()
-	if err != nil {
-		return Task{}, err
-	}
-	route := r.Exit != "" && r.Exit != exit.RouteDefault
-	if route {
-		if err := a.checkVia(r.Exit, true); err != nil {
-			return Task{}, err
-		}
-		if err := checkVMNot(r.Name, "route", routeWords); err != nil {
-			return Task{}, err
-		}
-	}
-	var install []step
-	if len(r.Apps) > 0 {
-		s, err := a.installStep(r.Name, r.Apps)
-		if err != nil {
-			return Task{}, err
-		}
-		install = []step{s}
-	}
-
-	create := []string{"create", "--name", r.Name, "--image", r.Image, "--user", r.User,
-		"--cpus", strconv.Itoa(r.CPUs), "--mem", strconv.Itoa(r.MemMB), "--disk", strconv.Itoa(r.DiskGB), "--no-start"}
-	if r.QEMU != "" {
-		create = append(create, "--qemu", r.QEMU)
-	}
-	if r.Virgl {
-		create = append(create, "--virgl")
-	}
-	steps := []step{{argv: create, display: commandLine(create...), json: true}}
-	if route {
-		steps = append(steps, one("route", r.Name, "--via", r.Exit)...)
-	}
-	if len(config) > 0 {
-		steps = append(steps, one(append([]string{"app", "config", r.Name}, config...)...)...)
-	}
-	steps = append(steps, startStep(r.Name))
-	a.createAppsMu.Lock()
-	if a.createApps == nil {
-		a.createApps = map[string][]string{}
-	}
-	a.createApps[r.Name] = slices.Clone(r.Apps)
-	a.createAppsMu.Unlock()
-	return a.runTaskOpts("Create "+r.Name, append(steps, install...), taskOpts{isCreate: true, vmName: r.Name}), nil
-}
+// CreateVM moved to create.go (daemon-owned resumable create pipeline).
 
 // AddExitRequest is the form for a pvm-exit node: an
 // invite from `pvm-exit invite`, or a server and a token.

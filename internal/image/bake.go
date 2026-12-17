@@ -2,6 +2,7 @@ package image
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -48,7 +49,8 @@ func BakeStepSpecs(distro string) []progress.StepSpec {
 }
 
 type BakeOptions struct {
-	Spec       string // e.g. ubuntu:24.04
+	Ctx        context.Context // optional cancellation context; nil uses context.Background()
+	Spec       string          // e.g. ubuntu:24.04
 	P          *paths.Paths
 	TC         *qemu.Toolchain
 	Accel      qemu.Accel
@@ -65,9 +67,17 @@ type BakeOptions struct {
 }
 
 type sshRunner struct {
+	ctx  context.Context
 	key  string
 	port int
 	user string
+}
+
+func (r *sshRunner) context() context.Context {
+	if r.ctx != nil {
+		return r.ctx
+	}
+	return context.Background()
 }
 
 func (r *sshRunner) args(extra ...string) []string {
@@ -93,7 +103,7 @@ func (r *sshRunner) args(extra ...string) []string {
 }
 
 func (r *sshRunner) runScript(script string, out io.Writer) error {
-	cmd := exec.Command("ssh", r.args("sudo", "bash", "-s")...)
+	cmd := exec.CommandContext(r.context(), "ssh", r.args("sudo", "bash", "-s")...)
 	cmd.Stdin = strings.NewReader(script)
 	cmd.Stdout = out
 	cmd.Stderr = out
@@ -101,12 +111,19 @@ func (r *sshRunner) runScript(script string, out io.Writer) error {
 }
 
 func (r *sshRunner) output(args ...string) (string, error) {
-	cmd := exec.Command("ssh", r.args(args...)...)
+	cmd := exec.CommandContext(r.context(), "ssh", r.args(args...)...)
 	b, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(b)), err
 }
 
 func Bake(o *BakeOptions) (result *GoldenEntry, retErr error) {
+	ctx := o.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if o.Out == nil {
 		o.Out = io.Discard
 	}
@@ -144,7 +161,7 @@ func Bake(o *BakeOptions) (result *GoldenEntry, retErr error) {
 			return nil, fmt.Errorf("base image %s not found; run `pvm image fetch %s`", base, o.Spec)
 		}
 		baseSet := false
-		if _, err := FetchWithProgress(ref, o.P.Images, logOut, func(done, total int64, cached bool) {
+		if _, err := FetchWithProgressContext(ctx, ref, o.P.Images, logOut, func(done, total int64, cached bool) {
 			if o.Tracker == nil {
 				return
 			}
@@ -259,7 +276,7 @@ func Bake(o *BakeOptions) (result *GoldenEntry, retErr error) {
 				return nil, err
 			}
 			spec = &vm.Spec{
-				Name: name, Image: o.Spec, User: "baker",
+				Name: name, Image: o.Spec, Role: "bake", User: "baker",
 				ShareMode: vm.ShareNone,
 				GuestUID:  vm.HostUID(),
 				CPUs:      cpus, MemMB: mem, DiskGB: disk,
@@ -310,7 +327,7 @@ func Bake(o *BakeOptions) (result *GoldenEntry, retErr error) {
 			return nil, fmt.Errorf("start build vm: %w", err)
 		}
 
-		r := &sshRunner{key: spec.SSHKeyPath(o.P), port: spec.SSHPort, user: spec.User}
+		r := &sshRunner{ctx: ctx, key: spec.SSHKeyPath(o.P), port: spec.SSHPort, user: spec.User}
 		// TCG software emulation is extremely slow; build VM may take 20+ minutes to boot.
 		// Hardware acceleration is much faster and needs only 10 minutes.
 		sshTimeout := 10 * time.Minute
@@ -409,7 +426,16 @@ func Bake(o *BakeOptions) (result *GoldenEntry, retErr error) {
 				}
 				lastBeat = elapsed
 			}
-			time.Sleep(2 * time.Second)
+			if err := ctx.Err(); err != nil {
+				_ = fsutil.AtomicWrite(sealedUncleanPath, []byte("1\n"), 0o600)
+				return nil, err
+			}
+			select {
+			case <-ctx.Done():
+				_ = fsutil.AtomicWrite(sealedUncleanPath, []byte("1\n"), 0o600)
+				return nil, ctx.Err()
+			case <-time.After(2 * time.Second):
+			}
 		}
 		_ = fsutil.AtomicWrite(sealedCleanPath, []byte("1\n"), 0o600)
 		if o.Tracker != nil {
@@ -456,7 +482,7 @@ func Bake(o *BakeOptions) (result *GoldenEntry, retErr error) {
 	tmp := dst + ".tmp"
 	fmt.Fprintf(logOut, "flattening %s -> %s\n", spec.Disk(o.P), dst)
 	var convErr strings.Builder
-	conv := exec.Command(o.TC.Img, "convert", "-p", "-O", "qcow2", spec.Disk(o.P), tmp)
+	conv := exec.CommandContext(ctx, o.TC.Img, "convert", "-p", "-O", "qcow2", spec.Disk(o.P), tmp)
 	convOut := io.MultiWriter(logOut, &convErr)
 	if o.Tracker != nil {
 		convOut = io.MultiWriter(newQemuImgProgressWriter(o.Tracker, stepID("flatten")), &convErr)
@@ -582,17 +608,24 @@ func guestPanic(consoleLog string) string {
 }
 
 func waitSSH(r *sshRunner, timeout time.Duration, consoleLog string, out io.Writer) error {
+	ctx := r.context()
 	deadline := time.Now().Add(timeout)
 	start := time.Now()
 	var last error
 	for time.Now().Before(deadline) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if line := guestPanic(consoleLog); line != "" {
 			return fmt.Errorf("build vm kernel panicked before ssh came up: %s", line)
 		}
-		cmd := exec.Command("ssh", r.args("true")...)
+		cmd := exec.CommandContext(ctx, "ssh", r.args("true")...)
 		if err := cmd.Run(); err == nil {
 			return nil
 		} else {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			last = err
 		}
 		if elapsed := int(time.Since(start).Seconds()); elapsed > 0 && elapsed%15 < 5 {
@@ -600,7 +633,11 @@ func waitSSH(r *sshRunner, timeout time.Duration, consoleLog string, out io.Writ
 				fmt.Fprintf(out, "  still waiting for ssh (%ds elapsed)\n", elapsed)
 			}
 		}
-		time.Sleep(5 * time.Second)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(5 * time.Second):
+		}
 	}
 	return fmt.Errorf("ssh not ready after %s: %v", timeout, last)
 }

@@ -174,6 +174,12 @@ type App struct {
 	running   map[int64]string // the titles of the tasks that have not ended
 	// stopping are the running tasks asked to stop after their step
 	stopping map[int64]bool
+	// createWatchers tracks daemon-owned create pipelines currently streamed
+	// into the UI; kept separate from running so closing PVM Desktop detaches
+	// without warning or stopping the daemon pipeline.
+	createWatchers map[string]*createWatcher
+	createTaskVM   map[int64]string
+	watchCtx       context.Context
 
 	links        LinkSystem
 	card         CardWindow
@@ -209,6 +215,8 @@ func New(p *paths.Paths, o Options) *App {
 		lostTimeout:    lostTimeout,
 		running:        map[int64]string{},
 		stopping:       map[int64]bool{},
+		createWatchers: map[string]*createWatcher{},
+		createTaskVM:   map[int64]string{},
 		createApps:     map[string][]string{},
 	}
 }
@@ -385,12 +393,17 @@ func WatchDaemon(ctx context.Context, a *App) {
 	if a == nil || a.daemon == nil {
 		return
 	}
+	a.runningMu.Lock()
+	a.watchCtx = ctx
+	a.runningMu.Unlock()
 	for {
 		if ctx.Err() != nil {
 			return
 		}
 		if a.daemon.Healthy() {
+			a.autoAttachCreateJobs(ctx)
 			_ = a.daemon.Events(ctx, func() {
+				a.autoAttachCreateJobs(ctx)
 				if a.emit != nil {
 					a.emit("state", nil)
 				}

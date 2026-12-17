@@ -210,7 +210,7 @@ func (a *App) VMs() ([]VM, error) {
 	}
 	list := []VM{}
 	for _, in := range infos {
-		if in.Spec.Role == "gateway" {
+		if in.Spec.Role == "gateway" || in.Spec.Role == "bake" {
 			continue
 		}
 		v := VM{
@@ -528,7 +528,7 @@ func exitView(e *exit.Entry, infos []vmInfo, rt routes) Exit {
 		v.Anchor = strings.Join(at, ", ")
 	}
 	for _, in := range infos {
-		if in.Spec.Role == "gateway" {
+		if in.Spec.Role == "gateway" || in.Spec.Role == "bake" {
 			continue
 		}
 		if name, _ := rt.exitOf(in.Spec.Name); name == e.Name {

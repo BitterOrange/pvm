@@ -424,6 +424,19 @@ export interface RouteGroup {
   vms: string[];
 }
 
+export interface CreateJob {
+  name: string;
+  job_id: string;
+  status: "running" | "interrupted" | "failed";
+  current_step: string;
+  completed_steps: string[];
+  failed_step: string;
+  error: string;
+  vm_created: boolean;
+  updated_at: string; // RFC 3339
+  request: CreateRequest;
+}
+
 export interface TaskOutput {
   id: number;
   step: number;
@@ -505,6 +518,10 @@ export interface Backend {
   SetVMQEMU(name: string, build: string, restart: boolean): Promise<Task>;
   SetDefaultExit(via: string): Promise<Task>;
   CreateVM(request: CreateRequest): Promise<Task>;
+  CreateJobs(): Promise<CreateJob[]>;
+  WatchCreateVM(name: string): Promise<Task>;
+  ResumeCreateVM(name: string): Promise<Task>;
+  CancelCreateVM(name: string): Promise<Task>;
   AddExit(request: AddExitRequest): Promise<Task>;
   AddWarpExit(name: string): Promise<Task>;
   TestExit(name: string, speed: boolean): Promise<Task>;

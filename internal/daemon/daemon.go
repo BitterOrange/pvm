@@ -119,6 +119,14 @@ type Server struct {
 	stepHistOnce sync.Once
 	stepHist     *progress.History
 
+	createMu       sync.Mutex
+	createInitOnce sync.Once
+	createRecords  map[string]*CreateJobRecord
+	createActive   map[string]*activeCreatePipeline
+	daemonCtx      context.Context
+	bakeImage      func(opts *image.BakeOptions) (*image.GoldenEntry, error)
+	fetchBaseImage func(ctx context.Context, ref *image.Ref, dir string, onBytes func(done, total int64, cached bool)) (string, error)
+
 	preserveDesiredOnShutdown atomic.Bool
 
 	watchMu  sync.Mutex // guards watchSeq
@@ -438,6 +446,11 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/jobs", s.handleJobList)
 	mux.HandleFunc("GET /v1/jobs/{id}", s.handleJobGet)
 	mux.HandleFunc("GET /v1/jobs/{id}/events", s.handleJobEvents)
+	mux.HandleFunc("GET /v1/create-jobs", s.handleCreateJobList)
+	mux.HandleFunc("POST /v1/create-jobs", s.handleCreateJobStart)
+	mux.HandleFunc("GET /v1/create-jobs/{name}", s.handleCreateJobGet)
+	mux.HandleFunc("POST /v1/create-jobs/{name}/resume", s.handleCreateJobResume)
+	mux.HandleFunc("POST /v1/create-jobs/{name}/cancel", s.handleCreateJobCancel)
 	mux.HandleFunc("GET /v1/dns", s.handleDNSList)
 	mux.HandleFunc("GET /v1/workspaces/{id}/mount", s.handleWorkspaceMountGet)
 	mux.HandleFunc("POST /v1/workspaces/{id}/mount", s.handleWorkspaceMountStart)
@@ -1920,6 +1933,8 @@ func Run(p *paths.Paths, srv *Server) error {
 
 	serveCtx, cancelServe := context.WithCancel(context.Background())
 	defer cancelServe()
+	srv.daemonCtx = serveCtx
+	srv.initCreatePipelines()
 	httpSrv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, BaseContext: func(net.Listener) context.Context { return serveCtx }}
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
@@ -1960,6 +1975,7 @@ func Run(p *paths.Paths, srv *Server) error {
 	}
 
 	cancelServe()
+	srv.waitCreatePipelines(10 * time.Second)
 	<-wsMountsDone
 	log.Println("daemon shutting down: stopping VMs")
 	srv.StopAllVMs()

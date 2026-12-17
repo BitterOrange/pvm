@@ -303,19 +303,32 @@ func (a *App) stopAsked(id int64) bool {
 	return a.stopping[id]
 }
 
-// StopTask stops a running task once the step at work ends. A pvm
-// command is never killed halfway, so what it changes stays whole; the
-// steps after it do not run and the task lists them to run by hand.
+// StopTask stops a running task once the step at work ends, or cancels a
+// daemon-owned VM creation pipeline when id belongs to one.
 func (a *App) StopTask(id int64) error {
 	if err := a.native(); err != nil {
 		return err
 	}
 	a.runningMu.Lock()
-	defer a.runningMu.Unlock()
-	if _, ok := a.running[id]; !ok {
+	vmName, isCreate := a.createTaskVM[id]
+	_, ok := a.running[id]
+	if ok {
+		a.stopping[id] = true
+	}
+	a.runningMu.Unlock()
+	if isCreate {
+		code, err := a.run.run(command{argv: []string{"create", "--cancel", vmName}}, func(string) {})
+		if err != nil {
+			return err
+		}
+		if code != 0 {
+			return fmt.Errorf("cancel create %s failed with exit status %d", vmName, code)
+		}
+		return nil
+	}
+	if !ok {
 		return fmt.Errorf("task %d is not running", id)
 	}
-	a.stopping[id] = true
 	return nil
 }
 
@@ -573,7 +586,7 @@ func (a *App) findVM(name string) (vmInfo, error) {
 		return vmInfo{}, err
 	}
 	for _, in := range infos {
-		if in.Spec.Name == name && in.Spec.Role != "gateway" {
+		if in.Spec.Name == name && in.Spec.Role != "gateway" && in.Spec.Role != "bake" {
 			return in, nil
 		}
 	}
