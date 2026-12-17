@@ -605,29 +605,15 @@ jobs:
           fi
           ./script/ci/fetch-qemu-builds.sh
 
-  package:
-    name: Release · Package
+  package-linux-amd64:
+    name: Release · Package Linux (amd64)
     needs: [prepare, pins, linux, vps-exit, macos, windows, network, vulnerabilities]
     if: always() && startsWith(github.ref, 'refs/tags/') && needs.prepare.result == 'success' && needs.pins.result == 'success' && (needs.prepare.outputs.run_id != '' || (needs.linux.result == 'success' && needs.vps-exit.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success' && needs.network.result == 'success' && needs.vulnerabilities.result == 'success'))
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
       actions: read
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [linux-amd64, linux-arm64, darwin-arm64]
-        include:
-          - target: linux-amd64
-            os: ubuntu-24.04
-            out: pvm_linux_amd64
-          - target: linux-arm64
-            os: ubuntu-24.04-arm
-            out: pvm_linux_arm64
-          - target: darwin-arm64
-            os: macos-15
-            out: pvm_darwin_arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -638,76 +624,157 @@ jobs:
           cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: raw-${{ matrix.out }}
+          name: raw-pvm_linux_amd64
           github-token: ${{ github.token }}
           run-id: ${{ needs.prepare.outputs.run_id || github.run_id }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: matrix.out == 'pvm_linux_amd64'
-        with:
-          name: raw-pvm_windows_amd64
-          github-token: ${{ github.token }}
-          run-id: ${{ needs.prepare.outputs.run_id || github.run_id }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: matrix.out == 'pvm_linux_amd64'
-        with:
-          name: raw-pvm-desktop_windows_amd64
-          github-token: ${{ github.token }}
-          run-id: ${{ needs.prepare.outputs.run_id || github.run_id }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: matrix.out == 'pvm_darwin_arm64'
-        with:
-          name: raw-pvm_desktop_darwin_arm64
-          path: ${{ runner.temp }}/desktop-darwin
-          github-token: ${{ github.token }}
-          run-id: ${{ needs.prepare.outputs.run_id || github.run_id }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: matrix.out == 'pvm_linux_amd64'
         with:
           name: raw-pvm_desktop_linux_amd64
           path: ${{ runner.temp }}/desktop-linux
           github-token: ${{ github.token }}
           run-id: ${{ needs.prepare.outputs.run_id || github.run_id }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: runner.os == 'Linux'
         with:
-          name: raw-pvm-exit_linux_${{ endsWith(matrix.out, 'arm64') && 'arm64' || 'amd64' }}
+          name: raw-pvm-exit_linux_amd64
           github-token: ${{ github.token }}
           run-id: ${{ needs.prepare.outputs.run_id || github.run_id }}
-      - name: Verify reused binary
+      - name: Verify reused binaries
         run: |
           chmod +x pvm
           test "$(./pvm version)" = "$(cat VERSION)"
           go version -m pvm > "$RUNNER_TEMP/build-info.txt"
           grep -F 'go1.27.5' "$RUNNER_TEMP/build-info.txt"
           grep -F 'github.com/huangzheng2016/pvm/cmd/pvm' "$RUNNER_TEMP/build-info.txt"
-          if [ '${{ matrix.out }}' = 'pvm_linux_amd64' ]; then
-            go version -m pvm.exe > "$RUNNER_TEMP/build-info-win.txt"
-            grep -F 'go1.27.5' "$RUNNER_TEMP/build-info-win.txt"
-            grep -F 'github.com/huangzheng2016/pvm/cmd/pvm' "$RUNNER_TEMP/build-info-win.txt"
-            go version -m pvm-desktop.exe > "$RUNNER_TEMP/build-info-desktop.txt"
-            grep -F 'go1.27.5' "$RUNNER_TEMP/build-info-desktop.txt"
-            grep -F 'github.com/huangzheng2016/pvm/cmd/pvm-desktop' "$RUNNER_TEMP/build-info-desktop.txt"
-            grep -F -e '-tags=desktop,production,wv2runtime.browser' "$RUNNER_TEMP/build-info-desktop.txt"
-            chmod +x "$RUNNER_TEMP/desktop-linux/pvm-desktop"
-            go version -m "$RUNNER_TEMP/desktop-linux/pvm-desktop" > "$RUNNER_TEMP/build-info-desktop-linux.txt"
-            grep -F 'go1.27.5' "$RUNNER_TEMP/build-info-desktop-linux.txt"
-            grep -F 'github.com/huangzheng2016/pvm/cmd/pvm-desktop' "$RUNNER_TEMP/build-info-desktop-linux.txt"
-            grep -F -e '-tags=desktop,production,webkit2_41' "$RUNNER_TEMP/build-info-desktop-linux.txt"
-          fi
-          if [ '${{ matrix.out }}' = 'pvm_darwin_arm64' ]; then
-            ditto -x -k "$RUNNER_TEMP/desktop-darwin/PVM Desktop.app.zip" "$RUNNER_TEMP/desktop-darwin"
-            codesign --verify --deep --strict "$RUNNER_TEMP/desktop-darwin/PVM Desktop.app"
-            go version -m "$RUNNER_TEMP/desktop-darwin/PVM Desktop.app/Contents/MacOS/pvm-desktop" > "$RUNNER_TEMP/build-info-desktop-mac.txt"
-            grep -F 'go1.27.5' "$RUNNER_TEMP/build-info-desktop-mac.txt"
-            grep -F 'github.com/huangzheng2016/pvm/cmd/pvm-desktop' "$RUNNER_TEMP/build-info-desktop-mac.txt"
-          fi
-          if [ '${{ runner.os }}' = 'Linux' ]; then
-            chmod +x pvm-exit
-            test "$(./pvm-exit version)" = "$(cat VERSION)"
-            go version -m pvm-exit > "$RUNNER_TEMP/build-info-exit.txt"
-            grep -F 'go1.27.5' "$RUNNER_TEMP/build-info-exit.txt"
-            grep -F 'github.com/huangzheng2016/pvm/cmd/pvm-exit' "$RUNNER_TEMP/build-info-exit.txt"
-          fi
+          chmod +x "$RUNNER_TEMP/desktop-linux/pvm-desktop"
+          go version -m "$RUNNER_TEMP/desktop-linux/pvm-desktop" > "$RUNNER_TEMP/build-info-desktop-linux.txt"
+          grep -F 'go1.27.5' "$RUNNER_TEMP/build-info-desktop-linux.txt"
+          grep -F 'github.com/huangzheng2016/pvm/cmd/pvm-desktop' "$RUNNER_TEMP/build-info-desktop-linux.txt"
+          grep -F -e '-tags=desktop,production,webkit2_41' "$RUNNER_TEMP/build-info-desktop-linux.txt"
+          chmod +x pvm-exit
+          test "$(./pvm-exit version)" = "$(cat VERSION)"
+          go version -m pvm-exit > "$RUNNER_TEMP/build-info-exit.txt"
+          grep -F 'go1.27.5' "$RUNNER_TEMP/build-info-exit.txt"
+          grep -F 'github.com/huangzheng2016/pvm/cmd/pvm-exit' "$RUNNER_TEMP/build-info-exit.txt"
+      - name: Check release readiness
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
+        run: python3 script/ci/check_release_readiness.py
+      - name: Package release
+        run: |
+          ./script/desktop/package-linux.sh "$RUNNER_TEMP/desktop-linux/pvm-desktop" pvm "$RUNNER_TEMP/desktop-linux/pvm-desktop.png" "$(cat VERSION)" pvm_desktop_linux_amd64
+          dpkg-deb --info pvm_desktop_linux_amd64.deb
+          dpkg-deb --contents pvm_desktop_linux_amd64.deb
+          tar -czf pvm_linux_amd64.tar.gz pvm
+          tar -czf pvm-exit_linux_amd64.tar.gz pvm-exit
+          bash script/package-exit-deb.sh pvm-exit "$(cat VERSION)" amd64 .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-pvm_linux_amd64
+          if-no-files-found: error
+          path: |
+            *.tar.gz
+            *.deb
+
+  package-linux-arm64:
+    name: Release · Package Linux (arm64)
+    needs: [prepare, pins, linux, vps-exit, macos, windows, network, vulnerabilities]
+    if: always() && startsWith(github.ref, 'refs/tags/') && needs.prepare.result == 'success' && needs.pins.result == 'success' && (needs.prepare.outputs.run_id != '' || (needs.linux.result == 'success' && needs.vps-exit.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success' && needs.network.result == 'success' && needs.vulnerabilities.result == 'success'))
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: raw-pvm_linux_arm64
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.prepare.outputs.run_id || github.run_id }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: raw-pvm-exit_linux_arm64
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.prepare.outputs.run_id || github.run_id }}
+      - name: Verify reused binaries
+        run: |
+          chmod +x pvm
+          test "$(./pvm version)" = "$(cat VERSION)"
+          go version -m pvm > "$RUNNER_TEMP/build-info.txt"
+          grep -F 'go1.27.5' "$RUNNER_TEMP/build-info.txt"
+          grep -F 'github.com/huangzheng2016/pvm/cmd/pvm' "$RUNNER_TEMP/build-info.txt"
+          chmod +x pvm-exit
+          test "$(./pvm-exit version)" = "$(cat VERSION)"
+          go version -m pvm-exit > "$RUNNER_TEMP/build-info-exit.txt"
+          grep -F 'go1.27.5' "$RUNNER_TEMP/build-info-exit.txt"
+          grep -F 'github.com/huangzheng2016/pvm/cmd/pvm-exit' "$RUNNER_TEMP/build-info-exit.txt"
+      - name: Check release readiness
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
+        run: python3 script/ci/check_release_readiness.py
+      - name: Package release
+        run: |
+          tar -czf pvm_linux_arm64.tar.gz pvm
+          tar -czf pvm-exit_linux_arm64.tar.gz pvm-exit
+          bash script/package-exit-deb.sh pvm-exit "$(cat VERSION)" arm64 .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-pvm_linux_arm64
+          if-no-files-found: error
+          path: |
+            *.tar.gz
+            *.deb
+
+  package-macos:
+    name: Release · Package macOS
+    needs: [prepare, pins, linux, vps-exit, macos, windows, network, vulnerabilities]
+    if: always() && startsWith(github.ref, 'refs/tags/') && needs.prepare.result == 'success' && needs.pins.result == 'success' && (needs.prepare.outputs.run_id != '' || (needs.linux.result == 'success' && needs.vps-exit.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success' && needs.network.result == 'success' && needs.vulnerabilities.result == 'success'))
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: raw-pvm_darwin_arm64
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.prepare.outputs.run_id || github.run_id }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: raw-pvm_desktop_darwin_arm64
+          path: ${{ runner.temp }}/desktop-darwin
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.prepare.outputs.run_id || github.run_id }}
+      - name: Verify reused binaries
+        run: |
+          chmod +x pvm
+          test "$(./pvm version)" = "$(cat VERSION)"
+          go version -m pvm > "$RUNNER_TEMP/build-info.txt"
+          grep -F 'go1.27.5' "$RUNNER_TEMP/build-info.txt"
+          grep -F 'github.com/huangzheng2016/pvm/cmd/pvm' "$RUNNER_TEMP/build-info.txt"
+          ditto -x -k "$RUNNER_TEMP/desktop-darwin/PVM Desktop.app.zip" "$RUNNER_TEMP/desktop-darwin"
+          codesign --verify --deep --strict "$RUNNER_TEMP/desktop-darwin/PVM Desktop.app"
+          go version -m "$RUNNER_TEMP/desktop-darwin/PVM Desktop.app/Contents/MacOS/pvm-desktop" > "$RUNNER_TEMP/build-info-desktop-mac.txt"
+          grep -F 'go1.27.5' "$RUNNER_TEMP/build-info-desktop-mac.txt"
+          grep -F 'github.com/huangzheng2016/pvm/cmd/pvm-desktop' "$RUNNER_TEMP/build-info-desktop-mac.txt"
       - name: Check release readiness
         env:
           MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
@@ -715,7 +782,6 @@ jobs:
           MACOS_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
         run: python3 script/ci/check_release_readiness.py
       - name: Import signing certificate
-        if: runner.os == 'macOS'
         env:
           MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -740,49 +806,88 @@ jobs:
       - name: Package release
         env:
           PVM_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
-          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ '${{ runner.os }}' = 'macOS' ]; then
-            codesign -s "${PVM_CODESIGN_IDENTITY:--}" --force pvm >/dev/null 2>&1
-            ./script/desktop/package-darwin.sh "$RUNNER_TEMP/desktop-darwin/PVM Desktop.app" pvm pvm_desktop_darwin_arm64.dmg
-          fi
-          if [ '${{ matrix.out }}' = 'pvm_linux_amd64' ]; then
-            bash script/ci/apt-install.sh p7zip-full unzip nsis wixl xz-utils binutils
-            ./script/windows/fetch-xpra-client.sh "$RUNNER_TEMP/win-xpra"
-            ./script/windows/pack-setup.sh pvm.exe pvm-desktop.exe "$RUNNER_TEMP/win-xpra" pvm_windows_amd64_setup
-            tar -czf pvm_windows_amd64.tar.gz pvm.exe
-            ./script/desktop/package-linux.sh "$RUNNER_TEMP/desktop-linux/pvm-desktop" pvm "$RUNNER_TEMP/desktop-linux/pvm-desktop.png" "$(cat VERSION)" pvm_desktop_linux_amd64
-            dpkg-deb --info pvm_desktop_linux_amd64.deb
-            dpkg-deb --contents pvm_desktop_linux_amd64.deb
-          fi
-          tar -czf '${{ matrix.out }}.tar.gz' pvm
-          if [ '${{ runner.os }}' = 'Linux' ]; then
-            arch='${{ matrix.out }}'; arch=${arch##*_}
-            tar -czf "pvm-exit_linux_${arch}.tar.gz" pvm-exit
-            bash script/package-exit-deb.sh pvm-exit "$(cat VERSION)" "$arch" .
-          fi
+          codesign -s "${PVM_CODESIGN_IDENTITY:--}" --force pvm >/dev/null 2>&1
+          ./script/desktop/package-darwin.sh "$RUNNER_TEMP/desktop-darwin/PVM Desktop.app" pvm pvm_desktop_darwin_arm64.dmg
+          tar -czf pvm_darwin_arm64.tar.gz pvm
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: release-${{ matrix.out }}
+          name: release-pvm_darwin_arm64
+          if-no-files-found: error
+          path: |
+            *.tar.gz
+            *.dmg
+      - name: Remove temporary signing credentials
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/pvm-signing.keychain-db" >/dev/null 2>&1 || true
+          python3 -c 'import os; p=os.path.join(os.environ["RUNNER_TEMP"],"pvm-codesign.p12"); os.unlink(p) if os.path.exists(p) else None'
+
+  package-windows:
+    name: Release · Package Windows
+    needs: [prepare, pins, linux, vps-exit, macos, windows, network, vulnerabilities]
+    if: always() && startsWith(github.ref, 'refs/tags/') && needs.prepare.result == 'success' && needs.pins.result == 'success' && (needs.prepare.outputs.run_id != '' || (needs.linux.result == 'success' && needs.vps-exit.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success' && needs.network.result == 'success' && needs.vulnerabilities.result == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: raw-pvm_windows_amd64
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.prepare.outputs.run_id || github.run_id }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: raw-pvm-desktop_windows_amd64
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.prepare.outputs.run_id || github.run_id }}
+      - name: Verify reused binaries
+        run: |
+          go version -m pvm.exe > "$RUNNER_TEMP/build-info-win.txt"
+          grep -F 'go1.27.5' "$RUNNER_TEMP/build-info-win.txt"
+          grep -F 'github.com/huangzheng2016/pvm/cmd/pvm' "$RUNNER_TEMP/build-info-win.txt"
+          go version -m pvm-desktop.exe > "$RUNNER_TEMP/build-info-desktop.txt"
+          grep -F 'go1.27.5' "$RUNNER_TEMP/build-info-desktop.txt"
+          grep -F 'github.com/huangzheng2016/pvm/cmd/pvm-desktop' "$RUNNER_TEMP/build-info-desktop.txt"
+          grep -F -e '-tags=desktop,production,wv2runtime.browser' "$RUNNER_TEMP/build-info-desktop.txt"
+      - name: Check release readiness
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
+        run: python3 script/ci/check_release_readiness.py
+      - name: Package release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash script/ci/apt-install.sh p7zip-full unzip nsis wixl xz-utils binutils
+          ./script/windows/fetch-xpra-client.sh "$RUNNER_TEMP/win-xpra"
+          ./script/windows/pack-setup.sh pvm.exe pvm-desktop.exe "$RUNNER_TEMP/win-xpra" pvm_windows_amd64_setup
+          tar -czf pvm_windows_amd64.tar.gz pvm.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-pvm_windows_amd64
           if-no-files-found: error
           path: |
             *.tar.gz
             *_setup.exe
             *_setup.msi
-            *.deb
-            *.dmg
-      - name: Remove temporary signing credentials
-        if: always() && runner.os == 'macOS'
-        run: |
-          security delete-keychain "$RUNNER_TEMP/pvm-signing.keychain-db" >/dev/null 2>&1 || true
-          python3 -c 'import os; p=os.path.join(os.environ["RUNNER_TEMP"],"pvm-codesign.p12"); os.unlink(p) if os.path.exists(p) else None'
 
   release:
     name: Release · Publish
-    needs: package
+    needs: [package-linux-amd64, package-linux-arm64, package-macos, package-windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    if: always() && startsWith(github.ref, 'refs/tags/') && needs.package.result == 'success'
+    if: always() && startsWith(github.ref, 'refs/tags/') && needs.package-linux-amd64.result == 'success' && needs.package-linux-arm64.result == 'success' && needs.package-macos.result == 'success' && needs.package-windows.result == 'success'
     permissions:
       contents: write
       id-token: write
