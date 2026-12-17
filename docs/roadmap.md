@@ -12,11 +12,6 @@ Next in line, each written to be picked up on its own.
 
   Measure delivered fps as the window's `total_pixels` delta divided by its size (`xpra info`), never Chromium's own frame counter. Check GPU paths with `xpra screenshot`. Keep only proposals that gain and record numbers in [docs/design/app.md](design/app.md).
 
-- **Resumable VM creation pipeline.** Move multi-step VM creation (image fetch/bake, disk creation, route binding, app config, VM start/readiness, app installs) into a daemon-owned background pipeline decoupled from the PVM Desktop process:
-  - Closing PVM Desktop leaves the creation pipeline running in the daemon; reopening PVM Desktop re-attaches to the live progress stream automatically.
-  - Stopping `pvm create` in the CLI (`Ctrl+C`) explicitly cancels the job.
-  - If the daemon or host restarts mid-create, persisted pipeline state lets CLI or PVM Desktop offer a one-click resume from the exact unfinished step without silently starting large downloads or bakes on boot.
-
 - **Pluginized in-VM app installation.**
   - Keep `firefox`, `gedit`, and `thunar` as `builtin` catalog entries in the `pvm` binary; move vendor-specific apps (`pvm-app-claude-code`, `pvm-app-claude-desktop`, `pvm-app-codex`) into separate official plugin repositories aggregated by `BitterOrange/pvm-apps` (`index.json` + `index.json.sig`).
   - Store installed plugins under `~/.pvm/apps/` using `.pvmapp` archives embedding `manifest.json` (versioned spec in `docs/plugin-spec/v1.md`), `install.sh`, `uninstall.sh`, optional `upgrade.sh`, optional `icon.png`, and optional `files/` payload, plus per-VM install receipts under `~/.pvm/vms/<vm>/apps/<id>/`.

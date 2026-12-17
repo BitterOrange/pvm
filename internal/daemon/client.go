@@ -243,7 +243,8 @@ func (c *Client) GetStreamContext(ctx context.Context, path string) (*http.Respo
 		return nil, err
 	}
 	c.setAuthHeader(req)
-	resp, err := c.http.Do(req)
+	streamClient := &http.Client{Transport: c.http.Transport}
+	resp, err := streamClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -296,14 +297,18 @@ func (c *Client) getCtx(ctx context.Context, path string, out any) error {
 }
 
 func (c *Client) Post(path string, body, out any) error {
-	return c.send("POST", path, body, out)
+	return c.sendContext(context.Background(), "POST", path, body, out)
+}
+
+func (c *Client) PostContext(ctx context.Context, path string, body, out any) error {
+	return c.sendContext(ctx, "POST", path, body, out)
 }
 
 func (c *Client) Put(path string, body, out any) error {
-	return c.send("PUT", path, body, out)
+	return c.sendContext(context.Background(), "PUT", path, body, out)
 }
 
-func (c *Client) send(method, path string, body, out any) error {
+func (c *Client) sendContext(ctx context.Context, method, path string, body, out any) error {
 	var rdr io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -312,7 +317,7 @@ func (c *Client) send(method, path string, body, out any) error {
 		}
 		rdr = bytes.NewReader(data)
 	}
-	req, err := http.NewRequest(method, "http://d"+path, rdr)
+	req, err := http.NewRequestWithContext(ctx, method, "http://d"+path, rdr)
 	if err != nil {
 		return err
 	}

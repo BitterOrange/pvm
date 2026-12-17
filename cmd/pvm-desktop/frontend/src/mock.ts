@@ -1733,6 +1733,10 @@ const backend: Backend = {
   SetExitGroup: (name, members) => one("Save exit group " + name, "pvm exit group set " + name + " " + members.join(" "), ["exit group " + name + " -> " + members.join(" -> ")]),
   RemoveExitGroup: (name, _moveTo, confirmed) =>
     confirmed ? one("Remove exit group " + name, "pvm exit group rm " + name, ["removed exit group " + name]) : refuse("removing exit group was not confirmed"),
+  CreateJobs: async () => [],
+  WatchCreateVM: (name) => one("Create " + name, "pvm create --attach " + name, ["attached"]),
+  ResumeCreateVM: (name) => one("Create " + name, "pvm create --resume " + name, ["resumed"]),
+  CancelCreateVM: (name) => one("Cancel create " + name, "pvm create --cancel " + name, ["cancelled"]),
   ExplainRoute: (vm, target) =>
     one("Where " + vm + " sends " + target, "pvm route explain " + vm + " " + target, [
       target + " -> " + (target.endsWith("example.com") ? "rule 1: proxy via my-exit" : "no rule matches; the route of " + vm + ": " + defaultExit),

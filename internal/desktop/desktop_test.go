@@ -143,7 +143,10 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{
-		daemon: &fakeDaemon{healthy: true, routes: map[string]string{
+		daemon: &fakeDaemon{
+			healthy:   true,
+			jobEvents: map[string][]progress.Event{},
+			routes: map[string]string{
 			"/v1/vms":          userVMs,
 			"/v1/clusters":     clusters,
 			"/v1/apps/catalog": catalog,
@@ -474,14 +477,12 @@ func TestActionArgv(t *testing.T) {
 		{"create, default exit", task(func() (Task, error) {
 			return app.CreateVM(CreateRequest{Name: "dev9", Image: "debian:13", User: "pvm", CPUs: 2, MemMB: 2048, DiskGB: 20})
 		}), []string{
-			"create --name dev9 --image debian:13 --user pvm --cpus 2 --mem 2048 --disk 20 --no-start",
-			"start dev9 --no-wait",
+			"create --name dev9 --image debian:13 --user pvm --cpus 2 --mem 2048 --disk 20 --detach",
 		}, ""},
 		{"create, pinned", task(func() (Task, error) {
 			return app.CreateVM(CreateRequest{Name: "dev9", Image: "debian:13", User: "pvm", CPUs: 2, MemMB: 2048, DiskGB: 20, QEMU: "official"})
 		}), []string{
-			"create --name dev9 --image debian:13 --user pvm --cpus 2 --mem 2048 --disk 20 --no-start --qemu official",
-			"start dev9 --no-wait",
+			"create --name dev9 --image debian:13 --user pvm --cpus 2 --mem 2048 --disk 20 --qemu official --detach",
 		}, ""},
 		{"snapshot", task(func() (Task, error) { return app.SaveSnapshot("dev1", true) }), []string{"snapshot create dev1"}, ""},
 		{"snapshot rm", task(func() (Task, error) { return app.RemoveSnapshot("dev1", true) }), []string{"snapshot rm dev1"}, ""},
@@ -888,17 +889,38 @@ func readyAfterStart(f *fixture) {
 func TestCreateSetsTheExitBeforeTheFirstBoot(t *testing.T) {
 	f := newFixture(t)
 	f.saveExit(t, &exit.Entry{Name: "my-exit"})
-	readyAfterStart(f)
+	f.runner.during = func(c command, line func(string)) {
+		line(`{"type":"result","op":"create","target":"dev9","job_id":"job-dev9","status":"accepted"}`)
+	}
+	f.daemon.jobEvents["job-dev9"] = []progress.Event{
+		{Type: progress.EventProgress, Op: "create", Target: "dev9", StepID: "disk", Steps: []progress.Step{
+			{ID: "image", Label: "Image", State: progress.StateDone},
+			{ID: "disk", Label: "Disk", State: progress.StateDone},
+			{ID: "route", Label: "Exit route", State: progress.StateDone},
+			{ID: "app_config", Label: "App settings", State: progress.StateDone},
+			{ID: "gateway", Label: "Gateway and route", State: progress.StateDone},
+			{ID: "boot", Label: "Boot and cloud-init", State: progress.StateRunning},
+		}},
+		{Type: progress.EventLog, Op: "create", Target: "dev9", StepID: "boot", Line: "dev9: starting (provision)"},
+		{Type: progress.EventLog, Op: "create", Target: "dev9", StepID: "ready", Line: "dev9: ready"},
+		{Type: progress.EventResult, Op: "create", Target: "dev9", Status: "completed", Steps: []progress.Step{
+			{ID: "image", Label: "Image", State: progress.StateDone},
+			{ID: "disk", Label: "Disk", State: progress.StateDone},
+			{ID: "route", Label: "Exit route", State: progress.StateDone},
+			{ID: "app_config", Label: "App settings", State: progress.StateDone},
+			{ID: "gateway", Label: "Gateway and route", State: progress.StateDone},
+			{ID: "boot", Label: "Boot and cloud-init", State: progress.StateDone},
+			{ID: "agent", Label: "Guest agent", State: progress.StateDone},
+			{ID: "ready", Label: "Ready", State: progress.StateDone},
+			{ID: "apps", Label: "Install apps", State: progress.StateDone},
+		}},
+	}
 	tk, err := f.app.CreateVM(fullCreate)
 	if err != nil || !tk.OK {
 		t.Fatalf("create: %+v, %v", tk, err)
 	}
 	want := []string{
-		"create --name dev9 --image ubuntu:24.04 --user dev --cpus 4 --mem 4096 --disk 40 --no-start",
-		"route dev9 --via my-exit",
-		"app config dev9 --clipboard both --drop on --audio out",
-		"start dev9 --no-wait",
-		"app install dev9 codex",
+		"create --name dev9 --image ubuntu:24.04 --user dev --cpus 4 --mem 4096 --disk 40 --exit my-exit --clipboard both --drop on --audio out --app codex --detach",
 	}
 	if got := f.runner.argvs(); !slices.Equal(got, want) {
 		t.Fatalf("ran %q\nwant %q", got, want)
@@ -920,7 +942,6 @@ func TestCreatePinsTheDefaultExit(t *testing.T) {
 	f := newFixture(t)
 	f.saveExit(t, &exit.Entry{Name: "my-exit"})
 	f.daemon.set("/v1/clusters", `[{"id":1,"default_exit":"my-exit"}]`)
-	readyAfterStart(f)
 	r := fullCreate
 	r.AppConfig, r.Apps = AppConfig{}, nil
 	tk, err := f.app.CreateVM(r)
@@ -928,9 +949,7 @@ func TestCreatePinsTheDefaultExit(t *testing.T) {
 		t.Fatalf("create: %+v, %v", tk, err)
 	}
 	want := []string{
-		"create --name dev9 --image ubuntu:24.04 --user dev --cpus 4 --mem 4096 --disk 40 --no-start",
-		"route dev9 --via my-exit",
-		"start dev9 --no-wait",
+		"create --name dev9 --image ubuntu:24.04 --user dev --cpus 4 --mem 4096 --disk 40 --exit my-exit --detach",
 	}
 	if got := f.runner.argvs(); !slices.Equal(got, want) {
 		t.Fatalf("ran %q\nwant %q", got, want)
@@ -940,38 +959,47 @@ func TestCreatePinsTheDefaultExit(t *testing.T) {
 func TestCreateStopsAtTheFailedStep(t *testing.T) {
 	f := newFixture(t)
 	f.saveExit(t, &exit.Entry{Name: "my-exit"})
-	readyAfterStart(f)
-	f.runner.fail = func(c command) bool { return c.argv[0] == "route" }
+	f.runner.during = func(c command, line func(string)) {
+		line(`{"type":"result","op":"create","target":"dev9","job_id":"job-fail","status":"accepted"}`)
+	}
+	f.daemon.jobEvents["job-fail"] = []progress.Event{
+		{
+			Type:   progress.EventError,
+			Op:     "create",
+			Target: "dev9",
+			StepID: "route",
+			Status: "error",
+			Steps: []progress.Step{
+				{ID: "image", Label: "Image", State: progress.StateDone},
+				{ID: "disk", Label: "Disk", State: progress.StateDone},
+				{ID: "route", Label: "Exit route", State: progress.StateFailed},
+				{ID: "app_config", Label: "App settings", State: progress.StatePending},
+			},
+			Error: &progress.ErrInfo{
+				Code:       "route_failed",
+				Message:    "pvm: it broke (exit status 1)",
+				FailedStep: "route",
+				VMCreated:  progress.BoolPtr(true),
+			},
+		},
+	}
 	tk, err := f.app.CreateVM(fullCreate)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := f.runner.argvs(); len(got) != 2 {
-		t.Fatalf("ran %q, want create and route only", got)
+	if tk.OK || !tk.Done || !tk.VMCreated || tk.FailedStep != "route" {
+		t.Fatalf("task = %+v", tk)
 	}
-	want := Task{
-		ID: tk.ID, Title: "Create dev9", Done: true,
-		Error:     "pvm: it broke (exit status 1)",
-		VMCreated: true,
-		Steps: []Step{
-			{Command: "pvm create --name dev9 --image ubuntu:24.04 --user dev --cpus 4 --mem 4096 --disk 40 --no-start", State: stepDone, Substeps: []ProgressStep{}},
-			{Command: "pvm route dev9 --via my-exit", State: stepFailed, Substeps: []ProgressStep{}},
-			{Command: "pvm app config dev9 --clipboard both --drop on --audio out", State: stepPending, Substeps: []ProgressStep{}},
-			{Command: "pvm start dev9", State: stepPending, Substeps: []ProgressStep{}},
-			{Command: "pvm app install dev9 codex", State: stepPending, Substeps: []ProgressStep{}},
-		},
-		Remaining: []string{
-			"pvm app config dev9 --clipboard both --drop on --audio out",
-			"pvm start dev9",
-			"pvm app install dev9 codex",
-		},
+	if tk.Steps[0].State != stepDone || tk.Steps[1].State != stepFailed || tk.Steps[2].State != stepPending {
+		t.Fatalf("step states = %+v", tk.Steps)
 	}
-	if !reflect.DeepEqual(tk, want) {
-		t.Fatalf("task = %+v\nwant   %+v", tk, want)
+	wantRemaining := []string{
+		"pvm app config dev9 --clipboard both --drop on --audio out",
+		"pvm start dev9",
+		"pvm app install dev9 codex",
 	}
-	last := f.events[len(f.events)-1].(map[string]any)
-	if last["event"] != eventTask || !reflect.DeepEqual(last["data"], want) {
-		t.Fatalf("last event = %+v", last)
+	if !slices.Equal(tk.Remaining, wantRemaining) {
+		t.Fatalf("remaining = %q, want %q", tk.Remaining, wantRemaining)
 	}
 	for _, argv := range f.runner.argvs() {
 		if strings.HasPrefix(argv, "rm") {
@@ -1309,16 +1337,16 @@ func TestSecretsStayInTheBackend(t *testing.T) {
 // boundMethods is everything the page can call. A new exported method
 // on App is reachable from JavaScript; add it here on purpose.
 var boundMethods = []string{
-	"AddExit", "AddMount", "AddShortcut", "AddWarpExit", "AppIcons", "AppSettings", "ApplyDesktopUpgrade", "AuditVM", "BakeImage", "Catalog", "CheckForUpgrade", "CheckQEMUAgain", "CheckVM",
-	"CleanQEMU", "ClearDefaultVM", "CloneWorkspace", "ConfigureApps", "CreateDefaults", "CreateExitInvite", "CreateRouteGroup", "CreateTemplate", "CreateVM", "CreateWorkspace", "DefaultExit", "DeleteVM", "DeployExit", "DesktopUpgrade", "Disk", "Doctor", "DownloadDesktopUpgrade", "EnableVirgl",
+	"AddExit", "AddMount", "AddShortcut", "AddWarpExit", "AppIcons", "AppSettings", "ApplyDesktopUpgrade", "AuditVM", "BakeImage", "CancelCreateVM", "Catalog", "CheckForUpgrade", "CheckQEMUAgain", "CheckVM",
+	"CleanQEMU", "ClearDefaultVM", "CloneWorkspace", "ConfigureApps", "CreateDefaults", "CreateExitInvite", "CreateJobs", "CreateRouteGroup", "CreateTemplate", "CreateVM", "CreateWorkspace", "DefaultExit", "DeleteVM", "DeployExit", "DesktopUpgrade", "Disk", "Doctor", "DownloadDesktopUpgrade", "EnableVirgl",
 	"EndLaunchCard", "ExitGroups", "Exits", "ExplainRoute", "ExportClientConfig", "ExportDiag", "FetchImage", "ImageRecords", "Images", "ImportMihomoExit", "ImportMihomoSubscription", "InstallApps", "InstallQEMU", "InstallQEMUBuild",
 	"InstallQEMUFromFile", "InstalledApps", "LaunchCard", "MapPort", "MihomoNodeHealth", "MihomoNodes", "Mounts", "OpenDataFolder", "OpenFiles", "OpenTerminal", "OpenWorkspaceFiles",
 	"OpenWorkspaceFolder", "OpenWorkspaceTerminal", "PendingWorkspace", "PickFolder", "PickMihomoFile", "PickQEMUArchive", "PickSaveFile", "Ports", "PruneImages",
-	"QEMUBuilds", "QEMULeftovers", "QEMUPinned", "ReadMihomoNodes", "RemoveExit", "RemoveExitGroup", "RemoveImage", "RemoveMount", "RemoveQEMU", "RemoveRouteGroup", "RemoveShortcut", "RemoveSnapshot", "RemoveWorkspace", "ResizeVM", "RestartVM", "RouteGroups", "RouteRules",
+	"QEMUBuilds", "QEMULeftovers", "QEMUPinned", "ReadMihomoNodes", "RemoveExit", "RemoveExitGroup", "RemoveImage", "RemoveMount", "RemoveQEMU", "RemoveRouteGroup", "RemoveShortcut", "RemoveSnapshot", "RemoveWorkspace", "ResizeVM", "RestartVM", "ResumeCreateVM", "RouteGroups", "RouteRules",
 	"RunApp", "RunCatalogApp", "RunWorkspaceApp", "SaveRouteGroup", "SaveRouteRules", "SaveSnapshot", "SetAppAtLogin", "SetDaemonAtLogin",
 	"SetDefaultExit", "SetDefaultImage", "SetDefaultVM", "SetExitGroup", "SetExitOptions", "SetExitTransport", "SetExplorerMenu", "SetMihomoChain", "SetMihomoUpdateEvery", "SetPower", "SetVMAutostart", "SetVMExit", "SetVMQEMU", "Settings", "Shortcuts", "Snapshot", "StartDaemon", "StartVM",
 	"State", "StopDaemon", "StopTask", "StopVM", "SyncWorkspace", "TakeLaunches", "TestExit", "TestExitWith", "UninstallApp", "UnmapPort", "UpdateMihomoExit", "Upgrade", "UpgradeCLI", "UseOfficialQEMU", "UseQEMU", "VMs",
-	"Workspaces",
+	"WatchCreateVM", "Workspaces",
 }
 
 // qemuMethods set up native QEMU, which is how the WSL page moves the app

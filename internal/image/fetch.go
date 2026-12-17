@@ -1,6 +1,7 @@
 package image
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
@@ -167,6 +168,15 @@ func Fetch(r *Ref, dir string, progress io.Writer, force ...bool) (string, error
 // FetchWithProgress is Fetch with a structured byte-progress callback. When
 // a verified cached file is reused, onBytes is called once with cached=true.
 func FetchWithProgress(r *Ref, dir string, progress io.Writer, onBytes func(done, total int64, cached bool), force ...bool) (string, error) {
+	return FetchWithProgressContext(context.Background(), r, dir, progress, onBytes, force...)
+}
+
+// FetchWithProgressContext is FetchWithProgress bound to ctx; cancelling ctx
+// aborts the HTTP transfer while preserving any partial .part file for resume.
+func FetchWithProgressContext(ctx context.Context, r *Ref, dir string, progress io.Writer, onBytes func(done, total int64, cached bool), force ...bool) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if _, _, err := signatureConfig(r); err != nil {
 		return "", err
 	}
@@ -175,10 +185,13 @@ func FetchWithProgress(r *Ref, dir string, progress io.Writer, onBytes func(done
 		return "", fmt.Errorf("image is in use by another download or build; retry: %w", err)
 	}
 	defer lock.Unlock()
-	return fetch(r, dir, progress, onBytes, true, force...)
+	return fetch(ctx, r, dir, progress, onBytes, true, force...)
 }
 
-func fetch(r *Ref, dir string, progress io.Writer, onBytes func(done, total int64, cached bool), retry bool, force ...bool) (string, error) {
+func fetch(ctx context.Context, r *Ref, dir string, progress io.Writer, onBytes func(done, total int64, cached bool), retry bool, force ...bool) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	final := filepath.Join(dir, r.FileName())
 	part := final + ".part"
 	checkCached := false
@@ -188,7 +201,7 @@ func fetch(r *Ref, dir string, progress io.Writer, onBytes func(done, total int6
 		cachedSize = fi.Size()
 	}
 
-	want, err := expectedSum(r, dir, checkCached)
+	want, err := expectedSum(ctx, r, dir, checkCached)
 	if err != nil {
 		return "", err
 	}
@@ -214,14 +227,23 @@ func fetch(r *Ref, dir string, progress io.Writer, onBytes func(done, total int6
 	}
 	var lastErr error
 	for attempt := 0; attempt < attempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		if attempt > 0 {
 			if progress != nil {
 				fmt.Fprintf(progress, "\n  %s: retrying (%d/%d): %v\n", r.FileName(), attempt+1, attempts, lastErr)
 			}
 			fetchRetrySleep(attempt)
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
 		}
-		done, err := downloadPart(r, part, want, progress, onBytes)
+		done, err := downloadPart(ctx, r, part, want, progress, onBytes)
 		if err != nil {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
 			lastErr = err
 			continue
 		}
@@ -234,7 +256,7 @@ func fetch(r *Ref, dir string, progress io.Writer, onBytes func(done, total int6
 
 // downloadPart advances part toward want in one HTTP transfer. A false done
 // with nil error asks the caller to restart from offset zero immediately.
-func downloadPart(r *Ref, part, want string, progress io.Writer, onBytes func(done, total int64, cached bool)) (bool, error) {
+func downloadPart(ctx context.Context, r *Ref, part, want string, progress io.Writer, onBytes func(done, total int64, cached bool)) (bool, error) {
 	sumMarker := part + ".sum"
 	if data, err := os.ReadFile(sumMarker); err == nil && strings.TrimSpace(string(data)) != want {
 		// The upstream release moved on: splicing the new tail onto the old
@@ -252,21 +274,23 @@ func downloadPart(r *Ref, part, want string, progress io.Writer, onBytes func(do
 	if have > 0 {
 		// A fully downloaded .part may be finalized without issuing another
 		// range request (some servers return 416 for an exact-size range).
-		if resp, err := httpClient.Head(r.URL); err == nil && resp.ContentLength == have {
-			resp.Body.Close()
-			if err := verifyFileSum(r, part, want); err == nil {
-				os.Remove(sumMarker)
-				return true, nil
-			} else if !isChecksumMismatch(err) {
-				return false, err
+		if headReq, herr := http.NewRequestWithContext(ctx, http.MethodHead, r.URL, nil); herr == nil {
+			if resp, err := httpClient.Do(headReq); err == nil && resp.ContentLength == have {
+				resp.Body.Close()
+				if err := verifyFileSum(r, part, want); err == nil {
+					os.Remove(sumMarker)
+					return true, nil
+				} else if !isChecksumMismatch(err) {
+					return false, err
+				}
+				os.Remove(part)
+				have = 0
+			} else if resp != nil {
+				resp.Body.Close()
 			}
-			os.Remove(part)
-			have = 0
-		} else if resp != nil {
-			resp.Body.Close()
 		}
 	}
-	req, err := http.NewRequest("GET", r.URL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.URL, nil)
 	if err != nil {
 		return false, err
 	}
@@ -426,8 +450,12 @@ func isChecksumMismatch(err error) bool {
 	return errors.As(err, &target)
 }
 
-func fetchSums(r *Ref) ([]byte, error) {
-	resp, err := httpClient.Get(r.SumsURL)
+func fetchSums(ctx context.Context, r *Ref) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.SumsURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("fetch sums: %w", err)
+	}
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("fetch sums: %w", err)
 	}
@@ -455,13 +483,16 @@ func fetchSums(r *Ref) ([]byte, error) {
 // caching the verified list so an already verified base image can be reused
 // when the checksum endpoint is temporarily unreachable. Explicit keyring
 // verification never falls back to an unverified cached signature.
-func expectedSum(r *Ref, dir string, allowCached bool) (string, error) {
-	sums, err := fetchSums(r)
+func expectedSum(ctx context.Context, r *Ref, dir string, allowCached bool) (string, error) {
+	sums, err := fetchSums(ctx, r)
 	if err == nil {
 		if werr := fsutil.AtomicWrite(filepath.Join(dir, r.FileName()+".sums"), sums, 0o644); werr != nil {
 			return "", werr
 		}
 		return parseSumEntry(r, sums)
+	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
 	}
 	if allowCached && r.TrustedKeyring == "" {
 		if cached, cerr := os.ReadFile(filepath.Join(dir, r.FileName()+".sums")); cerr == nil {
@@ -484,7 +515,7 @@ func parseSumEntry(r *Ref, sums []byte) (string, error) {
 }
 
 func verifyChecksum(r *Ref, file string) error {
-	sums, err := fetchSums(r)
+	sums, err := fetchSums(context.Background(), r)
 	if err != nil {
 		return err
 	}

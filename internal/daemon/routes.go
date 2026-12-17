@@ -258,26 +258,34 @@ func (s *Server) regionExit(via string) string {
 
 func (s *Server) handleVMRoute(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	spec, err := s.getSpec(name)
-	if err != nil {
-		writeErr(w, 404, err)
-		return
-	}
-	if spec.Role == "gateway" || spec.ClusterID == 0 {
-		writeErr(w, 400, fmt.Errorf("vm %s is not a cluster vm", name))
-		return
-	}
 	var req vmRouteRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, err)
 		return
 	}
-	if err := s.checkRouteTarget(req.Via); err != nil {
-		writeErr(w, 400, err)
+	res, spec, via, code, err := s.setVMRoute(name, req.Via)
+	if err != nil {
+		writeErr(w, code, err)
 		return
 	}
+	writeJSON(w, 200, map[string]any{"vm": spec.Name, "via": via, "note": res.note, "restarted": res.restarted, "pushed": res.pushed})
+}
+
+// setVMRoute validates and applies a VM's exit route, returning the result,
+// updated spec, normalized store via ("" for default), HTTP status code, and error.
+func (s *Server) setVMRoute(name, reqVia string) (vmRouteResult, *vm.Spec, string, int, error) {
+	spec, err := s.getSpec(name)
+	if err != nil {
+		return vmRouteResult{}, nil, "", 404, err
+	}
+	if spec.Role == "gateway" || spec.ClusterID == 0 {
+		return vmRouteResult{}, nil, "", 400, fmt.Errorf("vm %s is not a cluster vm", name)
+	}
+	if err := s.checkRouteTarget(reqVia); err != nil {
+		return vmRouteResult{}, nil, "", 400, err
+	}
 	// The store keeps "follows the default" as no entry.
-	via := req.Via
+	via := reqVia
 	if via == exit.RouteDefault {
 		via = ""
 	}
@@ -291,8 +299,7 @@ func (s *Server) handleVMRoute(w http.ResponseWriter, r *http.Request) {
 	// never observe a half-updated struct.
 	fresh, err := vm.Load(s.P, name)
 	if err != nil {
-		writeErr(w, 500, err)
-		return
+		return vmRouteResult{}, nil, "", 500, err
 	}
 	s.routeMu.Lock()
 	defer s.routeMu.Unlock()
@@ -338,13 +345,12 @@ func (s *Server) handleVMRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := s.switchVMRoute(fresh, via, previousExit, ops)
 	if err != nil {
-		writeErr(w, 500, err)
-		return
+		return vmRouteResult{}, nil, "", 500, err
 	}
 	s.mu.Lock()
 	s.vms[name] = fresh
 	s.mu.Unlock()
-	writeJSON(w, 200, map[string]any{"vm": spec.Name, "via": via, "note": res.note, "restarted": res.restarted, "pushed": res.pushed})
+	return res, fresh, via, 200, nil
 }
 
 // vmRouteOps are the side-effecting steps of a VM route switch, injected
