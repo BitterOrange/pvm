@@ -1,13 +1,17 @@
 /* ===== the simulated Windows desktop around the window ===== */
+/* a folder on the desktop, for Explorer's "Create PVM workspace" */
+const DESK_FOLDER = 'D:\\work\\Site Notes';
 function deskItems(where) {
   const d = D();
   const sc = d.shortcuts.filter((s) => (where === 'start' ? s.start : s.desk));
-  return [{ id: 'pvm', name: 'PVM Desktop', pvm: true }].concat(sc.map((s) => ({ id: s.id, name: s.name, app: s.app })));
+  const items = [{ id: 'pvm', name: 'PVM Desktop', pvm: true }].concat(sc.map((s) => ({ id: s.id, name: s.name, app: s.app })));
+  return where === 'start' ? items : items.concat({ id: 'folder', name: 'Site Notes', folder: true });
 }
 function deskIconHtml(it, a) {
   const pid = it.app ? it.app.split('/')[1] : '';
-  const icon = it.pvm ? pvmMark() : appIcon(pid, '', '<span class="scut">p</span>');
-  return `<button type="button" class="desk-icon" ${a === 'desk-sel' ? `role="option" aria-selected="${S.ui.deskSel === it.id}"` : ''} data-a="${a}" data-id="${esc(it.id)}" title="${it.app ? esc(`pvm-desktop.exe --launch ${it.app}`) : 'PVM Desktop'}">${icon}<span class="nm">${esc(it.name)}</span></button>`;
+  const icon = it.pvm ? pvmMark() : it.folder ? `<span class="desk-folder" aria-hidden="true">${ic('folder')}</span>` : appIcon(pid, '', '<span class="scut">p</span>');
+  const title = it.app ? `pvm-desktop.exe --launch ${it.app}` : it.folder ? DESK_FOLDER : 'PVM Desktop';
+  return `<button type="button" class="desk-icon" ${a === 'desk-sel' ? `role="option" aria-selected="${S.ui.deskSel === it.id}"` : ''} data-a="${a}" data-id="${esc(it.id)}" title="${esc(title)}">${icon}<span class="nm">${esc(it.name)}</span></button>`;
 }
 function renderDesk() {
   const box = $('#deskIcons');

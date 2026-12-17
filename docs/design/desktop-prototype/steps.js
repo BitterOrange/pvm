@@ -480,7 +480,7 @@ function bakePhases(spec, c) {
   ph.push({ c, path: at('firefox'), label, ms: msFor(26), pre: ['installing the Firefox snap'], m: { kind: 'bytes', size: 180 * MiB, detail: () => 'firefox and its content snaps' } });
   ph.push({
     c, path: at('flatten'), label, ms: msFor(38), pre: ['flattening the disk'], detail: 'converting disk image', m: { kind: 'percent' }, doneDetail: '100%', out: [`prepared ${spec}`],
-    end: () => { const img = d.images.find((i) => i.spec === spec); if (img) img.ready = true; d.keptBuilds.delete(spec); },
+    end: () => { const img = d.images.find((i) => i.spec === spec); if (img) bakeDone(img); d.keptBuilds.delete(spec); },
   });
   return ph;
 }

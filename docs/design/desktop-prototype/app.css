@@ -592,10 +592,11 @@ details.fold.flat { background: transparent; }
 /* the steps inside one command, as a tree; steps.js keeps a row while its step
    changes, so a spinner or a bar is not started again by every report */
 .subs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.sub { display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: start; gap: 3px 8px; }
-.sub > * { grid-column: 2; }
-.sub > .sub-mark { grid-column: 1; }
-.sub > .subs { grid-column: 1 / -1; margin: 3px 0 0 6px; padding-left: 15px; border-left: 1px solid var(--border); }
+/* only a tree's rows: .sub also names the second line of a list row */
+.subs > .sub { display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: start; gap: 3px 8px; }
+.subs > .sub > * { grid-column: 2; }
+.subs > .sub > .sub-mark { grid-column: 1; }
+.subs > .sub > .subs { grid-column: 1 / -1; margin: 3px 0 0 6px; padding-left: 15px; border-left: 1px solid var(--border); }
 .sub-mark { width: 14px; height: 18px; display: grid; place-items: center; color: var(--text-3); }
 .sub-mark .ic { width: 12px; height: 12px; stroke-width: 2.5; }
 .sub-mark .spinner { width: 12px; height: 12px; border-width: 1.5px; }
@@ -625,7 +626,7 @@ details.fold.flat { background: transparent; }
 .sub-detail { margin: 0; color: var(--text-3); font-size: var(--fs-micro); line-height: 1.45; overflow-wrap: anywhere; }
 .sub[data-state="running"] > .sub-detail { color: var(--text-2); }
 .sub[data-state="failed"] > .sub-detail { color: var(--danger); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.sub > [hidden] { display: none !important; }
+.subs > .sub > [hidden] { display: none !important; }
 
 /* a create on its page: the head, a bar with a part per command, the steps */
 .run { display: flex; flex-direction: column; gap: 14px; }
@@ -959,3 +960,22 @@ dialog.dlg::backdrop { background: transparent; }
 /* validation */
 .input[aria-invalid="true"], .select[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
 .err-text { color: var(--danger) !important; font-weight: 600; }
+
+/* ===== exit tests, images and updates ===== */
+.test-opts { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0 0 10px; }
+.test-opt { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-2); }
+.test-opt .select { width: auto; }
+.test-checks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 6px; }
+.chip--off { text-decoration: line-through; opacity: 0.7; }
+.node .chip { flex: none; }
+.img-card { padding: 14px 16px; position: relative; }
+.img-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.img-spec { font-size: 13.5px; font-weight: 600; }
+.img-rows { margin-top: 10px; }
+.img-row { align-items: flex-start; }
+.img-row .name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.img-ic { display: grid; place-items: center; width: 30px; height: 30px; flex: none; border-radius: 8px; background: var(--accent-soft); color: var(--accent-text); }
+.img-users { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; font-size: 12px; color: var(--text-2); }
+.img-note { margin-top: 8px; }
+.desk-folder { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 10px; color: #c98a1b; background: light-dark(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.08)); }
+.desk-folder .ic { width: 30px; height: 30px; }

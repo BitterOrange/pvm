@@ -101,6 +101,7 @@ const NAV = [
   ['exits', 'globe', '出口', 'Exits'],
   ['ws', 'folder', '工作区', 'Workspaces'],
   null,
+  ['images', 'drive', '镜像', 'Images'],
   ['qemu', 'cpu', 'QEMU', 'QEMU'],
   ['diag', 'pulse', '诊断', 'Diagnostics'],
   ['settings', 'gear', '设置', 'Settings'],
@@ -482,7 +483,7 @@ const VM_PANELS = {
       <div class="list">${progs.map((pid) => {
         const p = prog(pid);
         const id = `${v.name}/${pid}`;
-        return `<div class="li">${appIcon(pid, 'appicon--sm')}<div class="grow"><div class="name">${esc(p.name)}</div><div class="sub">${p.gui ? L('图形程序', 'Graphical') : L('命令行程序，在终端里用', 'Command line, used in a terminal')}</div></div><div class="acts">${p.gui ? `${btn(L('打开', 'Open'), 'launch', { app: id, cls: 'btn--sm', extra: 'data-src="detail"' })}<button type="button" class="btn btn--sm btn--icon" data-a="app-menu" data-app="${esc(id)}" data-src="detail" aria-haspopup="menu" aria-label="${esc(L(`${p.name} 的更多操作`, `More for ${p.name}`))}">${ic('more')}</button>` : btn(L('在终端里打开', 'Open in a terminal'), 'vm-term', { vm: v.name, cls: 'btn--sm' })}</div></div>`;
+        return `<div class="li">${appIcon(pid, 'appicon--sm')}<div class="grow"><div class="name">${esc(p.name)}</div><div class="sub">${p.gui ? L('图形程序', 'Graphical') : L('命令行程序，在终端里用', 'Command line, used in a terminal')}</div></div><div class="acts">${p.gui ? `${btn(L('打开', 'Open'), 'launch', { app: id, cls: 'btn--sm', extra: 'data-src="detail"' })}<button type="button" class="btn btn--sm btn--icon" data-a="app-menu" data-app="${esc(id)}" data-src="detail" aria-haspopup="menu" aria-label="${esc(L(`${p.name} 的更多操作`, `More for ${p.name}`))}">${ic('more')}</button>` : `${btn(L('在终端里打开', 'Open in a terminal'), 'vm-term', { vm: v.name, cls: 'btn--sm' })}<button type="button" class="btn btn--sm btn--icon" data-a="cli-menu" data-app="${esc(id)}" aria-haspopup="menu" aria-label="${esc(L(`${p.name} 的更多操作`, `More for ${p.name}`))}">${ic('more')}</button>`}</div></div>`;
       }).join('')}</div>
       <div class="section"><h2 class="h2">${L('应用设置', 'App settings')}</h2>${(() => {
         const dr = vmSetDraft(v);
@@ -563,7 +564,7 @@ function createDefaults() {
   let n = 1;
   while (names.includes(`dev${n}`)) n += 1;
   /* a prepared image first: it creates without a bake */
-  const img = d.images.find((i) => i.ready) || d.images[0];
+  const img = d.images.find((i) => i.ready && i.spec === d.defaultImage) || d.images.find((i) => i.ready) || d.images[0];
   return { name: `dev${n}`, image: img.spec, user: 'dev', cpus: 4, mem: 8, disk: 40, exit: 'default', progs: { 'claude-desktop': true, firefox: false, 'claude-code': false, codex: false }, set: PVMSET(), mode: 'pvm', own: null, kept: [], qemu: 'default', filledFrom: null };
 }
 /* createCmd lists the commands a create runs, in their order */
@@ -815,14 +816,40 @@ function tzRows(e) {
       <div class="field"><label for="loc-${esc(e.name)}">${L('语言区域', 'Locale')}</label><select id="loc-${esc(e.name)}" class="select" data-c="exit-locale" data-id="${esc(e.name)}">${opt('auto', L(`自动（${e.localeAuto}）`, `Auto (${e.localeAuto})`), e.locale)}${locs.map((x) => opt(x, x, e.locale)).join('')}</select></div>
     </div><p class="hint" style="margin:8px 0 0">${L('改动在虚拟机下次连上这个出口时生效。', 'Changes apply the next time a VM connects through this exit.')}</p></div>`;
 }
-function testBlock(e, label, sub) {
+/* The test: reachability, or speed as well. Its options shape the next test
+   only, and are kept per exit while the window is open. */
+const testOpt = (name) => (S.ui.testOpt[name] = S.ui.testOpt[name] || { tr: 'configured', scope: 'all', conc: 0 });
+function testOptions(e) {
+  const o = testOpt(e.name);
+  const sel = (key, label, opts) => `<label class="test-opt"><span>${label}</span><select class="select select--sm" data-c="test-opt" data-id="${esc(e.name)}" data-key="${key}" data-k="test-${key}-${esc(e.name)}">${opts}</select></label>`;
+  if (e.kind === 'pvm') {
+    const own = e.transport === 'auto' ? L('自动', 'auto') : e.transport.toUpperCase();
+    return `<div class="test-opts">${sel('tr', L('传输方式', 'Transport'), opt('configured', L(`按配置（${own}）`, `As configured (${own})`), o.tr) + opt('udp', 'UDP', o.tr) + opt('tcp', 'TCP', o.tr) + opt('both', L('同时比较 UDP 和 TCP', 'UDP and TCP side by side'), o.tr))}</div>`;
+  }
+  if (e.kind === 'mihomo') {
+    return `<div class="test-opts">${sel('scope', L('节点', 'Nodes'), opt('all', L(`全部 ${e.nodes.length} 个节点`, `All ${e.nodes.length} nodes`), o.scope) + opt('chain', L('只测当前链路', 'The active chain only'), o.scope))}${sel('conc', L('同时测', 'At a time'), opt(0, L('默认（8 个）', 'Default (8)'), o.conc) + [1, 4, 16, 32].map((n) => opt(n, String(n), o.conc)).join(''))}</div>`;
+  }
+  return '';
+}
+function testChecks(e) {
+  const tag = (t, off) => `<span class="chip chip--line ${off ? 'chip--off' : ''}">${t}</span>`;
+  if (e.kind === 'mihomo') {
+    return `<p class="hint test-checks">${L('测的是：', 'Checks:')}${tag('TCP')}${tag('UDP')}${tag('ICMP', true)}</p>
+      <p class="hint" style="margin:0">${L('在网关的测试核心里几个节点同时测：可达性、TCP 延迟和 SOCKS5 UDP。测速再逐个测带宽，每个最多约 15 秒。不需要有虚拟机用这个出口；网关运行时 pvm 每 30 分钟自己测一次可达性和延迟。', 'Tests the nodes in a test core on the gateway, several at a time: reachability, TCP latency and SOCKS5 UDP. A speed test then measures bandwidth one node at a time, up to about 15 s each. No VM has to use the exit, and pvm checks reachability and latency by itself every 30 minutes while the gateway runs.')}</p>
+      <p class="hint" style="margin:4px 0 0">${L('代理出口（SOCKS5）不传 ICMP，所以没有 ping 可测。', 'Proxy exits (SOCKS5) carry no ICMP, so there is no ping to test.')}</p>`;
+  }
+  return `<p class="hint test-checks">${L('测的是：', 'Checks:')}${tag('WireGuard')}${tag('TCP')}${tag('UDP')}${tag('ICMP')}</p>
+    <p class="hint" style="margin:0">${e.kind === 'warp' ? L('经 WARP 的 WireGuard 隧道测 TCP、UDP 和 ICMP，再查出口 IP。测速另外下载几 MB。', 'Through WARP’s WireGuard tunnel: TCP, UDP and ICMP, and the exit IP. A speed test also downloads a few MB.') : L('先做 WireGuard 握手，再经隧道测 TCP、UDP 和 ICMP 的往返时间，并查出口 IP 和地区。测速另外经隧道下载几 MB，耗时更久。', 'A WireGuard handshake, then the round trip of TCP, UDP and ICMP through the tunnel, and the exit IP and place. A speed test also downloads a few MB through the tunnel and takes longer.')}</p>`;
+}
+function testBlock(e) {
   const t = taskFor('exit', e.name);
   const running = t && t.kind === 'exittest';
   const r = e.test;
   let res = '';
   if (running) res = `<div class="test-result"><span class="spinner" aria-hidden="true"></span><span data-ts="${t.id}">${esc(P(t.steps[t.i].label))}</span></div>`;
   else if (r) res = `<div class="test-result" role="status">${r.ok ? `<span class="chip chip--ok">${ic('check')}${L('通过', 'Passed')}</span>` : `<span class="chip chip--warn">${ic('warning')}${L('有问题', 'Problem')}</span>`}${r.items.map(([k, v2]) => `<span>${esc(P(k))} <b>${esc(P(v2))}</b></span>`).join('')}</div>`;
-  return `<div class="block"><div class="block-head"><h3>${L('测试', 'Test')}</h3>${btn(label, 'exit-test', { id: e.name, cls: 'btn--sm', icon: 'pulse', dis: running })}</div><p class="hint" style="margin:0">${sub}</p>${res}</div>`;
+  const reach = e.kind === 'mihomo' ? L('测试节点', 'Test nodes') : L('测试连通性', 'Test reachability');
+  return `<div class="block"><div class="block-head"><h3>${L('测试', 'Test')}</h3><div class="row-gap">${btn(reach, 'exit-test', { id: e.name, cls: 'btn--sm', icon: 'pulse', dis: running })}${btn(L('测速', 'Speed test'), 'exit-speed', { id: e.name, cls: 'btn--sm btn--ghost', icon: 'bolt', dis: running })}</div></div>${testOptions(e)}${testChecks(e)}${res}</div>`;
 }
 function exitDetail(e) {
   const head = `<div class="detail-head"><h2>${esc(e.name)} <span class="chip chip--line">${kindLabel(e.kind)}</span>${D().defaultExit === e.name ? `<span class="chip chip--accent">${L('默认', 'Default')}</span>` : ''}</h2>
@@ -837,7 +864,7 @@ function pvmDetail(e) {
   return `<div class="block"><div class="block-head"><h3>${L('连接', 'Connection')}</h3></div><dl class="kv">
       <dt>${L('服务器', 'Server')}</dt><dd><code>${esc(e.server)}</code></dd>
       <dt>${L('端点', 'Endpoint')}</dt><dd><code>${esc(e.endpoint)}</code></dd>
-      <dt>${L('传输方式', 'Transport')}</dt><dd><select class="select select--sm" style="width:auto" data-c="exit-transport" data-id="${esc(e.name)}" aria-label="${L('传输方式', 'Transport')}">${opt('auto', L('自动', 'Auto'), e.transport)}${opt('udp', 'UDP', e.transport)}${opt('tcp', L('TCP（UDP 被挡时用）', 'TCP (when UDP is blocked)'), e.transport)}</select></dd>
+      <dt>${L('传输方式', 'Transport')}</dt><dd><select class="select select--sm" style="width:auto" data-c="exit-transport" data-id="${esc(e.name)}" aria-label="${L('传输方式', 'Transport')}">${opt('auto', L('自动', 'Auto'), e.transport)}${opt('udp', 'UDP', e.transport)}${opt('tcp', L('TCP（UDP 被挡时用）', 'TCP (when UDP is blocked)'), e.transport)}</select><span class="hint">${L('选“自动”会重新探测 UDP 和 TCP，留下更快的那个。', 'Auto probes UDP and TCP again and keeps the faster one.')}</span></dd>
       <dt>${L('隧道 IP', 'Tunnel IP')}</dt><dd><code>${esc(e.tunnel)}</code></dd>
     </dl></div>
     ${tzRows(e)}
@@ -848,7 +875,7 @@ function pvmDetail(e) {
         <div class="field"><label for="ipm-${esc(e.name)}">${L('模式', 'Mode')} <code class="faint">--ip-mode</code></label><select id="ipm-${esc(e.name)}" class="select" data-c="exit-ipmode" data-id="${esc(e.name)}">${opt('static', L('固定：IP 或地区一变就切断', 'Static: cut on any IP or region change'), e.ipMode)}${opt('dynamic', L('动态：IP 可以变，超出范围才切断', 'Dynamic: the IP may change within the scope'), e.ipMode)}${opt('off', L('关闭', 'Off'), e.ipMode)}</select></div>
         <div class="field"><label for="ips-${esc(e.name)}">${L('范围', 'Scope')} <code class="faint">--ip-scope</code></label><select id="ips-${esc(e.name)}" class="select" data-c="exit-ipscope" data-id="${esc(e.name)}" ${e.ipMode !== 'dynamic' ? 'disabled' : ''}>${scopes.map(([v2, zh, en]) => opt(v2, L(zh, en), e.ipScope)).join('')}</select>${e.ipMode !== 'dynamic' ? `<span class="hint">${L('只在动态模式下用。', 'Used in dynamic mode only.')}</span>` : ''}</div>
       </div></div>
-    ${testBlock(e, L('测试连接和速度', 'Test connection and speed'), L('握手、查出口 IP 和位置，再测下载和上传速度。', 'Handshake, look up the exit IP and place, then measure download and upload.'))}
+    ${testBlock(e)}
     <div class="block"><div class="block-head"><h3>${L('其他设备', 'Other devices')}</h3></div>
       <div class="li" style="padding:6px 0;border:0">${ic('qr')}<div class="grow"><div class="name">${L('导出 WireGuard 配置', 'Export a WireGuard config')}</div><div class="sub">${L('标准的 WireGuard 客户端配置，手机扫码就能用这个出口。', 'A standard WireGuard client config; a phone can scan it to use this exit.')}</div></div>${btn(L('导出…', 'Export…'), 'dlg', { id: 'wg', extra: `data-exit="${esc(e.name)}"`, cls: 'btn--sm' })}</div>
       <div class="li" style="padding:6px 0;border-top:1px solid var(--border)">${ic('link')}<div class="grow"><div class="name">${L('生成邀请', 'Create an invite')}</div><div class="sub">${L('另一台电脑上的 pvm 用它加入这个出口。', 'pvm on another computer joins this exit with it.')}</div></div>${btn(L('生成…', 'Create…'), 'dlg', { id: 'invite', extra: `data-exit="${esc(e.name)}"`, cls: 'btn--sm' })}</div>
@@ -861,7 +888,7 @@ function warpDetail(e) {
       <dt>${L('端点', 'Endpoint')}</dt><dd><code>${esc(e.endpoint)}</code></dd>
     </dl></div>
     ${tzRows(e)}
-    ${testBlock(e, L('测试连接', 'Test connection'), L('连上 WARP，查出口 IP 和延迟。', 'Connect through WARP and look up the exit IP and latency.'))}`;
+    ${testBlock(e)}`;
 }
 function nodeRows(e) {
   const q = S.ui.nodeQ.trim().toLowerCase();
@@ -872,7 +899,9 @@ function nodeRows(e) {
     if (e.chain.length === 1) return L('当前节点', 'Current');
     return i === e.chain.length - 1 ? L('当前 · 出口', 'Current · exit') : L('当前 · 中转', 'Current · relay');
   };
-  return nodes.map((n) => `<div class="node ${e.chain.includes(n.n) ? 'cur' : ''}" role="listitem"><span class="grow"><b>${esc(n.n)}</b> ${role(n.n) ? `<span class="chip chip--accent">${role(n.n)}</span>` : ''}</span><span class="lat">${n.ms} ms</span>${e.chain.length === 1 && e.chain[0] === n.n ? '' : btn(L('只用这个', 'Use only this'), 'node-use', { id: n.n, cls: 'btn--sm btn--ghost', extra: `data-exit="${esc(e.name)}"`, aria: L(`只用节点 ${n.n}`, `Use only node ${n.n}`) })}</div>`).join('') || `<p class="hint" style="padding:8px 12px;margin:0">${L('没有匹配的节点。', 'No matching nodes.')}</p>`;
+  const busy = !!taskFor('exit', e.name);
+  const udp = (n) => (n.udp ? `<span class="chip chip--ok" title="${L('UDP 可用（SOCKS5 UDP ASSOCIATE）', 'UDP works (SOCKS5 UDP ASSOCIATE)')}">UDP</span>` : `<span class="chip chip--warn" title="${esc(n.udpErr || '')}">${L('仅 TCP', 'TCP only')}</span>`);
+  return nodes.map((n) => `<div class="node ${e.chain.includes(n.n) ? 'cur' : ''}" role="listitem"><span class="grow"><b>${esc(n.n)}</b> ${role(n.n) ? `<span class="chip chip--accent">${role(n.n)}</span>` : ''}</span><span class="lat">${n.ms} ms</span>${udp(n)}<button type="button" class="btn btn--sm btn--ghost btn--icon" data-a="node-test" data-id="${esc(n.n)}" data-exit="${esc(e.name)}" aria-label="${esc(L(`测试 ${n.n}`, `Test ${n.n}`))}" title="${esc(L(`测试 ${n.n}`, `Test ${n.n}`))}" ${busy ? 'disabled' : ''}>${ic('pulse')}</button>${e.chain.length === 1 && e.chain[0] === n.n ? '' : btn(L('只用这个', 'Use only this'), 'node-use', { id: n.n, cls: 'btn--sm btn--ghost', extra: `data-exit="${esc(e.name)}"`, aria: L(`只用节点 ${n.n}`, `Use only node ${n.n}`) })}</div>`).join('') || `<p class="hint" style="padding:8px 12px;margin:0">${L('没有匹配的节点。', 'No matching nodes.')}</p>`;
 }
 function mihomoDetail(e) {
   const t = taskFor('exit', e.name);
@@ -896,7 +925,7 @@ function mihomoDetail(e) {
       <dt><label for="auto-${esc(e.name)}">${L('自动更新', 'Auto update')}</label></dt><dd><select id="auto-${esc(e.name)}" class="select select--sm" style="width:auto" data-c="sub-auto" data-id="${esc(e.name)}">${[['off', '关闭', 'Off'], ['6h', '每 6 小时', 'Every 6 hours'], ['12h', '每 12 小时', 'Every 12 hours'], ['24h', '每 24 小时', 'Every 24 hours'], ['7d', '每 7 天', 'Every 7 days']].map(([v2, zh, en]) => opt(v2, L(zh, en), e.auto)).join('')}</select></dd></dl>
       <p class="hint" style="margin:10px 0 0">${L('订阅由本机直接下载，服务商会看到本机的公网地址。当前节点从订阅里消失时，出口保留旧节点，不会自动切换。', 'This host downloads the subscription itself, so the provider sees this host’s public address. If the current node leaves the subscription, the exit keeps it and won’t switch on its own.')}</p></div>` : ''}
     ${tzRows(e)}
-    ${testBlock(e, L('测试连接', 'Test connection'), L('经过当前链路连接，查出口 IP 和延迟。', 'Connect through the current chain and look up the exit IP and latency.'))}`;
+    ${testBlock(e)}`;
 }
 
 /* routing rules */
@@ -1076,6 +1105,25 @@ function vDiag() {
 }
 
 /* ===== Settings ===== */
+/* Updates: the newest release from pvm's update cache, the installer of the
+   kind this copy came from, downloaded and checked, then installed */
+function updatesSection() {
+  const d = D();
+  const t = taskFor('update', 'pvm');
+  const busy = !!t;
+  const ready = d.update && d.updateReady;
+  const hint = !d.update ? L('检查更新会向发布页询问有没有更新的版本。命令行、守护进程和 PVM Desktop 来自同一个版本。', 'Checking asks the releases for a newer version. The command line, the daemon and PVM Desktop come from the same release.')
+    : ready ? L('安装包已校验。安装并重启会关闭 PVM Desktop，然后运行安装程序。', 'The installer is verified. Install and restart closes PVM Desktop and runs it.')
+      : L('安装包会一起更新 PVM Desktop、pvm 和守护进程，存到 ~/.pvm/downloads 并按 SHA256SUMS 校验。只升级命令行和守护进程（pvm upgrade -y）不会更新 PVM Desktop。', 'The installer updates PVM Desktop, pvm and the daemon together. It is saved in ~/.pvm/downloads and checked against SHA256SUMS. Upgrading only the CLI and daemon (pvm upgrade -y) leaves PVM Desktop as it is.');
+  return `<div class="section" id="updates"><h2 class="h2">${L('更新', 'Updates')}</h2><div class="block">
+      <dl class="kv">
+        <dt>PVM Desktop</dt><dd>${esc(d.ver.desktop)}</dd>
+        <dt>${L('最新版本', 'Newest release')}</dt><dd>${d.update ? `${esc(d.update)}<span class="chip ${ready ? 'chip--ok' : 'chip--accent'}">${ic(ready ? 'check' : 'sparkle')}${ready ? L('已下载并校验', 'Downloaded and verified') : L('可以更新', 'Available')}</span>` : `<span class="hint">${L('没有发现更新的版本', 'No newer release found')}</span>`}</dd>
+        <dt>${L('安装包', 'Installer')}</dt><dd><code>pvm_windows_amd64_setup.exe</code><span class="chip chip--line">exe</span></dd>
+      </dl>
+      <div class="row-gap" style="margin-top:12px">${btn(L('检查更新', 'Check for updates'), 'upd-check', { cls: 'btn--sm btn--ghost', icon: 'refresh', dis: busy })}${d.update ? (ready ? btn(L('安装并重启', 'Install and restart'), 'dlg', { id: 'installUpd', cls: 'btn--sm btn--primary', icon: 'download', dis: busy }) : btn(L('下载 PVM Desktop 更新', 'Download the PVM Desktop update'), 'upd-download', { cls: 'btn--sm btn--primary', icon: 'download', dis: busy })) + btn(L('升级命令行和守护进程', 'Upgrade the CLI and daemon'), 'upd-cli', { cls: 'btn--sm', dis: busy }) : ''}${t ? `<span class="hint"><span data-ts="${t.id}">${esc(P(t.steps[t.i].label))}</span></span>` : ''}</div>
+      <p class="hint" style="margin:10px 0 0">${hint}</p>${progressBar(t, 'edge-progress')}</div></div>`;
+}
 function vSettings() {
   const d = D();
   const s = d.settings;
@@ -1093,14 +1141,18 @@ function vSettings() {
     <div class="section"><h2 class="h2">${L('应用', 'Apps')}</h2><div class="setrows">
       <div class="setrow"><div class="k"><b id="st-ask">${L('打开应用时虚拟机没有运行', 'When an app’s VM isn’t running')}</b><span class="hint">${L('对应用页、应用菜单、托盘和桌面快捷方式都生效。', 'Applies to the Apps page, the app menu, the tray and desktop shortcuts.')}</span></div><div class="v"><select class="select" data-c="st-ask" aria-labelledby="st-ask">${opt('auto', L('先启动虚拟机，再打开（默认）', 'Start the VM, then open (default)'), s.ask ? 'ask' : 'auto')}${opt('ask', L('先询问', 'Ask first'), s.ask ? 'ask' : 'auto')}</select></div></div>
     </div></div>
+    <div class="section"><h2 class="h2">Windows</h2><div class="setrows">
+      ${sw('explorer', L('资源管理器右键菜单里的“创建 PVM 工作区”', '“Create PVM workspace” in the Explorer menu'), L('在资源管理器里右键一个文件夹，选“创建 PVM 工作区”：PVM Desktop 会打开新建工作区，文件夹已经填好。只写入当前用户的注册表。', 'Right-click a folder in Explorer and choose “Create PVM workspace”: PVM Desktop opens New workspace with the folder filled in. Only the current user’s registry is written.'))}
+    </div></div>
     <div class="section"><details class="fold" ${S.ui.setAdv ? 'open' : ''} data-fold="setAdv"><summary>${ic('chev', 'chev')}${L('高级', 'Advanced')}<span class="hint">${L('默认虚拟机', 'Default VM')}</span></summary><div class="fold-body" style="padding-top:12px"><div class="setrows">
       <div class="setrow"><div class="k"><b id="st-dvm">${L('默认虚拟机', 'Default VM')}</b><span class="hint">${L('pvm 命令没有指定虚拟机、当前文件夹也不在任何工作区里时，使用这台虚拟机。', 'The VM that pvm commands use when none is named and the folder is not in a workspace.')}</span></div><div class="v"><select class="select" data-c="st-dvm" aria-labelledby="st-dvm">${opt('', L('无', 'None'), d.defaultVm || '')}${d.vms.map((v) => opt(v.name, v.name, d.defaultVm || '')).join('')}</select></div></div>
     </div></div></details></div>
+    ${updatesSection()}
     <div class="section"><h2 class="h2">${L('关于', 'About')}</h2>
       ${mism ? `<div style="margin-bottom:10px">${notice('warn', 'warning', `<b>${L('守护进程版本和 PVM Desktop 不一致', 'The daemon version differs from PVM Desktop')}</b><br>${L(`守护进程 ${esc(d.ver.daemon)}，PVM Desktop ${esc(d.ver.desktop)}。新功能可能用不了，重启守护进程后一致。`, `Daemon ${esc(d.ver.daemon)}, PVM Desktop ${esc(d.ver.desktop)}. New features may not work until the daemon restarts.`)}`, btn(L('重启守护进程', 'Restart the daemon'), 'daemon-restart', { cls: 'btn--sm btn--primary' }))}</div>` : ''}
       ${d.accel !== 'WHPX' ? `<div style="margin-bottom:10px">${notice('warn', 'warning', `<b>${L('没有硬件加速，虚拟机只能用 TCG', 'No hardware acceleration; VMs fall back to TCG')}</b><br>${L('TCG 是纯软件模拟，会慢很多。在 Windows 功能里打开“Windows 虚拟机监控程序平台”，重启电脑。', 'TCG is pure software emulation and much slower. Turn on “Windows Hypervisor Platform” in Windows features and restart the computer.')}`)}</div>` : ''}
       <div class="block"><dl class="kv">
-        <dt>PVM Desktop</dt><dd>${esc(d.ver.desktop)}${d.update ? `<button type="button" class="linkbtn" data-a="dlg" data-id="release">${L(`${esc(d.update)} 可以更新`, `${esc(d.update)} available`)}</button>` : ''}</dd>
+        <dt>PVM Desktop</dt><dd>${esc(d.ver.desktop)}${d.update ? `<button type="button" class="linkbtn" data-a="dlg" data-id="release">${L(`${esc(d.update)} 有什么新东西`, `What’s new in ${esc(d.update)}`)}</button>` : ''}</dd>
         <dt>pvm</dt><dd>${esc(d.ver.cli)}</dd>
         <dt>${L('守护进程', 'Daemon')}</dt><dd>${esc(d.ver.daemon)}${mism ? `<span class="chip chip--warn">${L('不一致', 'differs')}</span>` : ''}</dd>
         <dt>${L('加速器', 'Accelerator')}</dt><dd>${esc(d.accel)}${d.accel !== 'WHPX' ? `<span class="chip chip--warn">${L('慢', 'slow')}</span>` : ''}</dd>
@@ -1109,4 +1161,45 @@ function vSettings() {
   </div>`;
 }
 
-const VIEWS = { apps: vApps, vms: vVms, vm: vVm, create: vCreate, exits: vExits, ws: vWs, qemu: vQemu, diag: vDiag, settings: vSettings };
+/* ===== images ===== */
+const imgUsers = (img, g) => D().vms.filter((v) => v.image === img.spec && v.gv === g.v).map((v) => v.name);
+const imgFile = (img, g) => (g ? `${img.spec.replace(':', '-')}-v${g.v}.qcow2` : `${img.spec.replace(':', '-')}-cloudimg.qcow2`);
+/* the default first, then what is on this computer, then what can be downloaded */
+function imgOrder() {
+  const d = D();
+  const rank = (i) => (i.spec === d.defaultImage ? 0 : i.golden.length || i.base ? 1 : 2);
+  return [...d.images].sort((a, b) => rank(a) - rank(b) || a.spec.localeCompare(b.spec));
+}
+function imgRow(img, g, busy) {
+  const users = g ? imgUsers(img, g) : [];
+  const newest = g && g === img.golden[0];
+  const name = g ? L(`黄金镜像 v${g.v}`, `Golden image v${g.v}`) : L('基础镜像', 'Base image');
+  const chips = g ? `${newest ? `<span class="chip chip--ok">${L('最新', 'Newest')}</span>` : ''}${g.old ? `<span class="chip chip--warn">${L('旧配方', 'Older recipe')}</span>` : ''}` : '';
+  const sub = g ? `${esc(g.size)} · ${L(`制作于 ${esc(P(g.at))}`, `Baked ${esc(P(g.at))}`)} · QEMU ${esc(g.qemu)}` : esc(img.base);
+  const used = users.length ? `<div class="img-users">${L('在用：', 'Used by')}${users.map((u) => `<span class="chip chip--line">${esc(u)}</span>`).join('')}</div>` : `<div class="hint">${L('没有虚拟机在用', 'No VM uses it')}</div>`;
+  const rebake = newest && g.old ? `<div class="notice notice--warn img-note">${ic('warning')}<div class="notice-body">${L('这个黄金镜像是按旧配方制作的：之后 pvm 往镜像里装的软件包或做的设置改了。从头重新制作（--fresh）会做出一个新版本；已经建好的虚拟机继续用原来的，旧版本没有虚拟机在用时可以清理。', 'This golden image was baked from an older recipe: the packages or settings pvm puts in an image have changed since. Baking again from scratch (--fresh) makes a new version; VMs made before keep theirs, and the old version can be cleaned up once no VM uses it.')}<div class="notice-actions">${btn(L('从头重新制作', 'Bake again from scratch'), 'img-rebake', { id: img.spec, cls: 'btn--sm', icon: 'refresh', dis: busy })}</div></div></div>` : '';
+  const what = g ? L(`黄金镜像 v${g.v}`, `golden image v${g.v}`) : L('基础镜像', 'base image');
+  const rm = btn(L('删除…', 'Remove…'), 'dlg', { id: 'imgRm', cls: 'btn--sm btn--ghost btn--danger-text', dis: busy || users.length > 0, title: users.length ? L(`${users.join('、')} 在用，不能删除。`, `Used by ${users.join(', ')}, so it cannot be removed.`) : '', aria: L(`删除 ${img.spec} 的${what}`, `Remove the ${what} of ${img.spec}`), extra: `data-spec="${esc(img.spec)}" data-v="${g ? g.v : 0}"` });
+  return `<div class="li img-row"><span class="img-ic">${ic(g ? 'sparkle' : 'download')}</span><div class="grow"><div class="name">${name}${chips}</div><div class="sub">${sub} · <code>${esc(imgFile(img, g))}</code></div>${used}${rebake}</div><div class="acts">${rm}</div></div>`;
+}
+function vImages() {
+  const d = D();
+  const head = pageHead(L('镜像', 'Images'), L('pvm 新建虚拟机用的镜像，都在这台电脑上。', 'The images pvm makes VMs from, on this computer.'), btn(L('清理不用的镜像…', 'Clean up unused images…'), 'dlg', { id: 'imgPrune', icon: 'trash' }));
+  const intro = `<p class="hint" style="margin:0 0 14px">${L('基础镜像是发行版原样下载的云镜像。黄金镜像是 pvm 在它上面装好需要的程序、做好设置后制作的镜像，按版本保留；新建虚拟机从最新的黄金镜像开始。虚拟机的磁盘叠在它的镜像上，所以虚拟机在用的镜像不能删除。不写 --image 的 pvm create 用默认镜像。', 'A base image is a distribution’s cloud image as downloaded. A golden image is what pvm bakes from it, with the programs and settings a VM needs, kept in numbered versions; a new VM starts from the newest. A VM’s disk is an overlay on its image, so an image a VM uses cannot be removed. pvm create without --image uses the default image.')}</p>`;
+  const panels = imgOrder().map((img) => {
+    const t = taskFor('image', img.spec);
+    const busy = !!t;
+    const isDef = d.defaultImage === img.spec;
+    const acts = [
+      !img.golden.length && btn(L('制作黄金镜像', 'Bake golden image'), 'img-bake', { id: img.spec, cls: 'btn--sm', icon: 'sparkle', dis: busy }),
+      !img.base && btn(L('下载基础镜像', 'Download base image'), 'img-fetch', { id: img.spec, cls: 'btn--sm btn--ghost', icon: 'download', dis: busy }),
+      isDef ? btn(L('取消默认', 'Clear default'), 'img-default', { id: '', cls: 'btn--sm btn--ghost', dis: busy }) : btn(L('设为默认', 'Make default'), 'img-default', { id: img.spec, cls: 'btn--sm btn--ghost', dis: busy }),
+    ].filter(Boolean).join('');
+    const rows = [...img.golden.map((g) => imgRow(img, g, busy)), img.base ? imgRow(img, null, busy) : ''].join('');
+    return `<div class="card img-card"><div class="img-head"><code class="img-spec">${esc(img.spec)}</code>${isDef ? `<span class="chip chip--accent">${L('默认', 'Default')}</span>` : ''}<span class="spacer"></span>${t ? `<span class="hint"><span data-ts="${t.id}">${esc(P(t.steps[t.i].label))}</span></span>` : ''}<div class="row-gap">${acts}</div></div>
+      ${rows ? `<div class="list img-rows">${rows}</div>` : `<p class="hint" style="margin:8px 0 0">${L('这台电脑上还没有。新建用这个镜像的虚拟机时，会自动下载并制作。', 'Not on this computer yet. Creating a VM from it downloads and bakes it.')}</p>`}${progressBar(t, 'edge-progress')}</div>`;
+  }).join('');
+  return `<div class="page">${head}${intro}<div class="form-stack">${panels}</div></div>`;
+}
+
+const VIEWS = { apps: vApps, vms: vVms, vm: vVm, create: vCreate, exits: vExits, ws: vWs, images: vImages, qemu: vQemu, diag: vDiag, settings: vSettings };

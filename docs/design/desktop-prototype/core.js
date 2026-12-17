@@ -107,26 +107,34 @@ const pvmMark = (cls = '') => `<span class="pvm-mark ${cls}" aria-hidden="true">
 /* what `pvm create` leaves a VM while `pvm app config` has not run */
 const PVMSET = () => ({ clipboard: 'off', drop: 'off', audio: 'out', scale: '1', gpu: 'off', motion: 'default', renderCpus: 2, silence: 'skip', keyring: 'off' });
 function vm(name, o) {
-  return Object.assign({ name, state: 'stopped', image: 'ubuntu:26.04', user: 'dev', cpus: 2, mem: 4, disk: 20, used: 5, route: 'default', ip: '', up: 0, qemu: 'default', avx: true, ports: [], snaps: [], apps: [], cli: [], set: PVMSET(), err: null, rec: null }, o);
+  return Object.assign({ name, state: 'stopped', image: 'ubuntu:26.04', gv: 1, user: 'dev', cpus: 2, mem: 4, disk: 20, used: 5, route: 'default', ip: '', up: 0, qemu: 'default', avx: true, ports: [], snaps: [], apps: [], cli: [], set: PVMSET(), err: null, rec: null }, o);
 }
 function freshData(scen) {
   const d = {
     vms: [
-      vm('dev1', { state: 'running', image: 'ubuntu:26.04', user: 'dev', cpus: 4, mem: 8, disk: 40, used: 17.6, ip: '100.99.1.11', up: 134, avx: true,
+      vm('dev1', { state: 'running', image: 'ubuntu:26.04', gv: 3, user: 'dev', cpus: 4, mem: 8, disk: 40, used: 17.6, ip: '100.99.1.11', up: 134, avx: true,
         ports: [{ h: 8080, g: 80, udp: false }, { h: 5173, g: 5173, udp: false }],
         snaps: [
           { name: 'before-upgrade', ram: true, build: '11.1', at: ['2 天前', '2 days ago'], size: '6.1 GB' },
           { name: 'clean-install', ram: false, build: '11.1', at: ['3 周前', '3 weeks ago'], size: '2.4 GB' },
         ],
         apps: ['claude-desktop', 'firefox', 'code'], cli: ['claude-code'], set: { ...PVMSET(), clipboard: 'both', drop: 'on', keyring: 'host' } }),
-      vm('dev2', { image: 'debian:13', cpus: 2, mem: 4, disk: 20, used: 6.2, route: 'my-sub', ip: '100.99.1.12', apps: ['firefox', 'libreoffice-writer'], set: { ...PVMSET(), clipboard: 'both', drop: 'on' } }),
-      vm('apptest', { image: 'ubuntu:24.04', user: 'test', cpus: 2, mem: 4, disk: 30, used: 9.8, route: 'my-exit', ip: '100.99.1.13', qemu: '10.2', avx: false,
+      vm('dev2', { image: 'debian:13', gv: 1, cpus: 2, mem: 4, disk: 20, used: 6.2, route: 'my-sub', ip: '100.99.1.12', apps: ['firefox', 'libreoffice-writer'], set: { ...PVMSET(), clipboard: 'both', drop: 'on' } }),
+      vm('apptest', { image: 'ubuntu:24.04', gv: 1, user: 'test', cpus: 2, mem: 4, disk: 30, used: 9.8, route: 'my-exit', ip: '100.99.1.13', qemu: '10.2', avx: false,
         snaps: [{ name: 'fresh', ram: true, build: '10.2', at: ['5 天前', '5 days ago'], size: '3.9 GB' }],
         apps: ['claude-desktop', 'gimp'], cli: ['codex'], set: { ...PVMSET(), clipboard: 'to-guest', drop: 'on', scale: '1.25' } }),
     ],
     defaultVm: 'dev1',
-    /* the images pvm create takes; a prepared one has its golden image cached */
-    images: [{ spec: 'ubuntu:26.04', ready: true }, { spec: 'ubuntu:24.04', ready: true }, { spec: 'debian:13', ready: true }],
+    /* the images pvm create takes; a prepared one has its golden image cached.
+       golden lists the baked versions, newest first; old marks one baked by an
+       older recipe, and a VM's gv is the version its disk is built on */
+    images: [
+      { spec: 'ubuntu:26.04', ready: true, base: '620 MB', golden: [{ v: 3, size: '2.9 GB', at: ['6 天前', '6 days ago'], qemu: '11.1', old: false }, { v: 2, size: '2.7 GB', at: ['6 周前', '6 weeks ago'], qemu: '11.0', old: true }] },
+      { spec: 'ubuntu:24.04', ready: true, base: '590 MB', golden: [{ v: 1, size: '2.6 GB', at: ['4 个月前', '4 months ago'], qemu: '10.2', old: true }] },
+      { spec: 'debian:13', ready: true, base: null, golden: [{ v: 1, size: '2.4 GB', at: ['5 周前', '5 weeks ago'], qemu: '11.0', old: false }] },
+      { spec: 'debian:12', ready: false, base: null, golden: [] },
+    ],
+    defaultImage: 'ubuntu:26.04',
     bakeFail: new Set(),
     keptBuilds: new Set(),
     bootFail: false,
@@ -142,7 +150,7 @@ function freshData(scen) {
         base: { ip: '203.0.113.10', place: 'Tokyo, JP' }, test: null, peers: 1 },
       { name: 'my-warp', kind: 'warp', endpoint: '203.0.113.20:2408', account: 'free', tz: 'auto', tzAuto: 'Asia/Singapore', locale: 'auto', localeAuto: 'en_SG.UTF-8', test: null },
       { name: 'my-sub', kind: 'mihomo', src: { type: 'sub', host: 'sub.example.com' },
-        nodes: [{ n: 'HK 01', ms: 42 }, { n: 'HK 02', ms: 47 }, { n: 'JP 01', ms: 61 }, { n: 'JP 02', ms: 66 }, { n: 'TW 01', ms: 38 }, { n: 'US 01', ms: 158 }],
+        nodes: [{ n: 'HK 01', ms: 42, udp: true }, { n: 'HK 02', ms: 47, udp: true }, { n: 'JP 01', ms: 61, udp: false, udpErr: 'udp associate: general SOCKS server failure' }, { n: 'JP 02', ms: 66, udp: true }, { n: 'TW 01', ms: 38, udp: false, udpErr: 'udp associate: command not supported' }, { n: 'US 01', ms: 158, udp: true }],
         chain: ['HK 01', 'JP 01'], auto: '24h', last: { ago: ['3 小时前', '3 hours ago'], ok: true, add: [], del: [] }, missing: null,
         tz: 'auto', tzAuto: 'Asia/Tokyo', locale: 'auto', localeAuto: 'ja_JP.UTF-8', test: null },
     ],
@@ -168,7 +176,9 @@ function freshData(scen) {
     ver: { desktop: '1.5.2', cli: '1.5.2', daemon: '1.5.2' },
     accel: 'WHPX',
     update: '1.6.0',
-    settings: { ask: false, daemonLogin: true, appLogin: true, theme: 'system' },
+    /* the installer of the update is downloaded and checked */
+    updateReady: false,
+    settings: { ask: false, daemonLogin: true, appLogin: true, theme: 'system', explorer: true },
   };
   d.tasks.push(
     histTask(['测试 my-exit', 'Test my-exit'], { type: 'exit', id: 'my-exit' }, ['pvm exit test my-exit --speed'], ['昨天', 'yesterday'],
@@ -178,12 +188,12 @@ function freshData(scen) {
   );
   const g = (n) => d.vms.find((v) => v.name === n);
   if (scen === 'empty') {
-    Object.assign(d, { vms: [], defaultVm: null, builds: [], defaultBuild: null, exits: [], defaultExit: 'direct', rules: [], ws: [], favs: [], recent: [], shortcuts: [], tasks: [], accel: 'TCG' });
-    d.images.forEach((i) => { i.ready = false; });
+    Object.assign(d, { vms: [], defaultVm: null, builds: [], defaultBuild: null, exits: [], defaultExit: 'direct', rules: [], ws: [], favs: [], recent: [], shortcuts: [], tasks: [], accel: 'TCG', defaultImage: null });
+    d.images.forEach((i) => { Object.assign(i, { ready: false, golden: [], base: null }); });
   }
   if (scen === 'errors') {
     /* the first bake of ubuntu:26.04 fails and keeps its build VM; a new VM's first boot fails once */
-    d.images.forEach((i) => { i.ready = false; });
+    d.images.forEach((i) => { Object.assign(i, { ready: false, golden: [], base: null }); });
     d.bakeFail.add('ubuntu:26.04');
     d.bootFail = true;
     d.failedOnce.add('apptest');
@@ -196,13 +206,20 @@ function freshData(scen) {
   }
   if (scen === 'nodegone') {
     const e = d.exits.find((x) => x.name === 'my-sub');
-    e.nodes = [{ n: 'HK 02', ms: 47 }, { n: 'JP 01', ms: 61 }, { n: 'JP 02', ms: 66 }, { n: 'SG 01', ms: 74 }, { n: 'TW 01', ms: 38 }, { n: 'US 01', ms: 158 }];
+    e.nodes = [{ n: 'HK 02', ms: 47, udp: true }, { n: 'JP 01', ms: 61, udp: false, udpErr: 'udp associate: general SOCKS server failure' }, { n: 'JP 02', ms: 66, udp: true }, { n: 'SG 01', ms: 74, udp: true }, { n: 'TW 01', ms: 38, udp: false, udpErr: 'udp associate: command not supported' }, { n: 'US 01', ms: 158, udp: true }];
     e.missing = 'HK 01';
     e.last = { ago: ['20 分钟前', '20 min ago'], ok: true, add: ['SG 01'], del: ['HK 01'] };
     d.ver.daemon = '1.5.1';
   }
   d.order = allAppIds(d);
   return d;
+}
+/* bakeDone records a new golden version, the newest of its image */
+function bakeDone(img) {
+  const d = D();
+  img.golden.unshift({ v: (img.golden.length ? img.golden[0].v : 0) + 1, size: '2.9 GB', at: ['刚刚', 'just now'], qemu: d.defaultBuild || '11.1', old: false });
+  if (!img.base) img.base = img.spec.startsWith('debian') ? '410 MB' : '620 MB';
+  img.ready = true;
 }
 function histTask(title, obj, cmds, ago, out) {
   return { id: nid('t'), title, obj, cmds, steps: [], i: 0, pct: 1, state: 'done', ago, out: out.map((s) => ({ k: '', s })), kind: 'hist', listeners: [] };
@@ -221,7 +238,7 @@ const S = {
     view: 'apps', vm: null, vmTab: 'overview', exitSel: 'my-exit', exitsTab: 'exits', vmLayout: 'rows',
     appQ: '', appVm: 'all', appGroup: 'flat', launcher: false, launchQ: '', drawer: false, openTask: null,
     winHidden: false, winMax: false, deskSel: null, nodeQ: '', diag: null, diagVm: 'dev1', create: null,
-    createForm: null, cfMore: false, runOut: false, outOpen: {},
+    createForm: null, cfMore: false, runOut: false, outOpen: {}, testOpt: {},
   },
   /* the last create request under each name, kept for a retry */
   creates: {},
