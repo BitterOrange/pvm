@@ -1,6 +1,6 @@
-import { backend, errorText, planned, type Exit, type ExitOptions, type MihomoHealth, type MihomoSource, type NodeHealth, type Task } from "./api";
+import { backend, errorText, type Exit, type ExitOptions, type ExitTestRequest, type MihomoHealth, type MihomoSource, type NodeHealth, type Task } from "./api";
 import { output, type Output } from "./diag";
-import { badge, banner, button, callout, command, contextMenu, dialog, field, h, iconButton, input, loading, mono, select, setFieldError, tag, type Child, type MenuItem } from "./dom";
+import { badge, banner, button, callout, command, contextMenu, dialog, field, h, iconButton, input, loading, mono, part, redraw, select, setFieldError, tag, type Child, type MenuItem } from "./dom";
 import { language, t } from "./i18n";
 import { icon, type IconName } from "./icons";
 import * as prefs from "./prefs";
@@ -652,9 +652,37 @@ function testOut(name: string): Output {
   return out;
 }
 
-function test(exit: Exit): void {
+// What the next test of each exit is set to: the transport of a pvm-exit,
+// and for a Mihomo exit which nodes and how many at a time.
+interface TestChoice {
+  transport: "configured" | "udp" | "tcp" | "both";
+  scope: "all" | "chain";
+  concurrency: number;
+}
+const choices = new Map<string, TestChoice>();
+function choiceOf(name: string): TestChoice {
+  let c = choices.get(name);
+  if (!c) {
+    c = { transport: "configured", scope: "all", concurrency: 0 };
+    choices.set(name, c);
+  }
+  return c;
+}
+
+// test runs pvm exit test. Reachability is the quick default; speed also
+// downloads through the tunnel, or through each node, and takes longer.
+// node tests that one node of a Mihomo exit.
+function test(exit: Exit, speed = false, node = ""): void {
+  const c = choiceOf(exit.name);
+  const request: ExitTestRequest = {
+    speed,
+    transport: exit.kind === "agent" && c.transport !== "configured" ? c.transport : "",
+    node,
+    chain_only: exit.kind === "mihomo" && node === "" && c.scope === "chain",
+    concurrency: exit.kind === "mihomo" ? c.concurrency : 0,
+  };
   void testOut(exit.name)
-    .run(["exit:" + exit.name], "Test exit " + exit.name, () => backend().TestExit(exit.name, exit.kind === "agent"))
+    .run(["exit:" + exit.name], "Test exit " + exit.name, () => backend().TestExitWith(exit.name, request))
     .then(() => exit.kind === "mihomo" && forget(exit.name));
 }
 
@@ -700,10 +728,16 @@ function nodeStat(hh: NodeHealth | undefined): HTMLElement | false {
   if (hh.error !== "") {
     lat.title = hh.error;
   }
+  // UDP goes through SOCKS5 UDP ASSOCIATE: a node without it carries TCP only
+  const udp = hh.reachable && (hh.udp ? badge("UDP", "ok") : badge(t.exits.tcpOnly, "warn"));
+  if (udp) {
+    udp.title = hh.udp ? t.exits.udpOk : hh.udp_error || t.exits.tcpOnly;
+  }
   return h(
     "span",
     { class: "node-stat" },
     lat,
+    udp,
     hh.speed_at !== "" && hh.mbps > 0 && h("span", { class: "hint", "data-tip": at(hh.speed_at) }, t.exits.bandwidth(hh.mbps)),
   );
 }
@@ -855,17 +889,88 @@ function driftBlock(exit: Exit): HTMLElement {
   );
 }
 
+// The block of an exit's test stays once it is built, and only its head
+// is drawn again: the output in it is not taken out of the page while the
+// rest of the detail changes around it, so it keeps where it is scrolled
+// to.
+const testBlocks = new Map<string, { el: HTMLElement; head: HTMLElement; opts: HTMLElement; text: HTMLElement }>();
 function testBlock(exit: Exit): HTMLElement {
+  let b = testBlocks.get(exit.name);
+  if (!b) {
+    const head = h("div", { class: "block-head" });
+    const opts = h("div", { class: "test-opts" });
+    const text = h("div", { class: "test-text" });
+    const el = h("section", { class: "panel panel--pad" }, head, opts, text, testOut(exit.name).el);
+    el.dataset.block = "test";
+    b = { el, head, opts, text };
+    testBlocks.set(exit.name, b);
+  }
   const working = busy.has("exit:" + exit.name);
-  const text = exit.kind === "agent" ? t.exits.testAgentText : exit.kind === "warp" ? t.exits.testWarpText : t.exits.testMihomoText;
-  const el = block(
-    t.exits.testTitle,
-    button(exit.kind === "agent" ? t.exits.testSpeed : exit.kind === "mihomo" ? t.exits.testNodes : t.exits.testConn, () => test(exit), { size: "sm", icon: "pulse", disabled: working, key: "exit:test" }),
-    h("p", { class: "hint" }, text),
-    testOut(exit.name).el,
-  );
-  el.dataset.block = "test";
-  return el;
+  redraw(b.head, [exit.kind, working], () => [
+    h("h3", { class: "block-title" }, t.exits.testTitle),
+    h(
+      "div",
+      { class: "row-gap" },
+      button(exit.kind === "mihomo" ? t.exits.testNodes : t.exits.testReach, () => test(exit), { size: "sm", icon: "pulse", disabled: working, key: "exit:test" }),
+      button(t.exits.testSpeed, () => test(exit, true), { size: "sm", kind: "ghost", icon: "bolt", disabled: working, key: "exit:speed" }),
+    ),
+  ]);
+  const nodes = exit.kind === "mihomo" ? pools.get(exit.name) : null;
+  const count = Array.isArray(nodes) ? nodes.length : 0;
+  // A choice changes only what the next test does: the controls are not
+  // drawn again for it, so the one in use keeps the focus.
+  part(b.opts, [exit.kind, working, exit.transport, count], () => testOptions(exit, working, count));
+  redraw(b.text, exit.kind, () => testText(exit));
+  return b.el;
+}
+
+// labelled is a control with its name before it.
+const labelled = (name: string, control: HTMLElement): HTMLElement => h("label", { class: "test-opt" }, h("span", { class: "test-opt-name" }, name), control);
+
+function testOptions(exit: Exit, working: boolean, count: number): Child[] {
+  const c = choiceOf(exit.name);
+  const small = (key: string, onchange: (value: string) => void) => ({ class: "select select--sm select--fit", disabled: working, "data-key": key, onchange: (e: Event) => onchange((e.target as HTMLSelectElement).value) });
+  if (exit.kind === "agent") {
+    const options = [
+      { value: "configured", label: t.exits.testConfigured((exit.transport || "udp").toUpperCase()) },
+      { value: "udp", label: "UDP" },
+      { value: "tcp", label: "TCP" },
+      { value: "both", label: t.exits.testBoth },
+    ];
+    return [labelled(t.exits.testTransport, select(options, c.transport, small("exit:test-transport", (v) => (c.transport = v as TestChoice["transport"]))))];
+  }
+  if (exit.kind === "mihomo") {
+    const scope = [
+      { value: "all", label: t.exits.testAll(count) },
+      { value: "chain", label: t.exits.testChain },
+    ];
+    const many = [{ value: "0", label: t.exits.concDefault }, ...[1, 4, 16, 32].map((n) => ({ value: String(n), label: t.exits.concOf(n) }))];
+    return [
+      labelled(t.exits.testScope, select(scope, c.scope, small("exit:test-scope", (v) => (c.scope = v as TestChoice["scope"])))),
+      labelled(t.exits.testConcurrency, select(many, String(c.concurrency), small("exit:test-many", (v) => (c.concurrency = Number(v))))),
+    ];
+  }
+  return [];
+}
+
+// testText names what a test checks, inside the tunnel or through the
+// proxy, and says what the speed test adds.
+function testText(exit: Exit): Child[] {
+  const proxy = exit.kind === "mihomo";
+  return [
+    h(
+      "p",
+      { class: "test-protos" },
+      h("span", { class: "hint" }, t.exits.testChecks),
+      !proxy && tag("WireGuard"),
+      tag("TCP"),
+      tag("UDP"),
+      !proxy && tag("ICMP"),
+      proxy && h("span", { class: "tag tag--off", title: t.exits.noIcmp }, h("s", null, "ICMP")),
+    ),
+    h("p", { class: "hint" }, exit.kind === "agent" ? t.exits.testAgentText : exit.kind === "warp" ? t.exits.testWarpText : t.exits.testMihomoText),
+    proxy && h("p", { class: "hint" }, t.exits.noIcmp),
+  ];
 }
 
 // testFromHead runs the test from the button at the top of the detail and
@@ -890,7 +995,8 @@ function deviceRow(glyph: IconName, title: string, text: Child[], action: HTMLEl
 
 function agentDetail(exit: Exit): Child[] {
   const working = busy.has("exit:" + exit.name);
-  const p = planned();
+  // Auto probes UDP and TCP again and keeps the faster; the exit then
+  // shows the one it kept.
   const transport = select(
     [
       { value: "auto", label: t.exits.transportAuto },
@@ -902,16 +1008,15 @@ function agentDetail(exit: Exit): Child[] {
       class: "select select--sm select--fit",
       "aria-label": t.exits.transport,
       "data-key": "exit:transport",
-      disabled: working || !p,
-      title: p ? undefined : t.exits.planned,
-      onchange: () => p && void act(["exit:" + exit.name], () => p.SetExitTransport(exit.name, transport.value)),
+      disabled: working,
+      onchange: () => void act(["exit:" + exit.name], () => backend().SetExitTransport(exit.name, transport.value)),
     },
   );
   return [
     block(
       t.exits.connection,
       null,
-      kv([t.exits.server, mono(exit.server)], [t.exits.endpoint, mono(exit.endpoint)], [t.exits.transport, h("span", { class: "row-gap" }, transport, !p && h("span", { class: "hint" }, t.exits.planned))]),
+      kv([t.exits.server, mono(exit.server)], [t.exits.endpoint, mono(exit.endpoint)], [t.exits.transport, h("span", { class: "row-gap" }, transport, h("span", { class: "hint" }, t.exits.transportHint))]),
     ),
     tzBlock(exit),
     driftBlock(exit),
@@ -951,6 +1056,7 @@ function nodeList(exit: Exit, nodes: string[]): HTMLElement {
       { class: "node" + (exit.chain.includes(n) ? " node--current" : ""), role: "listitem", "data-node": n.toLowerCase() },
       h("span", { class: "grow" }, h("b", { lang: "en" }, n), role(n) !== "" && " ", role(n) !== "" && badge(role(n), "accent")),
       nodeStat(tested?.nodes[n]),
+      iconButton("pulse", t.exits.testNode(n), () => test(exit, false, n), { small: true, disabled: working, key: "exit:test:" + n }),
       !(exit.chain.length === 1 && exit.chain[0] === n) &&
         button(t.exits.useOnly, () => void act(["exit:" + exit.name], () => backend().SetMihomoChain(exit.name, [n])).then(() => forget(exit.name)), {
           size: "sm",
@@ -977,7 +1083,7 @@ function nodeList(exit: Exit, nodes: string[]): HTMLElement {
     nodeQuery = query.value;
     filter();
   });
-  return h("div", { class: "form-stack" }, h("label", { class: "search search--wide" }, icon("search"), query), h("div", { class: "nodes", role: "list" }, ...rows, none));
+  return h("div", { class: "form-stack" }, h("label", { class: "search search--wide" }, icon("search"), query), h("div", { class: "nodes", role: "list", "data-scroll": "nodes:" + exit.name }, ...rows, none));
 }
 
 function updatesBlock(exit: Exit): HTMLElement | false {
@@ -1157,7 +1263,25 @@ function builtinDetail(name: Builtin): Child[] {
   ];
 }
 
-const page = h("div", { class: "page page--wide" });
+// The page is built once: its head, the body that scrolls, the list and
+// the detail stay, and each is drawn again only when what it shows has
+// changed. A redraw that changes nothing leaves the page as it is, with
+// where it is scrolled to, the focus and an open list of choices.
+const head = h("header", { class: "page-head" });
+const notice = h("div");
+const gone = h("div");
+const defaultLabel = h("label", { class: "default-label", for: "exits-default" });
+const defaultPick = select([], "direct", { id: "exits-default", "data-key": "exits:default", onchange: () => setDefault(defaultPick.value) });
+const defaultHint = h("span", { class: "hint" });
+const defaultBar = h("div", { class: "panel panel--pad default-bar" }, defaultLabel, defaultPick, defaultHint);
+const tabs = h("div", { class: "exits-tabs" });
+const unread = h("div", { class: "slot" });
+const list = h("div", { class: "exit-list", role: "list" });
+const detailBox = h("div", { class: "exit-detail" });
+const rulesBox = h("div", { class: "slot" });
+const split = h("div", { class: "split" });
+const body = h("div", { class: "page-body" }, notice, gone, defaultBar, tabs, unread, split, rulesBox);
+const page = h("div", { class: "page page--wide" }, head, body);
 
 // The divider between the list and the detail sets the list's width: by a
 // drag, by the arrow keys, or back to the default by a double click. The
@@ -1169,60 +1293,68 @@ let listWidth = Number(prefs.load("exit-list-width")) || listDefault;
 page.style.setProperty("--exit-list-w", listWidth + "px");
 
 function setListWidth(width: number, keep: boolean): void {
-  const split = page.querySelector<HTMLElement>(".split");
-  const most = split ? split.clientWidth - detailMin - 32 : width;
+  const most = split.clientWidth > 0 ? split.clientWidth - detailMin - 32 : width;
   listWidth = Math.round(Math.max(listMin, Math.min(most, width)));
   page.style.setProperty("--exit-list-w", listWidth + "px");
-  page.querySelector(".split-divider")?.setAttribute("aria-valuenow", String(listWidth));
+  divider.setAttribute("aria-valuenow", String(listWidth));
   if (keep) {
     prefs.save("exit-list-width", listWidth === listDefault ? null : String(listWidth));
   }
 }
 
-function divider(): HTMLElement {
-  return h("div", {
-    class: "split-divider",
-    role: "separator",
-    tabindex: 0,
-    "aria-orientation": "vertical",
-    "aria-label": t.exits.resizeList,
-    "aria-valuenow": listWidth,
-    "aria-valuemin": listMin,
-    "data-tip": t.exits.resizeList,
-    // a redraw may replace the divider in the middle of a drag, so the
-    // drag listens on the document
-    onpointerdown: (e: Event) => {
-      const down = e as PointerEvent;
-      if (down.button !== 0) {
-        return;
-      }
-      down.preventDefault();
-      const left = (down.currentTarget as HTMLElement).parentElement!.getBoundingClientRect().left;
-      document.body.classList.add("col-resizing");
-      const move = (m: PointerEvent) => setListWidth(m.clientX - left - 16, false);
-      const up = () => {
-        document.removeEventListener("pointermove", move);
-        document.body.classList.remove("col-resizing");
-        setListWidth(listWidth, true);
-      };
-      document.addEventListener("pointermove", move);
-      document.addEventListener("pointerup", up, { once: true });
-    },
-    onkeydown: (e: Event) => {
-      const k = e as KeyboardEvent;
-      const to = { ArrowLeft: listWidth - 16, ArrowRight: listWidth + 16, Home: listMin, End: Infinity }[k.key];
-      if (to !== undefined) {
-        k.preventDefault();
-        setListWidth(to, true);
-      }
-    },
-    ondblclick: () => setListWidth(listDefault, true),
-  });
-}
+const divider = h("div", {
+  class: "split-divider",
+  role: "separator",
+  tabindex: 0,
+  "aria-orientation": "vertical",
+  "aria-valuenow": listWidth,
+  "aria-valuemin": listMin,
+  onpointerdown: (e: Event) => {
+    const down = e as PointerEvent;
+    if (down.button !== 0) {
+      return;
+    }
+    down.preventDefault();
+    const left = split.getBoundingClientRect().left;
+    document.body.classList.add("col-resizing");
+    const move = (m: PointerEvent) => setListWidth(m.clientX - left - 16, false);
+    const up = () => {
+      document.removeEventListener("pointermove", move);
+      document.body.classList.remove("col-resizing");
+      setListWidth(listWidth, true);
+    };
+    // the pointer leaves the divider as it drags
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", up, { once: true });
+  },
+  onkeydown: (e: Event) => {
+    const k = e as KeyboardEvent;
+    const to = { ArrowLeft: listWidth - 16, ArrowRight: listWidth + 16, Home: listMin, End: Infinity }[k.key];
+    if (to !== undefined) {
+      k.preventDefault();
+      setListWidth(to, true);
+    }
+  },
+  ondblclick: () => setListWidth(listDefault, true),
+});
+split.append(list, divider, detailBox);
 
 export function enter(): void {
   rules.enter();
   pools.clear();
+}
+
+// refill draws box again when what it shows changed, and keeps where the
+// boxes in it that scroll were scrolled to.
+function refill(box: HTMLElement, shows: unknown, build: () => Child[]): void {
+  const was = new Map([...box.querySelectorAll<HTMLElement>("[data-scroll]")].map((el) => [el.dataset.scroll!, el.scrollTop]));
+  redraw(box, shows, build);
+  for (const el of box.querySelectorAll<HTMLElement>("[data-scroll]")) {
+    const top = was.get(el.dataset.scroll!);
+    if (top !== undefined && el.scrollTop !== top) {
+      el.scrollTop = top;
+    }
+  }
 }
 
 export function render(): HTMLElement {
@@ -1234,22 +1366,50 @@ export function render(): HTMLElement {
   if (all && !known(selected) && !adding.has(selected)) {
     selected = def !== null && known(def) ? def : (all[0]?.name ?? "direct");
   }
-  const defaultPick = select(
+  const working = (name: string): boolean => busy.has("exit:" + name);
+  redraw(head, null, () => [
+    h("div", null, h("h1", { class: "page-title" }, t.exits.title), h("p", { class: "page-sub" }, t.exits.text)),
+    h("div", { class: "page-actions" }, button(t.exits.add, addWizard, { kind: "primary", icon: "plus", key: "exits:add" })),
+  ]);
+  const listed = view === "exits" && all !== null;
+  body.classList.toggle("page-body--split", listed);
+  if (view === "exits" && opened) {
+    body.dataset.open = "true";
+  } else {
+    delete body.dataset.open;
+  }
+  part(notice, [all !== null, error], () => [error !== "" && all && banner(t.exits.readError, error)]);
+  part(gone, defaultGone && def, () => [defaultGone && callout("warn", "alert", ...t.exits.defaultGone(def ?? "", mono("pvm route default --via <exit>")))]);
+  redraw(unread, [all === null, error], () => [!all && (error !== "" ? banner(t.exits.readError, error) : loading())]);
+  defaultBar.hidden = tabs.hidden = !all;
+  split.hidden = !listed;
+  const tip = t.exits.resizeList;
+  if (divider.dataset.tip !== tip) {
+    divider.dataset.tip = tip;
+    divider.setAttribute("aria-label", tip);
+  }
+  if (!all) {
+    redraw(rulesBox, false, () => []);
+    return page;
+  }
+
+  // the default exit: the choice stays, its list follows the exits
+  redraw(defaultLabel, null, () => [t.exits.defaultLabel]);
+  redraw(defaultPick, [all.map((e) => [e.name, kindName(e)]), defaultGone && def], () =>
     [
-      ...(all ?? []).map((e) => ({ value: e.name, label: e.name + " · " + kindName(e) })),
+      ...all.map((e) => ({ value: e.name, label: e.name + " · " + kindName(e) })),
       { value: "direct", label: t.common.exitName("direct") },
       { value: "noexit", label: t.common.exitName("noexit") },
       ...(defaultGone && def ? [{ value: def, label: def }] : []),
-    ],
-    def ?? "direct",
-    {
-      id: "exits-default",
-      "data-key": "exits:default",
-      disabled: busy.has("exit:__default"),
-      onchange: () => setDefault(defaultPick.value),
-    },
+    ].map((o) => h("option", { value: o.value }, o.label)),
   );
+  if (defaultPick.value !== (def ?? "direct")) {
+    defaultPick.value = def ?? "direct";
+  }
+  defaultPick.disabled = working("__default");
   const following = (data.vms ?? []).filter((vm) => !vm.exit_own).map((vm) => vm.name);
+  redraw(defaultHint, following, () => [t.exits.defaultText, following.length > 0 && t.common.gap + t.exits.defaultNow(following)]);
+
   const tabButton = (id: "exits" | "rules", label: string) =>
     h(
       "button",
@@ -1264,101 +1424,76 @@ export function render(): HTMLElement {
       },
       label,
     );
-  let body: Child[];
-  if (!all) {
-    body = [error !== "" ? banner(t.exits.readError, error) : loading()];
-  } else if (view === "rules") {
-    body = [rules.render()];
-  } else {
-    const chosen = all.find((e) => e.name === selected);
-    let shown: Child[];
-    if (chosen) {
-      shown = detail(chosen);
-    } else if (isBuiltin(selected)) {
-      shown = builtinDetail(selected);
-    } else {
-      shown = [h("p", { class: "hint" }, adding.has(selected) ? t.exits.adding : t.exits.pick)];
-    }
-    body = [
+  redraw(tabs, [view, all.length, rules.count()], () => [
+    h("div", { class: "seg", role: "group", "aria-label": t.exits.pageTabs }, tabButton("exits", t.exits.tabExits(all.length)), tabButton("rules", t.exits.tabRules(rules.count()))),
+    // only a narrow window shows it: there the detail takes the list's place
+    view === "exits" &&
       h(
-        "div",
-        { class: "split" },
-        h(
-          "div",
-          { class: "exit-list", role: "list", "data-scroll": "list" },
-          all.length === 0 && adding.size === 0 && h("p", { class: "hint exit-empty" }, t.exits.emptyHint),
-          ...all.map((e) =>
-            withMenu(e, item(
-              e.name,
-              kindIcon[e.kind],
-              e.name,
-              exitSub(e),
-              (e.subscription?.kept.length ?? 0) > 0 && h("span", { class: "exit-warn", role: "img", "aria-label": t.exits.keptMark, "data-tip": t.exits.keptMark }, icon("warning", "sm")),
-            )),
-          ),
-          ...[...adding].filter((name) => !known(name)).map(pendingItem),
-          h("div", { class: "exit-group" }, t.exits.builtin),
-          item("direct", "globe", t.common.exitName("direct"), t.exits.directSub),
-          item("noexit", "lock", t.common.exitName("noexit"), t.exits.noexitSub),
-        ),
-        divider(),
-        h(
-          "div",
-          { class: "exit-detail", "data-scroll": "detail:" + selected },
-          ...shown,
-        ),
+        "button",
+        {
+          type: "button",
+          class: "back exit-back",
+          "data-key": "exits:back",
+          onclick: () => {
+            opened = false;
+            touched();
+          },
+        },
+        icon("arrowLeft"),
+        t.nav.exits,
       ),
-    ];
+  ]);
+
+  if (view === "rules") {
+    const drawn = rules.render();
+    redraw(rulesBox, true, () => [drawn]);
+    return page;
   }
-  // a redraw keeps where each column was scrolled to
-  const scrolled = new Map([...page.querySelectorAll<HTMLElement>("[data-scroll]")].map((el) => [el.dataset.scroll!, el.scrollTop]));
-  page.replaceChildren(
-    h(
-      "header",
-      { class: "page-head" },
-      h("div", null, h("h1", { class: "page-title" }, t.exits.title), h("p", { class: "page-sub" }, t.exits.text)),
-      h("div", { class: "page-actions" }, button(t.exits.add, addWizard, { kind: "primary", icon: "plus", key: "exits:add" })),
+  redraw(rulesBox, false, () => []);
+
+  const pending = [...adding].filter((name) => !known(name));
+  redraw(list, [all, pending, selected, def, [...all.map((e) => e.name), ...builtins].filter(working)], () => [
+    all.length === 0 && adding.size === 0 && h("p", { class: "hint exit-empty" }, t.exits.emptyHint),
+    ...all.map((e) =>
+      withMenu(e, item(
+        e.name,
+        kindIcon[e.kind],
+        e.name,
+        exitSub(e),
+        (e.subscription?.kept.length ?? 0) > 0 && h("span", { class: "exit-warn", role: "img", "aria-label": t.exits.keptMark, "data-tip": t.exits.keptMark }, icon("warning", "sm")),
+      )),
     ),
-    h(
-      "div",
-      { class: view === "exits" && all ? "page-body page-body--split" : "page-body", "data-open": view === "exits" && opened ? "true" : undefined },
-      error !== "" && all && banner(t.exits.readError, error),
-      defaultGone && callout("warn", "alert", ...t.exits.defaultGone(def ?? "", mono("pvm route default --via <exit>"))),
-      all &&
-        h(
-          "div",
-          { class: "panel panel--pad default-bar" },
-          h("label", { class: "default-label", for: "exits-default" }, t.exits.defaultLabel),
-          defaultPick,
-          h("span", { class: "hint" }, t.exits.defaultText, following.length > 0 && t.common.gap + t.exits.defaultNow(following)),
-        ),
-      all &&
-        h(
-          "div",
-          { class: "exits-tabs" },
-          h("div", { class: "seg", role: "group", "aria-label": t.exits.pageTabs }, tabButton("exits", t.exits.tabExits(all.length)), tabButton("rules", t.exits.tabRules(rules.count()))),
-          // only a narrow window shows it: there the detail takes the list's place
-          view === "exits" &&
-            h(
-              "button",
-              {
-                type: "button",
-                class: "back exit-back",
-                "data-key": "exits:back",
-                onclick: () => {
-                  opened = false;
-                  touched();
-                },
-              },
-              icon("arrowLeft"),
-              t.nav.exits,
-            ),
-        ),
-      ...body,
-    ),
-  );
-  for (const el of page.querySelectorAll<HTMLElement>("[data-scroll]")) {
-    el.scrollTop = scrolled.get(el.dataset.scroll!) ?? 0;
+    ...pending.map(pendingItem),
+    h("div", { class: "exit-group" }, t.exits.builtin),
+    item("direct", "globe", t.common.exitName("direct"), t.exits.directSub),
+    item("noexit", "lock", t.common.exitName("noexit"), t.exits.noexitSub),
+  ]);
+
+  const chosen = all.find((e) => e.name === selected);
+  // what the detail shows, so that it is built again only for a change. A
+  // Mihomo exit's nodes and their last test are asked for here, which
+  // reads them when they are not there.
+  let shows: unknown;
+  if (chosen) {
+    shows = [chosen, working(chosen.name), usedText(chosen.name), chosen.kind === "mihomo" && [pool(chosen.name), health(chosen.name)]];
+  } else if (isBuiltin(selected)) {
+    shows = [selected, def === selected, working(selected), usedText(selected)];
+  } else {
+    shows = [selected, adding.has(selected)];
+  }
+  refill(detailBox, shows, () => {
+    if (chosen) {
+      return detail(chosen);
+    }
+    if (isBuiltin(selected)) {
+      return builtinDetail(selected);
+    }
+    return [h("p", { class: "hint" }, adding.has(selected) ? t.exits.adding : t.exits.pick)];
+  });
+  // another exit's detail starts at its top
+  if (detailBox.dataset.exit !== selected) {
+    detailBox.dataset.exit = selected;
+    detailBox.scrollTop = 0;
   }
   return page;
 }

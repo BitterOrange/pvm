@@ -127,7 +127,7 @@ function openVm(vmn, tab = 'overview') {
 
 /* ===== VMs ===== */
 function whenRunning(v, then, what) {
-  if (v.state === 'running') { then(); return; }
+  if (v.state === 'running' || v.state === 'failed') { then(); return; }
   const go = () => {
     const t = startVm(v);
     t.listeners.push((ev) => {
@@ -188,38 +188,97 @@ function setDefaultVm(name) {
     () => toast(name ? L(`默认虚拟机是 ${name}`, `${name} is the default VM`) : L('已取消默认虚拟机', 'No default VM')));
   renderAll();
 }
-function createVm() {
+/* createVm runs a create from the form, or again from the request a failed one kept */
+function createVm(req) {
   const d = D();
-  const f = S.ui.createForm;
+  const f = req || S.ui.createForm;
   if (!f || !d.builds.length) return;
-  const ne = nameError(f.name);
-  if (ne) {
-    const e = $('#cf-name-err');
-    if (e) e.textContent = ne;
-    const i = $('#cf-name');
-    if (i) { i.setAttribute('aria-invalid', 'true'); i.focus(); }
-    return;
+  if (!req) {
+    const ne = nameError(f.name);
+    if (ne) {
+      const e = $('#cf-name-err');
+      if (e) e.textContent = ne;
+      const i = $('#cf-name');
+      if (i) { i.setAttribute('aria-invalid', 'true'); i.focus(); }
+      return;
+    }
   }
-  const name = f.name;
-  const progs = Object.keys(f.progs).filter((k) => f.progs[k]);
-  const st = [['准备镜像', 'Preparing the image', 900, [`image ${f.image}: cached`]], ['创建磁盘', 'Creating the disk', 800, [`disk ${f.disk} GB`]],
-    ['首次启动', 'First boot', 1400, [`starting ${name} (QEMU ${f.qemu === 'default' ? d.defaultBuild : f.qemu}, ${d.accel})`, 'cloud-init: done']], ['等待 agent', 'Waiting for the agent', 700, ['agent ready']]];
-  if (progs.length) st.push(['安装程序', 'Installing programs', 900 + 400 * progs.length, progs.map((p) => `${p}: installed`)]);
-  if (f.exit !== 'default') st.push(['设置出口', 'Setting the exit', 500, [`route -> ${f.exit}`]]);
-  if (setFlags(APPSET(), f.set).length) st.push(['应用设置', 'App settings', 400, ['saved']]);
-  const v = vm(name, { state: 'starting', image: f.image, user: f.user || 'dev', cpus: f.cpus, mem: f.mem, disk: f.disk, used: 3.1, route: f.exit, ip: `100.99.1.${14 + d.vms.length}`, qemu: f.qemu, avx: f.avx, set: { ...f.set } });
-  d.vms.push(v);
-  const t = startTask({ kind: 'create', title: [`新建 ${name}`, `Create ${name}`], obj: { type: 'vm', id: name }, cmds: createCmd(f), steps: steps(st), onDone() {
-    v.state = 'running';
-    v.up = 0;
-    progs.forEach((p) => { if (prog(p).gui) { v.apps.push(p); d.order.push(`${name}/${p}`); } else v.cli.push(p); });
-    if (!d.defaultVm) d.defaultVm = name;
-    toast(L(`${name} 建好了`, `${name} is ready`));
-  } });
-  S.ui.create = { task: t.id, name };
-  S.ui.createForm = null;
+  const t = createTask(JSON.parse(JSON.stringify(f)));
+  S.creates[f.name] = t.id;
+  S.ui.create = { task: t.id, name: f.name };
+  S.ui.runOut = false;
   renderAll();
-  focusMain();
+  if (S.ui.view === 'create') focusMain();
+}
+/* createTask runs the commands of a create in order: pvm create (which bakes the
+   image when it is not prepared), the exit, the App settings that differ from
+   pvm's, the start and the programs */
+function createTask(f) {
+  const d = D();
+  const name = f.name;
+  const img = d.images.find((i) => i.spec === f.image);
+  const bakes = !!img && !img.ready;
+  const progs = CATALOG.filter((p) => f.progs[p]);
+  const trees = [[stepNode('bake', 'Prepare golden image', null, bakes ? bakeNodes() : []), stepNode('disk', 'Create disk', 3)]];
+  const ph = bakes ? bakePhases(f.image, 0) : [{ path: 'bake', label: ['准备镜像', 'Preparing the image'], skip: `${f.image} is prepared`, ms: 0 }];
+  ph.push({ path: 'disk', label: ['创建磁盘', 'Creating the disk'], ms: msFor(3), detail: `${f.disk} GB`, out: [`created ${name}`],
+    end: () => d.vms.push(vm(name, { image: f.image, gv: img && img.golden.length ? img.golden[0].v : 1, user: f.user || 'dev', cpus: f.cpus, mem: f.mem, disk: f.disk, used: 3.1, ip: `100.99.1.${14 + d.vms.length}`, qemu: f.qemu, avx: false, asked: progs })) });
+  let c = 1;
+  if (f.exit !== 'default') {
+    trees.push(null);
+    ph.push({ c, label: ['设置出口', 'Setting the exit'], ms: 500, out: [`${name}: route saved (-> ${f.exit})`], end: () => { const v = getVm(name); if (v) v.route = f.exit; } });
+    c += 1;
+  }
+  if (setFlags(PVMSET(), f.set).length) {
+    trees.push(null);
+    ph.push({ c, label: ['写入应用设置', 'Applying the app settings'], ms: 400, out: ['app settings saved'], end: () => { const v = getVm(name); if (v) v.set = { ...f.set }; } });
+    c += 1;
+  }
+  trees.push(startTree());
+  ph.push(...startPhases(name, c, { tag: f.qemu === 'default' ? d.defaultBuild : f.qemu, fail: d.bootFail && !d.failedOnce.has(name) ? firstBootFailure(name) : null }));
+  if (progs.length) {
+    trees.push(installTree(progs));
+    ph.push(...installPhases(name, progs, c + 1, false));
+  }
+  const t = startTask({
+    kind: 'create', title: [`新建 ${name}`, `Create ${name}`], obj: { type: 'vm', id: name }, cmds: createCmd(f), steps: ph, trees,
+    onDone() {
+      if (!d.defaultVm) d.defaultVm = name;
+      delete S.creates[name];
+      toast(L(`${name} 建好了`, `${name} is ready`));
+    },
+    onFail(t2) { if (S.ui.create && S.ui.create.task === t2.id) S.ui.runOut = true; },
+  });
+  t.req = f;
+  t.firstUse = bakes;
+  return t;
+}
+/* createTemplate reads a VM's settings as a create request, before it is deleted:
+   the programs its create asked for, else the ones it has */
+function createTemplate(v) {
+  const has = (p) => (v.asked ? v.asked.includes(p) : v.apps.includes(p) || v.cli.includes(p));
+  return { name: v.name, image: v.image, user: v.user, cpus: v.cpus, mem: v.mem, disk: v.disk, exit: v.route, qemu: v.qemu,
+    progs: Object.fromEntries(CATALOG.map((p) => [p, has(p)])), set: { ...PVMSET(), ...v.set } };
+}
+/* prefillCreate fills the form in with a deleted VM's settings; the guide shows the
+   way to work they amount to, and the fold opens when one of its settings differs */
+function prefillCreate(r) {
+  const mode = presetOf(r.set);
+  S.ui.create = null;
+  S.ui.runOut = false;
+  S.ui.createForm = { ...r, mode, own: mode === 'custom' ? Object.fromEntries(GUIDE_KEYS.map((k) => [k, r.set[k]])) : null, kept: [], filledFrom: r.name };
+  S.ui.cfMore = FOLDED.some((k) => String(r.set[k]) !== String(PVMSET()[k]));
+}
+/* a choice made by hand makes the way to work Custom, and Custom keeps it */
+function guideByHand(f) {
+  f.mode = 'custom';
+  f.own = Object.fromEntries(GUIDE_KEYS.map((k) => [k, f.set[k]]));
+}
+/* a button of the hint goes with its line: the focus moves to what is left of the
+   hint, or to the way to work right above it */
+function fromHint() {
+  const b = $('#view .guide-hint button') || $('#view .preset[aria-pressed="true"]');
+  if (b) b.focus({ preventScroll: true });
 }
 function patchCreate() {
   const f = S.ui.createForm;
@@ -236,25 +295,144 @@ function patchCreate() {
 }
 
 /* ===== exits ===== */
-function exitTest(name) {
+/* exitTest tests reachability, with speed as well when asked; the options of
+   the test block shape it. node tests one node of a Mihomo exit alone. */
+function exitTest(name, speed = false, node = '') {
   const e = getExit(name);
   if (!e || taskFor('exit', name)) return;
-  const speed = e.kind === 'pvm';
-  const ip = e.base ? e.base.ip : e.kind === 'warp' ? '203.0.113.21' : '203.0.113.30';
-  const place = e.base ? e.base.place : e.kind === 'warp' ? 'Singapore, SG' : 'Tokyo, JP';
-  const ms = e.kind === 'mihomo' ? 61 : e.kind === 'warp' ? 47 : 38;
+  const o = testOpt(name);
+  let args = speed ? ' --speed' : '';
+  if (e.kind === 'pvm' && o.tr !== 'configured') args += ` --transport ${o.tr}`;
+  if (node) args += ` --node "${node}"`;
+  if (e.kind === 'mihomo' && !node && o.scope === 'chain') args += ' --chain-only';
+  if (e.kind === 'mihomo' && !node && o.conc) args += ` --concurrency ${o.conc}`;
   const gone = e.missing && e.chain.includes(e.missing);
-  const st = [['握手', 'Handshake', 700, [`probing ${name} (${e.transport || 'udp'}) ...`, `handshake ok, ${ms} ms`]], ['查询出口 IP 和位置', 'Looking up the exit IP and place', 700, [`public ip ${ip} (${place})`]]];
-  if (speed) st.push(['测速', 'Measuring speed', 1400, ['download 182 Mbit/s, upload 41 Mbit/s']]);
-  e.test = null;
-  startTask({ kind: 'exittest', title: [`测试 ${name}`, `Test ${name}`], obj: { type: 'exit', id: name }, cmds: [`pvm exit test ${name}${speed ? ' --speed' : ''}`], steps: steps(st), onDone() {
-    const items = [[['延迟', 'Latency'], `${ms} ms`], [['出口 IP', 'Exit IP'], `${ip} · ${place}`]];
-    if (speed) items.push([['下载', 'Download'], '182 Mbit/s'], [['上传', 'Upload'], '41 Mbit/s']);
+  let st;
+  let items;
+  if (e.kind === 'mihomo') {
+    const names = node ? [node] : o.scope === 'chain' ? e.chain : e.nodes.map((n) => n.n);
+    const tested = names.map((n) => e.nodes.find((x) => x.n === n) || { n, ms: 0, udp: false, udpErr: 'not in the subscription' });
+    const ok = tested.filter((n) => n.ms > 0);
+    const udp = ok.filter((n) => n.udp);
+    st = [['测试节点', 'Testing the nodes', 1300, [`testing ${names.length === 1 ? `node ${names[0]}` : `the ${names.length} nodes`} of ${name} through a test core on the gateway: reachability (TCP + UDP) and latency...`,
+      ...tested.map((n) => (n.ms ? `  ${n.n}  ok  ${n.ms} ms  udp=${n.udp ? 'ok' : `fail (${n.udpErr})`}` : `  ${n.n}  unreachable`)),
+      `${ok.length} of ${names.length} nodes reachable (UDP: ${udp.length}/${names.length})`, 'icmp: not supported by proxy protocol']]];
+    if (speed) st.push(['测带宽', 'Measuring bandwidth', 1600, ok.map((n, i) => `  ${n.n}  ${[38, 82, 24, 61, 47, 19][i % 6]}.0 Mbit/s`)]);
+    items = [[['可达', 'Reachable'], `${ok.length}/${names.length}`], [['UDP', 'UDP'], `${udp.length}/${names.length}`]];
     if (gone) items.push([['提醒', 'Note'], [`${e.missing} 已不在订阅中，随时可能失效`, `${e.missing} left the subscription and may stop working`]]);
+  } else {
+    const ip = e.base ? e.base.ip : '203.0.113.21';
+    const place = e.base ? e.base.place : 'Singapore, SG';
+    const own = e.transport === 'auto' ? 'udp' : e.transport || 'udp';
+    const trs = e.kind === 'warp' ? ['udp'] : o.tr === 'both' ? ['udp', 'tcp'] : [o.tr === 'configured' ? own : o.tr];
+    const ms = (tr, k) => (e.kind === 'warp' ? 44 : 18) + (tr === 'tcp' ? 13 : 0) + k;
+    const line = (tr) => `${trs.length > 1 ? '  ' : ''}${tr}  handshake=${ms(tr, 0)}ms  tcp=${ms(tr, 4)}ms  udp=${ms(tr, 6)}ms  icmp=${ms(tr, 3)}ms`;
+    st = [['握手并测 TCP、UDP 和 ICMP', 'Handshake, then TCP, UDP and ICMP', 1100, [trs.length > 1 ? `testing ${name} over udp and tcp in parallel...` : `testing ${name} over ${trs[0]}...`, ...trs.map(line)]],
+      ['查询出口 IP 和位置', 'Looking up the exit IP and place', 600, [`public ip ${ip} (${place})`]]];
+    if (speed) st.push(['测速', 'Measuring speed', 1400, ['download 182 Mbit/s, upload 41 Mbit/s']]);
+    items = [...trs.map((tr) => [[tr.toUpperCase(), tr.toUpperCase()], [`握手 ${ms(tr, 0)} ms · TCP ${ms(tr, 4)} ms · UDP ${ms(tr, 6)} ms · ICMP ${ms(tr, 3)} ms`, `handshake ${ms(tr, 0)} ms · TCP ${ms(tr, 4)} ms · UDP ${ms(tr, 6)} ms · ICMP ${ms(tr, 3)} ms`]]), [['出口 IP', 'Exit IP'], `${ip} · ${place}`]];
+    if (speed) items.push([['下载', 'Download'], '182 Mbit/s'], [['上传', 'Upload'], '41 Mbit/s']);
+  }
+  e.test = null;
+  startTask({ kind: 'exittest', title: [`测试 ${name}`, `Test ${name}`], obj: { type: 'exit', id: name }, cmds: [`pvm exit test ${name}${args}`], steps: steps(st), onDone() {
     e.test = { ok: !gone, items };
   } });
   renderAll();
 }
+/* ===== images ===== */
+const getImg = (spec) => D().images.find((i) => i.spec === spec);
+function imgBake(spec, fresh) {
+  const img = getImg(spec);
+  if (!img || taskFor('image', spec)) return;
+  const v = (img.golden.length ? img.golden[0].v : 0) + 1;
+  quickTask([`制作 ${spec} 的黄金镜像`, `Bake golden image ${spec}`], { type: 'image', id: spec }, [`pvm image build ${spec}${fresh ? ' --fresh' : ''}`], [
+    ...(img.base ? [] : [['下载基础镜像', 'Downloading the base image', 1400, [`downloaded the ${spec} cloud image`, 'verified SHA256SUMS']]]),
+    ['启动构建虚拟机', 'Booting the build VM', 900, [fresh ? 'starting over (--fresh)' : 'build vm up']],
+    ['安装软件包', 'Installing packages', 1800, ['upgraded and installed 615 packages']],
+    ['压平磁盘', 'Flattening the disk', 800, [`prepared ${spec} golden v${v}`]],
+  ], () => { bakeDone(img); toast(L(`${spec} 的黄金镜像 v${v} 做好了`, `Golden image v${v} of ${spec} is ready`)); });
+  renderAll();
+}
+function imgFetch(spec) {
+  const img = getImg(spec);
+  if (!img || taskFor('image', spec)) return;
+  quickTask([`下载 ${spec} 的基础镜像`, `Fetch base image ${spec}`], { type: 'image', id: spec }, [`pvm image fetch ${spec}`],
+    [['下载基础镜像', 'Downloading the base image', 1600, [`downloaded the ${spec} cloud image`, 'verified SHA256SUMS']]],
+    () => { img.base = spec.startsWith('debian') ? '410 MB' : '600 MB'; toast(L(`${spec} 的基础镜像下载好了`, `The base image of ${spec} is downloaded`)); });
+  renderAll();
+}
+function imgDefault(spec) {
+  const d = D();
+  quickTask(spec ? [`默认镜像改为 ${spec}`, `Set the default image to ${spec}`] : ['取消默认镜像', 'Clear the default image'], { type: 'image', id: spec || d.defaultImage }, [spec ? `pvm image default ${spec}` : 'pvm image default --clear'],
+    [['保存', 'Saving', 400, [spec ? `default image: ${spec}` : 'default image cleared']]], () => {
+      d.defaultImage = spec || null;
+      toast(spec ? L(`不写 --image 的新建现在用 ${spec}`, `A create without --image now uses ${spec}`) : L('不再有默认镜像', 'There is no default image now'));
+    });
+  renderAll();
+}
+
+/* ===== updates ===== */
+const updBusy = () => !!taskFor('update', 'pvm');
+function updCheck() {
+  const d = D();
+  if (updBusy()) return;
+  const cur = `v${d.ver.cli}`;
+  const to = d.update ? `v${d.update}` : cur;
+  quickTask(['检查更新', 'Check for updates'], { type: 'update', id: 'pvm' }, ['pvm upgrade --check'], [['询问发布页', 'Asking the releases', 900, [`current: ${cur}, target: ${to}`, ...(d.update ? [] : ['already up to date'])]]],
+    () => toast(d.update ? L(`有新版本 ${d.update}`, `${d.update} is available`) : L('已经是最新版本', 'Already up to date')));
+  renderAll();
+}
+function updDownload() {
+  const d = D();
+  if (updBusy() || !d.update) return;
+  quickTask(['下载 PVM Desktop 更新', 'Download the PVM Desktop update'], { type: 'update', id: 'pvm' }, ['pvm upgrade --desktop -y'],
+    [['下载安装包', 'Downloading the installer', 1800, ['downloading pvm_windows_amd64_setup.exe...']], ['校验', 'Verifying', 600, [`verified and saved ~/.pvm/downloads/v${d.update}/pvm_windows_amd64_setup.exe`]]],
+    () => { d.updateReady = true; toast(L('安装包已下载并校验', 'The installer is downloaded and verified')); });
+  renderAll();
+}
+function updCli() {
+  const d = D();
+  if (updBusy() || !d.update) return;
+  const to = d.update;
+  quickTask(['升级命令行和守护进程', 'Upgrade the CLI and daemon'], { type: 'update', id: 'pvm' }, ['pvm upgrade -y'],
+    [['下载', 'Downloading', 1400, [`current: v${d.ver.cli}, target: v${to}`, `downloaded v${to}`]], ['替换并重启守护进程', 'Replacing and restarting the daemon', 1000, ['daemon restarted']]],
+    () => { d.ver.cli = to; d.ver.daemon = to; toast(L(`pvm 和守护进程已升到 ${to}`, `pvm and the daemon are now ${to}`)); });
+  renderAll();
+}
+/* installUpdate plays the installer: the app closes, the installer replaces it
+   and the app opens again */
+function installUpdate() {
+  const d = D();
+  const to = d.update;
+  hideWin();
+  deskNote(L(`PVM Desktop 已关闭，安装程序正在安装 ${to}（演示）。`, `PVM Desktop closed; the installer is installing ${to} (demo).`));
+  window.setTimeout(() => {
+    d.ver = { desktop: to, cli: to, daemon: to };
+    d.update = null;
+    d.updateReady = false;
+    showWin();
+    renderAll();
+    toast(L(`已更新到 ${to}`, `Updated to ${to}`));
+  }, 2600);
+}
+
+/* ===== a folder from Explorer ===== */
+/* wsIdFor makes a workspace id from a folder's name, as the app does */
+function wsIdFor(dir) {
+  const base = dir.split(/[\\/]/).filter(Boolean).pop() || '';
+  let id = base.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 28);
+  if (!/^[a-z]/.test(id)) id = 'workspace';
+  const taken = new Set(D().ws.map((w) => w.id));
+  let out = id;
+  for (let n = 2; taken.has(out); n += 1) out = `${id}-${n}`;
+  return out;
+}
+function wsFromExplorer(dir) {
+  showWin();
+  goView('ws');
+  if (D().vms.length) openDlg('ws', { host: dir });
+}
+
 function setDefaultExit(to) {
   const d = D();
   if (d.defaultExit === to) return;
@@ -317,16 +495,23 @@ function refreshRulesMeta() {
   const cm = $('#rulesCmds');
   if (cm) cm.innerHTML = rulesCmdsHtml(dr);
 }
+/* installQemu reports as pvm qemu install does. This host has set up no QEMU before,
+   so only the download and the unpacking, by their rate, have a time left. */
 function installQemu(tag, use, o = {}) {
   if (taskFor('qemu', 'install')) return;
   const d = D();
   const useIt = use || !d.builds.length;
   const cmd = o.file ? `pvm qemu install --file ${o.file}${useIt ? ' --use' : ''}` : `pvm qemu install ${tag}${useIt ? ' --use' : ''}`;
-  const st = o.file
-    ? [['读取压缩包', 'Reading the archive', 700, [`reading ${o.file}`]], ['校验', 'Verifying', 700, ['sha256 ok']], ['解压', 'Unpacking', 1000, [`installed QEMU ${tag}`]]]
-    : [['下载', 'Downloading', 1600, [`downloading pvm-qemu ${tag} (148 MB)`, 'downloaded']], ['校验', 'Verifying', 700, ['sha256 ok']], ['解压', 'Unpacking', 1000, [`installed QEMU ${tag}`]]];
-  if (useIt) st.push(['设为默认', 'Making it the default', 400, [`default QEMU: ${tag}`]]);
-  startTask({ kind: 'task', title: [`安装 QEMU ${tag}`, `Install QEMU ${tag}`], obj: { type: 'qemu', id: 'install' }, cmds: [cmd], steps: steps(st), onDone() {
+  const asset = `pvm-qemu-${tag}-windows-amd64.tar.gz`;
+  const trees = [[stepNode('download', 'Download'), stepNode('verify', 'Attestation and checksum checks'), stepNode('unpack', 'Unpacking'), stepNode('probe', 'Capability probe and test start')]];
+  const ph = [
+    o.file ? { path: 'download', label: ['读取压缩包', 'Reading the archive'], skip: o.file, ms: 0 }
+      : { path: 'download', label: ['下载', 'Downloading'], ms: 1400, pre: [`downloading ${asset}`], detail: asset, m: { kind: 'bytes', total: 72 * MiB, wait: 0.15 } },
+    { path: 'verify', label: ['校验', 'Verifying'], ms: 500, pre: [`verifying ${o.file ? o.file : asset}`], out: ['attestation ok', 'sha256 ok'] },
+    { path: 'unpack', label: ['解压', 'Unpacking'], ms: 900, detail: asset, doneDetail: 'verifying file checksums', m: { kind: 'bytes', total: 148 * MiB } },
+    { path: 'probe', label: ['检查构建', 'Checking the build'], ms: 800, pre: [`checking ${tag}`], out: [`installed QEMU ${tag}${useIt ? ' and made it the default' : ''}`] },
+  ];
+  startTask({ kind: 'task', title: [`安装 QEMU ${tag}`, `Install QEMU ${tag}`], obj: { type: 'qemu', id: 'install' }, cmds: [cmd], steps: ph, trees, onDone() {
     if (!d.builds.some((b) => b.tag === tag)) d.builds.push({ tag, rec: tag === '11.1', size: tag === '11.1' ? '148 MB' : '141 MB', at: ['刚刚', 'just now'] });
     d.builds.sort((a, b) => (a.tag < b.tag ? 1 : -1));
     if (useIt) d.defaultBuild = tag;
@@ -355,6 +540,7 @@ function doLaunch(appId, src, opts) {
 }
 function openDesk(id) {
   if (id === 'pvm') { showWin(); focusMain(); return; }
+  if (id === 'folder') { deskNote(L(`演示：在资源管理器里打开 ${DESK_FOLDER}。右键它可以创建 PVM 工作区。`, `Demo: opens ${DESK_FOLDER} in Explorer. Right-click it to create a PVM workspace.`)); return; }
   const sc = D().shortcuts.find((s) => s.id === id);
   if (sc) launch(sc.app, 'desk');
 }
@@ -379,7 +565,7 @@ function freshUi(view) {
     view, vm: null, vmTab: 'overview', exitSel: 'my-exit', exitsTab: 'exits', vmLayout: 'rows',
     appQ: '', appVm: 'all', appGroup: 'flat', launcher: false, launchQ: '', drawer: false, openTask: null,
     winHidden: false, winMax: S.ui.winMax, deskSel: null, nodeQ: '', diag: null, diagVm: 'dev1', create: null,
-    createForm: null, appsFold: false,
+    createForm: null, cfMore: false, runOut: false, outOpen: {},
   };
 }
 function setScenario(id) {
@@ -391,7 +577,8 @@ function setScenario(id) {
   S.launches = [];
   S.appWins = [];
   S.notes = [];
-  S.ui = freshUi(id === 'nodegone' ? 'exits' : 'apps');
+  S.creates = {};
+  S.ui = freshUi(id === 'nodegone' ? 'exits' : id === 'errors' ? 'vms' : 'apps');
   if (id === 'nodegone') S.ui.exitSel = 'my-sub';
   if (id === 'empty') S.ui.exitSel = 'direct';
   $('#win').hidden = false;
@@ -472,14 +659,16 @@ const ACT = {
   'vm-open': (el) => openVm(el.dataset.vm),
   'vm-tab': (el) => { S.ui.vmTab = el.dataset.id; renderView(); const t = $(`#tab-${el.dataset.id}`); if (t) t.focus(); },
   'vm-start': (el) => { const v = getVm(el.dataset.vm); if (v && v.state === 'stopped') { startVm(v); renderAll(); } },
-  'vm-stop': (el) => { const v = getVm(el.dataset.vm); if (v && v.state === 'running') { stopVm(v); renderAll(); } },
+  'vm-stop': (el) => { const v = getVm(el.dataset.vm); if (v && (v.state === 'running' || v.state === 'failed')) { stopVm(v); renderAll(); } },
+  'vm-again': (el) => startAgain(getVm(el.dataset.vm)),
   'vm-term': (el) => vmTerm(el.dataset.vm),
   'vm-files': (el) => vmFiles(el.dataset.vm),
   'vm-menu': (el) => openMenu(el, vmMenuItems(el.dataset.vm), { label: L(`${el.dataset.vm} 的操作`, `Actions for ${el.dataset.vm}`) }),
   'vm-qemu-default': (el) => vmUseQemu(getVm(el.dataset.vm), 'default'),
   'vm-default': (el) => setDefaultVm(el.dataset.id === 'set' ? el.dataset.vm : null),
   'show-task': (el) => { if (el.dataset.id) showTask(el.dataset.id); },
-  dlg: (el) => openDlg(el.dataset.id, { vm: el.dataset.vm, appId: el.dataset.app, snap: el.dataset.snap, exit: el.dataset.exit, ws: el.dataset.ws, tag: el.dataset.tag }),
+  dlg: (el) => openDlg(el.dataset.id, { vm: el.dataset.vm, appId: el.dataset.app, snap: el.dataset.snap, exit: el.dataset.exit, ws: el.dataset.ws, tag: el.dataset.tag, spec: el.dataset.spec, v: Number(el.dataset.v || 0) }),
+  'cli-menu': (el) => openMenu(el, [{ label: L(`从 ${appVm(el.dataset.app)} 卸载…`, `Uninstall from ${appVm(el.dataset.app)}…`), icon: 'trash', danger: true, run: () => openDlg('uninstall', { appId: el.dataset.app }) }], { label: L(`${appName(el.dataset.app)} 的操作`, `Actions for ${appName(el.dataset.app)}`) }),
   'dlg-close': () => closeDlg(),
   'dlg-ok': () => { const d = S.dlg; if (d) DLG[d.kind].ok(d); },
 
@@ -579,6 +768,20 @@ const ACT = {
     const l = S.launches.find((x) => x.appTask === t);
     if (l) cancelLaunch(l); else cancelTask(t, 'cancelled');
   },
+  'out-toggle': (el) => {
+    const t = D().tasks.find((x) => x.id === el.dataset.id.split(':')[0]);
+    if (!t) return;
+    S.ui.outOpen[el.dataset.id] = el.getAttribute('aria-expanded') !== 'true';
+    patchTask(t);
+  },
+  'task-stop': (el) => {
+    const t = D().tasks.find((x) => x.id === el.dataset.id);
+    if (!t || t.state !== 'run' || !t.trees) return;
+    t.stopAfter = runningCmd(t);
+    patchTask(t);
+    const h = $(`#task-${t.id} .task-head`);
+    if (h) h.focus();
+  },
   'tasks-clear': () => {
     D().tasks = D().tasks.filter((t) => t.state === 'run');
     S.ui.openTask = null;
@@ -636,15 +839,52 @@ const ACT = {
 
   /* create */
   create: () => createVm(),
-  'cf-reset': () => { S.ui.createForm = createDefaults(); renderView(); },
-  'cf-showset': () => { S.ui.createForm.showSet = !S.ui.createForm.showSet; renderView(); },
-  'create-again': () => { S.ui.create = null; S.ui.createForm = createDefaults(); renderView(); focusMain(); },
+  /* a reset lets go of the requests kept for a retry */
+  'cf-reset': () => { S.ui.createForm = createDefaults(); S.ui.cfMore = false; S.creates = {}; renderAll(); },
+  'create-again': () => { S.ui.create = null; S.ui.createForm = createDefaults(); S.ui.cfMore = false; renderView(); focusMain(); },
+  /* the form keeps its values, to change them instead */
+  'create-back': () => { S.ui.create = null; S.ui.runOut = false; renderView(); focusMain(); },
+  'create-retry': (el) => { const t = D().tasks.find((x) => x.id === el.dataset.id); if (t && createOffer(t).retry) createVm(t.req); },
+  'run-out': () => { S.ui.runOut = !S.ui.runOut; renderView(); },
+  'cf-preset': (el) => {
+    const f = S.ui.createForm;
+    const m = el.dataset.id;
+    if (m !== 'custom') Object.assign(f.set, PRESETS[m]);
+    else if (f.own) Object.assign(f.set, f.own);
+    f.mode = m;
+    f.kept = [];
+    renderView();
+  },
+  'cf-adopt': (el) => {
+    const f = S.ui.createForm;
+    f.set[el.dataset.id] = PRESETS.desktop[el.dataset.id];
+    guideByHand(f);
+    renderView();
+    fromHint();
+  },
+  'cf-keep': () => {
+    const f = S.ui.createForm;
+    f.kept.push(...guideMissed(f));
+    renderView();
+    fromHint();
+  },
 
   /* exits */
   'exit-sel': (el) => { S.ui.exitSel = el.dataset.id; S.ui.nodeQ = ''; renderView(); },
   'exits-tab': (el) => { S.ui.exitsTab = el.dataset.id; renderView(); },
   'exit-default': (el) => setDefaultExit(el.dataset.id),
   'exit-test': (el) => exitTest(el.dataset.id),
+  'exit-speed': (el) => exitTest(el.dataset.id, true),
+  'node-test': (el) => exitTest(el.dataset.exit, false, el.dataset.id),
+  /* images */
+  'img-bake': (el) => imgBake(el.dataset.id, false),
+  'img-rebake': (el) => imgBake(el.dataset.id, true),
+  'img-fetch': (el) => imgFetch(el.dataset.id),
+  'img-default': (el) => imgDefault(el.dataset.id),
+  /* updates */
+  'upd-check': () => updCheck(),
+  'upd-download': () => updDownload(),
+  'upd-cli': () => updCli(),
   'exit-rebind': (el) => {
     const e = getExit(el.dataset.id);
     quickTask([`重新绑定 ${e.name}`, `Rebind ${e.name}`], { type: 'exit', id: e.name }, [`pvm exit set ${e.name} --rebind`],
@@ -860,7 +1100,7 @@ const ACT = {
     S.ui.view = 'vm';
     S.ui.vm = l.vm;
     S.ui.vmTab = 'overview';
-    S.ui.drawer = true;
+    S.ui.drawer = !!l.failTask;
     S.ui.openTask = l.failTask || null;
     dropCard(l);
     renderAll();
@@ -897,12 +1137,21 @@ const CHG = {
     if (el.dataset.scope === 'vmset') { vmSetDraft(getVm(el.dataset.vm)).set[key] = v; renderView(); } else if (el.dataset.scope === 'cf') { S.ui.createForm.set[key] = v; patchCreate(); } else if (el.dataset.scope === 'dlg' && S.dlg) { S.dlg.form.set[key] = v; renderDlg(); }
   },
   cf: (el, v) => { S.ui.createForm[el.dataset.key] = v; renderView(); },
-  'cf-prog': (el, v) => { S.ui.createForm.progs[el.dataset.key] = v; patchCreate(); },
+  'cf-prog': (el, v) => { S.ui.createForm.progs[el.dataset.key] = v; renderView(); },
+  'cf-guide': (el, v) => {
+    const f = S.ui.createForm;
+    if (!el.checked) return;
+    f.set[el.dataset.key] = v;
+    f.kept = f.kept.filter((k) => k !== el.dataset.key);
+    guideByHand(f);
+    renderView();
+  },
   'vm-qemu': (el, v) => vmUseQemu(getVm(el.dataset.vm), v),
   'vm-avx': (el, v) => vmAvx(getVm(el.dataset.vm), v),
   defExit: (el, v) => setDefaultExit(v),
   'exit-tz': (el, v) => { const e = getExit(el.dataset.id); e.tz = v; exitSet(e, `--tz ${v}`, [`${e.name} 的时区`, `Time zone of ${e.name}`], () => toast(L(`${e.name} 的时区：${v === 'auto' ? `自动（${e.tzAuto}）` : v}`, `Time zone of ${e.name}: ${v === 'auto' ? `auto (${e.tzAuto})` : v}`))); },
   'exit-locale': (el, v) => { const e = getExit(el.dataset.id); e.locale = v; exitSet(e, `--locale ${v}`, [`${e.name} 的语言区域`, `Locale of ${e.name}`], () => toast(L(`${e.name} 的语言区域：${v === 'auto' ? `自动（${e.localeAuto}）` : v}`, `Locale of ${e.name}: ${v === 'auto' ? `auto (${e.localeAuto})` : v}`))); },
+  'test-opt': (el, v) => { testOpt(el.dataset.id)[el.dataset.key] = el.dataset.key === 'conc' ? Number(v) : v; },
   'exit-transport': (el, v) => { const e = getExit(el.dataset.id); e.transport = v; exitSet(e, `--transport ${v}`, [`${e.name} 的传输方式`, `Transport of ${e.name}`], () => toast(L(`${e.name} 改用 ${v === 'auto' ? '自动' : v.toUpperCase()}`, `${e.name} now uses ${v === 'auto' ? 'auto' : v.toUpperCase()}`))); },
   'exit-ipmode': (el, v) => { const e = getExit(el.dataset.id); e.ipMode = v; exitSet(e, `--ip-mode ${v}${v === 'dynamic' ? ` --ip-scope ${e.ipScope}` : ''}`, [`${e.name} 的 IP 漂移保护`, `IP drift protection of ${e.name}`], () => toast(L(`${e.name} 的 IP 漂移保护已更新`, `Updated IP drift protection of ${e.name}`))); },
   'exit-ipscope': (el, v) => { const e = getExit(el.dataset.id); e.ipScope = v; exitSet(e, `--ip-mode dynamic --ip-scope ${v}`, [`${e.name} 的 IP 漂移范围`, `IP drift scope of ${e.name}`], () => toast(L(`${e.name} 的范围已更新`, `Updated the scope of ${e.name}`))); },
@@ -912,6 +1161,9 @@ const CHG = {
   setting: (el, v) => {
     const key = el.dataset.key;
     D().settings[key] = v;
+    if (key === 'explorer') {
+      toast(v ? L('资源管理器的右键菜单里加入了“创建 PVM 工作区”', 'Explorer’s menu now has “Create PVM workspace”') : L('资源管理器的右键菜单里不再有“创建 PVM 工作区”', 'Explorer’s menu no longer has “Create PVM workspace”'));
+    }
     if (key === 'daemonLogin') {
       quickTask(v ? ['登录时启动守护进程', 'Start the daemon at sign-in'] : ['登录时不启动守护进程', 'Don’t start the daemon at sign-in'], null, [v ? 'pvm daemon install' : 'pvm daemon uninstall'], [['更新登录项', 'Updating the sign-in item', 500, ['ok']]]);
       renderChrome();
