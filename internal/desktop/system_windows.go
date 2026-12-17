@@ -166,10 +166,14 @@ func setAppAtLogin(on bool) error {
 	return k.SetStringValue(runValue, `"`+exe+`"`)
 }
 
-var explorerMenuKeys = []string{
-	`Software\Classes\Directory\shell\pvm.workspace`,
-	`Software\Classes\Directory\Background\shell\pvm.workspace`,
-}
+var (
+	pvmPrefsKey           = `Software\pvm`
+	explorerMenuPrefValue = "ExplorerMenu"
+	explorerMenuKeys      = []string{
+		`Software\Classes\Directory\shell\pvm.workspace`,
+		`Software\Classes\Directory\Background\shell\pvm.workspace`,
+	}
+)
 
 func explorerMenu() (bool, error) {
 	k, err := registry.OpenKey(registry.CURRENT_USER, explorerMenuKeys[0]+`\command`, registry.QUERY_VALUE)
@@ -187,7 +191,23 @@ func explorerMenu() (bool, error) {
 	return err == nil && strings.TrimSpace(val) != "", err
 }
 
+func writeExplorerMenuPref(on bool) error {
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, pvmPrefsKey, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer k.Close()
+	val := "0"
+	if on {
+		val = "1"
+	}
+	return k.SetStringValue(explorerMenuPrefValue, val)
+}
+
 func setExplorerMenu(on bool) error {
+	if err := writeExplorerMenuPref(on); err != nil {
+		return err
+	}
 	if !on {
 		for _, base := range explorerMenuKeys {
 			_ = registry.DeleteKey(registry.CURRENT_USER, base+`\command`)

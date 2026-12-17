@@ -11,6 +11,8 @@ import (
 	pvmBuildinfo "github.com/huangzheng2016/pvm/internal/buildinfo"
 )
 
+var releaseDownloadBase = "https://github.com/" + upgradeRepo + "/releases/download"
+
 func desktopReleaseAsset(kind string) (string, error) {
 	switch kind {
 	case "exe":
@@ -86,7 +88,7 @@ func cmdUpgradeDesktop(check bool, to, installer, outPath string, yes bool) int 
 		}
 		fmt.Printf("current: %s, latest: %s (%s: %s)\n", cur, tag, kind, asset)
 		if !available {
-			fmt.Println("already up to date")
+			fmt.Printf("already up to date with pvm (%s); if PVM Desktop is older, run: pvm upgrade --desktop --to %s\n", cur, tag)
 		} else if downloaded != "" {
 			fmt.Printf("already downloaded: %s\n", downloaded)
 		}
@@ -100,14 +102,14 @@ func cmdUpgradeDesktop(check bool, to, installer, outPath string, yes bool) int 
 				"data":   map[string]any{"current": cur, "latest": tag, "available": false, "downloaded_path": downloaded},
 			}))
 		}
-		fmt.Printf("current: %s, target: %s\nalready up to date\n", cur, tag)
+		fmt.Printf("current pvm: %s, target: %s\nalready up to date with pvm; if PVM Desktop is older, run: pvm upgrade --desktop --to %s\n", cur, tag, tag)
 		return 0
 	}
 	if !yes && !jsonOutput && !confirmAction(os.Stdin, os.Stdout, fmt.Sprintf("download verified PVM Desktop %s (%s) to %s?", tag, asset, dst)) {
 		return fatalf("aborted")
 	}
 
-	url := fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", upgradeRepo, tag, asset)
+	url := fmt.Sprintf("%s/%s/%s", releaseDownloadBase, tag, asset)
 	if !jsonOutput {
 		fmt.Printf("downloading %s...\n", url)
 	}
@@ -120,7 +122,7 @@ func cmdUpgradeDesktop(check bool, to, installer, outPath string, yes bool) int 
 	if err := downloadFile(client, url, staged); err != nil {
 		return fatalf("download: %v", err)
 	}
-	sumsURL := fmt.Sprintf("https://github.com/%s/releases/download/%s/SHA256SUMS", upgradeRepo, tag)
+	sumsURL := fmt.Sprintf("%s/%s/SHA256SUMS", releaseDownloadBase, tag)
 	sums := filepath.Join(tmp, "SHA256SUMS")
 	if err := downloadFile(client, sumsURL, sums); err != nil {
 		return fatalf("download sums: %v", err)

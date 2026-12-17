@@ -376,6 +376,15 @@ func TestActionArgv(t *testing.T) {
 	}
 	f.daemon.set("/v1/routes", `{"rules":[{"type":"domain-suffix","pattern":"example.com","action":"proxy","exit":"my-exit"},
 		{"type":"domain-suffix","pattern":"example.org","action":"proxy","exit":"noexit"}]}`)
+	prevVer := buildinfo.Version
+	buildinfo.Version = "v1.5.11"
+	t.Cleanup(func() { buildinfo.Version = prevVer })
+	if err := os.MkdirAll(f.app.p.Run, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.app.p.Run, "version-check.json"), []byte(`{"checked_at":"2026-12-17T00:00:00Z","latest":"v1.6.0"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	task := func(fn func() (Task, error)) func() error {
 		return func() error {
@@ -442,7 +451,7 @@ func TestActionArgv(t *testing.T) {
 		{"prune images", task(func() (Task, error) { return app.PruneImages(true) }), []string{"image prune -y"}, ""},
 		{"uninstall app", task(func() (Task, error) { return app.UninstallApp("dev1", "firefox", false, true) }), []string{"app uninstall dev1 firefox -y"}, ""},
 		{"upgrade cli", task(func() (Task, error) { return app.UpgradeCLI() }), []string{"upgrade -y"}, ""},
-		{"download desktop upgrade", task(func() (Task, error) { return app.DownloadDesktopUpgrade() }), []string{"upgrade --desktop -y"}, ""},
+		{"download desktop upgrade", task(func() (Task, error) { return app.DownloadDesktopUpgrade() }), []string{"upgrade --desktop --to v1.6.0 -y"}, ""},
 		{"remove exit", task(func() (Task, error) { return app.RemoveExit("my-exit", "noexit", true) }),
 			[]string{"route rm 1", "route rm 0", "route add proxy --domain-suffix example.com --via noexit", "route add proxy --domain-suffix example.org --via noexit", "exit rm my-exit"}, ""},
 		{"deploy exit", task(func() (Task, error) { return app.DeployExit("my-vps", "root@vps.example.com", "auto") }),
@@ -1719,5 +1728,32 @@ func TestRestartVMAndCreateTemplate(t *testing.T) {
 	}
 	if got := f.runner.argvs(); !slices.Equal(got, []string{"stop dev1", "start dev1 --no-wait"}) {
 		t.Fatalf("RestartVM ran %q", got)
+	}
+}
+
+func TestDownloadDesktopUpgradeRequiresNewerTag(t *testing.T) {
+	f := newFixture(t)
+	prevVer := buildinfo.Version
+	buildinfo.Version = "v1.6.0"
+	t.Cleanup(func() { buildinfo.Version = prevVer })
+
+	if _, err := f.app.DownloadDesktopUpgrade(); err == nil {
+		t.Fatal("expected error when no update cache exists")
+	}
+	if len(f.runner.calls) != 0 {
+		t.Fatalf("expected no task run, got %v", f.runner.calls)
+	}
+
+	if err := os.MkdirAll(f.app.p.Run, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.app.p.Run, "version-check.json"), []byte(`{"checked_at":"2026-12-17T00:00:00Z","latest":"v1.6.0"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.DownloadDesktopUpgrade(); err == nil {
+		t.Fatal("expected error when cached tag is not newer than desktop version")
+	}
+	if len(f.runner.calls) != 0 {
+		t.Fatalf("expected no task run, got %v", f.runner.calls)
 	}
 }
