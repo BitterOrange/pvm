@@ -38,7 +38,7 @@ env:
 
 jobs:
   release:
-    name: Release · resolve tag
+    name: Release · Resolve Tag
     # after Build and Release only for a tag it published
     if: >-
       github.event_name != 'workflow_run' ||
@@ -63,7 +63,7 @@ jobs:
           echo "checking $tag"
 
   install-sh:
-    name: ${{ matrix.label }} · install.sh
+    name: ${{ matrix.label }} · Install Script
     needs: release
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -96,7 +96,7 @@ jobs:
           "$pvm" qemu check --default
 
   windows:
-    name: Windows · NSIS & MSI installers
+    name: Windows · NSIS and MSI Installers
     needs: release
     runs-on: windows-2025
     timeout-minutes: 40
