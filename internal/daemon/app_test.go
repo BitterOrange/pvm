@@ -413,16 +413,16 @@ func TestAppConfigRoutes(t *testing.T) {
 		}
 		return strings.TrimSpace(rr.Body.String())
 	}
-	if got, want := call("GET", ""), `{"audio":"out","audio_silence":"skip","clipboard":"off","drop":false,"gpu":"off","keyring":"off","motion":"default","motion_mode":"system","render_cpus":2,"scale":1,"virgl":false,"virgl_next":false}`; got != want {
+	if got, want := call("GET", ""), `{"audio":"out","audio_silence":"skip","clipboard":"off","drop":false,"gpu":"off","keyring":"off","motion":"default","motion_mode":"system","notifications":false,"render_cpus":2,"scale":1,"virgl":false,"virgl_next":false}`; got != want {
 		t.Errorf("a vm without app state: %s, want %s", got, want)
 	}
 	// PUT also says whether a client, or pvm desktop's, is attached, to
 	// attach it again; with none, a new scale moves no window
-	set := call("PUT", `{"clipboard":"both","drop":true,"audio":"off","audio_silence":"send","render_cpus":0,"scale":1.25,"keyring":"host","gpu":"gl"}`)
-	if got := call("GET", ""); set != `{"attached":false,"audio":"off","audio_silence":"send","clipboard":"both","desktop_attached":false,"drop":true,"gpu":"gl","keyring":"host","motion":"default","motion_mode":"system","render_cpus":0,"scale":1.25,"virgl":false,"virgl_next":false}` || got != `{"audio":"off","audio_silence":"send","clipboard":"both","drop":true,"gpu":"gl","keyring":"host","motion":"default","motion_mode":"system","render_cpus":0,"scale":1.25,"virgl":false,"virgl_next":false}` {
+	set := call("PUT", `{"clipboard":"both","drop":true,"notifications":true,"audio":"off","audio_silence":"send","render_cpus":0,"scale":1.25,"keyring":"host","gpu":"gl"}`)
+	if got := call("GET", ""); set != `{"attached":false,"audio":"off","audio_silence":"send","clipboard":"both","desktop_attached":false,"drop":true,"gpu":"gl","keyring":"host","motion":"default","motion_mode":"system","notifications":true,"render_cpus":0,"scale":1.25,"virgl":false,"virgl_next":false}` || got != `{"audio":"off","audio_silence":"send","clipboard":"both","drop":true,"gpu":"gl","keyring":"host","motion":"default","motion_mode":"system","notifications":true,"render_cpus":0,"scale":1.25,"virgl":false,"virgl_next":false}` {
 		t.Errorf("after the change: GET %s, PUT answered %s", got, set)
 	}
-	if got := call("PUT", `{"render_cpus":4}`); got != `{"attached":false,"audio":"off","audio_silence":"send","clipboard":"both","desktop_attached":false,"drop":true,"gpu":"gl","keyring":"host","motion":"default","motion_mode":"system","render_cpus":4,"scale":1.25,"virgl":false,"virgl_next":false}` {
+	if got := call("PUT", `{"render_cpus":4}`); got != `{"attached":false,"audio":"off","audio_silence":"send","clipboard":"both","desktop_attached":false,"drop":true,"gpu":"gl","keyring":"host","motion":"default","motion_mode":"system","notifications":true,"render_cpus":4,"scale":1.25,"virgl":false,"virgl_next":false}` {
 		t.Errorf("render cpus 4: %s", got)
 	}
 	if got := call("PUT", `{"motion":"reduce"}`); !strings.Contains(got, `"motion":"reduce","motion_mode":"reduce"`) {
@@ -432,11 +432,11 @@ func TestAppConfigRoutes(t *testing.T) {
 		t.Errorf("motion default: %s", got)
 	}
 	// the defaults are not stored
-	if got := call("PUT", `{"audio_silence":"skip","scale":1,"gpu":"off"}`); !strings.Contains(got, `"audio_silence":"skip"`) || !strings.Contains(got, `"scale":1,`) || !strings.Contains(got, `"gpu":"off"`) {
-		t.Errorf("audio silence skip, scale 1, gpu off: %s", got)
+	if got := call("PUT", `{"notifications":false,"audio_silence":"skip","scale":1,"gpu":"off"}`); !strings.Contains(got, `"notifications":false`) || !strings.Contains(got, `"audio_silence":"skip"`) || !strings.Contains(got, `"scale":1,`) || !strings.Contains(got, `"gpu":"off"`) {
+		t.Errorf("notifications false, audio silence skip, scale 1, gpu off: %s", got)
 	}
-	if st, err := s.loadAppState("dev1"); err != nil || st.AudioSilence != "" || st.Scale != 0 || st.GPU != "" {
-		t.Errorf("stored audio silence %q, scale %v, gpu %q, %v; want the defaults left out", st.AudioSilence, st.Scale, st.GPU, err)
+	if st, err := s.loadAppState("dev1"); err != nil || st.Notifications || st.AudioSilence != "" || st.Scale != 0 || st.GPU != "" {
+		t.Errorf("stored notifications %v, audio silence %q, scale %v, gpu %q, %v; want the defaults left out", st.Notifications, st.AudioSilence, st.Scale, st.GPU, err)
 	}
 	if got := call("PUT", `{"scale":2}`); !strings.Contains(got, `"scale":2,`) {
 		t.Errorf("scale 2: %s", got)

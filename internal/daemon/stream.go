@@ -26,7 +26,8 @@ func validStreamTarget(target string) bool {
 	switch target {
 	case "clip:text", "clip:png", "clip:files", "clipout:files",
 		"clip:text:desktop", "clip:png:desktop", "clip:files:desktop", "clipout:files:desktop",
-		"drop:files", "drop:files:desktop":
+		"drop:files", "drop:files:desktop",
+		"notify", "notify:desktop":
 		return true
 	}
 	for _, prefix := range []string{"xpra:", "xpradesk:"} {

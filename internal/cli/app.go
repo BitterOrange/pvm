@@ -32,7 +32,7 @@ const appUsage = `[<vm>] <url> [--name ID] [--kiosk] [--no-attach] [--yes]
        pvm app install [<vm>] <id>... [--yes]
        pvm app stop [<vm>] [<id> | --all]
        pvm app attach [<vm>] [--yes]
-       pvm app config [<vm>] [--clipboard off|to-guest|to-host|both] [--drop on|off] [--audio off|out|both] [--audio-silence skip|send] [--render-cpus N] [--gpu off|gl] [--scale 1|1.25|1.5|2] [--keyring off|host] [--motion default|system|reduce|full]`
+       pvm app config [<vm>] [--clipboard off|to-guest|to-host|both] [--drop on|off] [--notifications on|off] [--audio off|out|both] [--audio-silence skip|send] [--render-cpus N] [--gpu off|gl] [--scale 1|1.25|1.5|2] [--keyring off|host] [--motion default|system|reduce|full]`
 
 type appView struct {
 	VM    string   `json:"vm"`
@@ -48,9 +48,10 @@ type appAttach struct {
 	Port         int     `json:"port"`
 	PasswordFile string  `json:"password_file"`
 	Title        string  `json:"title"`
-	Clipboard    string  `json:"clipboard"`
-	Drop         bool    `json:"drop"`
-	Audio        string  `json:"audio"`
+	Clipboard     string  `json:"clipboard"`
+	Drop          bool    `json:"drop"`
+	Notifications bool    `json:"notifications"`
+	Audio         string  `json:"audio"`
 	Scale        float64 `json:"scale"`
 	Connected    bool    `json:"connected"`
 	// Desktop is set for pvm desktop's server: the clipboard bridge then
@@ -209,10 +210,11 @@ func CmdApp(args []string) int {
 		fmt.Printf("xpra client started for %s\n", vmName)
 		return 0
 	case "config":
-		const usage = "[<vm>] [--clipboard off|to-guest|to-host|both] [--drop on|off] [--audio off|out|both] [--audio-silence skip|send] [--render-cpus N] [--gpu off|gl] [--scale 1|1.25|1.5|2] [--keyring off|host] [--motion default|system|reduce|full]"
+		const usage = "[<vm>] [--clipboard off|to-guest|to-host|both] [--drop on|off] [--notifications on|off] [--audio off|out|both] [--audio-silence skip|send] [--render-cpus N] [--gpu off|gl] [--scale 1|1.25|1.5|2] [--keyring off|host] [--motion default|system|reduce|full]"
 		fs := newFlagSet("app config", usage)
 		clip := fs.String("clipboard", "", "off, to-guest (host to vm), to-host (vm to host) or both")
 		drop := fs.String("drop", "", "on: files dropped on the vm's windows upload into ~/Downloads in the vm")
+		notifications := fs.String("notifications", "", "on: desktop notifications from apps in the vm appear on this host, prefixed with the vm name; or off")
 		audio := fs.String("audio", "", "out (vm sound on the host speakers), both (also the host microphone into the vm) or off")
 		silence := fs.String("audio-silence", "", "skip (default: no sound is sent while the vm plays none, which saves cpu) or send")
 		renderCPUs := fs.Int("render-cpus", -1, "vCPUs the renderers of Chromium and Electron apps may use (default 2; 0: no limit)")
@@ -223,7 +225,7 @@ func CmdApp(args []string) int {
 		if err := fs.Parse(flagsFirst(fs, args[1:])); err != nil {
 			return 2
 		}
-		if fs.NArg() > 1 || (*drop != "" && *drop != "on" && *drop != "off") {
+		if fs.NArg() > 1 || (*drop != "" && *drop != "on" && *drop != "off") || (*notifications != "" && *notifications != "on" && *notifications != "off") {
 			return fatalf("usage: pvm app config %s", usage)
 		}
 		body := map[string]any{}
@@ -232,6 +234,9 @@ func CmdApp(args []string) int {
 		}
 		if *drop != "" {
 			body["drop"] = *drop == "on"
+		}
+		if *notifications != "" {
+			body["notifications"] = *notifications == "on"
 		}
 		if *audio != "" {
 			body["audio"] = *audio
@@ -269,9 +274,10 @@ func CmdApp(args []string) int {
 			return fatalf("%v", err)
 		}
 		var out struct {
-			Clipboard    string  `json:"clipboard"`
-			Drop         bool    `json:"drop"`
-			Audio        string  `json:"audio"`
+			Clipboard     string  `json:"clipboard"`
+			Drop          bool    `json:"drop"`
+			Notifications bool    `json:"notifications"`
+			Audio         string  `json:"audio"`
 			AudioSilence string  `json:"audio_silence"`
 			RenderCPUs   int     `json:"render_cpus"`
 			Scale        float64 `json:"scale"`
@@ -296,6 +302,10 @@ func CmdApp(args []string) int {
 		if out.Drop {
 			dropS = "on"
 		}
+		notifS := "off"
+		if out.Notifications {
+			notifS = "on"
+		}
 		renderS := "no limit"
 		if out.RenderCPUs > 0 {
 			renderS = strconv.Itoa(out.RenderCPUs)
@@ -304,7 +314,7 @@ func CmdApp(args []string) int {
 		if out.Motion == "default" {
 			motionS += " (" + out.MotionMode + ")"
 		}
-		fmt.Printf("%s: clipboard %s, drop %s, audio %s, audio silence %s, render cpus %s, gpu %s, scale %s, keyring %s, motion %s\n", vmName, out.Clipboard, dropS, out.Audio, out.AudioSilence, renderS, out.GPU, strconv.FormatFloat(out.Scale, 'f', -1, 64), out.Keyring, motionS)
+		fmt.Printf("%s: clipboard %s, drop %s, notifications %s, audio %s, audio silence %s, render cpus %s, gpu %s, scale %s, keyring %s, motion %s\n", vmName, out.Clipboard, dropS, notifS, out.Audio, out.AudioSilence, renderS, out.GPU, strconv.FormatFloat(out.Scale, 'f', -1, 64), out.Keyring, motionS)
 		if out.Clipboard == "to-guest" || out.Clipboard == "both" {
 			fmt.Println("host clipboard content enters the vm when one of its windows comes to the front, and when you copy while it is there")
 		}
@@ -313,6 +323,9 @@ func CmdApp(args []string) int {
 		}
 		if out.Drop {
 			fmt.Println("files dropped on its windows upload into ~/Downloads in the vm; files the vm sends need your confirmation")
+		}
+		if out.Notifications {
+			fmt.Printf("notifications from apps in %s appear on this host, prefixed with [%s]\n", vmName, vmName)
 		}
 		if _, ok := body["render_cpus"]; ok {
 			fmt.Println("render cpus apply to apps started from now on")
@@ -375,6 +388,8 @@ func CmdApp(args []string) int {
 		return cmdAppClipboardBridge(p, args[1:])
 	case "__drop":
 		return cmdAppDrop(p, args[1:])
+	case "__notify":
+		return cmdAppNotify(p, args[1:])
 	}
 	return cmdAppStart(p, args)
 }
@@ -805,6 +820,30 @@ func startXpraClientAt(vm, client string, att appAttach) error {
 			return fmt.Errorf("start clipboard bridge: %w", err)
 		}
 		b.Process.Release()
+	}
+	if att.Notifications {
+		self, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		nargs := []string{"app", "__notify", vm, strconv.Itoa(c.Process.Pid)}
+		if att.Desktop {
+			nargs = append(nargs, "desktop")
+		}
+		nb := exec.Command(self, nargs...)
+		logName := "notify.log"
+		if att.Desktop {
+			logName = "notify-desktop.log"
+		}
+		if f, err := os.OpenFile(filepath.Join(filepath.Dir(att.PasswordFile), logName), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600); err == nil {
+			nb.Stdout, nb.Stderr = f, f
+			defer f.Close()
+		}
+		detachClient(nb)
+		if err := nb.Start(); err != nil {
+			return fmt.Errorf("start notification bridge: %w", err)
+		}
+		nb.Process.Release()
 	}
 	if att.Clipboard == "off" {
 		// otherwise copy and paste just do nothing, with no hint why

@@ -182,7 +182,7 @@ func (s *Server) handleDesktopXpra(w http.ResponseWriter, r *http.Request) {
 	connected := f.active.Load() > 0 && r.URL.Query().Get("force") != "1"
 	writeJSON(w, 200, appAttach{
 		Port: f.port(), PasswordFile: pw, Title: spec.Name + " desktop",
-		Clipboard: st.clipboard(), Drop: st.Drop, Audio: st.audio(), Scale: st.scale(),
+		Clipboard: st.clipboard(), Drop: st.Drop, Notifications: st.Notifications, Audio: st.audio(), Scale: st.scale(),
 		Connected: connected, Desktop: true,
 	})
 }

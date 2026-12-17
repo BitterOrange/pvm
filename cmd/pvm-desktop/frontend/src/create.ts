@@ -373,6 +373,7 @@ function request(): CreateRequest {
     app_config: {
       clipboard: changed("clipboard"),
       drop: changed("drop"),
+      notifications: "",
       audio: changed("audio"),
       audio_silence: changed("audio_silence"),
       keyring: changed("keyring"),

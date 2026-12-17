@@ -71,6 +71,8 @@ type appState struct {
 	Clipboard string `json:"clipboard,omitempty"`
 	// Drop lets files dropped on the VM's windows upload into it.
 	Drop bool `json:"drop,omitempty"`
+	// Notifications forwards guest org.freedesktop.Notifications to the host.
+	Notifications bool `json:"notifications,omitempty"`
 	// Audio is out (the default: VM sound plays on the host), both (the
 	// host microphone also reaches the VM) or off.
 	Audio string `json:"audio,omitempty"`
@@ -207,7 +209,7 @@ done
 
 // policy is the answer of the app config routes, with the defaults named.
 func (st *appState) policy() map[string]any {
-	return map[string]any{"clipboard": st.clipboard(), "drop": st.Drop, "audio": st.audio(), "audio_silence": st.audioSilence(), "render_cpus": st.renderCPUs(), "scale": st.scale(), "keyring": st.keyring(), "gpu": st.gpu()}
+	return map[string]any{"clipboard": st.clipboard(), "drop": st.Drop, "notifications": st.Notifications, "audio": st.audio(), "audio_silence": st.audioSilence(), "render_cpus": st.renderCPUs(), "scale": st.scale(), "keyring": st.keyring(), "gpu": st.gpu()}
 }
 
 // clipToGuest reports whether host clipboard content may enter the VM.
@@ -231,9 +233,10 @@ type appAttach struct {
 	Port         int    `json:"port"`
 	PasswordFile string `json:"password_file"`
 	Title        string `json:"title"`
-	Clipboard    string `json:"clipboard"`
-	Drop         bool   `json:"drop"`
-	Audio        string `json:"audio"`
+	Clipboard     string `json:"clipboard"`
+	Drop          bool   `json:"drop"`
+	Notifications bool   `json:"notifications"`
+	Audio         string `json:"audio"`
 	// Scale is the client's --desktop-scaling, 1 for none.
 	Scale float64 `json:"scale"`
 	// Connected is true while a client is attached or one was started in
@@ -1097,7 +1100,7 @@ func (s *Server) attachInfo(spec *vm.Spec, st *appState, f *streamForward, force
 		}
 		s.apps.pending[spec.Name] = time.Now()
 	}
-	return appAttach{Port: f.port(), PasswordFile: pw, Title: "@title@ [" + spec.Name + "]", Clipboard: st.clipboard(), Drop: st.Drop, Audio: st.audio(), Scale: st.scale(), Connected: connected}, nil
+	return appAttach{Port: f.port(), PasswordFile: pw, Title: "@title@ [" + spec.Name + "]", Clipboard: st.clipboard(), Drop: st.Drop, Notifications: st.Notifications, Audio: st.audio(), Scale: st.scale(), Connected: connected}, nil
 }
 
 func (s *Server) handleAppStart(w http.ResponseWriter, r *http.Request) {
@@ -1508,15 +1511,16 @@ func (s *Server) handleAppConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Clipboard    string   `json:"clipboard"`
-		Drop         *bool    `json:"drop"`
-		Audio        string   `json:"audio"`
-		AudioSilence string   `json:"audio_silence"`
-		RenderCPUs   *int     `json:"render_cpus"`
-		Scale        *float64 `json:"scale"`
-		Keyring      string   `json:"keyring"`
-		GPU          string   `json:"gpu"`
-		Motion       string   `json:"motion"`
+		Clipboard     string   `json:"clipboard"`
+		Drop          *bool    `json:"drop"`
+		Notifications *bool    `json:"notifications"`
+		Audio         string   `json:"audio"`
+		AudioSilence  string   `json:"audio_silence"`
+		RenderCPUs    *int     `json:"render_cpus"`
+		Scale         *float64 `json:"scale"`
+		Keyring       string   `json:"keyring"`
+		GPU           string   `json:"gpu"`
+		Motion        string   `json:"motion"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, fmt.Errorf("bad request: %v", err))
@@ -1543,6 +1547,9 @@ func (s *Server) handleAppConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Drop != nil {
 		st.Drop = *req.Drop
+	}
+	if req.Notifications != nil {
+		st.Notifications = *req.Notifications
 	}
 	if req.Audio != "" {
 		if !slices.Contains(audioModes, req.Audio) {
@@ -1671,6 +1678,20 @@ func (s *Server) handleAppConfigGet(w http.ResponseWriter, r *http.Request) {
 // clipout:<uid>:files, refused unless the VM's clipboard may reach the
 // host.
 func (s *Server) clipTarget(spec *vm.Spec, target string) (string, int, error) {
+	if target == "notify" || target == "notify:desktop" {
+		st, err := s.loadAppState(spec.Name)
+		if err != nil {
+			return "", 500, err
+		}
+		if !st.Notifications {
+			return "", 403, fmt.Errorf("notifications are off for %s; allow them with `pvm app config %s --notifications on`", spec.Name, spec.Name)
+		}
+		suffix := ""
+		if strings.HasSuffix(target, ":desktop") {
+			suffix = ":desktop"
+		}
+		return "notify:" + strconv.Itoa(spec.GuestUID) + suffix, 0, nil
+	}
 	if target == "drop:files" || target == "drop:files:desktop" {
 		st, err := s.loadAppState(spec.Name)
 		if err != nil {

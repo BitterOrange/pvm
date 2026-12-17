@@ -413,8 +413,8 @@ func TestActionArgv(t *testing.T) {
 		{"catalog window app", task(func() (Task, error) { return app.RunCatalogApp("dev1", "claude-desktop", false) }), []string{"app dev1 -- claude-desktop"}, ""},
 		{"files", task(func() (Task, error) { return app.OpenFiles("dev1", false) }), []string{"app dev1 -- thunar"}, ""},
 		{"app settings", task(func() (Task, error) {
-			return app.ConfigureApps("dev1", AppConfig{Clipboard: "both", Drop: "on", Audio: "off"})
-		}), []string{"app config dev1 --clipboard both --drop on --audio off"}, ""},
+			return app.ConfigureApps("dev1", AppConfig{Clipboard: "both", Drop: "on", Notifications: "on", Audio: "off"})
+		}), []string{"app config dev1 --clipboard both --drop on --notifications on --audio off"}, ""},
 		{"app settings, one", task(func() (Task, error) { return app.ConfigureApps("dev1", AppConfig{Drop: "off"}) }), []string{"app config dev1 --drop off"}, ""},
 		{"app settings, render cpus", task(func() (Task, error) { return app.ConfigureApps("dev1", AppConfig{RenderCPUs: "0"}) }), []string{"app config dev1 --render-cpus 0"}, ""},
 		{"app settings, audio silence", task(func() (Task, error) { return app.ConfigureApps("dev1", AppConfig{AudioSilence: "send"}) }), []string{"app config dev1 --audio-silence send"}, ""},
@@ -805,8 +805,8 @@ func TestCreateWorkspaceStartsAStoppedVM(t *testing.T) {
 func TestAppSettings(t *testing.T) {
 	f := newFixture(t)
 	for body, want := range map[string]AppConfig{
-		`{"clipboard":"off","drop":false,"audio":"out","audio_silence":"skip","render_cpus":2,"scale":1,"keyring":"off","gpu":"off"}`:    {Clipboard: "off", Drop: "off", Audio: "out", AudioSilence: "skip", RenderCPUs: "2", Scale: "1", Keyring: "off", GPU: "off"},
-		`{"clipboard":"both","drop":true,"audio":"off","audio_silence":"send","render_cpus":0,"scale":1.25,"keyring":"host","gpu":"gl"}`: {Clipboard: "both", Drop: "on", Audio: "off", AudioSilence: "send", RenderCPUs: "0", Scale: "1.25", Keyring: "host", GPU: "gl"},
+		`{"clipboard":"off","drop":false,"notifications":false,"audio":"out","audio_silence":"skip","render_cpus":2,"scale":1,"keyring":"off","gpu":"off"}`:    {Clipboard: "off", Drop: "off", Notifications: "off", Audio: "out", AudioSilence: "skip", RenderCPUs: "2", Scale: "1", Keyring: "off", GPU: "off"},
+		`{"clipboard":"both","drop":true,"notifications":true,"audio":"off","audio_silence":"send","render_cpus":0,"scale":1.25,"keyring":"host","gpu":"gl"}`: {Clipboard: "both", Drop: "on", Notifications: "on", Audio: "off", AudioSilence: "send", RenderCPUs: "0", Scale: "1.25", Keyring: "host", GPU: "gl"},
 	} {
 		f.daemon.set("/v1/vms/dev1/apps/config", body)
 		got, err := f.app.AppSettings("dev1")
