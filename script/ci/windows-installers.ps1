@@ -63,10 +63,17 @@ function Uninstalled() {
   for ($i = 0; $i -lt 120 -and ((Test-Path $Key) -or (Test-Path $Pvm)); $i++) { Start-Sleep 1 }
   Check 'program removed' (-not (Test-Path $Pvm))
   Check 'uninstall entry removed' (-not (Test-Path $Key))
+  if ($CheckExplorerMenu) {
+    Check 'Explorer menu removed' ((-not (Test-Path 'HKCU:\Software\Classes\Directory\shell\pvm.workspace')) -and (-not (Test-Path 'HKCU:\Software\Classes\Directory\Background\shell\pvm.workspace')))
+  }
 }
+$CheckExplorerMenu = [version](($Version.TrimStart('v') -split '-')[0]) -ge [version]'1.6.0'
 function Program($hm) {
   Check 'pvm, PVM Desktop and Xpra installed' (Installed)
   if (-not (Installed)) { return }
+  if ($CheckExplorerMenu) {
+    Check 'Explorer context menu registered' ((Test-Path 'HKCU:\Software\Classes\Directory\shell\pvm.workspace\command') -and (Test-Path 'HKCU:\Software\Classes\Directory\Background\shell\pvm.workspace\command'))
+  }
   Check "pvm version is $Version" ((Pvm $hm @('version') 30).Text -like "$Version*")
   $env:PVM_HOME = $hm
   $skillOut = & $Pvm skill | Out-String

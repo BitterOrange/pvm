@@ -64,10 +64,11 @@ func TestLoadValidation(t *testing.T) {
 	const good = "name: Dev\ndescription: d\nhomepage: https://example.com\nsource: official\nwindow: true\nstart: dev\n"
 	fsys := func(id, yaml, script string) fstest.MapFS {
 		return fstest.MapFS{
-			"prologue.sh":       {Data: []byte("set -e\n")},
-			id + "/app.yaml":    {Data: []byte(yaml)},
-			id + "/install.sh":  {Data: []byte(script)},
-			"unrelated-file.md": {Data: []byte("x")},
+			"prologue.sh":        {Data: []byte("set -e\n")},
+			id + "/app.yaml":     {Data: []byte(yaml)},
+			id + "/install.sh":   {Data: []byte(script)},
+			id + "/uninstall.sh": {Data: []byte("true\n")},
+			"unrelated-file.md":  {Data: []byte("x")},
 		}
 	}
 	list, err := load(fsys("dev", good, "true\n"))

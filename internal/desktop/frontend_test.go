@@ -102,7 +102,7 @@ func TestFrontendTypes(t *testing.T) {
 		reflect.TypeFor[AppConfig](), reflect.TypeFor[CreateRequest](), reflect.TypeFor[Resources](), reflect.TypeFor[AddExitRequest](),
 		reflect.TypeFor[CreateWorkspaceRequest](), reflect.TypeFor[ProgressStep](), reflect.TypeFor[Step](), reflect.TypeFor[Task](), reflect.TypeFor[TaskOutput](),
 		reflect.TypeFor[QEMUState](), reflect.TypeFor[QEMURecommended](), reflect.TypeFor[QEMUOfficial](), reflect.TypeFor[QEMUBuild](),
-		reflect.TypeFor[Subscription](), reflect.TypeFor[MihomoSource](), reflect.TypeFor[NodeHealth](), reflect.TypeFor[ExitTestRequest](), reflect.TypeFor[ImageRecord](),
+		reflect.TypeFor[Subscription](), reflect.TypeFor[MihomoSource](), reflect.TypeFor[NodeHealth](), reflect.TypeFor[ExitTestRequest](), reflect.TypeFor[ImageRecord](), reflect.TypeFor[DesktopUpgradeInfo](),
 	} {
 		_, block, ok := strings.Cut(string(data), "export interface "+typ.Name()+" {")
 		if !ok {

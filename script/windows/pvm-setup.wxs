@@ -71,6 +71,8 @@
          still stops before exit 0. -->
     <CustomAction Id="RemoveDesktopRun" Property="POWERSHELL" Execute="deferred" Impersonate="yes" Return="check"
                   ExeCommand="-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;Get-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction Ignore | Where-Object Property -contains 'pvm-desktop' | Remove-ItemProperty -Name 'pvm-desktop' -ErrorAction Stop; exit 0&quot;"/>
+    <CustomAction Id="RemoveExplorerMenu" Property="POWERSHELL" Execute="deferred" Impersonate="yes" Return="check"
+                  ExeCommand="-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;Remove-Item 'HKCU:\Software\Classes\Directory\shell\pvm.workspace','HKCU:\Software\Classes\Directory\Background\shell\pvm.workspace' -Recurse -Force -ErrorAction Ignore; exit 0&quot;"/>
 
     <InstallUISequence>
       <Custom Action="SetPvmHomeEnv" Sequence="985">NOT PVMHOME AND %PVM_HOME</Custom>
@@ -88,6 +90,7 @@
            added the PATH entry; it must not take that entry away. -->
       <Custom Action="RemoveUserPath" Sequence="3490">REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
       <Custom Action="RemoveDesktopRun" Sequence="3491">REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="RemoveExplorerMenu" Sequence="3492">REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
       <Custom Action="AddUserPath" Sequence="4010">NOT REMOVE~="ALL"</Custom>
       <InstallExecute Sequence="6500"/>
       <RemoveExistingProducts Sequence="6550"/>
@@ -117,6 +120,14 @@
       <Component Id="InstallState" Guid="5D2B9E47-81C3-4F6A-A0D8-6B1E3C7F9A25">
         <RegistryValue Root="HKCU" Key="Software\pvm\msi" Name="PvmHome" Type="string" Value="[PVMHOME]" KeyPath="yes"/>
       </Component>
+      <Component Id="ExplorerMenu" Guid="8C4F2A19-6E73-4D1B-9A82-5F0D3E7B4C61">
+        <RegistryValue Root="HKCU" Key="Software\Classes\Directory\shell\pvm.workspace" Name="MUIVerb" Type="string" Value="Create PVM workspace" KeyPath="yes"/>
+        <RegistryValue Root="HKCU" Key="Software\Classes\Directory\shell\pvm.workspace" Name="Icon" Type="string" Value="[INSTALLDIR]pvm-desktop.exe,0"/>
+        <RegistryValue Root="HKCU" Key="Software\Classes\Directory\shell\pvm.workspace\command" Type="string" Value="&quot;[INSTALLDIR]pvm-desktop.exe&quot; --workspace &quot;%V\.&quot;"/>
+        <RegistryValue Root="HKCU" Key="Software\Classes\Directory\Background\shell\pvm.workspace" Name="MUIVerb" Type="string" Value="Create PVM workspace"/>
+        <RegistryValue Root="HKCU" Key="Software\Classes\Directory\Background\shell\pvm.workspace" Name="Icon" Type="string" Value="[INSTALLDIR]pvm-desktop.exe,0"/>
+        <RegistryValue Root="HKCU" Key="Software\Classes\Directory\Background\shell\pvm.workspace\command" Type="string" Value="&quot;[INSTALLDIR]pvm-desktop.exe&quot; --workspace &quot;%V\.&quot;"/>
+      </Component>
     </DirectoryRef>
     <DirectoryRef Id="ProgramMenuFolder">
       <!-- A per-user shortcut cannot be its component's key path. -->
@@ -132,6 +143,7 @@
       <ComponentRef Id="DesktopShortcut"/>
       <ComponentRef Id="UserPath"/>
       <ComponentRef Id="InstallState"/>
+      <ComponentRef Id="ExplorerMenu"/>
       <ComponentGroupRef Id="XpraFiles"/>
     </Feature>
   </Product>

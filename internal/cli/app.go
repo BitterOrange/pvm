@@ -130,6 +130,8 @@ func CmdApp(args []string) int {
 		return 0
 	case "install":
 		return cmdAppInstall(p, args[1:])
+	case "uninstall":
+		return cmdAppUninstall(p, args[1:])
 	case "stop":
 		fs := newFlagSet("app stop", "[<vm>] [<id> | --all]")
 		all := fs.Bool("all", false, "stop every app in the vm")
@@ -1138,6 +1140,81 @@ func installApp(c *daemon.Client, vm, id string) error {
 			return nil
 		}
 	}
+}
+
+// uninstallApp removes one catalog app in the VM, streaming script output.
+func uninstallApp(c *daemon.Client, vm, id string) error {
+	resp, err := c.PostStream("/v1/vms/"+vm+"/apps/uninstall", map[string]any{"ids": []string{id}})
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if !jsonOutput {
+		fmt.Fprintf(os.Stderr, "uninstalling %s from %s...\n", id, vm)
+	}
+	dec := json.NewDecoder(resp.Body)
+	for {
+		var f struct {
+			Out   string `json:"out"`
+			Done  bool   `json:"done"`
+			Error string `json:"error"`
+		}
+		if err := dec.Decode(&f); err != nil {
+			return fmt.Errorf("uninstall %s from %s: %w", id, vm, err)
+		}
+		if f.Out != "" && !jsonOutput {
+			fmt.Fprintf(os.Stderr, "        | %s\n", f.Out)
+		}
+		if f.Done {
+			if f.Error != "" {
+				return fmt.Errorf("%s", f.Error)
+			}
+			return nil
+		}
+	}
+}
+
+func cmdAppUninstall(p *paths.Paths, args []string) int {
+	args = scanJSONFlag(args)
+	fs := newFlagSet("app uninstall", "[<vm>] <id>... [-y|--yes] [--json]")
+	yes := fs.Bool("y", false, "start a stopped vm without asking")
+	yesLong := fs.Bool("yes", false, "start a stopped vm without asking")
+	if err := fs.Parse(partitionFlags(args)); err != nil {
+		return 2
+	}
+	if fs.NArg() == 0 {
+		return failErr(fmt.Errorf("usage: pvm app uninstall [<vm>] <id>... [-y|--yes] [--json]"))
+	}
+	c, err := ensureDaemon(p)
+	if err != nil {
+		return failErr(err)
+	}
+	var catalog []catalogApp
+	if err := c.Get("/v1/apps/catalog", &catalog); err != nil {
+		return failErr(err)
+	}
+	vmName, list, err := splitInstallArgs(fs.Args(), catalog)
+	if err != nil {
+		return failErr(err)
+	}
+	if vmName, _, _, err = resolveVM(c, p, vmName); err != nil {
+		return failErr(err)
+	}
+	if err := vmUp(c, vmName, *yes || *yesLong); err != nil {
+		return failErr(err)
+	}
+	var removed []string
+	for _, a := range list {
+		if err := uninstallApp(c, vmName, a.ID); err != nil {
+			return failErr(err)
+		}
+		removed = append(removed, a.ID)
+	}
+	if jsonOutput {
+		return failErr(writeJSONOut(map[string]any{"status": "completed", "data": map[string]any{"vm": vmName, "uninstalled": removed}}))
+	}
+	fmt.Printf("uninstalled %s from %s\n", strings.Join(removed, ", "), vmName)
+	return 0
 }
 
 // prepareApp installs Xpra in the VM on first use, showing the
