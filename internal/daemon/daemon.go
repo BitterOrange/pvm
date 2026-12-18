@@ -1103,6 +1103,7 @@ func (s *Server) startVMWithProgress(ctx context.Context, spec *vm.Spec, tr *pro
 		if err := s.refreshSockets(spec); err != nil {
 			return nil, nil, err
 		}
+		s.powerHold(spec.Name, 2*time.Minute, reasonStart)
 		inst := s.instance(spec)
 		if err := inst.Start(); err != nil {
 			return nil, nil, err
