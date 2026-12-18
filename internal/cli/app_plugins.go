@@ -132,12 +132,17 @@ func cmdAppSource(p *paths.Paths, args []string) int {
 		return 0
 
 	case "sync":
-		if len(args) > 2 {
-			return failErr(fmt.Errorf("usage: pvm app source sync [<name>] [--json]"))
+		fs := newFlagSet("app source sync", "[<name>] [--via <exit|group|direct>] [--json]")
+		via := fs.String("via", "", "route source sync through an exit, exit group, split-rule group, or direct")
+		if err := fs.Parse(flagsFirst(fs, args[1:])); err != nil {
+			return 2
+		}
+		if fs.NArg() > 1 {
+			return failErr(fmt.Errorf("usage: pvm app source sync [<name>] [--via <exit|group|direct>] [--json]"))
 		}
 		name := ""
-		if len(args) == 2 {
-			name = args[1]
+		if fs.NArg() == 1 {
+			name = fs.Arg(0)
 		}
 		c, err := ensureDaemon(p)
 		if err != nil {
@@ -146,7 +151,10 @@ func cmdAppSource(p *paths.Paths, args []string) int {
 		var out struct {
 			Sources []apps.Source `json:"sources"`
 		}
-		if err := c.Post("/v1/apps/sources/sync", map[string]string{"name": name}, &out); err != nil {
+		if err := c.Post("/v1/apps/sources/sync", map[string]string{
+			"name": name,
+			"via":  strings.TrimSpace(*via),
+		}, &out); err != nil {
 			return failErr(err)
 		}
 		if jsonOutput {
@@ -204,15 +212,16 @@ func cmdAppPlugin(p *paths.Paths, args []string) int {
 		return 0
 
 	case "install":
-		fs := newFlagSet("app plugin install", "<id|file|url> [--key <key-or-file>] [--allow-unsigned] [--override] [--json]")
+		fs := newFlagSet("app plugin install", "<id|file|url> [--key <key-or-file>] [--allow-unsigned] [--override] [--via <exit|group|direct>] [--json]")
 		keyArg := fs.String("key", "", "OpenSSH public key string or path to .pub file")
 		allowUnsigned := fs.Bool("allow-unsigned", false, "allow installing an unsigned local .pvmapp archive")
 		override := fs.Bool("override", false, "replace a built-in app or plugin from another origin")
+		via := fs.String("via", "", "route remote plugin download through an exit, exit group, split-rule group, or direct")
 		if err := fs.Parse(flagsFirst(fs, args[1:])); err != nil {
 			return 2
 		}
 		if fs.NArg() != 1 {
-			return failErr(fmt.Errorf("usage: pvm app plugin install <id|file|url> [--key <key-or-file>] [--allow-unsigned] [--override] [--json]"))
+			return failErr(fmt.Errorf("usage: pvm app plugin install <id|file|url> [--key <key-or-file>] [--allow-unsigned] [--override] [--via <exit|group|direct>] [--json]"))
 		}
 		target := fs.Arg(0)
 		if !strings.HasPrefix(target, "https://") && !strings.HasPrefix(target, "http://") {
@@ -236,6 +245,7 @@ func cmdAppPlugin(p *paths.Paths, args []string) int {
 			"public_key":     pubKey,
 			"allow_unsigned": *allowUnsigned,
 			"override":       *override,
+			"via":            strings.TrimSpace(*via),
 		}, &out); err != nil {
 			return failErr(err)
 		}

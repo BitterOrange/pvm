@@ -1339,19 +1339,19 @@ func TestSecretsStayInTheBackend(t *testing.T) {
 var boundMethods = []string{
 	"AddAppSource", "AddExit", "AddMount", "AddShortcut", "AddWarpExit", "AppIcons", "AppPlugins", "AppSettings", "AppSources", "ApplyDesktopUpgrade", "AuditVM", "BakeImage", "CancelCreateVM", "Catalog", "CheckForUpgrade", "CheckQEMUAgain", "CheckVM",
 	"CleanQEMU", "ClearDefaultVM", "CloneWorkspace", "ConfigureApps", "CreateDefaults", "CreateExitInvite", "CreateJobs", "CreateRouteGroup", "CreateTemplate", "CreateVM", "CreateWorkspace", "DefaultExit", "DeleteVM", "DeployExit", "DesktopUpgrade", "Disk", "Doctor", "DownloadDesktopUpgrade", "EnableVirgl",
-	"EndLaunchCard", "ExitGroups", "Exits", "ExplainRoute", "ExportClientConfig", "ExportDiag", "FetchImage", "ImageRecords", "Images", "ImportMihomoExit", "ImportMihomoSubscription", "InstallAppPlugin", "InstallApps", "InstallQEMU", "InstallQEMUBuild",
-	"InstallQEMUFromFile", "InstalledApps", "LaunchCard", "MapPort", "MihomoNodeHealth", "MihomoNodes", "Mounts", "OpenDataFolder", "OpenFiles", "OpenTerminal", "OpenWorkspaceFiles",
+	"EndLaunchCard", "ExitGroups", "Exits", "ExplainRoute", "ExportClientConfig", "ExportDiag", "FetchImage", "ImageRecords", "Images", "ImportMihomoExit", "ImportMihomoSubscription", "InstallAppPlugin", "InstallAppPluginVia", "InstallApps", "InstallQEMU", "InstallQEMUBuild",
+	"InstallQEMUFromFile", "InstallQEMUVia", "InstalledApps", "LaunchCard", "MapPort", "MihomoNodeHealth", "MihomoNodes", "Mounts", "OpenDataFolder", "OpenFiles", "OpenTerminal", "OpenWorkspaceFiles",
 	"OpenWorkspaceFolder", "OpenWorkspaceTerminal", "PendingWorkspace", "PickFolder", "PickMihomoFile", "PickPluginPackage", "PickQEMUArchive", "PickSaveFile", "Ports", "PruneImages",
 	"QEMUBuilds", "QEMULeftovers", "QEMUPinned", "ReadMihomoNodes", "RemoveAppPlugin", "RemoveAppSource", "RemoveExit", "RemoveExitGroup", "RemoveImage", "RemoveMount", "RemoveQEMU", "RemoveRouteGroup", "RemoveShortcut", "RemoveSnapshot", "RemoveWorkspace", "ResizeVM", "RestartVM", "ResumeCreateVM", "RouteGroups", "RouteRules",
 	"RunApp", "RunCatalogApp", "RunWorkspaceApp", "SaveRouteGroup", "SaveRouteRules", "SaveSnapshot", "SetAppAtLogin", "SetDaemonAtLogin",
 	"SetDefaultExit", "SetDefaultImage", "SetDefaultVM", "SetExitGroup", "SetExitOptions", "SetExitTransport", "SetExplorerMenu", "SetMihomoChain", "SetMihomoUpdateEvery", "SetPower", "SetVMAutostart", "SetVMExit", "SetVMQEMU", "Settings", "Shortcuts", "Snapshot", "StartDaemon", "StartVM",
-	"State", "StopDaemon", "StopTask", "StopVM", "SyncAppSources", "SyncWorkspace", "TakeLaunches", "TestExit", "TestExitWith", "UninstallApp", "UnmapPort", "UpdateMihomoExit", "Upgrade", "UpgradeApps", "UpgradeCLI", "UseOfficialQEMU", "UseQEMU", "VMInstalledApps", "VMs",
+	"State", "StopDaemon", "StopTask", "StopVM", "SyncAppSources", "SyncAppSourcesVia", "SyncWorkspace", "TakeLaunches", "TestExit", "TestExitWith", "UninstallApp", "UnmapPort", "UpdateMihomoExit", "Upgrade", "UpgradeApps", "UpgradeCLI", "UseOfficialQEMU", "UseQEMU", "VMInstalledApps", "VMs",
 	"WatchCreateVM", "Workspaces",
 }
 
 // qemuMethods set up native QEMU, which is how the WSL page moves the app
 // to the native backend, so they work under every backend.
-var qemuMethods = []string{"CheckQEMUAgain", "CleanQEMU", "InstallQEMU", "InstallQEMUBuild", "InstallQEMUFromFile", "PickQEMUArchive", "QEMUBuilds",
+var qemuMethods = []string{"CheckQEMUAgain", "CleanQEMU", "InstallQEMU", "InstallQEMUBuild", "InstallQEMUFromFile", "InstallQEMUVia", "PickQEMUArchive", "QEMUBuilds",
 	"QEMULeftovers", "QEMUPinned", "RemoveQEMU", "UseOfficialQEMU", "UseQEMU"}
 
 func TestBoundMethods(t *testing.T) {

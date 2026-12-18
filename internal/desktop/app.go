@@ -174,6 +174,8 @@ type App struct {
 	running   map[int64]string // the titles of the tasks that have not ended
 	// stopping are the running tasks asked to stop after their step
 	stopping map[int64]bool
+	// stepCancels cancels the active subprocess of a cancellable single-step task.
+	stepCancels map[int64]context.CancelFunc
 	// createWatchers tracks daemon-owned create pipelines currently streamed
 	// into the UI; kept separate from running so closing PVM Desktop detaches
 	// without warning or stopping the daemon pipeline.
@@ -215,6 +217,7 @@ func New(p *paths.Paths, o Options) *App {
 		lostTimeout:    lostTimeout,
 		running:        map[int64]string{},
 		stopping:       map[int64]bool{},
+		stepCancels:    map[int64]context.CancelFunc{},
 		createWatchers: map[string]*createWatcher{},
 		createTaskVM:   map[int64]string{},
 		createApps:     map[string][]string{},

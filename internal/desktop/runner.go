@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 
 // command is one pvm invocation.
 type command struct {
+	ctx  context.Context
 	argv []string
 	dir  string
 	env  []string // added to the app's environment
@@ -121,7 +123,12 @@ func (r pvmRunner) run(c command, line func(string)) (int, error) {
 	if c.json {
 		argv = append(append([]string(nil), c.argv...), "--json")
 	}
-	cmd := exec.Command(path, argv...)
+	var cmd *exec.Cmd
+	if c.ctx != nil {
+		cmd = exec.CommandContext(c.ctx, path, argv...)
+	} else {
+		cmd = exec.Command(path, argv...)
+	}
 	cmd.Dir = c.dir
 	base := os.Environ()
 	if r.env != nil {

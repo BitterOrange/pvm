@@ -87,6 +87,10 @@ func one(argv ...string) []step {
 	return []step{{argv: argv, display: commandLine(argv...)}}
 }
 
+func oneCancellable(argv ...string) []step {
+	return []step{{argv: argv, display: commandLine(argv...), cancellable: true}}
+}
+
 // startStep starts a VM and follows it. The CLI's own wait is replaced
 // by the app's, so the stages show; a person runs the plain command.
 func startStep(name string) step {
@@ -841,7 +845,7 @@ func (a *App) TestExit(name string, speed bool) (Task, error) {
 	if speed {
 		argv = append(argv, "--speed")
 	}
-	return a.runTask("Test exit "+name, one(argv...)), nil
+	return a.runTask("Test exit "+name, oneCancellable(argv...)), nil
 }
 
 func (a *App) TestExitWith(name string, req ExitTestRequest) (Task, error) {
@@ -878,7 +882,7 @@ func (a *App) TestExitWith(name string, req ExitTestRequest) (Task, error) {
 		}
 		argv = append(argv, "--concurrency", strconv.Itoa(req.Concurrency))
 	}
-	return a.runTask("Test exit "+name, one(argv...)), nil
+	return a.runTask("Test exit "+name, oneCancellable(argv...)), nil
 }
 
 func (a *App) SetExitTransport(name, transport string) (Task, error) {
@@ -1236,7 +1240,7 @@ func (a *App) BakeImage(spec string, fresh bool) (Task, error) {
 	if fresh {
 		argv = append(argv, "--fresh")
 	}
-	return a.runTask("Bake image "+spec, one(argv...)), nil
+	return a.runTask("Bake image "+spec, oneCancellable(argv...)), nil
 }
 
 func (a *App) FetchImage(spec string) (Task, error) {
@@ -1246,7 +1250,7 @@ func (a *App) FetchImage(spec string) (Task, error) {
 	if _, err := image.Resolve(spec); err != nil {
 		return Task{}, err
 	}
-	return a.runTask("Fetch base image "+spec, one("image", "fetch", spec)), nil
+	return a.runTask("Fetch base image "+spec, oneCancellable("image", "fetch", spec)), nil
 }
 
 func (a *App) SetDefaultImage(spec string) (Task, error) {

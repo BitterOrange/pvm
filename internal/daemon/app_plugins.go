@@ -14,10 +14,25 @@ import (
 
 	"github.com/huangzheng2016/pvm/internal/agent"
 	"github.com/huangzheng2016/pvm/internal/apps"
+	"github.com/huangzheng2016/pvm/internal/hostegress"
 	"github.com/huangzheng2016/pvm/internal/image"
 	"github.com/huangzheng2016/pvm/internal/progress"
 	"github.com/huangzheng2016/pvm/internal/vm"
 )
+
+func (s *Server) appStoreWithVia(ctx context.Context, via string) (*apps.Store, func(), error) {
+	store := s.appStore()
+	via = strings.TrimSpace(via)
+	if via == "" || s == nil || s.P == nil {
+		return store, func() {}, nil
+	}
+	router, err := hostegress.Open(ctx, s.P, via)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open exit %q: %w", via, err)
+	}
+	store.HTTP = router.HTTPClient(2 * time.Minute)
+	return store, router.Close, nil
+}
 
 func (s *Server) handleAppSourceList(w http.ResponseWriter, r *http.Request) {
 	list, err := s.appStore().Sources()
@@ -64,11 +79,18 @@ func (s *Server) handleAppSourceRemove(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAppSourceSync(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name string `json:"name"`
+		Via  string `json:"via"`
 	}
 	if r.Body != nil {
 		_ = json.NewDecoder(r.Body).Decode(&req)
 	}
-	sources, err := s.appStore().SyncSource(r.Context(), strings.TrimSpace(req.Name))
+	store, cleanup, err := s.appStoreWithVia(r.Context(), req.Via)
+	if err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	defer cleanup()
+	sources, err := store.SyncSource(r.Context(), strings.TrimSpace(req.Name))
 	s.notifyState("app_source_sync")
 	if err != nil {
 		code := 502
@@ -91,12 +113,19 @@ func (s *Server) handleAppPluginInstall(w http.ResponseWriter, r *http.Request) 
 		PublicKey     string `json:"public_key"`
 		AllowUnsigned bool   `json:"allow_unsigned"`
 		Override      bool   `json:"override"`
+		Via           string `json:"via"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, fmt.Errorf("bad request: %v", err))
 		return
 	}
-	info, err := s.appStore().InstallPlugin(r.Context(), req.Target, req.PublicKey, req.AllowUnsigned, req.Override)
+	store, cleanup, err := s.appStoreWithVia(r.Context(), req.Via)
+	if err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	defer cleanup()
+	info, err := store.InstallPlugin(r.Context(), req.Target, req.PublicKey, req.AllowUnsigned, req.Override)
 	if err != nil {
 		code := 400
 		if strings.Contains(err.Error(), "pass --override") {

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/huangzheng2016/pvm/internal/apps"
 )
@@ -80,5 +81,87 @@ func TestAppPluginBindings(t *testing.T) {
 	}
 	if _, err := f.app.AddAppSource("bad", "http://example.com/index.json", pubStr); err == nil {
 		t.Fatal("expected non-https URL to fail")
+	}
+}
+
+func TestViaBindingsAndCancellableStopTask(t *testing.T) {
+	f := newFixture(t)
+	if tk, err := f.app.InstallQEMUVia("", "my-exit"); err != nil || !tk.OK {
+		t.Fatalf("InstallQEMUVia(default): %+v, %v", tk, err)
+	}
+	if tk, err := f.app.InstallQEMUVia("11.1.3-pvm1", "us-pool"); err != nil || !tk.OK {
+		t.Fatalf("InstallQEMUVia(tag): %+v, %v", tk, err)
+	}
+	if tk, err := f.app.SyncAppSourcesVia("official", "work-split"); err != nil || !tk.OK {
+		t.Fatalf("SyncAppSourcesVia: %+v, %v", tk, err)
+	}
+	if tk, err := f.app.InstallAppPluginVia("claude-desktop", "", false, false, "my-exit"); err != nil || !tk.OK {
+		t.Fatalf("InstallAppPluginVia: %+v, %v", tk, err)
+	}
+	want := []string{
+		"qemu install --use --via my-exit -y",
+		"qemu install 11.1.3-pvm1 --via us-pool -y",
+		"app source sync official --via work-split",
+		"app plugin install claude-desktop --via my-exit",
+	}
+	if got := f.runner.argvs(); !slices.Equal(got, want) {
+		t.Fatalf("argvs =\n%q\nwant\n%q", got, want)
+	}
+
+	if _, err := f.app.InstallQEMUVia("", "--bad"); err == nil {
+		t.Fatal("expected bad via to fail in InstallQEMUVia")
+	}
+	if _, err := f.app.SyncAppSourcesVia("", "--bad"); err == nil {
+		t.Fatal("expected bad via to fail in SyncAppSourcesVia")
+	}
+	if _, err := f.app.InstallAppPluginVia("claude-code", "", false, false, "--bad"); err == nil {
+		t.Fatal("expected bad via to fail in InstallAppPluginVia")
+	}
+
+	// Verify StopTask immediately cancels the context of a cancellable step.
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
+	f.runner.during = func(c command, _ func(string)) {
+		if c.ctx == nil {
+			t.Error("expected cancellable step to carry a non-nil context")
+			return
+		}
+		close(started)
+		<-c.ctx.Done()
+		close(cancelled)
+	}
+	done := make(chan Task, 1)
+	go func() {
+		tk, err := f.app.InstallAppPluginVia("claude-code", "", false, false, "my-exit")
+		if err != nil {
+			t.Errorf("InstallAppPluginVia error: %v", err)
+		}
+		done <- tk
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("cancellable step did not start")
+	}
+	f.app.runningMu.Lock()
+	var runningID int64
+	for id := range f.app.running {
+		runningID = id
+	}
+	f.app.runningMu.Unlock()
+	if runningID == 0 {
+		t.Fatal("no running task found")
+	}
+	if err := f.app.StopTask(runningID); err != nil {
+		t.Fatalf("StopTask(%d): %v", runningID, err)
+	}
+	select {
+	case <-cancelled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("StopTask did not cancel the active cancellable step context")
+	}
+	tk := <-done
+	if tk.OK || !strings.Contains(tk.Error, "cancelled") {
+		t.Fatalf("task = %+v, want cancelled failure", tk)
 	}
 }

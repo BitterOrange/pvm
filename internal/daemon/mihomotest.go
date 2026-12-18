@@ -1,12 +1,15 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -165,11 +168,13 @@ func (s *Server) testMihomoNodes(ctx context.Context, name string, opts mihomoTe
 }
 
 // runNodeTestOnGateway hands the test config to pvm-gateway, which runs a
-// short-lived core as nobody and measures each of its listeners.
+// short-lived core as nobody and measures each of its listeners. When no
+// cluster gateway exists yet (e.g. testing an exit before creating the first
+// VM), it runs the pinned host Mihomo binary locally instead.
 func (s *Server) runNodeTestOnGateway(ctx context.Context, cfg []byte, ports int, speed bool, concurrency int) ([]gateway.NodeTest, error) {
 	gw, clusterID, err := s.mihomoGateway()
 	if err != nil {
-		return nil, err
+		return s.runNodeTestOnHost(ctx, cfg, ports, speed, concurrency)
 	}
 	// an older pvm-gateway does not know the test
 	if cl := s.Clusters.Get(clusterID); cl != nil {
@@ -216,6 +221,66 @@ func (s *Server) runNodeTestOnGateway(ctx context.Context, cfg []byte, ports int
 		return nil, fmt.Errorf("read the node test: %w", err)
 	}
 	return res, nil
+}
+
+func (s *Server) runNodeTestOnHost(ctx context.Context, cfg []byte, ports int, speed bool, concurrency int) ([]gateway.NodeTest, error) {
+	if s.P == nil {
+		return nil, fmt.Errorf("no gateway VM is running and host runtime path is unavailable")
+	}
+	bin, err := mihomo.EnsureHostBinary(s.P.Runtime, nil, nil)
+	if err != nil {
+		return nil, fmt.Errorf("prepare host Mihomo core: %w", err)
+	}
+	dir, err := os.MkdirTemp("", "pvm-mihomo-test-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	cfgPath := filepath.Join(dir, "test.yaml")
+	if err := os.WriteFile(cfgPath, cfg, 0o600); err != nil {
+		return nil, err
+	}
+
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, bin, "-d", dir, "-f", cfgPath)
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("start host Mihomo core: %w", err)
+	}
+	defer func() {
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		_ = cmd.Wait()
+	}()
+
+	portList := make([]int, ports)
+	for i := range portList {
+		portList[i] = proxyimport.TestPortBase + i
+	}
+	addr := fmt.Sprintf("127.0.0.1:%d", portList[0])
+	deadline := time.Now().Add(15 * time.Second)
+	ready := false
+	for time.Now().Before(deadline) {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		conn, derr := net.DialTimeout("tcp", addr, 250*time.Millisecond)
+		if derr == nil {
+			conn.Close()
+			ready = true
+			break
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	if !ready {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = "listener did not become ready"
+		}
+		return nil, fmt.Errorf("host Mihomo core failed to start: %s", msg)
+	}
+	return gateway.TestNodesWithConcurrency(ctx, portList, speed, concurrency), nil
 }
 
 func lastLine(s string) string {

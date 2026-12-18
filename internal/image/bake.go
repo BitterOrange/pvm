@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -60,17 +61,21 @@ type BakeOptions struct {
 	FetchBase  bool      // download the base image if not cached
 	Tracker    *progress.Tracker
 	StepPrefix string // e.g. "image" when nested inside create
-	BuildCPUs  int
-	BuildMem   int
-	BuildDisk  int
-	Proxy      ProxyConfig
+	BuildCPUs        int
+	BuildMem         int
+	BuildDisk        int
+	Proxy            ProxyConfig
+	HTTPClient       *http.Client // optional custom HTTP client for FetchBase
+	RestrictNetwork  bool         // QEMU SLIRP restrict=on (fail-closed)
+	ReverseProxyAddr string       // host 127.0.0.1:port exposed to guest at 127.0.0.1:18080 via SSH -R
 }
 
 type sshRunner struct {
-	ctx  context.Context
-	key  string
-	port int
-	user string
+	ctx              context.Context
+	key              string
+	port             int
+	user             string
+	reverseProxyAddr string
 }
 
 func (r *sshRunner) context() context.Context {
@@ -103,7 +108,12 @@ func (r *sshRunner) args(extra ...string) []string {
 }
 
 func (r *sshRunner) runScript(script string, out io.Writer) error {
-	cmd := exec.CommandContext(r.context(), "ssh", r.args("sudo", "bash", "-s")...)
+	var args []string
+	if r.reverseProxyAddr != "" {
+		args = append(args, "-o", "ExitOnForwardFailure=yes", "-R", "127.0.0.1:18080:"+r.reverseProxyAddr)
+	}
+	args = append(args, r.args("sudo", "bash", "-s")...)
+	cmd := exec.CommandContext(r.context(), "ssh", args...)
 	cmd.Stdin = strings.NewReader(script)
 	cmd.Stdout = out
 	cmd.Stderr = out
@@ -161,7 +171,7 @@ func Bake(o *BakeOptions) (result *GoldenEntry, retErr error) {
 			return nil, fmt.Errorf("base image %s not found; run `pvm image fetch %s`", base, o.Spec)
 		}
 		baseSet := false
-		if _, err := FetchWithProgressContext(ctx, ref, o.P.Images, logOut, func(done, total int64, cached bool) {
+		if _, err := FetchWithClientContext(ctx, o.HTTPClient, ref, o.P.Images, logOut, func(done, total int64, cached bool) {
 			if o.Tracker == nil {
 				return
 			}
@@ -290,6 +300,9 @@ func Bake(o *BakeOptions) (result *GoldenEntry, retErr error) {
 		}
 	}
 	cfg := spec.QEMUConfig(o.P, o.Accel, "")
+	if o.RestrictNetwork {
+		cfg.Network.Restrict = true
+	}
 	instCfg := cfg
 	if !resuming {
 		instCfg = firstBootConfig(cfg)
@@ -327,7 +340,7 @@ func Bake(o *BakeOptions) (result *GoldenEntry, retErr error) {
 			return nil, fmt.Errorf("start build vm: %w", err)
 		}
 
-		r := &sshRunner{ctx: ctx, key: spec.SSHKeyPath(o.P), port: spec.SSHPort, user: spec.User}
+		r := &sshRunner{ctx: ctx, key: spec.SSHKeyPath(o.P), port: spec.SSHPort, user: spec.User, reverseProxyAddr: o.ReverseProxyAddr}
 		// TCG software emulation is extremely slow; build VM may take 20+ minutes to boot.
 		// Hardware acceleration is much faster and needs only 10 minutes.
 		sshTimeout := 10 * time.Minute
