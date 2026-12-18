@@ -109,11 +109,22 @@ func privacyChecks(p *paths.Paths, name string) []auditCheck {
 			exceptions++
 		}
 	}
+	if rg, isRG := cl.RuleGroups[via]; isRG {
+		for _, rule := range rg {
+			if rule.Action == rules.Direct || rule.Action == rules.Internal {
+				exceptions++
+			}
+		}
+	}
 	status = "ok"
-	if exceptions > 0 {
+	if exceptions > 0 || len(cl.Rules) > 0 {
 		status = "warn"
 	}
-	add("route_exceptions", status, fmt.Sprintf("%d explicit direct/internal rules; patterns withheld", exceptions))
+	if len(cl.Rules) > 0 {
+		add("route_exceptions", status, fmt.Sprintf("%d explicit direct/internal rules (%d deprecated legacy global rule(s) active; clear with `pvm route legacy clear -y`); patterns withheld", exceptions, len(cl.Rules)))
+	} else {
+		add("route_exceptions", status, fmt.Sprintf("%d explicit direct/internal rules; patterns withheld", exceptions))
+	}
 	add("runtime", "skipped", "local configuration only; live forwarding and tunnel-loss behavior not tested")
 	return checks
 }
@@ -194,8 +205,10 @@ func CmdDoctor(args []string) int {
 			}
 		}
 	}
+	legacyRules := 0
 	if store != nil {
 		for _, cl := range store.List() {
+			legacyRules += len(cl.Rules)
 			for name := range cl.VMs {
 				if known[name] == nil {
 					badMembers = append(badMembers, name)
@@ -219,6 +232,9 @@ func CmdDoctor(args []string) int {
 			detail = fmt.Sprintf("%d inconsistencies: %s", len(item.vms), strings.Join(item.vms, ", "))
 		}
 		checks = append(checks, auditCheck{item.name, status, detail})
+	}
+	if legacyRules > 0 {
+		checks = append(checks, auditCheck{"legacy_routes", "warn", fmt.Sprintf("%d deprecated legacy global rule(s) still active; they stop applying once cleared with `pvm route legacy clear -y`", legacyRules)})
 	}
 	checks = append(checks, hostDoctorChecks(p)...)
 	checks = append(checks, windowsDoctorChecks(p)...)

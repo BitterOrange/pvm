@@ -259,9 +259,7 @@ function drawFoot(): void {
 }
 
 function save(): void {
-  const from = was ?? [];
-  const want = draft.map((r) => ({ ...r }));
-  void act(["rules"], () => backend().SaveRouteRules(from, want)).then(load);
+  void act(["rules"], () => backend().ClearLegacyRouteRules(true)).then(load);
 }
 
 // The tester stays as it is built: its output keeps where it is scrolled

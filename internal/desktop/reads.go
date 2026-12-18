@@ -88,12 +88,13 @@ func vmState(in vmInfo) (state, stage, hint string) {
 
 // routes is the routing state of GET /v1/clusters.
 type routes struct {
-	VMExits     map[string]string       `json:"vm_exits"`
-	DefaultExit string                  `json:"default_exit"`
-	RuleGroups  map[string][]RouteRule  `json:"rule_groups"`
+	VMExits     map[string]string      `json:"vm_exits"`
+	DefaultExit string                 `json:"default_exit"`
+	RuleGroups  map[string][]RouteRule `json:"rule_groups"`
 	Rules       []struct {
 		Type    string `json:"type"`
 		Pattern string `json:"pattern"`
+		Action  string `json:"action"`
 		Exit    string `json:"exit"`
 	} `json:"rules"`
 }

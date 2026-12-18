@@ -96,11 +96,15 @@ func TestResumeAndCancelCreateVMCommands(t *testing.T) {
 	if err != nil || !tk.OK {
 		t.Fatalf("ResumeCreateVM = %+v, err=%v", tk, err)
 	}
-	ctk, err := f.app.CancelCreateVM("dev9")
+	ctk, err := f.app.CancelCreateVM("dev9", false)
 	if err != nil || !ctk.OK {
-		t.Fatalf("CancelCreateVM = %+v, err=%v", ctk, err)
+		t.Fatalf("CancelCreateVM(false) = %+v, err=%v", ctk, err)
 	}
-	want := []string{"create --resume dev9 --detach", "create --cancel dev9"}
+	dtk, err := f.app.CancelCreateVM("dev9", true)
+	if err != nil || !dtk.OK {
+		t.Fatalf("CancelCreateVM(true) = %+v, err=%v", dtk, err)
+	}
+	want := []string{"create --resume dev9 --detach", "create --cancel dev9", "create --cancel dev9 --delete"}
 	if got := f.runner.argvs(); !slices.Equal(got, want) {
 		t.Fatalf("ran %q, want %q", got, want)
 	}

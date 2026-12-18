@@ -21,7 +21,7 @@ type ruleView struct {
 }
 
 type routeListView struct {
-	Rules       []ruleView            `json:"rules"`
+	LegacyRules []ruleView            `json:"legacy_rules"`
 	RuleGroups  map[string][]ruleView `json:"rule_groups"`
 	VMExits     map[string]string     `json:"vm_exits"`
 	DefaultExit string                `json:"default_exit"`
@@ -77,20 +77,6 @@ func CmdRoute(args []string) int {
 			}
 			fmt.Fprintf(tw, "%s\t[terminal]\tany\t*\tblocked\t%s\n", g, exit.RouteNoExit)
 		}
-		for i, r := range v.Rules {
-			via := r.Exit
-			if r.Action == "internal" {
-				via = r.DNS
-				if via == "" {
-					via = "(host dns)"
-				}
-			}
-			action := string(r.Action)
-			if r.Action == "proxy" {
-				action = routeAction(r.Exit)
-			}
-			fmt.Fprintf(tw, "legacy\t%d\t%s\t%s\t%s\t%s\n", i, r.Type, r.Pattern, action, via)
-		}
 		for vm, via := range v.VMExits {
 			fmt.Fprintf(tw, "vm\t\t%s\t\t%s\t%s\n", vm, routeAction(via), via)
 		}
@@ -103,9 +89,32 @@ func CmdRoute(args []string) int {
 			fmt.Fprintf(tw, "paused\t\t%s\t\tegress\tblocked\n", target)
 		}
 		tw.Flush()
+		if len(v.LegacyRules) > 0 {
+			fmt.Println()
+			fmt.Println("Legacy global rules (deprecated; still active until cleared with `pvm route legacy clear -y`, after which they stop applying):")
+			ltw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+			fmt.Fprintln(ltw, "INDEX\tTYPE\tPATTERN\tACTION\tVIA")
+			for i, r := range v.LegacyRules {
+				via := r.Exit
+				if r.Action == "internal" {
+					via = r.DNS
+					if via == "" {
+						via = "(host dns)"
+					}
+				}
+				action := r.Action
+				if r.Action == "proxy" {
+					action = routeAction(r.Exit)
+				}
+				fmt.Fprintf(ltw, "%d\t%s\t%s\t%s\t%s\n", i, r.Type, r.Pattern, action, via)
+			}
+			ltw.Flush()
+		}
 		return 0
 	case "group":
 		return cmdRouteGroup(c, args[1:])
+	case "legacy":
+		return cmdRouteLegacy(c, args[1:])
 	case "pause", "resume":
 		if len(args) > 2 {
 			return fatalf("usage: pvm route %s [vm]", args[0])
@@ -143,9 +152,9 @@ func CmdRoute(args []string) int {
 		fmt.Printf("require-check for %s: %v\n", fs.Arg(0), out["require_check"])
 		return 0
 	case "add":
-		return fatalf("cluster-global `pvm route add` was replaced by named split-rule groups; create a group with `pvm route group create <group>`, add rules with `pvm route group add <group> ...`, and attach it with `pvm route <vm> --via <group>`")
+		return fatalf("cluster-global `pvm route add` was retired; create a split-rule group with `pvm route group create <group>`, add rules with `pvm route group add <group> ...`, and attach it with `pvm route <vm> --via <group>` (or clear remaining legacy global rules with `pvm route legacy clear -y`)")
 	case "rm":
-		return fatalf("cluster-global `pvm route rm` was replaced by named split-rule groups; use `pvm route group remove-rule <group> <index>` or `pvm route group rm <group>`")
+		return fatalf("cluster-global `pvm route rm` was retired; use `pvm route group remove-rule <group> <index>` or `pvm route group rm <group>`, or clear remaining legacy global rules all at once with `pvm route legacy clear -y`")
 	case "default":
 		fs := flag.NewFlagSet("route default", flag.ContinueOnError)
 		via := fs.String("via", "", "exit-node name, direct or noexit")
@@ -407,6 +416,38 @@ func cmdRouteGroup(c *daemon.Client, args []string) int {
 	}
 }
 
+func cmdRouteLegacy(c *daemon.Client, args []string) int {
+	if len(args) < 1 || args[0] != "clear" {
+		return fatalf("usage: pvm route legacy clear [-y]")
+	}
+	fs := flag.NewFlagSet("route legacy clear", flag.ContinueOnError)
+	yes := fs.Bool("y", false, "skip confirmation prompt")
+	yesLong := fs.Bool("yes", false, "skip confirmation prompt")
+	if err := fs.Parse(partitionFlags(args[1:])); err != nil || fs.NArg() != 0 {
+		return fatalf("usage: pvm route legacy clear [-y]")
+	}
+	confirmed := *yes || *yesLong
+	if !confirmed {
+		if !stdinIsTTY() {
+			return fatalf("refusing to clear legacy global rules without confirmation; pass -y (`pvm route legacy clear -y`)")
+		}
+		if !confirmAction(os.Stdin, os.Stderr, "Clear all deprecated legacy global rules? Once cleared, they stop applying.") {
+			return fatalf("aborted; pass -y to skip confirmation")
+		}
+	}
+	var out struct {
+		Cleared int `json:"cleared"`
+	}
+	if err := c.Delete("/v1/routes", &out); err != nil {
+		return fatalf("%v", err)
+	}
+	if jsonOutput {
+		return failErr(writeJSONOut(map[string]any{"status": "completed", "data": map[string]any{"cleared": out.Cleared}}))
+	}
+	fmt.Printf("cleared %d legacy global rule(s)\n", out.Cleared)
+	return 0
+}
+
 func routeUsage() int {
 	fmt.Fprintln(os.Stderr, `usage:
   pvm route ls
@@ -419,6 +460,7 @@ func routeUsage() int {
   pvm route group add <group> internal [--domain-suffix|--domain-prefix|--domain-keyword] <value> [--dns <host[:port]>] [--at N]
   pvm route group move <group> <from> <to>
   pvm route group remove-rule <group> <index>
+  pvm route legacy clear [-y]
   pvm route <vm> --via <exit|exit-group|rule-group|direct|noexit|default>
   pvm route default --via <exit|exit-group|rule-group|direct|noexit>
   every rule group ends in an immutable terminal noexit fallback; rule groups cannot nest other rule groups`)

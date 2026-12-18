@@ -398,11 +398,10 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/maps", s.handleMapAdd)
 	mux.HandleFunc("DELETE /v1/maps/{port}/{proto}", s.handleMapRemove)
 	mux.HandleFunc("GET /v1/routes", s.handleRouteList)
-	mux.HandleFunc("POST /v1/routes", s.handleRouteAdd)
+	mux.HandleFunc("DELETE /v1/routes", s.handleLegacyRoutesClear)
 	mux.HandleFunc("POST /v1/routes/default", s.handleDefaultRoute)
 	mux.HandleFunc("POST /v1/routes/pause", s.handleRoutePause(false))
 	mux.HandleFunc("POST /v1/routes/resume", s.handleRoutePause(true))
-	mux.HandleFunc("DELETE /v1/routes/{index}", s.handleRouteRemove)
 	mux.HandleFunc("POST /v1/route-groups", s.handleRouteGroupCreate)
 	mux.HandleFunc("PUT /v1/route-groups/{name}", s.handleRouteGroupSet)
 	mux.HandleFunc("DELETE /v1/route-groups/{name}", s.handleRouteGroupRemove)
@@ -741,6 +740,10 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	} else if !errors.Is(err, os.ErrNotExist) {
 		s.writeCreateErr(w, 500, req.Name, true, fmt.Errorf("inspect target VM directory: %w", err))
+		return
+	}
+	if s.hasCreateJob(req.Name) {
+		s.writeCreateErr(w, 409, req.Name, true, fmt.Errorf("vm %q has an unfinished creation; resume or cancel it first", req.Name))
 		return
 	}
 	if req.ShareMode == "" {
@@ -1540,6 +1543,112 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"stopped": spec.Name})
 }
 
+func (s *Server) deleteVMForCancel(name string) (bool, error) {
+	spec, err := s.getSpec(name)
+	if errors.Is(err, errVMNotFound) {
+		if cl := s.orphanMemberCluster(name); cl != nil {
+			s.cancelAgentInstall(name)
+			lock := qemu.LockVM(name)
+			lock.Lock()
+			defer lock.Unlock()
+			if _, lerr := vm.Load(s.P, name); !errors.Is(lerr, os.ErrNotExist) {
+				return false, fmt.Errorf("vm %q changed during delete; retry", name)
+			}
+			in := &qemu.Instance{StatePath: filepath.Join(s.P.VMDir(name), "run.json")}
+			if st, rerr := in.Running(); rerr != nil || st != nil {
+				return false, fmt.Errorf("vm %q has no vm.json but its QEMU may still be running (%s); stop that process, then retry", name, in.StatePath)
+			}
+			s.resetStages(name)
+			lockCtx, lockCancel := mapLockCtx()
+			defer lockCancel()
+			if lerr := s.mapMu.Lock(lockCtx); lerr != nil {
+				return false, fmt.Errorf("map lock: %v", lerr)
+			}
+			defer s.mapMu.Unlock()
+			if cerr := s.closeVMResources(name, cl); cerr != nil {
+				return false, fmt.Errorf("remove cluster state: %w", cerr)
+			}
+			var cleanupErr error
+			if s.isGatewayRunning(cl.ID) {
+				cleanupErr = errors.Join(s.removeLink(cl, name), s.pushBounded(cl.ID))
+			}
+			if derr := vm.Delete(s.P, name); derr != nil {
+				return false, derr
+			}
+			s.mu.Lock()
+			delete(s.vms, name)
+			s.mu.Unlock()
+			return true, cleanupErr
+		}
+		if _, statErr := os.Lstat(s.P.VMDir(name)); errors.Is(statErr, os.ErrNotExist) {
+			return false, nil
+		} else if statErr != nil {
+			return false, statErr
+		}
+		// Partial VM directory without vm.json or cluster membership.
+		lock := qemu.LockVM(name)
+		lock.Lock()
+		defer lock.Unlock()
+		in := &qemu.Instance{StatePath: filepath.Join(s.P.VMDir(name), "run.json")}
+		if st, rerr := in.Running(); rerr != nil || st != nil {
+			return false, fmt.Errorf("vm %q has no vm.json but its QEMU may still be running (%s)", name, in.StatePath)
+		}
+		if derr := vm.Delete(s.P, name); derr != nil {
+			return false, derr
+		}
+		s.resetStages(name)
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	s.cancelAgentInstall(spec.Name)
+	lock := qemu.LockVM(name)
+	lock.Lock()
+	defer lock.Unlock()
+	spec, err = vm.Load(s.P, spec.Name)
+	if err != nil {
+		return false, err
+	}
+	s.closeAppClients(spec)
+	if err := s.instance(spec).Stop(); err != nil {
+		return false, fmt.Errorf("cannot stop %s safely (%v); not deleting", name, err)
+	}
+	s.stopDesktopForward(name)
+	s.stopDesktopXpraForward(name)
+	s.stopAppForward(name)
+	s.invalidateAgent(name)
+	s.resetStages(name)
+	var cl *cluster.Cluster
+	if spec.Role != "gateway" && spec.ClusterID > 0 {
+		cl = s.Clusters.Get(spec.ClusterID)
+	}
+	lockCtx, lockCancel := mapLockCtx()
+	defer lockCancel()
+	if err := s.mapMu.Lock(lockCtx); err != nil {
+		return false, fmt.Errorf("map lock: %v; the vm is untouched", err)
+	}
+	defer s.mapMu.Unlock()
+	if err := s.closeVMResources(name, cl); err != nil {
+		return false, fmt.Errorf("remove cluster state: %w; VM files retained", err)
+	}
+	var cleanupErr error
+	if cl != nil && s.isGatewayRunning(cl.ID) {
+		cleanupErr = errors.Join(s.removeLink(cl, name), s.pushBounded(cl.ID))
+	}
+	if err := vm.Delete(s.P, name); err != nil {
+		return false, err
+	}
+	s.mu.Lock()
+	delete(s.vms, name)
+	s.mu.Unlock()
+	s.resetStages(name)
+	if cleanupErr != nil {
+		return true, fmt.Errorf("VM files and membership deleted, but gateway cleanup is incomplete: %w; run `pvm daemon restart` to reconcile gateway state", cleanupErr)
+	}
+	return true, nil
+}
+
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	spec, err := s.getSpec(name)
@@ -1588,7 +1697,7 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var cleanupErr error
-	if cl != nil {
+	if cl != nil && s.isGatewayRunning(cl.ID) {
 		cleanupErr = errors.Join(s.removeLink(cl, name), s.pushBounded(cl.ID))
 	}
 	if err := vm.Delete(s.P, name); err != nil {

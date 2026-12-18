@@ -48,20 +48,33 @@ type RouteGroup struct {
 	VMs     []string    `json:"vms"`
 }
 
+// RouteRules lists deprecated legacy global rules still active in the cluster
+// until cleared with ClearLegacyRouteRules.
 func (a *App) RouteRules() ([]RouteRule, error) {
 	if err := a.native(); err != nil {
 		return nil, err
 	}
 	var v struct {
-		Rules []RouteRule `json:"rules"`
+		LegacyRules []RouteRule `json:"legacy_rules"`
 	}
 	if err := a.daemon.Get("/v1/routes", &v); err != nil {
 		return nil, err
 	}
-	if v.Rules == nil {
-		v.Rules = []RouteRule{}
+	if v.LegacyRules == nil {
+		v.LegacyRules = []RouteRule{}
 	}
-	return v.Rules, nil
+	return v.LegacyRules, nil
+}
+
+// ClearLegacyRouteRules removes all deprecated legacy global rules at once.
+func (a *App) ClearLegacyRouteRules(confirmed bool) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if !confirmed {
+		return Task{}, errors.New("clearing legacy routing rules was not confirmed")
+	}
+	return a.runTask("Clear legacy routing rules", one("route", "legacy", "clear", "-y")), nil
 }
 
 var ruleTypes = []string{"domain-suffix", "domain-prefix", "domain-keyword", "cidr", "any"}
@@ -106,19 +119,6 @@ func (a *App) checkRule(r RouteRule) error {
 		return fmt.Errorf("unknown action %q", r.Action)
 	}
 	return nil
-}
-
-func ruleArgv(r RouteRule) []string {
-	argv := []string{"route", "add", r.Action, "--" + r.Type, r.Pattern}
-	switch r.Action {
-	case "proxy":
-		argv = append(argv, "--via", r.Exit)
-	case "internal":
-		if r.DNS != "" {
-			argv = append(argv, "--dns", r.DNS)
-		}
-	}
-	return argv
 }
 
 func groupRuleArgv(group string, r RouteRule) []string {
@@ -269,17 +269,26 @@ func (a *App) RemoveExitGroup(name, moveTo string, confirmed bool) (Task, error)
 	if err := checkExit(name); err != nil {
 		return Task{}, err
 	}
-	if !confirmed {
-		return Task{}, errors.New("removing exit group was not confirmed")
+	if _, err := exit.GetGroup(a.p.ExitGroupsFile(), name); err != nil {
+		return Task{}, fmt.Errorf("exit group %q does not exist", name)
 	}
 	rt, err := a.readRoutes()
 	if err != nil {
 		return Task{}, err
 	}
+	var legacy []string
+	for _, r := range rt.Rules {
+		if (r.Action == "" || r.Action == "proxy") && r.Exit == name {
+			legacy = append(legacy, r.Type+" "+r.Pattern)
+		}
+	}
+	if len(legacy) > 0 {
+		return Task{}, fmt.Errorf("exit group %s is still referenced by legacy global rules (%s); clear legacy global rules first with `pvm route legacy clear -y`", name, strings.Join(legacy, ", "))
+	}
 	var users []string
 	var steps []step
 	if rt.DefaultExit == name {
-		users = append(users, "the default route")
+		users = append(users, "the default exit")
 		steps = append(steps, one("route", "default", "--via", moveTo)...)
 	}
 	var vms []string
@@ -305,7 +314,9 @@ func (a *App) RemoveExitGroup(name, moveTo string, confirmed bool) (Task, error)
 		changed := false
 		for i, r := range moved {
 			if r.Action == "proxy" && r.Exit == name {
-				users = append(users, "rule group "+rg)
+				if !changed {
+					users = append(users, "rule group "+rg)
+				}
 				hasRuleRef = true
 				changed = true
 				if moveTo == exit.RouteDirect {
@@ -329,6 +340,12 @@ func (a *App) RemoveExitGroup(name, moveTo string, confirmed bool) (Task, error)
 		if err := a.checkViaTarget(moveTo, false, !hasRuleRef); err != nil {
 			return Task{}, err
 		}
+	}
+	if !confirmed {
+		if len(users) > 0 {
+			return Task{}, fmt.Errorf("removing exit group %s was not confirmed; it is still used by: %s", name, strings.Join(users, ", "))
+		}
+		return Task{}, fmt.Errorf("removing exit group %s was not confirmed", name)
 	}
 	steps = append(steps, one("exit", "group", "rm", name)...)
 	return a.runTask("Remove exit group "+name, steps), nil
@@ -522,49 +539,6 @@ func (a *App) RemoveRouteGroup(name, moveTo string, confirmed bool) (Task, error
 	}
 	steps = append(steps, one("route", "group", "rm", name)...)
 	return a.runTask("Remove rule group "+name, steps), nil
-}
-
-// SaveRouteRules turns the rules the page read (was) into want. A list
-// that changed since the page read it is refused rather than overwritten.
-func (a *App) SaveRouteRules(was, want []RouteRule) (Task, error) {
-	if err := a.native(); err != nil {
-		return Task{}, err
-	}
-	for _, r := range want {
-		if err := a.checkRule(r); err != nil {
-			return Task{}, err
-		}
-	}
-	now, err := a.RouteRules()
-	if err != nil {
-		return Task{}, err
-	}
-	if !slices.EqualFunc(now, was, sameRule) {
-		return Task{}, errors.New("the rules changed since this page read them; look at them again before saving")
-	}
-	steps := ruleSteps(was, want)
-	if len(steps) == 0 {
-		return Task{}, errors.New("the rules are unchanged")
-	}
-	return a.runTask("Save the routing rules", steps), nil
-}
-
-// ruleSteps turns rules was into want: `pvm route add` only appends, so
-// the rules from the first difference on are removed, last first, and
-// the rest of want added in order.
-func ruleSteps(was, want []RouteRule) []step {
-	first := 0
-	for first < len(was) && first < len(want) && sameRule(was[first], want[first]) {
-		first++
-	}
-	var steps []step
-	for i := len(was) - 1; i >= first; i-- {
-		steps = append(steps, one("route", "rm", strconv.Itoa(i))...)
-	}
-	for _, r := range want[first:] {
-		steps = append(steps, one(ruleArgv(r)...)...)
-	}
-	return steps
 }
 
 // ExplainRoute prints which rule or route a VM's traffic to target takes.

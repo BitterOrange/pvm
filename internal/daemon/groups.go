@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/huangzheng2016/pvm/internal/cluster"
 	"github.com/huangzheng2016/pvm/internal/exit"
@@ -156,8 +157,12 @@ func (s *Server) handleExitGroupRemove(w http.ResponseWriter, r *http.Request) {
 	s.routeMu.Lock()
 	defer s.routeMu.Unlock()
 	if cl := s.Clusters.Get(cluster.DefaultClusterID); cl != nil {
-		if refs := targetReferences(cl, name); len(refs) > 0 {
-			writeErr(w, 409, fmt.Errorf("exit group %q is in use by %s; move those routes first", name, refs[0]))
+		if refs, hasLegacy := targetReferences(cl, name); len(refs) > 0 {
+			if hasLegacy {
+				writeErr(w, 409, fmt.Errorf("exit group %q is in use by %s; move active routes and clear legacy global rules with `pvm route legacy clear -y` first", name, strings.Join(refs, ", ")))
+			} else {
+				writeErr(w, 409, fmt.Errorf("exit group %q is in use by %s; move those routes first", name, strings.Join(refs, ", ")))
+			}
 			return
 		}
 	}
@@ -169,11 +174,13 @@ func (s *Server) handleExitGroupRemove(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) clusterReferencesTarget(cl *cluster.Cluster, name string) bool {
-	return len(targetReferences(cl, name)) > 0
+	refs, _ := targetReferences(cl, name)
+	return len(refs) > 0
 }
 
-func targetReferences(cl *cluster.Cluster, name string) []string {
+func targetReferences(cl *cluster.Cluster, name string) ([]string, bool) {
 	var refs []string
+	hasLegacy := false
 	if cl.DefaultExit == name {
 		refs = append(refs, "cluster default route")
 	}
@@ -192,12 +199,12 @@ func targetReferences(cl *cluster.Cluster, name string) []string {
 	}
 	for _, r := range cl.Rules {
 		if r.Action == rules.Proxy && r.Exit == name {
-			refs = append(refs, "rule "+r.Pattern)
-			break
+			refs = append(refs, fmt.Sprintf("legacy global rule %s %s", r.Type, r.Pattern))
+			hasLegacy = true
 		}
 	}
 	sort.Strings(refs)
-	return refs
+	return refs, hasLegacy
 }
 
 func (s *Server) validateGroupRule(req routeRuleRequest) (rules.Rule, error) {
@@ -307,8 +314,12 @@ func (s *Server) handleRouteGroupRemove(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, 404, fmt.Errorf("rule group %q not found", name))
 		return
 	}
-	if refs := targetReferences(cl, name); len(refs) > 0 {
-		writeErr(w, 409, fmt.Errorf("rule group %q is in use by %s; move those routes first", name, refs[0]))
+	if refs, hasLegacy := targetReferences(cl, name); len(refs) > 0 {
+		if hasLegacy {
+			writeErr(w, 409, fmt.Errorf("rule group %q is in use by %s; move active routes and clear legacy global rules with `pvm route legacy clear -y` first", name, strings.Join(refs, ", ")))
+		} else {
+			writeErr(w, 409, fmt.Errorf("rule group %q is in use by %s; move those routes first", name, strings.Join(refs, ", ")))
+		}
 		return
 	}
 	prevRules, existed := cl.RuleGroups[name]

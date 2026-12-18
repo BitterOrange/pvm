@@ -101,12 +101,15 @@ pvm route dev1 --via my-exit
 pvm route default --via my-exit                       # every VM without its own route
 pvm route dev1 --via noexit                           # no external network; SSH and maps stay up
 pvm route dev1 --via default                          # follow the cluster default again
-pvm route add direct --domain-suffix example.com      # split routing
-pvm route add proxy --domain-suffix example.net --via noexit   # block a domain for every VM
+pvm route group create work-rules                     # named split-rule group (unmatched traffic is blocked)
+pvm route group add work-rules direct --domain-suffix example.com
+pvm route group add work-rules proxy --domain-suffix example.net --via noexit
+pvm route group add work-rules proxy --any --via my-exit
+pvm route dev1 --via work-rules                       # attach to one VM (or `pvm route default --via work-rules` for VMs following default)
 pvm route ls
 ```
 
-`direct`, `noexit` and `default` are route names, not exits, and no exit can take them. Only explicit `direct` and `internal` rules bypass the exit. Direct-routed VMs cannot reach the host LAN unless a rule allows it. To run your own exit, see [Deploy an exit on a VPS](#deploy-an-exit-on-a-vps).
+`direct`, `noexit` and `default` are route names, not exits, and no exit can take them. Split routing uses named rule groups; setting `pvm route default --via <group>` applies that rule group only to VMs following the cluster default, and any traffic unmatched by a rule group's rules is blocked. Only explicit `direct` and `internal` rules bypass the exit. Direct-routed VMs cannot reach the host LAN unless a rule allows it. To run your own exit, see [Deploy an exit on a VPS](#deploy-an-exit-on-a-vps).
 
 ### Checks and automation
 
