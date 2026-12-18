@@ -274,6 +274,7 @@ ufw route allow in on pvmexit1 out on eth0
 
 近期版本（全部版本见 [docs/release-notes](docs/release-notes)，每个版本的中文版为 `vX.Y.Z.zh-CN.md`）：
 
+- **v1.7.0**：经 OpenSSH ECDSA P-384（`sshsig`）签名的 `.pvmapp` 应用插件生态、远程软件源与按虚拟机应用升级；命名故障转移出口组（`pvm exit group`）、命名分流规则组（`pvm route group`）与停用全局规则编辑（`pvm route legacy clear -y`）；可断点续建的后台虚拟机创建（`--detach`、`--resume`、`--attach`、`--cancel --delete`）、全程走选定出口的创建流程与 PVM Desktop 横向多步创建向导；WHPX 网关与虚拟机并行冷启动、`--at-login` 后台 `eco` 网关预热与离坞电池 SLIRP 上行竞态修复；默认 `--scale 1` 的 HiDPI 客户机侧应用缩放、任务面板之上的提示条层级修复，以及 4 路并行发布打包 CI。
 - **v1.6.0**：按虚拟机隔离的通行密钥 / WebAuthn（`--passkeys host`，经 `/dev/uhid` 与 `pvm.stream` 提供虚拟 USB FIDO2 设备 `1209:F1D0`，宿主机生物识别/弹窗验证与加密保险库）；应用桌面通知转发至宿主机（`--notifications on|off`）；`pvm app` 支持多文件与文件夹拖放/复制；`pvm image list`/`rm`/`prune` 与 `pvm app uninstall`；并行 `pvm exit test`（WireGuard/TCP/UDP/ICMP 可达性，`--only` 筛选）并与 `--speed` 带宽测速分离；PVM Desktop 界面升级（创建向导功能设置、镜像管理页、分步进度/剩余时间/失败恢复、无抖动出口分协议与测速、可靠的 Desktop 自更新下载，以及跨 NSIS/MSI 升级保留的 Windows 资源管理器右键开关）。
 - **v1.5.11**：`11.1.3-pvm3` 上的 Windows 虚拟机在空闲后再次分配内存时不再卡死（daemon 在 Windows 上不再主动调整 balloon 目标，同时保持 `free-page-reporting=on`）；耗时操作（`image fetch`、`image build`、`create`、`start`、`app install`、`qemu install`、`job --follow`）显示每一步、步内进度与剩余时间，支持 `--json` 事件流，并在创建失败时给出对应的重试或恢复命令；Ubuntu golden 镜像烘焙 Firefox 所需的内容 snap，`pvm app` 在启动前检查 snap 插槽。
 - **v1.5.10**：设置为用虚拟机 GPU 绘制的 Chromium 和 Electron 应用，在虚拟机没有 virgl GPU 时改用软件绘制照常启动，不再拒绝；`pvm qemu use --vm --virgl` 让运行中的虚拟机从下次启动起获得 GPU，PVM Desktop 和 `pvm app config --gpu gl` 会在需要时询问。
@@ -293,7 +294,8 @@ ufw route allow in on pvmexit1 out on eth0
 
 高优先级：
 
-- `pvm app`：窗口更快（在客户机里缩放而不是在客户端缩放、共享内存、合成滚动）
+- `pvm app`：更快的窗口编码（`scroll` 滚动矢量复用、移除 `webp`、原生 `rgb32` 直发、放宽 `lz4` 无损阈值、AVX2 视频子区域、合成滚动、`ivshmem` 共享内存）
+- WHPX 在电池与非高性能电源计划下的冷启动提速（2 核网关并精简预建 PCIe 根端口、精简网关用户态、精简客户机启动服务）
 
 接下来：
 
