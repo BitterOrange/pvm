@@ -122,7 +122,17 @@ func TestExitRmRefusesExitGroupRuleGroupAndLegacyRule(t *testing.T) {
 }
 
 func TestRouteLegacyClearAndCreateCancelDeleteCLI(t *testing.T) {
-	home := t.TempDir()
+	var home string
+	if runtime.GOOS == "windows" {
+		home = t.TempDir()
+	} else {
+		var err error
+		home, err = os.MkdirTemp("/tmp", "pvmcli-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(home) })
+	}
 	t.Setenv("PVM_HOME", home)
 	p := paths.New(home)
 	if err := p.Ensure(); err != nil {
