@@ -13,7 +13,7 @@ const usage = `pvm %s — Proxied Virtual Machine: isolated VMs that reach the n
 usage: pvm <command> [args]
 
 vm:
-  create        create (and start) a vm
+  create        create (and start) a vm (--detach | --list | --attach <vm> | --resume <vm> | --cancel <vm> [--delete])
   clone         clone a stopped vm: pvm clone dev1 dev2 [--inherit-ports] [--no-start] [--no-wait]
   list|ls       list vms; STATUS is stopped, starting (<stage>), ready or failed (gateways: running)
   start|stop    start/stop a vm (start waits for provisioning; --no-wait returns early; stop needs the name)
@@ -76,6 +76,7 @@ network:
                 inspect: pvm route ls | pvm route explain dev1 example.com | pvm route legacy clear -y
   dns           inspect fake-ip mappings: pvm dns ls
   exit          manage exit nodes: add (--transport auto=probe&pick fastest) | add-warp | set | ls | rm | test [--only P,...] [--speed]
+                exit groups (ordered failover): pvm exit group ls | set <group> <exit1> <exit2>... | rm <group>
                 add cloudflare warp: pvm exit add-warp my-warp
                 set up a vps over ssh and add it: pvm exit deploy my-exit --ssh root@vps.example.com [--user-mode]
                 join an exit with an invite: pvm exit add my-exit --invite <pvmx1:...|->
@@ -116,7 +117,7 @@ common choices:
   transports    udp (default, wireguard) | tcp (wireguard over tcp; pvm exits only)
   providers     pvm-exit | cloudflare warp (udp only)
   nat backends  auto | nft | iptables | userspace (no root; icmp via ping socket)
-  route via     direct | noexit | <exit-name>  (for example: my-exit)
+  route via     direct | noexit | <exit-name> | <exit-group> | <rule-group>  (for example: my-exit)
   backend       auto | native | wsl (windows only; PVM_BACKEND or config.yaml backend)
 
 create options:
@@ -141,6 +142,10 @@ create options:
   --keyring M   app login keyring: off or host (auto-unlocked from host password)
   --passkeys M  app virtual FIDO2 passkey device: off or host (host-verified vault)
   -y, --yes     skip interactive functional settings prompts and accept defaults
+  --exit VIA    route the VM and creation downloads through an exit, exit group, rule group, direct, or noexit
+  --app ID      catalog app or plugin id to install once the VM is ready (repeatable or comma-separated)
+  --base        create from the plain base image (skip golden, no auto-bake)
+  --detach      start creation in the daemon background pipeline and return immediately
   --no-start    create disk and metadata without starting the vm
   --no-wait     return before cloud-init finishes
 

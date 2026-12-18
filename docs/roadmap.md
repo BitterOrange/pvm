@@ -6,11 +6,21 @@ Planned work for the next release of this fork. Items move to the release notes 
 
 Next in line, each written to be picked up on its own.
 
-- **`pvm app`: Xpra speed.** Measured on WHPX with Xpra 6.5.6 and the Windows client, the time goes to the number of pixels and to the app's own drawing. Xpra encodes at most 36 to 45 Mpx/s whatever the encoding; sending text losslessly (v1.5.2, v1.5.6) took text scrolling from about 11 to 19-24 fps, and default `--scale 1` now scales apps inside the guest on HiDPI hosts while keeping the client at 1:1. Remaining proposals, measured and adopted one at a time:
-  1. *Composited scrolling in Chromium apps.* Evaluate `--enable-prefer-compositing-to-lcd-text` and guest fontconfig so Chromium scrolls by moving layers instead of repainting them.
-  2. *mmap over ivshmem (follow-up with `pvm-qemu`).* Pixels go through shared memory instead of `pvm.stream`; requires adding a Windows named shared-memory backend and `ivshmem-plain` in `pvm-qemu` first.
+- **`pvm app`: Xpra encoding speed.** Measured on WHPX with PerfVM (AVX2), Xpra 6.5.6 and the Windows client, software drawing is no longer the main bottleneck in most apps; latency and stutter come primarily from per-frame pixel encoding, especially now that default `--scale 1` renders native HiDPI frames in the guest (`2.2-3.5 Mpx`, `9-14 MB` raw `BGRX` per frame) while treating same-host delivery like a bandwidth-constrained remote link. Proposals in recommended landing order (quick-win `xpra_start.py` / flag changes first, then app compositing, then zero-encoding shared memory), measured and adopted one at a time:
+  1. *Enable `scroll` encoding.* Add `scroll` to `--encodings` (`internal/daemon/app.go`) and benchmark Xpra's line-hash scroll detection under PerfVM AVX2 so scrolling sends motion vectors (`BitBlt` on the client) for the 85-95% shifted region and encodes only the newly exposed 5-15% edge strip instead of re-encoding the full window.
+  2. *Drop `webp` from lossy fallback.* Remove `webp` from `--encodings` and keep `jpeg` (`libjpeg-turbo` with AVX2) as the only lossy picture fallback, avoiding 55-65 ms `webp` encode spikes on mixed-content windows that inflate Xpra's adaptive `batch_delay`.
+  3. *Send native `rgb32` (`BGRX` + `lz4`) instead of `rgb24`.* Opaque X11 windows report `image_depth == 24` even though XShm pixels are 32-bpp `BGRX`, so `xpra_start.py` picks `rgb24` and pays a full-frame `BGRX -> RGB24` repack on the server plus an `RGB24 -> BGRX` unpack in the Windows GDI/Cairo (`--opengl=no`) client before frame acknowledgement; benchmark `rgb32` directly (`lz4` compresses the constant padding byte nearly for free over the 171 MB/s `pvm.stream`).
+  4. *Widen `_RGB_GOOD_RATIO` (`0.25 -> ~0.40-0.45`) and streamline `_lz4_ratio` sampling.* Over `pvm.stream` (171 MB/s), sending mixed text-and-image updates as `lz4`-compressed `rgb` up to ~0.40-0.45 ratio stays faster than lossy `jpeg` and eliminates the secondary 100-200 ms lossless auto-refresh re-encode after motion stops.
+  5. *Re-evaluate PerfVM AVX2 video subregions, `jpeg` tuning, and batch-delay cap.* `--video-encoders=none` predates PerfVM AVX2; benchmark `libjpeg-turbo` quality/chroma settings and Xpra video-subregion encoding (`x264` `ultrafast` `zerolatency`, paired with a single explicit client decoder so Windows client startup does not spend 4 s probing all decoders) for uncompressible animation/video regions (`ratio > 0.50`), and cap max batch delay so isolated slow frames do not throttle subsequent interaction.
+  6. *Composited scrolling in Chromium apps.* Evaluate `--enable-prefer-compositing-to-lcd-text` and guest fontconfig so Chromium scrolls by moving layers instead of repainting them.
+  7. *`mmap` over `ivshmem` (follow-up with `pvm-qemu`, zero encoding).* Pixels go through shared memory (`CreateFileMapping`-backed `ivshmem-plain` in `pvm-qemu` + Xpra `--mmap`) instead of `lz4`/`jpeg` encoding and `pvm.stream`, removing image encoding altogether.
 
-  Measure delivered fps as the window's `total_pixels` delta divided by its size (`xpra info`), never Chromium's own frame counter. Check GPU paths with `xpra screenshot`. Keep only proposals that gain and record numbers in [docs/design/app.md](design/app.md).
+  Measure delivered fps as the window's `total_pixels` delta divided by its size (`xpra info`), plus server encode time and client ack latency, never Chromium's own frame counter. Check GPU paths with `xpra screenshot`. Keep only proposals that gain and record numbers in [docs/design/app.md](design/app.md).
+
+- **WHPX cold-start speed on battery and balanced power plans.** Measured undocked on battery on an ASUS ROG Flow Z13 (2022) (`i9-12900H`, `whpx,kernel-irqchip=off`), cold-starting `dev1` with a stopped `pvm-gw1` took ~236 s before v1.7.0 because `startVMWithProgress` serialized `dev1` behind `pvm-gw1` (~114 s on 1 vCPU). Parallel gateway + user VM cold boot and `pvm daemon start --at-login` background `eco` gateway pre-warming shipped in v1.7.0. Remaining proposals, measured and adopted in order of payoff:
+  1. *2-vCPU gateway and fewer pre-created `pcie-root-port` devices.* Give gateways 2 vCPUs instead of 1 (the Windows load scheduler still parks idle gateways in `eco` on efficiency cores) and lower default `HotplugPorts` from 64 to a practical cluster bound (such as 16) to cut `kernel-irqchip=off` PCI enumeration, zstd initramfs decompression, and `udev` coldplug contention on battery clocks.
+  2. *Minimal gateway userspace.* Evaluate skipping OVMF/GRUB/heavy Ubuntu server units on `pvm-gw1` (which only runs the Linux kernel, `nft`/`ip`, and `pvm-gateway`).
+  3. *Leaner guest boot services and Windows start-window priority boost.* Mask virtualization-irrelevant boot units (`multipathd`, `plymouth-quit-wait`, `sysstat`, `ModemManager`) in gateway cloud-init and golden image baking, and evaluate raising QEMU to `ABOVE_NORMAL_PRIORITY_CLASS` during `reasonStart` holds on balanced/power-saver Windows power plans.
 
 ## Planned
 
@@ -31,7 +41,6 @@ Next in line, each written to be picked up on its own.
   - A tray icon with VM state.
   - Screens for snapshots, port maps, mounts and logs.
   - The WSL2 backend, which today only gets an explanation page.
-  - Frontend views for exit groups, drag-and-drop named split-rule groups, resumable create attachment, and app plugin sources/plugins.
 
 ## Candidates
 
