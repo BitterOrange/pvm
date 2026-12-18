@@ -492,9 +492,25 @@ func (s *Server) handleCreateJobResume(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, snap)
 }
 
+func (s *Server) hasCreateJob(name string) bool {
+	s.initCreatePipelines()
+	s.createMu.Lock()
+	defer s.createMu.Unlock()
+	return s.createRecords[name] != nil || s.createActive[name] != nil
+}
+
 func (s *Server) handleCreateJobCancel(w http.ResponseWriter, r *http.Request) {
 	s.initCreatePipelines()
 	name := r.PathValue("name")
+	deleteVM := r.URL.Query().Get("delete") == "1" || r.URL.Query().Get("delete") == "true"
+	if !deleteVM && r.ContentLength > 0 {
+		var body struct {
+			Delete bool `json:"delete"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err == nil {
+			deleteVM = body.Delete
+		}
+	}
 	s.createMu.Lock()
 	rec := s.createRecords[name]
 	active := s.createActive[name]
@@ -509,18 +525,39 @@ func (s *Server) handleCreateJobCancel(w http.ResponseWriter, r *http.Request) {
 		done := active.done
 		s.createMu.Unlock()
 		s.cancelAgentInstall(name)
+		// Wait until the pipeline goroutine actually exits so the caller is
+		// never told creation stopped while it is still mutating state or disk.
 		select {
 		case <-done:
-		case <-time.After(15 * time.Second):
+		case <-r.Context().Done():
+			writeErr(w, 499, fmt.Errorf("create job %q is still stopping; cancellation continues in background", name))
+			return
 		}
-		writeJSON(w, 200, map[string]any{"cancelled": name})
+		s.createMu.Lock()
+		s.removeCreateRecordLocked(name)
+		s.createMu.Unlock()
+	} else {
+		s.removeCreateRecordLocked(name)
+		s.createMu.Unlock()
+		s.notifyState("create_job_cancelled:" + name)
+	}
+	if !deleteVM {
+		writeJSON(w, 200, map[string]any{"cancelled": name, "deleted": false})
 		return
 	}
-	// Interrupted or failed checkpoint: discard without touching any existing VM.
-	s.removeCreateRecordLocked(name)
-	s.createMu.Unlock()
-	s.notifyState("create_job_cancelled:" + name)
-	writeJSON(w, 200, map[string]any{"cancelled": name})
+	// Premise: validateCreatePipeline refuses to start when VMDir(name) already
+	// exists, and handleCreate refuses while a create job/checkpoint exists for
+	// name, so any VM files or cluster membership present for name were created
+	// by this create job.
+	deleted, err := s.deleteVMForCancel(name)
+	if err != nil {
+		writeErr(w, 500, fmt.Errorf("create job %q was cancelled, but deleting VM %q failed (%v); remove it with `pvm rm %s -y`", name, name, err, name))
+		return
+	}
+	if deleted {
+		s.notifyState("vm_deleted:" + name)
+	}
+	writeJSON(w, 200, map[string]any{"cancelled": name, "deleted": deleted})
 }
 
 func (s *Server) runCreatePipeline(ctx context.Context, active *activeCreatePipeline, rec *CreateJobRecord, job *Job, isResume bool) {

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
-	"strconv"
 	"time"
 
 	"github.com/huangzheng2016/pvm/internal/cluster"
@@ -27,7 +26,7 @@ type routeRuleRequest struct {
 func (s *Server) handleRouteList(w http.ResponseWriter, r *http.Request) {
 	cl := s.Clusters.Get(cluster.DefaultClusterID)
 	out := map[string]any{
-		"rules":        []rules.Rule{},
+		"legacy_rules": []rules.Rule{},
 		"rule_groups":  map[string][]rules.Rule{},
 		"exit_groups":  []exit.Group{},
 		"vm_exits":     map[string]string{},
@@ -39,7 +38,7 @@ func (s *Server) handleRouteList(w http.ResponseWriter, r *http.Request) {
 	}
 	if cl != nil {
 		if cl.Rules != nil {
-			out["rules"] = cl.Rules
+			out["legacy_rules"] = cl.Rules
 		}
 		if cl.RuleGroups != nil {
 			out["rule_groups"] = cl.RuleGroups
@@ -95,41 +94,20 @@ func (s *Server) handleDefaultRoute(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"default_exit": via})
 }
 
-func (s *Server) handleRouteAdd(w http.ResponseWriter, r *http.Request) {
-	var req routeRuleRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, 400, err)
-		return
+func (s *Server) isGatewayRunning(clusterID int) bool {
+	cl := s.Clusters.Get(clusterID)
+	if cl == nil {
+		return false
 	}
-	rule := rules.Rule{Type: rules.Type(req.Type), Pattern: req.Pattern, Action: rules.Action(req.Action), Exit: req.Via, DNS: req.DNS}
-	switch rule.Action {
-	case rules.Direct:
-		rule.Exit, rule.DNS = "", ""
-	case rules.Proxy:
-		rule.DNS = ""
-		if err := s.checkRuleExit(rule.Exit); err != nil {
-			writeErr(w, 400, err)
-			return
-		}
-	case rules.Internal:
-		rule.Exit = ""
-		if rule.Type != rules.DomainSuffix && rule.Type != rules.DomainPrefix && rule.Type != rules.DomainKeyword {
-			writeErr(w, 400, fmt.Errorf("internal rules need a domain match type"))
-			return
-		}
-	default:
-		writeErr(w, 400, fmt.Errorf("unknown action %q", rule.Action))
-		return
-	}
-	eng, err := rules.NewEngine("", nil)
+	gw, err := s.getSpec(cl.Gateway)
 	if err != nil {
-		writeErr(w, 500, err)
-		return
+		return false
 	}
-	if err := eng.Add(rule); err != nil {
-		writeErr(w, 400, err)
-		return
-	}
+	st, err := s.instance(gw).Running()
+	return err == nil && st != nil
+}
+
+func (s *Server) handleLegacyRoutesClear(w http.ResponseWriter, r *http.Request) {
 	s.routeMu.Lock()
 	defer s.routeMu.Unlock()
 	if _, err := s.Clusters.Ensure(cluster.DefaultClusterID); err != nil {
@@ -137,40 +115,23 @@ func (s *Server) handleRouteAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	previous := s.Clusters.Get(cluster.DefaultClusterID)
-	idx, err := s.Clusters.AddRule(cluster.DefaultClusterID, rule)
-	if err != nil {
-		writeErr(w, 500, err)
-		return
+	cleared := len(previous.Rules)
+	if cleared > 0 {
+		if err := s.Clusters.SetRules(cluster.DefaultClusterID, nil); err != nil {
+			writeErr(w, 500, err)
+			return
+		}
+		if s.isGatewayRunning(cluster.DefaultClusterID) {
+			if err := s.pushGatewayConfig(cluster.DefaultClusterID); err != nil {
+				writeErr(w, 500, rollbackRoute("legacy rules clear", err, func() error {
+					return s.Clusters.SetRules(cluster.DefaultClusterID, previous.Rules)
+				}, func() error { return s.pushGatewayConfig(cluster.DefaultClusterID) }))
+				return
+			}
+		}
 	}
-	if err := s.pushGatewayConfig(cluster.DefaultClusterID); err != nil {
-		writeErr(w, 500, rollbackRoute("rule", err, func() error {
-			return s.Clusters.SetRules(cluster.DefaultClusterID, previous.Rules)
-		}, func() error { return s.pushGatewayConfig(cluster.DefaultClusterID) }))
-		return
-	}
-	writeJSON(w, 201, map[string]any{"index": idx, "rule": rule})
-}
-
-func (s *Server) handleRouteRemove(w http.ResponseWriter, r *http.Request) {
-	idx, err := strconv.Atoi(r.PathValue("index"))
-	if err != nil {
-		writeErr(w, 400, fmt.Errorf("bad index"))
-		return
-	}
-	s.routeMu.Lock()
-	defer s.routeMu.Unlock()
-	previous := s.Clusters.Get(cluster.DefaultClusterID)
-	if err := s.Clusters.RemoveRule(cluster.DefaultClusterID, idx); err != nil {
-		writeErr(w, 404, err)
-		return
-	}
-	if err := s.pushGatewayConfig(cluster.DefaultClusterID); err != nil {
-		writeErr(w, 500, rollbackRoute("rule removal", err, func() error {
-			return s.Clusters.SetRules(cluster.DefaultClusterID, previous.Rules)
-		}, func() error { return s.pushGatewayConfig(cluster.DefaultClusterID) }))
-		return
-	}
-	writeJSON(w, 200, map[string]any{"removed": idx})
+	s.notifyState("routes")
+	writeJSON(w, 200, map[string]any{"cleared": cleared})
 }
 
 // The caller holds routeMu across the initial state change, gateway push,

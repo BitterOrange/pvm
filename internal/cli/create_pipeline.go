@@ -163,17 +163,29 @@ func cmdCreateList(c *daemon.Client) int {
 	return 0
 }
 
-func cmdCreateCancel(c *daemon.Client, name string) int {
+func cmdCreateCancel(c *daemon.Client, name string, deleteVM bool) int {
 	if err := vm.ValidateName(name); err != nil {
 		return failErr(err)
 	}
-	if err := c.Post("/v1/create-jobs/"+url.PathEscape(name)+"/cancel", nil, nil); err != nil {
+	path := "/v1/create-jobs/" + url.PathEscape(name) + "/cancel"
+	if deleteVM {
+		path += "?delete=1"
+	}
+	var resp struct {
+		Cancelled string `json:"cancelled"`
+		Deleted   bool   `json:"deleted"`
+	}
+	if err := c.Post(path, nil, &resp); err != nil {
 		return failErr(err)
 	}
 	if jsonOutput {
-		return failErr(writeJSONOut(map[string]any{"status": "completed", "data": map[string]any{"cancelled": name}}))
+		return failErr(writeJSONOut(map[string]any{"status": "completed", "data": map[string]any{"cancelled": name, "deleted": resp.Deleted}}))
 	}
-	fmt.Printf("cancelled create job %s\n", name)
+	if resp.Deleted {
+		fmt.Printf("cancelled create job %s and deleted VM\n", name)
+	} else {
+		fmt.Printf("cancelled create job %s\n", name)
+	}
 	return 0
 }
 

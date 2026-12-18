@@ -376,6 +376,7 @@ func CmdCreate(args []string) int {
 	attach := fs.Bool("attach", false, "attach to a running daemon creation pipeline (Ctrl+C detaches without cancelling)")
 	resume := fs.Bool("resume", false, "resume an interrupted or failed daemon creation pipeline")
 	cancel := fs.Bool("cancel", false, "cancel a running daemon creation pipeline or discard a saved checkpoint")
+	deleteOnCancel := fs.Bool("delete", false, "with --cancel, also delete the partially created VM")
 	listJobs := fs.Bool("list", false, "list active, interrupted, and failed daemon creation pipelines")
 	bare := fs.Bool("base", false, "create from the plain base image (skip golden, no auto-bake)")
 	tz := fs.String("tz", "", "guest timezone (IANA, e.g. America/Los_Angeles; default UTC)")
@@ -425,15 +426,18 @@ func CmdCreate(args []string) int {
 		}
 		return cmdCreateList(c)
 	}
+	if *deleteOnCancel && !*cancel {
+		return fatalf("--delete is only valid with --cancel")
+	}
 	if *cancel {
 		if *name == "" {
-			return fatalf("usage: pvm create --cancel <name>")
+			return fatalf("usage: pvm create --cancel <name> [--delete]")
 		}
 		c, err := ensureDaemon(p)
 		if err != nil {
 			return failErr(err)
 		}
-		return cmdCreateCancel(c, *name)
+		return cmdCreateCancel(c, *name, *deleteOnCancel)
 	}
 	if *attach {
 		if *name == "" {

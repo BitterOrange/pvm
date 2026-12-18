@@ -900,11 +900,9 @@ func (a *App) SetExitTransport(name, transport string) (Task, error) {
 	return a.runTask("Change transport of "+name+" to "+transport, one("exit", "set", name, "--transport", transport)), nil
 }
 
-// RemoveExit removes exit name. `pvm exit rm` does not look at who uses
-// the exit, so the default route, the VMs routed through it on their own
-// and the rules naming it move to moveTo first: another exit, direct or
-// noexit. A running VM restarts to change its route, so confirmed must
-// be set; without it the refusal names the users for the page to show.
+// RemoveExit removes exit name. All references (exit groups, legacy global
+// rules, default route, VM routes, and rule groups) are checked upfront before
+// running any command so removal never leaves a half-migrated state.
 func (a *App) RemoveExit(name, moveTo string, confirmed bool) (Task, error) {
 	if err := a.native(); err != nil {
 		return Task{}, err
@@ -915,13 +913,25 @@ func (a *App) RemoveExit(name, moveTo string, confirmed bool) (Task, error) {
 	if _, err := exit.LoadEntry(a.exitsDir(), name); err != nil {
 		return Task{}, fmt.Errorf("exit %q is not registered", name)
 	}
+	groups, err := exit.GroupsReferencing(a.p.ExitGroupsFile(), name)
+	if err != nil {
+		return Task{}, err
+	}
+	if len(groups) > 0 {
+		return Task{}, fmt.Errorf("exit %s is still a member of exit group(s) %s; update or remove the group first with `pvm exit group set|rm`", name, strings.Join(groups, ", "))
+	}
 	rt, err := a.readRoutes()
 	if err != nil {
 		return Task{}, err
 	}
-	rules, err := a.RouteRules()
-	if err != nil {
-		return Task{}, err
+	var legacy []string
+	for _, r := range rt.Rules {
+		if (r.Action == "" || r.Action == "proxy") && r.Exit == name {
+			legacy = append(legacy, r.Type+" "+r.Pattern)
+		}
+	}
+	if len(legacy) > 0 {
+		return Task{}, fmt.Errorf("exit %s is still referenced by legacy global rules (%s); clear legacy global rules first with `pvm route legacy clear -y`", name, strings.Join(legacy, ", "))
 	}
 	var users []string
 	var steps []step
@@ -940,19 +950,35 @@ func (a *App) RemoveExit(name, moveTo string, confirmed bool) (Task, error) {
 		users = append(users, "vm "+vm)
 		steps = append(steps, one("route", vm, "--via", moveTo)...)
 	}
-	moved := slices.Clone(rules)
-	for i, r := range moved {
-		if r.Action == "proxy" && r.Exit == name {
-			users = append(users, "rule "+r.Type+" "+r.Pattern)
-			// a proxy rule cannot go direct; a direct rule does
-			if moveTo == exit.RouteDirect {
-				moved[i].Action, moved[i].Exit = "direct", ""
-			} else {
-				moved[i].Exit = moveTo
+	var rgNames []string
+	for rg := range rt.RuleGroups {
+		rgNames = append(rgNames, rg)
+	}
+	slices.Sort(rgNames)
+	hasRuleRef := false
+	for _, rg := range rgNames {
+		was := rt.RuleGroups[rg]
+		moved := slices.Clone(was)
+		changed := false
+		for i, r := range moved {
+			if r.Action == "proxy" && r.Exit == name {
+				if !changed {
+					users = append(users, "rule group "+rg)
+				}
+				hasRuleRef = true
+				changed = true
+				// a proxy rule cannot go direct; a direct rule does
+				if moveTo == exit.RouteDirect {
+					moved[i].Action, moved[i].Exit = "direct", ""
+				} else {
+					moved[i].Exit = moveTo
+				}
 			}
 		}
+		if changed {
+			steps = append(steps, groupRuleSteps(rg, was, moved)...)
+		}
 	}
-	steps = append(steps, ruleSteps(rules, moved)...)
 	if len(users) > 0 {
 		if moveTo == "" {
 			return Task{}, fmt.Errorf("exit %s is still used by: %s; choose where they go", name, strings.Join(users, ", "))
@@ -960,7 +986,7 @@ func (a *App) RemoveExit(name, moveTo string, confirmed bool) (Task, error) {
 		if moveTo == name {
 			return Task{}, fmt.Errorf("the users of %s cannot move to %s itself", name, name)
 		}
-		if err := a.checkVia(moveTo, false); err != nil {
+		if err := a.checkViaTarget(moveTo, false, !hasRuleRef); err != nil {
 			return Task{}, err
 		}
 	}

@@ -528,15 +528,20 @@ func (a *App) WatchCreateVM(name string) (Task, error) {
 }
 
 // CancelCreateVM cancels a running daemon creation pipeline or discards an
-// interrupted/failed checkpoint for name.
-func (a *App) CancelCreateVM(name string) (Task, error) {
+// interrupted/failed checkpoint for name, optionally deleting any VM created
+// by that pipeline.
+func (a *App) CancelCreateVM(name string, deleteVM bool) (Task, error) {
 	if err := a.native(); err != nil {
 		return Task{}, err
 	}
 	if err := checkVM(name); err != nil {
 		return Task{}, err
 	}
-	return a.runTask("Cancel create "+name, one("create", "--cancel", name)), nil
+	argv := []string{"create", "--cancel", name}
+	if deleteVM {
+		argv = append(argv, "--delete")
+	}
+	return a.runTask("Cancel create "+name, one(argv...)), nil
 }
 
 func (a *App) startAndWatchCreate(name string, r CreateRequest, argv []string) (Task, error) {
