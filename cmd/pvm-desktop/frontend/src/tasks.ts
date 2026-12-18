@@ -44,6 +44,8 @@ export function statusBadge(task: Task): HTMLElement {
 // again, with it the VM's page takes over.
 export interface CreateOffer {
   vm: string;
+  // resume goes on with the create the daemon kept, from where it failed.
+  resume?: () => void;
   // retry runs the same create again, while its request is kept.
   retry?: () => void;
   // resumes is true when the retry goes on in the build VM that was kept.
@@ -55,6 +57,17 @@ export interface CreateOffer {
 // The Create screen keeps the requests, so it makes the offer: it sets
 // this. This module cannot import it, as store.ts imports this one.
 export const failedCreate = { offer: (_task: Task): CreateOffer | null => null };
+
+// createName is the VM a create's task makes, as CreateVM, ResumeCreateVM
+// and WatchCreateVM title it, or "".
+export const createName = (task: Task): string => /^Create (\S+)$/.exec(task.title)?.[1] ?? "";
+
+// A create runs in the daemon, which cancels it as a whole: jobs.ts asks
+// first, and sets this.
+export const createJobs = { cancel: (_name: string): void => {} };
+
+// live is true while a task of this title runs.
+export const live = (title: string): boolean => [...entries.values()].some((e) => !e.task.done && e.task.title === title);
 
 // stepState is a step's state in words, with the time pvm expects it to
 // take from now or the time it took.
@@ -173,7 +186,10 @@ function panelView(entry: Entry): PanelView {
     },
     { size: "sm" },
   );
-  const stopRow = h("div", { class: "task-stop" }, stop, h("span", { class: "hint" }, t.tasks.stopHint));
+  // a create is cancelled as a whole, whatever step it is at
+  const creates = createName(entry.task);
+  const cancelCreate = creates !== "" && button(t.jobs.cancel, () => createJobs.cancel(creates), { size: "sm", label: t.jobs.cancelOf(creates) });
+  const stopRow = h("div", { class: "task-stop" }, cancelCreate || stop, h("span", { class: "hint" }, creates !== "" ? t.jobs.cancelHint : t.tasks.stopHint));
   const detail = h("div", { class: "task-detail", hidden: true }, steps, result, stopRow);
   const el = h("article", { class: "task" }, head, bar, detail);
   const rows: Row[] = [];
@@ -281,7 +297,7 @@ function panelView(entry: Entry): PanelView {
     fill.style.width = Math.round(most * 100) + "%";
     showTime(eta, task);
     // only steps that have not started can still be skipped
-    stopRow.hidden = task.done || task.steps.length - done - (at >= 0 ? 1 : 0) === 0;
+    stopRow.hidden = task.done || (creates === "" && task.steps.length - done - (at >= 0 ? 1 : 0) === 0);
     if (!asked) {
       stop.disabled = false;
       stop.textContent = t.tasks.stop;
@@ -303,7 +319,17 @@ function panelView(entry: Entry): PanelView {
         ),
       );
       const offer = failedCreate.offer(task);
-      if (offer?.retry) {
+      if (offer?.resume) {
+        result.append(
+          h("p", { class: "hint" }, ...t.jobs.resumeNote(h("strong", { lang: "en" }, offer.vm))),
+          h(
+            "div",
+            { class: "row-gap" },
+            button(t.jobs.resume, offer.resume, { kind: "primary", size: "sm", icon: "play", label: t.jobs.resumeOf(offer.vm) }),
+            offer.open && button(t.create.openVM(offer.vm), offer.open, { size: "sm", icon: "server" }),
+          ),
+        );
+      } else if (offer?.retry) {
         result.append(
           h("p", { class: "hint" }, ...t.create.retryNote(h("strong", { lang: "en" }, offer.vm)), offer.resumes && t.common.gap + t.create.retryResumes),
           h("div", { class: "row-gap" }, button(t.common.retry, offer.retry, { kind: "primary", size: "sm", icon: "refresh", label: t.create.retryOf(offer.vm) })),
@@ -317,7 +343,7 @@ function panelView(entry: Entry): PanelView {
       if (task.remaining.length > 0) {
         // Steps a retry runs, or steps of a VM that was never made, are
         // not for the user to run by hand.
-        const lead = offer?.retry ? t.create.retrySteps : task.can_retry_create ? t.common.notRunList : t.common.notRunSteps;
+        const lead = offer?.resume ? t.jobs.resumeSteps : offer?.retry ? t.create.retrySteps : task.can_retry_create ? t.common.notRunList : t.common.notRunSteps;
         result.append(h("p", { class: "hint" }, lead), h("div", { class: "cmd-list" }, ...task.remaining.map(command)));
       }
     }
@@ -375,6 +401,8 @@ const clear = button(
   { size: "sm", kind: "ghost" },
 );
 const close = iconButton("cross", "", () => setOpen(false, true), { small: true });
+// jobsSlot holds the creates that did not finish, which jobs.ts draws.
+export const jobsSlot = h("div", { class: "drawer-jobs", hidden: true });
 const runningHead = h("h3", { class: "drawer-group" });
 const noneRunning = h("p", { class: "hint" });
 const runningList = h("div", { class: "activity-tasks" });
@@ -387,7 +415,7 @@ export const panel = h(
   "aside",
   { class: "drawer", hidden: true, "aria-labelledby": "drawer-title", tabindex: -1 },
   h("div", { class: "drawer-head" }, title, clear, close),
-  h("div", { class: "drawer-body" }, runningHead, noneRunning, runningList, recentHead, recentList, intro),
+  h("div", { class: "drawer-body" }, jobsSlot, runningHead, noneRunning, runningList, recentHead, recentList, intro),
 );
 panel.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
