@@ -1387,20 +1387,9 @@ textarea {
 .page--measure .section > .callout {
   margin: 0;
 }
-/* The create form after the prototype: one column of blocks */
+/* The Create wizard keeps the measure of the prototype */
 .page--create .page-head {
   max-width: 980px;
-}
-/* the measure of the other pages; .form alone would hold it to 820px */
-.form.form--create {
-  max-width: 924px;
-  gap: 12px;
-}
-.form--create > .row-gap {
-  margin-top: 4px;
-}
-.form-grid--3 {
-  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
 }
 .check--two > span {
   display: flex;
@@ -1409,9 +1398,6 @@ textarea {
 .check--two small {
   color: var(--text-2);
   font-size: var(--fs-small);
-}
-.panel.panel--sunken {
-  background: var(--bg-sunken);
 }
 .check--switch {
   align-items: center;
@@ -1519,14 +1505,9 @@ textarea {
   flex-direction: column;
   gap: 2px;
 }
-/* The guide of the Create form's App settings: the ways to work as cards
-   to press, then each setting with its choices side by side, every choice
+/* The App settings of the Create wizard: the presets as cards to press,
+   and each setting of Custom with its choices side by side, every choice
    with a line about it */
-.guide {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
 /* four cards: two by two, or one column in a narrow window */
 .guide-presets,
 .feature-options[data-count="4"] {
@@ -1629,27 +1610,6 @@ textarea {
 }
 .feature-options[data-count="4"] {
   gap: 8px;
-}
-/* the lines fill the note, so that their buttons stand in one column */
-.guide-hint .callout > div {
-  flex: 1;
-  min-width: 0;
-}
-.guide-hint .callout ul {
-  margin: 6px 0 2px;
-}
-.guide-hint-line {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-}
-.guide-hint-line > span {
-  flex: 1 1 260px;
-  min-width: 0;
-}
-.guide-hint-line .btn {
-  margin-top: 0;
 }
 .plain-list {
   margin: 8px 0 0;
@@ -5619,4 +5579,460 @@ label.node {
 /* Settings: the buttons of an update, under what it found */
 .update-actions {
   margin-top: 4px;
+}
+
+/* The Create wizard -------------------------------------------------------- */
+/* The steps run along the top: the ones done are ticked, the one in view
+   is filled, and the two of Custom are dashed while a preset skips them.
+   The step itself slides in from the side the wizard moves to, and the
+   way on stays at the foot of the page. */
+.wiz {
+  gap: 14px;
+}
+.wiz-steps-list {
+  display: flex;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.wiz-step {
+  flex: 1 1 0;
+  min-width: max-content;
+  display: flex;
+}
+.wiz-step-btn {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 8px 2px 0;
+  border: 0;
+  border-top: 3px solid var(--border);
+  background: none;
+  color: var(--text-3);
+  font: 500 var(--fs-small) / 1.3 var(--font-ui);
+  white-space: nowrap;
+  text-align: left;
+  cursor: pointer;
+}
+.wiz-step-btn:disabled {
+  cursor: default;
+}
+.wiz-step-btn:not(:disabled):hover {
+  color: var(--text);
+}
+.wiz-step-num {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.wiz-step[data-state="done"] .wiz-step-btn {
+  border-top-color: var(--accent);
+  color: var(--text-2);
+}
+.wiz-step[data-state="done"] .wiz-step-num {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.wiz-step[data-state="current"] .wiz-step-btn {
+  border-top-color: var(--accent-solid);
+  color: var(--text);
+  font-weight: 600;
+}
+.wiz-step[data-state="current"] .wiz-step-num {
+  border-color: var(--accent-solid);
+  background: var(--accent-solid);
+  color: var(--on-accent);
+}
+.wiz-step[data-state="skipped"] .wiz-step-btn {
+  border-top-style: dashed;
+  color: var(--text-disabled);
+}
+.wiz-step[data-state="skipped"] .wiz-step-num {
+  border-style: dashed;
+}
+/* a narrow window names only the step in view */
+@media (max-width: 960px) {
+  .wiz-step {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .wiz-step[data-state="current"] {
+    flex: 1 0 auto;
+  }
+  .wiz-step:not([data-state="current"]) .wiz-step-name {
+    display: none;
+  }
+}
+.wiz-panel {
+  max-width: 924px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.wiz-panel[data-motion="next"] {
+  animation: pvm-from-right var(--dur-3) var(--ease-out);
+}
+.wiz-panel[data-motion="back"] {
+  animation: pvm-from-left var(--dur-3) var(--ease-out);
+}
+@keyframes pvm-from-right {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes pvm-from-left {
+  from {
+    opacity: 0;
+    transform: translateX(-28px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .wiz-panel[data-motion] {
+    animation-name: pvm-fade;
+  }
+}
+:root[data-motion="reduce"] .wiz-panel[data-motion] {
+  animation-name: pvm-fade;
+}
+.wiz-title {
+  margin: 0;
+  font: 600 var(--fs-heading) / var(--lh-tight) var(--font-ui-display);
+  outline: none;
+}
+.wiz-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.wiz-lede {
+  margin: 0;
+  max-width: 72ch;
+  color: var(--text-2);
+}
+.wiz-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+.wiz-subtitle {
+  margin: 0;
+  font: 600 var(--fs-body) / 1.35 var(--font-ui);
+}
+/* the way on, at the foot of the page: why it is held, if it is. It
+   covers the padding under it too, so nothing shows through there. */
+.wiz-foot {
+  position: sticky;
+  bottom: -28px;
+  z-index: 2;
+  margin: auto 0 -28px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 12px 0 28px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-app);
+}
+/* the presets two by two */
+.wiz .guide-presets {
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+}
+.wiz-why {
+  flex: 1 1 200px;
+  min-width: 0;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  text-align: right;
+}
+
+/* Choices of one: a route, a build, a system. The one picked is tinted,
+   and the test of the route picked sits under its card. */
+.choice-groups,
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.choice-groups {
+  gap: 16px;
+}
+.choice-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.choice-group-title {
+  margin: 0;
+  color: var(--text-2);
+  font: 600 var(--fs-small) / 1.3 var(--font-ui);
+}
+.choice {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
+}
+.choice:hover {
+  border-color: var(--border-strong);
+}
+.choice[data-chosen="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.choice-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  cursor: pointer;
+}
+.choice--get .choice-main {
+  cursor: default;
+}
+.choice-main > input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent-solid);
+}
+.choice-main:has(input:disabled) {
+  opacity: 0.6;
+  cursor: default;
+}
+.choice-icon,
+.wiz-offer-icon {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-md);
+  background: var(--neutral-soft);
+  color: var(--text-2);
+}
+.choice[data-chosen="true"] .choice-icon {
+  background: var(--surface);
+  color: var(--accent-text);
+}
+.choice-words {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.choice-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-weight: 600;
+}
+.choice-sub {
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  overflow-wrap: anywhere;
+}
+.choice > :not(.choice-main):not(.choice-test) {
+  margin: 0 14px 12px;
+}
+.choice-test {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--border);
+}
+.choice-test-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+.choice-test-sign {
+  display: inline-grid;
+  place-items: center;
+  color: var(--text-2);
+}
+.choice-test-text {
+  flex: 1 1 220px;
+  min-width: 0;
+  font-weight: 500;
+}
+.choice-test[data-state="done"] .choice-test-sign,
+.choice-test[data-state="done"] .choice-test-text {
+  color: var(--ok-text);
+}
+.choice-test[data-state="failed"] .choice-test-sign,
+.choice-test[data-state="failed"] .choice-test-text {
+  color: var(--danger-text);
+}
+.choice-test-error {
+  margin: 0;
+  color: var(--danger-text);
+  font: var(--fs-mono) / 1.45 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.wiz-log {
+  max-height: 150px;
+  border-radius: var(--r-md);
+  background: var(--term-bg);
+  color: var(--term-fg);
+}
+.wiz-offer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding: 12px 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-lg);
+}
+.wiz-offer-icon {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.wiz-offer-words {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* The apps: the sources' sync above, a card each, and under a card its
+   plugin's download as it runs */
+.wiz-sync {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--bg-sunken);
+}
+.wiz-sync > .hint {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.app-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.app-pick > .pick {
+  flex: 1;
+}
+.pick--app .plugin-icon {
+  width: 24px;
+  height: 24px;
+  font-size: 12px;
+}
+.pick-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--text-3);
+  font-size: var(--fs-small);
+}
+.app-get {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 0 4px;
+}
+.app-get > .hint,
+.app-get > .choice-test-error {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+/* What a preset sets, in short, on its card */
+.preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.preset-chip {
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  background: var(--neutral-soft);
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+  line-height: 1.6;
+}
+.preset[aria-pressed="true"] .preset-chip {
+  background: var(--surface);
+}
+
+/* The review: a row for each step, with the way back to it */
+.review-name {
+  max-width: 440px;
+}
+.review {
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+.review-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 170px) minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 16px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--border);
+}
+.review-row:first-child {
+  border-top: 0;
+}
+.review-row dt {
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  font-weight: 600;
+}
+.review-row dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.review-row dd .badge {
+  margin-left: 8px;
+}
+.review-row .preset-chips {
+  margin-top: 8px;
+}
+@media (max-width: 640px) {
+  .review-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .review-row dt {
+    grid-column: 1 / -1;
+  }
 }

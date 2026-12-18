@@ -189,7 +189,7 @@ function removePluginDialog(p: AppPlugin): void {
 }
 
 // glyph is an app's icon, or its first letter when the plugin has none.
-const glyph = (p: AppPlugin): HTMLElement =>
+export const glyph = (p: AppPlugin): HTMLElement =>
   p.icon !== ""
     ? h("img", { class: "plugin-icon", src: p.icon, alt: "" })
     : h("span", { class: "plugin-icon plugin-icon--letter", "aria-hidden": "true" }, p.name.slice(0, 1).toUpperCase());

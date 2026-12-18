@@ -4,7 +4,7 @@
 // the others, atop the VM list and in the task drawer.
 
 import { backend, type CreateJob } from "./api";
-import { button, dialog, h, mono, redraw } from "./dom";
+import { button, checkbox, dialog, h, mono, redraw } from "./dom";
 import { language, onLanguage, t } from "./i18n";
 import { icon } from "./icons";
 import { act, actStart, busy, data, onChange } from "./store";
@@ -40,23 +40,33 @@ export function resume(name: string): void {
   void actStart(name, () => backend().ResumeCreateVM(name)).finally(found);
 }
 
-const cancelNow = (name: string): void => void act(["job:" + name], () => backend().CancelCreateVM(name));
+const cancelNow = (name: string): Promise<boolean> => act(["job:" + name], () => backend().CancelCreateVM(name)).then((o) => o.task?.ok === true);
 
 // cancel discards a job that does not run. It asks first when the VM was
-// made, as that VM stays: the daemon never deletes one.
+// made: the daemon never deletes one, so the VM stays unless the app is
+// asked to delete it too, once the creation is cancelled.
 function cancel(job: CreateJob): void {
   if (!job.vm_created) {
-    cancelNow(job.name);
+    void cancelNow(job.name);
     return;
   }
+  const remove = checkbox([t.jobs.deleteToo(job.name)], false, { "data-key": "job:" + job.name + ":delete" });
   dialog({
     title: t.jobs.cancelTitle(mono(job.name)),
-    content: [h("p", null, t.jobs.cancelText), h("p", null, ...t.jobs.vmStays(h("strong", { lang: "en" }, job.name)))],
+    content: [h("p", null, t.jobs.cancelText), h("p", null, ...t.jobs.vmStays(h("strong", { lang: "en" }, job.name))), remove.el],
     submit: t.jobs.cancel,
+    submitState: () => ({ disabled: false, label: remove.box.checked ? t.jobs.cancelDelete(job.name) : t.jobs.cancel }),
     danger: true,
     narrow: true,
     dismiss: t.jobs.keep,
-    onSubmit: () => cancelNow(job.name),
+    onSubmit: () => {
+      const also = remove.box.checked;
+      void cancelNow(job.name).then((ok) => {
+        if (ok && also) {
+          void act(["vm:" + job.name], () => backend().DeleteVM(job.name, true));
+        }
+      });
+    },
   });
 }
 
@@ -69,7 +79,7 @@ export function cancelRunning(name: string): void {
     danger: true,
     narrow: true,
     dismiss: t.jobs.keepCreating,
-    onSubmit: () => cancelNow(name),
+    onSubmit: () => void cancelNow(name),
   });
 }
 tasks.createJobs.cancel = cancelRunning;

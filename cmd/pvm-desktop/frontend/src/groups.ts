@@ -4,6 +4,7 @@
 // place of an exit; what its rules do not match is blocked.
 
 import { backend, type ExitGroup, type RouteGroup, type RouteRule } from "./api";
+import { output, type Output } from "./diag";
 import { badge, button, callout, command, dialog, field, focusKey, groupedSelect, h, iconButton, input, mono, select, setFieldError, sortable, tag, type Child, type MenuItem } from "./dom";
 import { t } from "./i18n";
 import { icon } from "./icons";
@@ -15,6 +16,20 @@ import { kindName, routeChoices } from "./vms";
 const nameRule = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/;
 // Route targets that name no exit; pvm refuses them as names.
 const reserved = ["direct", "noexit", "default"];
+
+// Each group's test shows its output in its detail: a test of a group
+// reaches the internet through its members, or through the targets of its
+// rules, and passes when one of them answers.
+const tests = new Map<string, Output>();
+function testOf(name: string): Output {
+  let out = tests.get(name);
+  if (!out) {
+    out = output();
+    tests.set(name, out);
+  }
+  return out;
+}
+const test = (name: string): Promise<void> => testOf(name).run(["exit:" + name], "Test exit " + name, () => backend().TestExit(name, false));
 
 // nameProblem says why name cannot name a new exit or group: a route
 // names any of them, so exits, exit groups and rule groups share names.
@@ -138,6 +153,7 @@ export function exitGroupDetail(g: ExitGroup, page: Page): Child[] {
       g.default && badge(t.common.isDefault, "accent"),
       h("span", { class: "grow" }),
       !g.default && button(t.exits.setDefault, () => setDefault(g.name), { size: "sm", disabled: working, key: "exit:default" }),
+      button(t.exits.testReach, () => void test(g.name), { size: "sm", icon: "pulse", disabled: working || g.members.length === 0, key: "exitgroup:test" }),
       button(t.groups.edit, () => exitGroupDialog(g, page), { size: "sm", icon: "edit", disabled: working, key: "exitgroup:edit" }),
       iconButton("trash", t.exits.removeMore(g.name), () => removeExitGroupDialog(g, page), { small: true, disabled: working, key: "exitgroup:remove" }),
     ),
@@ -165,6 +181,7 @@ export function exitGroupDetail(g: ExitGroup, page: Page): Child[] {
       h("p", { class: "hint" }, t.groups.orderText),
       state === "idle" && h("p", { class: "hint" }, t.groups.notLive),
     ),
+    testOf(g.name).el,
   ];
 }
 
@@ -402,10 +419,12 @@ export function ruleGroupDetail(g: RouteGroup): Child[] {
       g.default && badge(t.common.isDefault, "accent"),
       h("span", { class: "grow" }),
       !g.default && button(t.exits.setDefault, () => setDefault(g.name), { size: "sm", disabled: working, key: "rulegroup:default" }),
+      button(t.exits.testReach, () => void test(g.name), { size: "sm", icon: "pulse", disabled: working || g.rules.length === 0, key: "rulegroup:test" }),
       iconButton("trash", t.exits.removeMore(g.name), () => removeRuleGroupDialog(g), { small: true, disabled: working, key: "rulegroup:remove" }),
     ),
     h("p", { class: "hint detail-used" }, ruleGroupUsed(g)),
     h("p", { class: "hint" }, t.ruleGroups.text),
+    testOf(g.name).el,
     editorOf(g.name).el,
   ];
 }

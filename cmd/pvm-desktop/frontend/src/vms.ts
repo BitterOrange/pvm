@@ -235,7 +235,7 @@ export function qemuDialog(vm: VM): void {
 
 // The settings chosen from a list; render_cpus is a number and scale a
 // slider of its own.
-type ChoiceSetting = Exclude<keyof AppConfig, "render_cpus" | "scale" | ReadOnly>;
+export type ChoiceSetting = Exclude<keyof AppConfig, "render_cpus" | "scale" | ReadOnly>;
 // what AppSettings reports but `pvm app config` does not set
 type ReadOnly = "motion_mode" | "virgl" | "virgl_next" | "virgl_ok";
 
@@ -610,6 +610,12 @@ export function recommendedChange(recs: Recommendation[]): AppConfig {
   return { ...newAppConfig, ...unchanged, ...Object.fromEntries(recs.map((r) => [r.setting, r.value])) };
 }
 
+// settingSaid is a setting of the choices and its value in words, as
+// "Clipboard: Both ways".
+export function settingSaid(setting: ChoiceSetting, value: string): string {
+  return settingSpecs[setting].name() + ": " + (appConfigChoices()[setting].find((o) => o.value === value)?.label ?? value);
+}
+
 // recommendList says recs one by one: the setting, its value and, when
 // several apps recommend, which.
 export function recommendList(recs: Recommendation[]): HTMLElement {
@@ -621,7 +627,7 @@ export function recommendList(recs: Recommendation[]): HTMLElement {
       h(
         "li",
         null,
-        h("span", null, settingSpecs[r.setting].name() + ": " + (appConfigChoices()[r.setting].find((o) => o.value === r.value)?.label ?? r.value)),
+        h("span", null, settingSaid(r.setting, r.value)),
         several && h("span", { class: "hint", lang: "en" }, t.recommend.by(r.apps.join(t.exits.listSep))),
       ),
     ),

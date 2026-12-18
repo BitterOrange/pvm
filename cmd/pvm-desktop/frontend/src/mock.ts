@@ -10,9 +10,11 @@
 // (as noqemu, with a slow download), blocked (the default build failed
 // its check), kept (a node of my-sub's chain left the subscription),
 // failover (dev1 runs on the exit group my-failover, which has failed
-// over to its fallback), groupdown (no member of it is up) and jobs (the
+// over to its fallback), groupdown (no member of it is up), jobs (the
 // daemon keeps an interrupted create of dev3, a failed one of lab and a
-// running one of web1, which the app follows again).
+// running one of web1, which the app follows again) and official (VMs run
+// on the official QEMU, which makes no PerfVM, the recommended build was
+// never downloaded and the official app source never synced).
 // &planned=off greys out what pvm has no command for yet, as the app does.
 //
 // The long commands report their steps as pvm does: a create that has to
@@ -275,7 +277,35 @@ const projectBuild = (): QEMUBuild => ({
   installed_at: new Date(Date.now() - 15 * 86400e3).toISOString(),
 });
 
-let qemuBuilds: QEMUBuild[] = noQEMU ? [] : [projectBuild()];
+// another build this pvm pins, beside the recommended one
+const pinnedBuild = (id: string): QEMUBuild => ({
+  ...projectBuild(),
+  id,
+  label: id + " (project build, QEMU " + id.split("-")[0] + ")",
+  version: id.split("-")[0],
+  default: false,
+  virgl: false,
+  installed_at: new Date().toISOString(),
+  size_mb: 141,
+});
+
+// ?mock=official runs on the official QEMU, which makes no PerfVM, before
+// the recommended build was ever downloaded.
+const officialBuild = (): QEMUBuild => ({
+  id: "official",
+  label: "QEMU from MSYS2 UCRT64, QEMU 11.1.0",
+  source: "official",
+  version: "11.1.0",
+  path: "C:\\msys64\\ucrt64\\bin\\qemu-system-x86_64.exe",
+  default: true,
+  virtio_9p: false,
+  withdrawn: "",
+  perfvm: false,
+  virgl: false,
+  size_mb: 0,
+  installed_at: "",
+});
+let qemuBuilds: QEMUBuild[] = noQEMU ? [] : scene === "official" ? [officialBuild()] : [projectBuild()];
 let leftovers = true;
 
 const checkFailed = tag + " failed its check: bin/qemu-system-x86_64.exe differs from SHA256SUMS; reinstall: pvm qemu rm " + tag + " -y && pvm qemu install " + tag + " --use";
@@ -296,14 +326,14 @@ const state: State = {
   host_mem_mb: 32768,
   qemu: {
     ready: !noQEMU,
-    default: qemuBuilds.length > 0 ? tag : "",
-    default_label: qemuBuilds.length > 0 ? qemuBuilds[0].label : "",
+    default: qemuBuilds[0]?.id ?? "",
+    default_label: qemuBuilds[0]?.label ?? "",
     problem: scene === "blocked" ? checkFailed : "",
     blocked: scene === "blocked" ? ["cluster 1: " + checkFailed] : [],
-    recommended: { id: tag, size_mb: 72, installed: qemuBuilds.length > 0 },
+    recommended: { id: tag, size_mb: 72, installed: qemuBuilds.some((b) => b.id === tag) },
     official: noQEMU
       ? { found: false, label: "", version: "", path: "", problem: "QEMU from MSYS2 UCRT64 is not installed in C:\\msys64", registered: false }
-      : { found: true, label: "QEMU from MSYS2 UCRT64", version: "11.1.0-1", path: "C:\\msys64\\ucrt64\\bin\\qemu-system-x86_64.exe", problem: "", registered: false },
+      : { found: true, label: "QEMU from MSYS2 UCRT64", version: "11.1.0-1", path: "C:\\msys64\\ucrt64\\bin\\qemu-system-x86_64.exe", problem: "", registered: scene === "official" },
   },
   perfvm_off: false,
   marker: "pvm-desktop:qemu-builds/1",
@@ -326,13 +356,16 @@ function setDefault(b: QEMUBuild): void {
 }
 
 // installQEMU reports as pvm qemu install does. This host has set up no
-// QEMU before, so only the download, by its rate, has a time left.
-function installQEMU(command: string, download: boolean): Promise<Task> {
-  const asset = "pvm-qemu-" + tag + "-windows-amd64.tar.gz";
-  return runTask("Install QEMU", [
+// QEMU before, so only the download, by its rate, has a time left. id
+// names a pinned build to add beside the default; without it the
+// recommended build is installed and made the default.
+function installQEMU(command: string, download: boolean, id = ""): Promise<Task> {
+  const which = id || tag;
+  const asset = "pvm-qemu-" + which + "-windows-amd64.tar.gz";
+  return runTask(id ? "Install QEMU " + id : "Install QEMU", [
     {
       command: "PVM_BACKEND=native " + command,
-      async play(say, report) {
+      async play(say, report, alive) {
         const p = track([
           { id: "download", label: "Download" },
           { id: "verify", label: "Attestation and checksum checks" },
@@ -350,10 +383,18 @@ function installQEMU(command: string, download: boolean): Promise<Task> {
         await spend(p, report, "verify", 6);
         await transfer(p, report, "unpack", 148 * MiB, [0, 14.5, 17.2, 15.8], () => asset);
         p.done("unpack", "verifying file checksums");
-        say("checking " + tag);
+        say("checking " + which);
         await spend(p, report, "probe", 9);
-        say("installed " + tag + " (QEMU 11.1.3) and made it the default");
-        setDefault(projectBuild());
+        if (!alive()) {
+          return;
+        }
+        if (id) {
+          say("installed " + id);
+          qemuBuilds = [...qemuBuilds.filter((b) => b.id !== id), pinnedBuild(id)];
+        } else {
+          say("installed " + tag + " (QEMU 11.1.3) and made it the default");
+          setDefault(projectBuild());
+        }
         report(p);
       },
     },
@@ -461,7 +502,7 @@ let plugins: AppPlugin[] = [
 const catalog = (): CatalogApp[] => plugins.map(({ id, name, description, homepage, source, window, start }) => ({ id, name, description, homepage, source, window, start }));
 const fakeKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnlyNotARealKeyExampleOnlyNotARealKey00";
 let appSources: AppSource[] = [
-  { name: "official", url: "https://apps.example.com/official/index.json", public_key: fakeKey + " official", fingerprint: "SHA256:ExampleOnlyNotARealFingerprint0000000000000000", builtin: true, synced_at: hoursAgo(2), app_count: 3, last_error: "" },
+  { name: "official", url: "https://apps.example.com/official/index.json", public_key: fakeKey + " official", fingerprint: "SHA256:ExampleOnlyNotARealFingerprint0000000000000000", builtin: true, synced_at: scene === "official" ? "" : hoursAgo(2), app_count: 3, last_error: "" },
   {
     name: "team",
     url: "https://apps.example.com/team/index.json",
@@ -488,10 +529,11 @@ type Say = (line: string) => void;
 // event of pvm does.
 type Report = (progress: Progress) => void;
 
-// A step plays its output and its effect; throwing fails it.
+// A step plays its output and its effect; throwing fails it. alive is
+// false once the task was cancelled, and an effect does not take place.
 interface Step {
   command: string;
-  play(say: Say, report: Report): Promise<void>;
+  play(say: Say, report: Report, alive: () => boolean): Promise<void>;
 }
 
 // Failure is a failed command that names the step it failed in.
@@ -696,6 +738,11 @@ function tellState(): void {
 // The tasks asked to stop after the step at work.
 const stopping = new Set<number>();
 const runningIds = new Set<number>();
+// A test, a download or a sync stops at once, as its subprocess is
+// cancelled: StopTask calls its cancel.
+const cancels = new Map<number, () => void>();
+const cancelled = new Set<number>();
+const cancellable = (title: string): boolean => /^(Test exit |Install QEMU|Sync app source|Install app plugin |Fetch base image |Bake image )/.test(title);
 
 async function runTask(title: string, steps: Step[], create = ""): Promise<Task> {
   const task: Task = {
@@ -717,6 +764,8 @@ async function runTask(title: string, steps: Step[], create = ""): Promise<Task>
   } finally {
     runningIds.delete(task.id);
     stopping.delete(task.id);
+    cancels.delete(task.id);
+    cancelled.delete(task.id);
   }
 }
 
@@ -736,18 +785,31 @@ async function playTask(task: Task, steps: Step[], create: string): Promise<Task
     publish(task);
     tellState();
     const began = performance.now();
+    const alive = (): boolean => !cancelled.has(task.id);
+    const stop = new Promise<never>((_, reject) => {
+      if (cancellable(task.title)) {
+        cancels.set(task.id, () => reject(new Error("cancelled")));
+      }
+    });
     try {
-      await step.play(
-        (line) => outputListeners.forEach((f) => f({ id: task.id, step: i, line })),
-        (progress) => {
-          const said = progress.read();
-          now.substeps = said.steps;
-          now.step_id = progress.at() || now.step_id;
-          now.elapsed_ms = Math.round((performance.now() - began) * SPEED);
-          now.eta_sec = task.eta_sec = said.eta;
-          publish(task);
-        },
-      );
+      await Promise.race([
+        step.play(
+          (line) => alive() && outputListeners.forEach((f) => f({ id: task.id, step: i, line })),
+          (progress) => {
+            if (!alive()) {
+              return;
+            }
+            const said = progress.read();
+            now.substeps = said.steps;
+            now.step_id = progress.at() || now.step_id;
+            now.elapsed_ms = Math.round((performance.now() - began) * SPEED);
+            now.eta_sec = task.eta_sec = said.eta;
+            publish(task);
+          },
+          alive,
+        ),
+        stop,
+      ]);
     } catch (e) {
       now.state = "failed";
       now.eta_sec = task.eta_sec = null;
@@ -790,13 +852,15 @@ const failing = (command: string, error: string): Step => ({
 function said(command: string, lines: string[], effect: () => void = () => {}, ms = 500): Step {
   return {
     command,
-    async play(say) {
+    async play(say, _report, alive) {
       for (const line of lines) {
         await sleep(ms);
         say(line);
       }
       await sleep(ms);
-      effect();
+      if (alive()) {
+        effect();
+      }
     },
   };
 }
@@ -1275,6 +1339,82 @@ function nodeHealth(exit: string, i: number): NodeHealth {
   };
 }
 
+// A route the scene has down: the first exit of my-failover in failover,
+// both of them in groupdown.
+const exitDown = (name: string): boolean => (scene === "groupdown" && (name === "my-exit" || name === "my-warp")) || (scene === "failover" && name === "my-exit");
+const rttOf = (name: string): number => 18 + ([...name].reduce((n, c) => n + c.charCodeAt(0), 0) % 70);
+
+// testRoute plays pvm exit test of anything a VM can be routed through:
+// an exit, an exit group, a split-rule group, direct or the default. A
+// group answers when one of its members or targets does.
+function testRoute(name: string, speed: boolean): Promise<Task> {
+  const title = "Test exit " + name;
+  const command = "pvm exit test " + name + (speed ? " --speed" : "");
+  const target = name === "default" ? defaultExit || "direct" : name;
+  const play = (lines: string[], error = ""): Promise<Task> =>
+    runTask(title, [
+      error === ""
+        ? said(command, lines, () => {}, 450)
+        : {
+            command,
+            async play(say) {
+              for (const line of lines) {
+                await sleep(450);
+                say(line);
+              }
+              await sleep(300);
+              say("error: " + error);
+              throw new Error(error);
+            },
+          },
+    ]);
+  const probe = (to: string): string => {
+    const g = exitGroups.find((x) => x.name === to);
+    const up = g ? g.members.some((m) => !exitDown(m)) : to === "direct" || !exitDown(to);
+    return "  " + to + ": " + (up ? "ok (" + rttOf(to) + "ms)" : "failed (dial tcp " + (exitNode(to)?.endpoint ?? to) + ": i/o timeout)");
+  };
+  const answered = (lines: string[]): number => lines.filter((l) => l.includes(": ok (")).length;
+  if (target === "noexit") {
+    return play([], "noexit blocks all network access and cannot be tested for internet reachability");
+  }
+  if (target === "direct") {
+    return play(["direct internet reachability: ok (" + rttOf("direct") + "ms)"]);
+  }
+  const group = exitGroups.find((g) => g.name === target);
+  if (group) {
+    const lines = group.members.map(probe);
+    const n = answered(lines);
+    return play(
+      ["testing exit group " + target + " (" + group.members.join(", ") + ")...", ...lines, ...(n > 0 ? ["exit group " + target + ": " + n + " of " + lines.length + " member(s) reachable"] : [])],
+      n > 0 ? "" : "exit group " + JSON.stringify(target) + " has no reachable members",
+    );
+  }
+  const rg = ruleGroups.find((g) => g.name === target);
+  if (rg) {
+    const proxied = [...new Set(rg.rules.filter((r) => r.action === "proxy" && r.exit !== "" && r.exit !== "noexit").map((r) => r.exit))];
+    const targets = proxied.length > 0 ? proxied : rg.rules.some((r) => r.action === "direct") ? ["direct"] : [];
+    if (targets.length === 0) {
+      return play([], "split-rule group " + JSON.stringify(target) + " has no reachable internet target (only noexit/internal rules)");
+    }
+    const lines = targets.map(probe);
+    const n = answered(lines);
+    return play(
+      ["testing split-rule group " + target + " (" + targets.join(", ") + ")...", ...lines, ...(n > 0 ? ["split-rule group " + target + ": " + n + " of " + lines.length + " target(s) reachable"] : [])],
+      n > 0 ? "" : "split-rule group " + JSON.stringify(target) + " has no reachable targets",
+    );
+  }
+  const n = exitNode(target);
+  if (!n) {
+    return refuse("exit, exit group, or split-rule group " + JSON.stringify(name) + " not found");
+  }
+  if (exitDown(target)) {
+    return play(["dialing " + target + " (" + n.endpoint + ")..."], "wireguard handshake with " + target + " failed: dial tcp " + n.endpoint + ": i/o timeout");
+  }
+  return n.kind === "mihomo"
+    ? play(["probing " + target + " through a Mihomo core on this host...", "egress=ok: public exit ip=203.0.113.30 via cloudflare country=JP tz=Asia/Tokyo"])
+    : play(["wireguard handshake: ok", "tcp probe: ok (22 ms)", "udp probe: ok (24 ms)", "icmp probe: ok (21 ms)", ...(speed ? ["avg: 18.2 MB/s, rtt 22ms"] : []), "egress=ok: public exit ip=" + n.endpoint.replace(/:\d+$/, "") + " via ipinfo country=JP tz=Asia/Tokyo"]);
+}
+
 // exitTest plays pvm exit test: reachability through the tunnel or the
 // proxy, and the speed when asked.
 function exitTest(name: string, req: ExitTestRequest): Promise<Task> {
@@ -1546,7 +1686,7 @@ const backend: Backend = {
     qemuBuilds.some((b) => b.id === id)
       ? refuse("QEMU build " + id + " is already installed")
       : one("Install QEMU " + id, "PVM_BACKEND=native pvm qemu install " + id + " -y", ["downloading pvm-qemu-" + id + "-windows-amd64.tar.gz", "checking " + id, "installed " + id], () => {
-          qemuBuilds = [...qemuBuilds, { ...projectBuild(), id, label: id + " (project build, QEMU " + id.split("-")[0] + ")", version: id.split("-")[0], default: false, installed_at: new Date().toISOString(), size_mb: 141 }];
+          qemuBuilds = [...qemuBuilds, pinnedBuild(id)];
         }),
   CleanQEMU: (confirmed) =>
     !confirmed
@@ -1557,7 +1697,10 @@ const backend: Backend = {
     await sleep(300);
   },
   InstallQEMU: () => installQEMU("pvm qemu install --use -y", true),
-  InstallQEMUVia: (id, via) => installQEMU("pvm qemu install " + (id || "--use") + viaFlag(via) + " -y", true),
+  InstallQEMUVia: (id, via) =>
+    id !== "" && qemuBuilds.some((b) => b.id === id)
+      ? refuse("QEMU build " + id + " is already installed")
+      : installQEMU("pvm qemu install " + (id || "--use") + viaFlag(via) + " -y", true, id),
   InstallQEMUFromFile: (path) => installQEMU("pvm qemu install --file " + path + " --use -y", false),
   UseOfficialQEMU: () => {
     const o = state.qemu.official;
@@ -1731,10 +1874,7 @@ const backend: Backend = {
     one("Add exit " + name, "pvm exit add-warp " + name, ["registering a WARP device", "added " + name], () =>
       nodes.push({ name, kind: "warp", endpoint: "203.0.113.20:2408", tz: "", locale: "" }),
     ),
-  TestExit: (name, speed) =>
-    exitNode(name)?.kind === "mihomo"
-      ? one("Test exit " + name, "pvm exit test " + name + (speed ? " --speed" : ""), ["probing " + name + " through its Mihomo core on the gateway...", "egress=ok: public exit ip=203.0.113.30 via cloudflare country=JP tz=Asia/Tokyo"])
-      : one("Test exit " + name, "pvm exit test " + name + (speed ? " --speed" : ""), ["wireguard handshake: ok (18 ms)", "tcp /ping: ok (22 ms)", "udp probe: ok (24 ms)", "icmp probe: ok (21 ms)", ...(speed ? ["avg: 18.2 MB/s, rtt 22ms"] : []), name + ": ok"]),
+  TestExit: (name, speed) => testRoute(name, speed),
   TestExitWith: (name, req) => exitTest(name, req),
   SetExitTransport: (name, transport) =>
     one("Change transport of " + name + " to " + transport, "pvm exit set " + name + " --transport " + transport, ["exit " + JSON.stringify(name) + " transport: " + (transport === "auto" ? "udp" : transport)], () => {
@@ -1843,6 +1983,11 @@ const backend: Backend = {
       return refuse("task " + id + " is not running");
     }
     stopping.add(id);
+    const cancel = cancels.get(id);
+    if (cancel) {
+      cancelled.add(id);
+      cancel();
+    }
   },
   OpenTerminal: async () => {},
   OpenWorkspaceTerminal: async () => {},

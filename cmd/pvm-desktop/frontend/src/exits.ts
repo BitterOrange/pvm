@@ -129,7 +129,15 @@ function seg(label: string, choices: { value: string; label: string }[], value: 
 
 const trFlag = (): string => (draft.transport === "auto" ? "" : " --transport " + draft.transport);
 
+// added hears of an exit the wizard added, as the Create page picks it.
+let added: ((name: string) => void) | null = null;
+
 function addWizard(): void {
+  addExitWizard(null);
+}
+
+export function addExitWizard(then: ((name: string) => void) | null): void {
+  added = then;
   draft = { name: "", invite: "", vpsMode: "token", server: "", token: "", transport: "auto", ssh: "", src: "sub", link: "", file: "", nodes: [], node: "" };
   typeStep();
 }
@@ -176,10 +184,13 @@ function addExit(name: string, call: () => Promise<Task>): void {
   opened = true;
   view = "exits";
   adding.add(name);
-  void act(["exit:" + name], call).finally(() => {
-    adding.delete(name);
-    touched();
-  });
+  const then = added;
+  void act(["exit:" + name], call)
+    .then((o) => o.task?.ok && then?.(name))
+    .finally(() => {
+      adding.delete(name);
+      touched();
+    });
 }
 
 function inviteStep(): void {
