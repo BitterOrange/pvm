@@ -52,7 +52,8 @@ const SCENES = [
   ['normal', '正常使用', 'Normal use', '双击桌面快捷方式，或点标题栏左上角的应用菜单。', 'Double-click a desktop shortcut, or open the app menu at the top left of the window.'],
   ['fail', '虚拟机启动失败', 'VM fails to start', '双击“Claude Desktop (dev1)”看失败的启动卡片。', 'Double-click “Claude Desktop (dev1)” to see a failed launch.'],
   ['nodegone', '订阅节点消失', 'Subscription node gone', '打开“出口” → my-sub。', 'Open Exits → my-sub.'],
-  ['errors', '出错与恢复', 'Errors and recovery', '新建一台虚拟机，看失败和继续创建；dev3 和 lab 的创建没有完成，dev2 和 apptest 没有完成启动。', 'Create a VM to see a failure and a resume; the creates of dev3 and lab did not finish, and dev2 and apptest did not finish starting.'],
+  ['legacy', '旧的全局规则', 'Legacy global rules', '打开“出口” → 路由规则，看旧的全局规则和清除；它们还指向 my-sub 和 my-failover 时，这两个删不掉。', 'Open Exits → Routing rules to see the legacy global rules and clear them; while they name my-sub and my-failover, those two cannot be deleted.'],
+  ['errors', '出错与恢复', 'Errors and recovery', '新建一台虚拟机，看失败和继续创建；dev3 和 lab 的创建没有完成，取消 dev3 并同时删除它时，删除会失败；dev2 和 apptest 没有完成启动。', 'Create a VM to see a failure and a resume; the creates of dev3 and lab did not finish, and deleting dev3 with its cancel fails; dev2 and apptest did not finish starting.'],
 ];
 function effectiveTheme() {
   const pv = document.documentElement.getAttribute('data-pvm');
@@ -727,7 +728,7 @@ const routeOpts = (groups, cur) => groups.map(([label, list]) => `<optgroup labe
 function groupActive(g) {
   const d = D();
   const up = d.vms.some((v) => ['running', 'starting', 'failed'].includes(v.state));
-  const named = d.defaultExit === g.name || d.vms.some((v) => v.route === g.name) || d.rules.some((r) => r.to === g.name) || d.ruleGroups.some((rg) => rg.rules.some((r) => r.to === g.name));
+  const named = d.defaultExit === g.name || d.vms.some((v) => v.route === g.name) || d.legacy.some((r) => r.to === g.name) || d.ruleGroups.some((rg) => rg.rules.some((r) => r.to === g.name));
   return up && named ? g.members[0] : '';
 }
 const groupText = () => L('流量走排在最前、且可用的成员；它出故障时按顺序换到下一个。首选出口恢复健康满 60 秒后，流量自动切回。走这个组的虚拟机，时区和语言区域跟随首选出口。', 'Traffic goes through the first member that is up and moves down the list when it fails. Once the primary has been healthy for 60 seconds, traffic goes back to it. VMs on the group take their time zone and locale from the primary.');
@@ -755,18 +756,19 @@ function groupDetail(g) {
 function exitUsers(name) {
   const d = D();
   const vms = d.vms.filter((v) => vmExit(v) === name);
-  const rules = d.rules.filter((r) => r.to === name);
+  /* the legacy rules that send traffic to it */
+  const legacy = d.legacy.filter((r) => r.to === name);
   /* the rule groups whose rules name the route, with those rules */
   const rg = d.ruleGroups.map((g) => [g.name, g.rules.filter((r) => r.to === name)]).filter(([, rs]) => rs.length);
   const groups = d.exitGroups.filter((g) => g.members.includes(name)).map((g) => g.name);
-  return { vms, rules, rg, groups };
+  return { vms, legacy, rg, groups };
 }
 function usedLine(name) {
   const u = exitUsers(name);
   const vm = u.vms.map((v) => `${v.name}${v.route === 'default' ? L('（跟随默认）', ' (default)') : ''}`);
   const parts = [];
   if (vm.length) parts.push(L(`虚拟机：${vm.join('、')}`, `VMs: ${vm.join(', ')}`));
-  if (u.rules.length) parts.push(L(`规则：${u.rules.map((r) => r.value).join('、')}`, `Rules: ${u.rules.map((r) => r.value).join(', ')}`));
+  if (u.legacy.length) parts.push(L(`旧的全局规则：${u.legacy.map((r) => r.value).join('、')}`, `Legacy global rules: ${u.legacy.map((r) => r.value).join(', ')}`));
   if (u.rg.length) parts.push(L(`规则组：${u.rg.map(([g, rs]) => `${g}（${rs.map((r) => r.value).join('、')}）`).join('、')}`, `Rule groups: ${u.rg.map(([g, rs]) => `${g} (${rs.map((r) => r.value).join(', ')})`).join(', ')}`));
   if (u.groups.length) parts.push(L(`出口组：${u.groups.join('、')}`, `Exit groups: ${u.groups.join(', ')}`));
   return parts.length ? esc(parts.join(L('；', '; '))) : L('没有虚拟机或规则在用', 'Not used by any VM or rule');
@@ -791,7 +793,7 @@ function pendingExitItem() {
 }
 function vExits() {
   const d = D();
-  const ruleTotal = d.rules.length + d.ruleGroups.reduce((n, g) => n + g.rules.length, 0);
+  const ruleTotal = d.legacy.length + d.ruleGroups.reduce((n, g) => n + g.rules.length, 0);
   const tabs = `<div class="seg" role="group" aria-label="${L('出口页', 'Exits page')}" style="margin-bottom:14px"><button type="button" aria-pressed="${S.ui.exitsTab === 'exits'}" data-a="exits-tab" data-id="exits">${L(`出口 · ${d.exits.length}`, `Exits · ${d.exits.length}`)}</button><button type="button" aria-pressed="${S.ui.exitsTab === 'rules'}" data-a="exits-tab" data-id="rules">${L(`路由规则 · ${ruleTotal}`, `Routing rules · ${ruleTotal}`)}</button></div>`;
   const defBar = `<div class="default-exit"><label for="defExit">${L('默认出口', 'Default exit')}</label><select id="defExit" class="select" data-c="defExit">${routeOpts(routeChoices(), d.defaultExit)}</select><span class="hint">${L('没有单独设置出口的虚拟机用它。', 'For VMs without an exit of their own.')} ${(() => { const f = d.vms.filter((v) => v.route === 'default').map((v) => v.name); return f.length ? L(`现在：${esc(f.join('、'))}`, `Now: ${esc(f.join(', '))}`) : ''; })()}</span>${progressBar(taskFor('exit', '__default'), '')}</div>`;
   const head = pageHead(L('出口', 'Exits'), L('虚拟机通过出口上网。每个出口有自己的时区、语言和 IP 漂移保护。', 'VMs reach the internet through an exit. Each exit has its own time zone, locale and IP drift protection.'), btn(L('添加出口', 'Add an exit'), 'dlg', { id: 'addExit', cls: 'btn--primary', icon: 'plus' }));
@@ -943,14 +945,20 @@ function mihomoDetail(e) {
     ${testBlock(e)}`;
 }
 
-/* routing rules: the global ones, and the rules of each rule group */
+/* routing rules: the rules of each rule group, and the legacy global rules
+   an older pvm left */
 const RULE_TYPES = [['domain-suffix', '域名后缀', 'Domain suffix'], ['domain-prefix', '域名前缀', 'Domain prefix'], ['domain-keyword', '域名关键词', 'Domain keyword'], ['cidr', 'IP 段（CIDR）', 'IP range (CIDR)']];
-/* a rule group's rule may match everything that is left */
+/* a rule may match everything that is left */
 const RULE_ANY = ['any', '全部流量（*）', 'Everything (*)'];
 const ruleTypeName = (type) => { const t = [...RULE_TYPES, RULE_ANY].find((x) => x[0] === type); return t ? L(t[1], t[2]) : type; };
-/* the table shown: the global rules (scope ''), or a rule group's */
-const ruleScope = () => (getRuleGroup(S.ui.ruleSel) ? S.ui.ruleSel : '');
-const savedRules = (scope) => (scope ? getRuleGroup(scope).rules : D().rules);
+/* the rule group shown, or '' for the legacy rules; with neither picked, the
+   legacy rules while there are some, else the first group */
+function ruleScope() {
+  const d = D();
+  if (getRuleGroup(S.ui.ruleSel)) return S.ui.ruleSel;
+  return d.legacy.length || !d.ruleGroups.length ? '' : d.ruleGroups[0].name;
+}
+const savedRules = (scope) => getRuleGroup(scope).rules;
 /* each table is a draft of its own while the window is open */
 function rulesDraft(scope = ruleScope()) {
   const drafts = S.ui.rulesDrafts || (S.ui.rulesDrafts = {});
@@ -963,13 +971,14 @@ function ruleTargets(cur) {
   const gs = d.exitGroups.map((g) => opt(g.name, L(`出口组 ${g.name}`, `exit group ${g.name}`), cur)).join('');
   return `${ex ? `<optgroup label="${L('出口', 'Exits')}">${ex}</optgroup>` : ''}${gs ? `<optgroup label="${L('出口组', 'Exit groups')}">${gs}</optgroup>` : ''}${opt('direct', L('直连', 'direct'), cur)}${opt('noexit', L('不联网（拦截）', 'noexit (block)'), cur)}`;
 }
-function ruleCmd(r, scope = '') {
+function ruleCmd(r, scope) {
   const match = r.type === 'any' ? '--any' : `--${r.type} ${r.value || '…'}`;
-  const head = scope ? `pvm route group add ${scope}` : 'pvm route add';
-  if (r.to === 'direct') return `${head} direct ${match}`;
-  return `${head} proxy ${match} --via ${r.to}`;
+  if (r.to === 'direct') return `pvm route group add ${scope} direct ${match}`;
+  return `pvm route group add ${scope} proxy ${match} --via ${r.to}`;
 }
 const sameRule = (a, b) => a.type === b.type && a.value === b.value && a.to === b.to;
+/* movedRules are a group's rules with those that send traffic to name sent to to */
+const movedRules = (rules, name, to) => rules.map((r) => (r.to === name ? { ...r, to } : r));
 /* movedOnce finds want as was with one rule moved, from where to where */
 function movedOnce(was, want) {
   if (was.length !== want.length || was.length < 2) return null;
@@ -982,38 +991,37 @@ function movedOnce(was, want) {
   }
   return null;
 }
-/* ruleDiffCmds lists what saving runs. pvm route add only appends, so the
-   rules from the first change on go and come back; a rule group moves one
-   rule in one step when that is the only change */
-function ruleDiffCmds(saved, draft, scope = '') {
-  if (scope && saved.length === draft.length && saved.every((r, i) => sameRule(r, draft[i]))) return [];
-  const mv = scope ? movedOnce(saved, draft) : null;
+/* ruleDiffCmds lists what saving a rule group runs: one rule moved is one
+   step; otherwise the rules from the first change on go and come back, as
+   pvm route group add only appends */
+function ruleDiffCmds(saved, draft, scope) {
+  if (saved.length === draft.length && saved.every((r, i) => sameRule(r, draft[i]))) return [];
+  const mv = movedOnce(saved, draft);
   if (mv) return [`pvm route group move ${scope} ${mv[0]} ${mv[1]}`];
   let k = 0;
   while (k < saved.length && k < draft.length && sameRule(saved[k], draft[k])) k += 1;
   const cmds = [];
-  if (scope) for (let i = saved.length - 1; i >= k; i -= 1) cmds.push(`pvm route group remove-rule ${scope} ${i}`);
-  else for (let i = saved.length; i > k; i -= 1) cmds.push(`pvm route rm ${i}`);
+  for (let i = saved.length - 1; i >= k; i -= 1) cmds.push(`pvm route group remove-rule ${scope} ${i}`);
   draft.slice(k).forEach((r) => cmds.push(ruleCmd(r, scope)));
   return cmds;
 }
-function rulesCmdsHtml(draft, scope = '') {
+function rulesCmdsHtml(draft, scope) {
   if (draft.some((r) => ruleError(r))) return `<p class="hint" style="margin:6px 0 0">${L('先改好标红的规则，这里才会列出命令。', 'Fix the rules marked in red first; the commands show up here then.')}</p>`;
   const cmds = ruleDiffCmds(savedRules(scope), draft, scope);
-  return cmds.length ? cmds.map((c) => `<div class="cmdline" style="margin-top:6px"><code>${esc(c)}</code></div>`).join('') + (scope ? '' : `<p class="hint" style="margin:8px 0 0">${L('pvm route add 总是加在最后，所以第一处改动之后的规则会先删掉，再按新顺序加回来。', 'pvm route add always appends, so rules after the first change are removed and added back in the new order.')}</p>`) : `<p class="hint" style="margin:6px 0 0">${L('没有改动。', 'No changes.')}</p>`;
+  return cmds.length ? cmds.map((c) => `<div class="cmdline" style="margin-top:6px"><code>${esc(c)}</code></div>`).join('') : `<p class="hint" style="margin:6px 0 0">${L('没有改动。', 'No changes.')}</p>`;
 }
-function rulesStatus(draft, scope = '') {
+function rulesStatus(draft, scope) {
   const dirty = JSON.stringify(draft) !== JSON.stringify(savedRules(scope));
   const i = draft.findIndex((r) => ruleError(r));
   const bad = i >= 0 ? L(`第 ${i + 1} 条：${ruleError(draft[i])}`, `Rule ${i + 1}: ${ruleError(draft[i])}`) : '';
   return { dirty, bad, text: bad || (dirty ? L('有没保存的改动。', 'Unsaved changes.') : L('已保存。', 'Saved.')) };
 }
-function rulesEditor(scope = '') {
+function rulesEditor(scope) {
   const draft = rulesDraft(scope);
   const rs = rulesStatus(draft, scope);
   const dirty = rs.dirty;
-  const t = taskFor('rules', scope || 'all');
-  const types = scope ? [...RULE_TYPES, RULE_ANY] : RULE_TYPES;
+  const t = taskFor('rules', scope);
+  const types = [...RULE_TYPES, RULE_ANY];
   const rows = draft.map((r, i) => `<tr data-rule="${esc(r.id)}">
       <td class="idx"><button type="button" class="grip" data-a="noop" aria-label="${L(`第 ${i + 1} 条，拖动排序；也可以用右边的上移、下移`, `Rule ${i + 1}; drag to reorder, or use move up and down`)}">${ic('grip')}</button></td>
       <td class="idx">${i + 1}</td>
@@ -1026,48 +1034,74 @@ function rulesEditor(scope = '') {
         <button type="button" class="btn btn--ghost btn--icon btn--sm" data-a="rule-rm" data-id="${esc(r.id)}" aria-label="${L(`删除第 ${i + 1} 条`, `Delete rule ${i + 1}`)}">${ic('trash')}</button>
       </td></tr>`).join('');
   /* what no rule of a group matches is blocked: a last row that stays */
-  const terminal = scope ? `<tr class="terminal"><td class="idx"><span class="lock" aria-hidden="true">${ic('lock')}</span></td><td class="idx"></td><td colspan="2">${L('其余未命中的流量', 'All unmatched traffic')}</td><td>${L('不联网（默认拦截）', 'noexit (fail-closed)')}</td><td class="ops"><span class="sr-only">${L('最后一条固定不变：没有命中的流量一律拦截。', 'The last rule is fixed: traffic no rule matches is blocked.')}</span></td></tr>` : '';
+  const terminal = `<tr class="terminal"><td class="idx"><span class="lock" aria-hidden="true">${ic('lock')}</span></td><td class="idx"></td><td colspan="2">${L('其余未命中的流量', 'All unmatched traffic')}</td><td>${L('不联网（默认拦截）', 'noexit (fail-closed)')}</td><td class="ops"><span class="sr-only">${L('最后一条固定不变：没有命中的流量一律拦截。', 'The last rule is fixed: traffic no rule matches is blocked.')}</span></td></tr>`;
   const anyAt = draft.findIndex((r) => r.type === 'any');
-  const text = scope ? L('走这个规则组的虚拟机只按这里的规则从上往下匹配，全局规则对它不生效。没有命中的流量一律拦截。', 'A VM routed through this group meets only these rules, from the top; the global rules don’t apply to it. Traffic no rule matches is blocked.')
-    : L('全局规则对所有没有走规则组的虚拟机生效，从上往下匹配。没有命中的流量走各虚拟机自己的路由。', 'Global rules apply to every VM that is not routed through a rule group, and match from the top. Traffic no rule matches goes through each VM’s own route.');
-  return `<p class="hint" style="margin:0 0 12px">${text}</p>
-    <div class="card" style="overflow:visible">${draft.length || scope ? `<table class="rules"><thead><tr><th class="idx"><span class="sr-only">${L('拖动', 'Drag')}</span></th><th class="idx">#</th><th>${L('类型', 'Type')}</th><th>${L('值', 'Value')}</th><th>${L('去向', 'Goes to')}</th><th class="ops"><span class="sr-only">${L('操作', 'Actions')}</span></th></tr></thead><tbody id="ruleBody">${rows}${terminal}</tbody></table>` : `<p class="hint" style="padding:16px;margin:0">${L('还没有规则。所有流量都走各虚拟机自己的出口。', 'No rules yet. All traffic goes through each VM’s own exit.')}</p>`}
+  return `<p class="hint" style="margin:0 0 12px">${L('走这个规则组的虚拟机只按这里的规则从上往下匹配。没有命中的流量一律拦截。', 'A VM routed through this group meets only these rules, from the top. Traffic no rule matches is blocked.')}</p>
+    <div class="card" style="overflow:visible"><table class="rules"><thead><tr><th class="idx"><span class="sr-only">${L('拖动', 'Drag')}</span></th><th class="idx">#</th><th>${L('类型', 'Type')}</th><th>${L('值', 'Value')}</th><th>${L('去向', 'Goes to')}</th><th class="ops"><span class="sr-only">${L('操作', 'Actions')}</span></th></tr></thead><tbody id="ruleBody">${rows}${terminal}</tbody></table>
       ${anyAt >= 0 && anyAt < draft.length - 1 ? `<div style="padding:10px 10px 0">${notice('warn', 'warning', L(`第 ${anyAt + 1} 条匹配全部流量，它后面的规则永远不会命中。`, `Rule ${anyAt + 1} matches everything, so the rules after it never match.`))}</div>` : ''}
       <div style="padding:10px;border-top:1px solid var(--border)">${btn(L('添加规则', 'Add a rule'), 'rule-add', { cls: 'btn--sm', icon: 'plus' })}</div></div>
     <div class="row-gap" style="margin-top:12px">${btn(t ? L('正在保存…', 'Saving…') : L('保存规则', 'Save rules'), 'rules-save', { cls: 'btn--primary', dis: !dirty || !!t || !!rs.bad })}${dirty ? btn(L('放弃改动', 'Discard changes'), 'rules-reset', { cls: 'btn--ghost' }) : ''}<span class="hint ${rs.bad ? 'err-text' : ''}" id="rulesState" role="status">${esc(rs.text)}</span></div>
     ${progressBar(t)}
-    <details class="fold" style="margin-top:14px"><summary>${ic('chev', 'chev')}${L('将要运行的命令', 'Commands that will run')}</summary><div class="fold-body" id="rulesCmds">${rulesCmdsHtml(draft, scope)}</div></details>
-    <div class="block" style="margin-top:14px"><div class="block-head"><h3>${L('试一个地址', 'Try an address')}</h3><span class="hint"><code>pvm route explain</code></span></div>
+    <details class="fold" style="margin-top:14px"><summary>${ic('chev', 'chev')}${L('将要运行的命令', 'Commands that will run')}</summary><div class="fold-body" id="rulesCmds">${rulesCmdsHtml(draft, scope)}</div></details>`;
+}
+/* tryBlock asks pvm where a VM sends an address, under whichever rules */
+function tryBlock() {
+  return `<div class="block" style="margin-top:14px"><div class="block-head"><h3>${L('试一个地址', 'Try an address')}</h3><span class="hint"><code>pvm route explain</code></span></div>
       <div class="row-gap"><select class="select" style="width:auto" id="exVm" aria-label="${L('虚拟机', 'VM')}">${D().vms.map((v) => opt(v.name, v.name, 'dev1')).join('') || opt('', L('没有虚拟机', 'No VMs'), '')}</select><input class="input input--mono" style="flex:1;min-width:160px" id="exHost" placeholder="www.example.org" aria-label="${L('域名或 IP', 'Domain or IP')}" spellcheck="false">${btn(L('看它走哪里', 'Explain'), 'route-explain', { cls: 'btn--sm' })}</div>
       <p class="hint" id="exOut" role="status" style="margin:8px 0 0"></p></div>`;
 }
-/* the Routing tab lists the global rules and the rule groups, as the Exits
-   tab lists the exits */
+/* where a legacy rule sends traffic; it may name an exit since removed */
+function legacyTarget(r) {
+  if (r.to === 'direct') return L('直连', 'direct');
+  if (r.to === 'internal') return L('内部 DNS · 本机 DNS', 'Internal DNS · host DNS');
+  if (r.to === 'noexit') return L('不联网（拦截）', 'noexit (block)');
+  if (getGroup(r.to)) return L(`出口组 ${r.to}`, `exit group ${r.to}`);
+  return getExit(r.to) ? L(`出口 ${r.to}`, `exit ${r.to}`) : L(`${r.to}（已删除）`, `${r.to} (removed)`);
+}
+const legacyCount = (n) => L(`${n} 条规则 · 清除前仍生效`, `${n} rule${n === 1 ? '' : 's'} · apply until cleared`);
+/* the legacy rules are read-only: pvm only clears them, all at once */
+function legacyDetail() {
+  const list = D().legacy;
+  const t = taskFor('rules', 'legacy');
+  const rows = list.map((r, i) => `<tr><td class="idx">${i + 1}</td><td>${esc(ruleTypeName(r.type))}</td><td><span class="mono" lang="en">${esc(r.type === 'any' ? '*' : r.value)}</span></td><td>${esc(legacyTarget(r))}</td></tr>`).join('');
+  return `<div class="detail-head"><h2>${L('旧的全局规则', 'Legacy global rules')} <span class="chip chip--warn">${L('已停用', 'Retired')}</span></h2>
+      <div class="acts">${btn(t ? L('正在清除…', 'Clearing…') : L('清除旧规则…', 'Clear legacy rules…'), 'dlg', { id: 'clearLegacy', cls: 'btn--sm btn--danger-text', icon: 'trash', dis: !!t })}</div></div>
+    <p class="hint" style="margin:-6px 0 12px">${legacyCount(list.length)}</p>
+    ${notice('warn', 'warning', `<p style="margin:0">${L('这些规则来自旧版本的 pvm：它们对所有没有走规则组的虚拟机生效，排在虚拟机自己的路由之前。pvm 已不再添加或修改全局规则，但这些规则在清除之前照旧生效。', 'These rules come from an older version of pvm, which applies them to every VM not routed through a rule group, before its own route. pvm no longer adds or changes global rules, but these apply until you clear them.')}</p><p style="margin:6px 0 0">${L('想保留某条规则的效果，先把它加进一个规则组，让相关虚拟机走这个规则组，再清除。', 'To keep what a rule does, add it to a rule group and route those VMs through the group before you clear.')}</p>`)}
+    ${progressBar(t)}
+    <div class="card" style="margin-top:12px"><table class="rules"><thead><tr><th class="idx">#</th><th>${L('类型', 'Type')}</th><th>${L('值', 'Value')}</th><th>${L('去向', 'Goes to')}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+/* the Routing tab lists the rule groups, as the Exits tab lists the exits,
+   under the legacy global rules while an older pvm left some */
 function routingList() {
   const d = D();
   const sel = ruleScope();
-  const item = (id, icon, title, sub) => `<button type="button" class="exit-item" data-a="rg-sel" data-id="${esc(id)}" aria-current="${sel === id}"><span class="ei">${ic(icon)}</span><span class="grow"><span class="name">${title}${id && d.defaultExit === id ? `<span class="chip chip--accent">${L('默认', 'Default')}</span>` : ''}</span><span class="sub">${sub}</span></span>${progressBar(taskFor('rules', id || 'all'), 'edge-progress')}</button>`;
+  const item = (id, icon, title, sub, task, extra = '') => `<button type="button" class="exit-item" data-a="rg-sel" data-id="${esc(id)}" aria-current="${sel === id}"><span class="ei">${ic(icon)}</span><span class="grow"><span class="name">${title}${id && d.defaultExit === id ? `<span class="chip chip--accent">${L('默认', 'Default')}</span>` : ''}${extra}</span><span class="sub">${sub}</span></span>${progressBar(taskFor('rules', task), 'edge-progress')}</button>`;
   const count = (n) => L(`${n} 条规则`, `${n} rule${n === 1 ? '' : 's'}`);
   const vms = (name) => { const n = d.vms.filter((v) => vmExit(v) === name).length; return n ? ` · ${L(`${n} 台虚拟机`, `${n} VM${n > 1 ? 's' : ''}`)}` : ''; };
+  const mark = `<span class="warnic" role="img" aria-label="${L('已停用，但仍在生效的规则', 'Retired rules that still apply')}">${ic('warning')}</span>`;
   return `<div class="exit-list" role="list">
-      ${item('', 'list', L('全局规则', 'Global rules'), `${count(d.rules.length)} · ${L('未走规则组的虚拟机', 'VMs without a rule group')}`)}
+      ${d.legacy.length ? item('', 'list', L('旧的全局规则', 'Legacy global rules'), legacyCount(d.legacy.length), 'legacy', mark) : ''}
       <div class="list-label">${L('规则组', 'Rule groups')}</div>
       ${d.ruleGroups.length ? '' : `<p class="hint" style="margin:4px 12px 8px">${L('规则组是一组分流规则，虚拟机可以走它，而不是直接走某个出口。', 'A rule group is a set of rules a VM can be routed through instead of an exit.')}</p>`}
-      ${d.ruleGroups.map((g) => item(g.name, 'rows', esc(g.name), `${count(g.rules.length)}${vms(g.name)}`)).join('')}
+      ${d.ruleGroups.map((g) => item(g.name, 'rows', esc(g.name), `${count(g.rules.length)}${vms(g.name)}`, g.name)).join('')}
       <div class="exit-list-add">${btn(L('新建规则组…', 'New rule group…'), 'dlg', { id: 'newRuleGroup', cls: 'btn--sm btn--ghost', icon: 'plus' })}</div>
     </div>`;
 }
 function routingDetail() {
-  const g = getRuleGroup(ruleScope());
-  if (!g) return rulesEditor('');
   const d = D();
+  const g = getRuleGroup(ruleScope());
+  if (!g) {
+    if (d.legacy.length) return legacyDetail() + tryBlock();
+    return emptyBlock('rows', L('还没有规则组', 'No rule groups yet'), L('让虚拟机走规则组，可以把一部分流量分到别处。每条规则把命中的流量发往一个出口、出口组、直连或不联网，没有命中的流量一律拦截。', 'Route a VM through a rule group to send part of its traffic another way. Each rule sends what it matches to an exit, an exit group, direct or noexit, and traffic no rule matches is blocked.'), btn(L('新建规则组…', 'New rule group…'), 'dlg', { id: 'newRuleGroup', cls: 'btn--primary', icon: 'plus' })) + tryBlock();
+  }
   const users = d.vms.filter((v) => vmExit(v) === g.name).map((v) => `${v.name}${v.route === 'default' ? L('（跟随默认）', ' (default)') : ''}`);
   const busy = !!taskFor('exit', g.name);
   const del = L(`删除 ${g.name}…`, `Delete ${g.name}…`);
   return `<div class="detail-head"><h2>${esc(g.name)} <span class="chip chip--line">${L('规则组', 'Rule group')}</span>${d.defaultExit === g.name ? `<span class="chip chip--accent">${L('默认', 'Default')}</span>` : ''}</h2>
       <div class="acts">${d.defaultExit === g.name ? '' : btn(L('设为默认', 'Make default'), 'exit-default', { id: g.name, cls: 'btn--sm', dis: busy })}${btn(L('测试连通性', 'Test reachability'), 'group-test', { id: g.name, cls: 'btn--sm', icon: 'pulse', dis: busy || !!groupTesting(g.name) })}<button type="button" class="btn btn--sm btn--ghost btn--icon" data-a="dlg" data-id="rmRuleGroup" data-group="${esc(g.name)}" ${busy ? 'disabled' : ''} aria-label="${esc(del)}" title="${esc(del)}">${ic('trash')}</button></div></div>
     <p class="hint" style="margin:-6px 0 12px">${users.length ? esc(L(`虚拟机：${users.join('、')}`, `VMs: ${users.join(', ')}`)) : L('没有虚拟机走它。', 'No VM is routed through it.')}</p>
-    ${groupTestOut(g.name)}${rulesEditor(g.name)}`;
+    ${groupTestOut(g.name)}${rulesEditor(g.name)}${tryBlock()}`;
 }
 
 /* ===== Workspaces ===== */
@@ -1144,13 +1178,21 @@ function doctorItems() {
   it.push(['pass', ['磁盘空间充足', 'Enough disk space'], ['数据目录所在磁盘还剩 212 GB', '212 GB free on the data folder’s disk']]);
   return it;
 }
+/* splitText says which rules split a VM's traffic: its rule group's, or the
+   legacy global rules while there are some */
+function splitText(route) {
+  const g = getRuleGroup(route);
+  if (g) return [`规则组 ${g.name}：${g.rules.length} 条规则，其余拦截`, `Rule group ${g.name}: ${g.rules.length} rule${g.rules.length === 1 ? '' : 's'}, the rest blocked`];
+  const n = D().legacy.length;
+  return n ? [`${n} 条旧的全局规则`, `${n} legacy global rule${n === 1 ? '' : 's'}`] : ['没有分流规则', 'No split rules'];
+}
 function vmCheckItems(v, audit) {
   const e = getExit(vmExit(v));
   const x = vmExit(v);
   const ipOf = () => (e && e.base ? e.base.ip : e && e.kind === 'warp' ? '203.0.113.21' : e ? '203.0.113.30' : '—');
   if (audit) {
     return [
-      ['pass', [`路由：默认走 ${exitLabel(x)}`, `Route: through ${exitLabel(x)} by default`], [`${D().rules.length} 条分流规则`, `${D().rules.length} split rules`]],
+      ['pass', [`路由：默认走 ${exitLabel(x)}`, `Route: through ${exitLabel(x)} by default`], splitText(x)],
       ['pass', ['DNS 经过出口解析', 'DNS resolves through the exit'], ['TCP、UDP 和 ICMP 探测都从出口出去', 'TCP, UDP and ICMP probes all leave through the exit']],
       ['pass', ['IPv6 已关闭，不会绕过出口', 'IPv6 is off, so it can’t bypass the exit'], ['', '']],
       ['pass', [`时区和语言跟随出口 ${exitLabel(x)}`, `Time zone and locale follow exit ${exitLabel(x)}`], [e ? `${e.tz === 'auto' ? e.tzAuto : e.tz} · ${e.locale === 'auto' ? e.localeAuto : e.locale}` : '—', e ? `${e.tz === 'auto' ? e.tzAuto : e.tz} · ${e.locale === 'auto' ? e.localeAuto : e.locale}` : '—']],

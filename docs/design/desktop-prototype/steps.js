@@ -409,7 +409,7 @@ function steppedTaskNode(t) {
   /* a create runs in the daemon and is cancelled as a whole, at any step */
   const creates = t.kind === 'create';
   const stoppable = run && (creates || (t.stopAfter === null && runningCmd(t) < t.cmds.length - 1));
-  const stopRow = creates ? `${btn(L('取消创建', 'Cancel creation'), 'create-cancel', { id: t.id, cls: 'btn--sm', aria: L(`取消创建 ${name}`, `Cancel creating ${name}`) })}<span class="hint">${L('停止这次创建；已经建好的虚拟机会保留。', 'Stops the creation; a VM made by then stays.')}</span>`
+  const stopRow = creates ? `${btn(L('取消创建', 'Cancel creation'), 'create-cancel', { id: t.id, cls: 'btn--sm', aria: L(`取消创建 ${name}`, `Cancel creating ${name}`) })}<span class="hint">${L('停止这次创建；已经建出的虚拟机是否保留由你决定。', 'Stops the creation; you choose whether a VM made by then stays.')}</span>`
     : `${btn(L('取消剩下的步骤', 'Cancel the remaining steps'), 'task-stop', { id: t.id, cls: 'btn--sm' })}<span class="hint">${L('正在运行的命令会跑完，之后的步骤不再运行。', 'The command that runs now finishes; the steps after it do not run.')}</span>`;
   return `<div class="task" id="task-${t.id}">
     <button type="button" class="task-head" data-a="task-toggle" data-id="${t.id}" aria-expanded="${open}">

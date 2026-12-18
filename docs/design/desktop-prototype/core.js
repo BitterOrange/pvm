@@ -150,6 +150,7 @@ function freshData(scen) {
     keptBuilds: new Set(),
     bootFail: false,
     failedOnce: new Set(),
+    cancelDeleteFail: new Set(),
     builds: [
       { tag: '11.1', rec: true, size: '148 MB', at: ['2 周前', '2 weeks ago'] },
       { tag: '10.2', rec: false, size: '139 MB', at: ['4 个月前', '4 months ago'] },
@@ -166,11 +167,9 @@ function freshData(scen) {
         tz: 'auto', tzAuto: 'Asia/Tokyo', locale: 'auto', localeAuto: 'ja_JP.UTF-8', test: null },
     ],
     defaultExit: 'my-exit',
-    rules: [
-      { id: 'r1', type: 'domain-suffix', value: 'example.com', to: 'direct' },
-      { id: 'r2', type: 'cidr', value: '203.0.113.128/25', to: 'noexit' },
-      { id: 'r3', type: 'domain-suffix', value: 'example.org', to: 'my-sub' },
-    ],
+    /* global rules an older pvm left: pvm no longer adds or changes them, but
+       they apply, to every VM not on a rule group, until they are cleared */
+    legacy: [],
     /* exit groups fail over between exits in order; a rule group is rules a
        VM is routed through in place of an exit, which block what they miss */
     exitGroups: [{ name: 'my-failover', members: ['my-exit', 'my-warp'] }],
@@ -223,7 +222,7 @@ function freshData(scen) {
   );
   const g = (n) => d.vms.find((v) => v.name === n);
   if (scen === 'empty') {
-    Object.assign(d, { vms: [], defaultVm: null, builds: [], defaultBuild: null, exits: [], defaultExit: 'direct', rules: [], exitGroups: [], ruleGroups: [], ws: [], favs: [], recent: [], shortcuts: [], tasks: [], accel: 'TCG', defaultImage: null });
+    Object.assign(d, { vms: [], defaultVm: null, builds: [], defaultBuild: null, exits: [], defaultExit: 'direct', legacy: [], exitGroups: [], ruleGroups: [], ws: [], favs: [], recent: [], shortcuts: [], tasks: [], accel: 'TCG', defaultImage: null });
     d.images.forEach((i) => { Object.assign(i, { ready: false, golden: [], base: null }); });
   }
   if (scen === 'errors') {
@@ -239,10 +238,21 @@ function freshData(scen) {
     d.vms.push(vm('dev3', { image: 'debian:13', gv: 1, cpus: 2, mem: 4, disk: 20, used: 3.1, route: 'my-warp', ip: '100.99.1.14' }));
     d.failedOnce.add('dev3');
     d.failedOnce.add('lab');
+    /* the cancel of dev3 goes through, but deleting the VM with it fails */
+    d.cancelDeleteFail.add('dev3');
     const req = (name, image, exit, progs) => ({ name, image, user: 'dev', cpus: 2, mem: 4, disk: 20, exit, qemu: 'default', set: PVMSET(), progs: Object.fromEntries(CATALOG.map((p) => [p, progs.includes(p)])) });
     d.jobs = [
       { name: 'dev3', status: 'interrupted', req: req('dev3', 'debian:13', 'my-warp', ['claude-code']), done: ['image', 'disk', 'route'], at: 'boot', error: 'interrupted by daemon or host restart; resume to continue', vmCreated: true, ago: ['5 小时前', '5 h ago'] },
       { name: 'lab', status: 'failed', req: req('lab', 'ubuntu:24.04', 'default', []), done: [], at: 'image', error: 'bake: installing packages failed: temporary failure resolving the package mirror (exit status 100)', vmCreated: false, ago: ['24 分钟前', '24 min ago'] },
+    ];
+  }
+  if (scen === 'legacy') {
+    d.legacy = [
+      { id: 'l1', type: 'domain-suffix', value: 'example.com', to: 'my-sub' },
+      { id: 'l2', type: 'domain-keyword', value: 'ads', to: 'noexit' },
+      { id: 'l3', type: 'domain-suffix', value: 'example.org', to: 'my-failover' },
+      { id: 'l4', type: 'cidr', value: '203.0.113.0/24', to: 'direct' },
+      { id: 'l5', type: 'domain-suffix', value: 'corp.example.com', to: 'internal' },
     ];
   }
   if (scen === 'fail') {

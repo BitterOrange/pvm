@@ -80,20 +80,21 @@ function dropVm(name) {
   S.appWins = S.appWins.filter((w) => !gone(w.app));
   if (dd.defaultVm === name) dd.defaultVm = null;
 }
+/* rmExitCmds is what deleting an exit runs: its users move first, the rules
+   of rule groups as saving the group does */
 function rmExitCmds(e, to) {
+  const dd = D();
   const cmds = [];
-  if (D().defaultExit === e.name) cmds.push(`pvm route default --via ${to}`);
-  D().vms.filter((v) => v.route === e.name).forEach((v) => cmds.push(`pvm route ${v.name} --via ${to}`));
-  const rules = D().rules;
-  const first = rules.findIndex((r) => r.to === e.name);
-  if (first >= 0) {
-    /* rules are append-only: drop from the first affected one, then add them back with the new target */
-    for (let i = rules.length; i > first; i -= 1) cmds.push(`pvm route rm ${i}`);
-    rules.slice(first).forEach((r) => cmds.push(ruleCmd(r.to === e.name ? { ...r, to } : r)));
-  }
+  if (dd.defaultExit === e.name) cmds.push(`pvm route default --via ${to}`);
+  dd.vms.filter((v) => v.route === e.name).forEach((v) => cmds.push(`pvm route ${v.name} --via ${to}`));
+  dd.ruleGroups.forEach((rg) => cmds.push(...ruleDiffCmds(rg.rules, movedRules(rg.rules, e.name, to), rg.name)));
   cmds.push(`pvm exit rm ${e.name}`);
   return cmds;
 }
+/* directNote warns that moving to direct sends that traffic out of this host */
+const directNote = (to) => (to === 'direct' ? notice('warn', 'warning', L('选直连时，这些流量会从这台电脑的网络直接出去，不再经过出口。', 'With direct, this traffic leaves through this computer’s network instead of an exit.')) : '');
+/* legacyRefusal is why pvm does not delete what a legacy rule still names */
+const legacyRefusal = (u) => notice('warn', 'alert', L(`旧的全局规则仍把流量发往它：${esc(u.legacy.map((r) => r.value).join('、'))}。还有旧规则指向它时，pvm 不会删除它；请先清除旧规则。`, `Legacy global rules send traffic to it: ${esc(u.legacy.map((r) => r.value).join(', '))}. pvm does not delete what a legacy rule still names; clear the legacy rules first.`), btn(L('查看旧的全局规则', 'Show the legacy rules'), 'open-legacy', { cls: 'btn--sm' }));
 function exitNameError(n) {
   if (!n) return L('起个名字。', 'Give it a name.');
   if (!/^[a-z][a-z0-9-]{0,30}$/.test(n)) return L('只能用小写字母、数字和连字符，以字母开头。', 'Lowercase letters, digits and hyphens, starting with a letter.');
@@ -125,9 +126,7 @@ function rmGroupCmds(g, to) {
   const cmds = [];
   if (dd.defaultExit === g.name) cmds.push(`pvm route default --via ${to}`);
   dd.vms.filter((v) => v.route === g.name).forEach((v) => cmds.push(`pvm route ${v.name} --via ${to}`));
-  dd.ruleGroups.forEach((rg) => {
-    if (rg.rules.some((r) => r.to === g.name)) cmds.push(...ruleDiffCmds(rg.rules, rg.rules.map((r) => (r.to === g.name ? { ...r, to } : r)), rg.name));
-  });
+  dd.ruleGroups.forEach((rg) => cmds.push(...ruleDiffCmds(rg.rules, movedRules(rg.rules, g.name, to), rg.name)));
   cmds.push(`pvm exit group rm ${g.name}`);
   return cmds;
 }
@@ -724,28 +723,38 @@ const DLG = {
     init: (d) => { d.form.to = 'noexit'; },
     render: (d) => {
       const e = getExit(d.args.exit);
+      const dd = D();
       const u = exitUsers(e.name);
-      const isDef = D().defaultExit === e.name;
+      const isDef = dd.defaultExit === e.name;
+      const own = dd.vms.filter((v) => v.route === e.name);
+      const ruled = u.rg.length > 0;
+      const used = isDef || own.length || ruled;
+      const running = own.filter((v) => v.state === 'running' || v.state === 'starting').map((v) => v.name);
       const host = e.server ? e.server.split(':')[0] : '';
       const what = e.kind === 'pvm' ? L(`会在 ${esc(host)} 上撤销这台电脑的 peer 和 token。`, `Revokes this host’s peer and token on ${esc(host)}.`) : e.kind === 'warp' ? L('会删除这台电脑在 Cloudflare 注册的 WARP 设备。', 'Deletes the WARP device this host registered with Cloudflare.') : e.src && e.src.type === 'sub' ? L('订阅链接和节点设置会从本机删除。', 'The subscription link and node settings are removed from this host.') : L('导入的配置和节点设置会从本机删除。', 'The imported config and node settings are removed from this host.');
-      /* pvm refuses to delete an exit a group still has, and deleting it
-         leaves the rules of the rule groups as they are */
-      const blocked = u.groups.length || u.rg.length;
+      /* pvm refuses, before it changes anything, while an exit group has the
+         exit or a legacy rule names it; the rules of rule groups move with
+         the VMs */
+      const blocked = u.groups.length || u.legacy.length;
       const refusal = [
-        u.groups.length && notice('warn', 'alert', L(`它是出口组 ${esc(u.groups.join('、'))} 的成员。请先把它移出出口组，或删除出口组；出口组里还有它时，pvm 不会删除它。`, `It is a member of exit group ${esc(u.groups.join(', '))}. Take it out of the group or delete the group first; pvm does not delete an exit a group still has.`)),
-        u.rg.length && notice('warn', 'alert', L(`规则组仍把流量发往它：${esc(u.rg.map(([g, rs]) => `${g}（${rs.map((r) => r.value).join('、')}）`).join('、'))}。请先修改这些规则；删除出口不会改动它们。`, `Rule groups send traffic to it: ${esc(u.rg.map(([g, rs]) => `${g} (${rs.map((r) => r.value).join(', ')})`).join(', '))}. Change those rules first; deleting the exit does not change them.`)),
+        u.groups.length && notice('warn', 'alert', L(`它是出口组 ${esc(u.groups.join('、'))} 的成员。请先把它移出出口组，或删除出口组；出口组里还有它时，pvm 不会删除它。`, `It is a member of exit group ${esc(u.groups.join(', '))}. Take it out of the group or delete the group first; pvm does not delete an exit a group still has.`),
+          u.groups.map((g) => btn(L(`打开出口组 ${esc(g)}`, `Open exit group ${esc(g)}`), 'open-group', { id: g, cls: 'btn--sm' })).join('')),
+        u.legacy.length && legacyRefusal(u),
       ].filter(Boolean).join('');
       return { title: L(`删除 ${esc(e.name)}？`, `Delete ${esc(e.name)}?`), icon: 'trash', danger: true, size: 'narrow',
         body: blocked ? `<p>${what}</p>${refusal}<p class="hint">${usedLine(e.name)}</p>` : `<p>${what}</p>
-          ${u.vms.length || u.rules.length || isDef ? `<p>${usedLine(e.name)}${isDef ? L('；它是默认出口', '; it is the default exit') : ''}${L('。', '.')}</p>
-            <div class="field"><label for="f-rto">${L('它们改用', 'Move them to')}</label><select id="f-rto" class="select" data-c="dlg" data-key="to" data-k="dlg-to">${routeOpts(routeChoices({ skip: e.name, ruleGroups: !u.rules.length }), d.form.to)}</select><span class="hint">${L('选“不联网”，虚拟机不会悄悄改用本机网络上网。', 'With noexit, VMs never quietly fall back to this host’s network.')}${u.rules.length ? ` ${L('规则不能把流量发往规则组，所以这里不列出规则组。', 'A rule cannot send traffic to a rule group, so rule groups are not offered here.')}` : ''}</span></div>` : `<p class="hint">${L('没有虚拟机或规则在用它。', 'No VM or rule uses it.')}</p>`}
+          ${used ? `${u.vms.length || ruled ? `<p>${usedLine(e.name)}${L('。', '.')}</p>` : ''}${isDef ? `<p>${L('它是默认出口。', 'It is the default exit.')}</p>` : ''}
+            <div class="field"><label for="f-rto">${L('它们改用', 'Move them to')}</label><select id="f-rto" class="select" data-c="dlg" data-key="to" data-k="dlg-to">${routeOpts(routeChoices({ skip: e.name, ruleGroups: !ruled }), d.form.to)}</select><span class="hint">${L('选“不联网”，虚拟机不会悄悄改用本机网络上网。', 'With noexit, VMs never quietly fall back to this host’s network.')}${ruled ? ` ${L('规则不能把流量发往规则组，所以这里不列出规则组。', 'A rule cannot send traffic to a rule group, so rule groups are not offered here.')}` : ''}</span></div>
+            ${directNote(d.form.to)}
+            ${running.length ? notice('warn', 'warning', L(`运行中的虚拟机会重启以更换出口：${esc(running.join('、'))}。`, `Running VMs restart to change their exit: ${esc(running.join(', '))}.`)) : ''}` : `<p class="hint">${L('没有虚拟机或规则在用它。', 'No VM or rule uses it.')}</p>`}
           <div class="cmdlines">${rmExitCmds(e, d.form.to).map((c) => `<code>${esc(c)}</code>`).join('')}</div>`,
         foot: cancelBtn() + dlgBtn(L(`删除 ${esc(e.name)}`, `Delete ${esc(e.name)}`), 'dlg-ok', 'btn--danger', blocked ? 'disabled' : '') };
     },
     ok: (d) => {
       const e = getExit(d.args.exit);
-      const to = d.form.to;
       const u = exitUsers(e.name);
+      if (u.groups.length || u.legacy.length) return;
+      const to = d.form.to;
       const isDef = D().defaultExit === e.name;
       const cmds = rmExitCmds(e, to);
       closeDlg();
@@ -753,7 +762,7 @@ const DLG = {
         const dd = D();
         if (isDef) dd.defaultExit = to;
         dd.vms.forEach((v) => { if (v.route === e.name) v.route = to; });
-        dd.rules.forEach((r) => { if (r.to === e.name) r.to = to; });
+        dd.ruleGroups.forEach((rg) => { rg.rules = movedRules(rg.rules, e.name, to); });
         dd.exits = dd.exits.filter((x) => x.name !== e.name);
         S.ui.rulesDrafts = {};
         S.ui.exitSel = dd.exits[0] ? dd.exits[0].name : 'direct';
@@ -933,21 +942,22 @@ const DLG = {
       const own = dd.vms.filter((v) => v.route === g.name);
       const used = isDef || own.length || u.rg.length;
       const running = own.filter((v) => v.state === 'running' || v.state === 'starting').map((v) => v.name);
-      /* pvm refuses to delete a group a global rule names, and the removal
-         moves only the routes and the rule groups' rules */
-      const body = u.rules.length ? `${notice('warn', 'alert', L(`全局规则仍把流量发往它：${esc(u.rules.map((r) => r.value).join('、'))}。请先修改这些规则；还有规则指向它时，pvm 不会删除它。`, `Global rules send traffic to it: ${esc(u.rules.map((r) => r.value).join(', '))}. Change them first; pvm does not delete a group a rule still names.`), btn(L('打开全局规则', 'Open the global rules'), 'open-global-rules', { cls: 'btn--sm' }))}<p class="hint">${usedLine(g.name)}</p>`
+      /* pvm refuses to delete a group a legacy rule names; the removal moves
+         the routes and the rules of rule groups */
+      const body = u.legacy.length ? `${legacyRefusal(u)}<p class="hint">${usedLine(g.name)}</p>`
         : used ? `<p>${usedLine(g.name)}${isDef ? L('；它是默认路由', '; it is the default route') : ''}${L('。', '.')}</p>
           <div class="field"><label for="f-gto">${L('它们改用', 'Move them to')}</label><select id="f-gto" class="select" data-c="dlg" data-key="to" data-k="dlg-to">${routeOpts(routeChoices({ skip: g.name, ruleGroups: !u.rg.length }), d.form.to)}</select><span class="hint">${L('选“不联网”，虚拟机不会悄悄改用本机网络上网。', 'With noexit, VMs never quietly fall back to this host’s network.')}${u.rg.length ? ` ${L('规则不能把流量发往规则组，所以这里不列出规则组。', 'A rule cannot send traffic to a rule group, so rule groups are not offered here.')}` : ''}</span></div>
+          ${directNote(d.form.to)}
           ${running.length ? notice('warn', 'warning', L(`运行中的虚拟机会重启以更换出口：${esc(running.join('、'))}。`, `Running VMs restart to change their exit: ${esc(running.join(', '))}.`)) : ''}
           <div class="cmdlines">${rmGroupCmds(g, d.form.to).map((c) => `<code>${esc(c)}</code>`).join('')}</div>`
           : `<p class="hint">${L('没有虚拟机或规则在用它。', 'No VM or rule uses it.')}</p><div class="cmdlines"><code>${esc(`pvm exit group rm ${g.name}`)}</code></div>`;
       return { title: L(`删除出口组 ${esc(g.name)}？`, `Delete exit group ${esc(g.name)}?`), icon: 'trash', danger: true, size: 'narrow',
         body: `<p>${L('成员出口会保留。', 'The member exits stay.')}</p>${body}`,
-        foot: cancelBtn() + dlgBtn(L(`删除 ${esc(g.name)}`, `Delete ${esc(g.name)}`), 'dlg-ok', 'btn--danger', u.rules.length ? 'disabled' : '') };
+        foot: cancelBtn() + dlgBtn(L(`删除 ${esc(g.name)}`, `Delete ${esc(g.name)}`), 'dlg-ok', 'btn--danger', u.legacy.length ? 'disabled' : '') };
     },
     ok: (d) => {
       const g = getGroup(d.args.group);
-      if (exitUsers(g.name).rules.length) return;
+      if (exitUsers(g.name).legacy.length) return;
       const to = d.form.to;
       const cmds = rmGroupCmds(g, to);
       closeDlg();
@@ -955,7 +965,7 @@ const DLG = {
         const dd = D();
         if (dd.defaultExit === g.name) dd.defaultExit = to;
         dd.vms.forEach((v) => { if (v.route === g.name) v.route = to; });
-        dd.ruleGroups.forEach((rg) => { rg.rules = rg.rules.map((r) => (r.to === g.name ? { ...r, to } : r)); });
+        dd.ruleGroups.forEach((rg) => { rg.rules = movedRules(rg.rules, g.name, to); });
         dd.exitGroups = dd.exitGroups.filter((x) => x !== g);
         S.ui.rulesDrafts = {};
         S.ui.exitSel = dd.exits[0] ? dd.exits[0].name : 'direct';
@@ -998,9 +1008,10 @@ const DLG = {
       const used = isDef || own.length;
       const running = own.filter((v) => v.state === 'running' || v.state === 'starting').map((v) => v.name);
       return { title: L(`删除规则组 ${esc(g.name)}？`, `Delete rule group ${esc(g.name)}?`), icon: 'trash', danger: true, size: 'narrow',
-        body: `<p>${L('它的规则会一起删除，出口和全局规则不受影响。', 'Its rules are deleted with it. The exits and the global rules stay.')}</p>
+        body: `<p>${L('它的规则会一起删除，出口不受影响。', 'Its rules are deleted with it. The exits stay.')}</p>
           ${used ? `<p>${esc(L(`虚拟机：${users.map((v) => v.name).join('、')}`, `VMs: ${users.map((v) => v.name).join(', ')}`))}${isDef ? L('；它是默认路由', '; it is the default route') : ''}${L('。', '.')}</p>
             <div class="field"><label for="f-rgto">${L('它们改用', 'Move them to')}</label><select id="f-rgto" class="select" data-c="dlg" data-key="to" data-k="dlg-to">${routeOpts(routeChoices({ skip: g.name }), d.form.to)}</select><span class="hint">${L('选“不联网”，虚拟机不会悄悄改用本机网络上网。', 'With noexit, VMs never quietly fall back to this host’s network.')}</span></div>
+            ${directNote(d.form.to)}
             ${running.length ? notice('warn', 'warning', L(`运行中的虚拟机会重启以更换出口：${esc(running.join('、'))}。`, `Running VMs restart to change their exit: ${esc(running.join(', '))}.`)) : ''}`
             : `<p class="hint">${L('没有虚拟机走它。', 'No VM is routed through it.')}</p>`}
           <div class="cmdlines">${rmRuleGroupCmds(g, d.form.to).map((c) => `<code>${esc(c)}</code>`).join('')}</div>`,
@@ -1024,27 +1035,52 @@ const DLG = {
     },
   },
 
-  /* --- cancelling a create: the daemon never deletes the VM it made --- */
+  /* --- cancelling a create: the VM it made goes only when asked --- */
   cancelCreate: {
     render: (d) => {
       const t = D().tasks.find((x) => x.id === d.args.task);
       const name = t ? t.obj.id : '';
+      /* the create may make the VM before it stops, so deleting is offered either way */
       return { title: L(`取消创建 ${esc(name)}？`, `Cancel creating ${esc(name)}?`), icon: 'stop', danger: true, size: 'narrow',
         body: `<p>${L('正在运行的这一步会停下，pvm 会丢掉这次创建的进度，之后不能再继续。', 'The step that runs now stops, and pvm forgets how far the creation got, so it cannot be resumed.')}</p>
-          <p class="hint">${L('到那时已建好的虚拟机会留在虚拟机列表里；不需要的话请在那里删除。', 'A VM made by then stays in the VM list; delete it there if you don’t need it.')}</p>
-          <div class="cmdline"><code>${esc(`pvm create --cancel ${name}`)}</code></div>`,
-        foot: dlgBtn(L('不取消', 'Keep creating'), 'dlg-close', 'btn--ghost') + dlgBtn(L('取消创建', 'Cancel creation'), 'dlg-ok', 'btn--danger') };
+          <label class="check"><input type="checkbox" data-c="dlg" data-key="del" data-k="dlg-del" ${d.form.del ? 'checked' : ''}><span>${L(`如果 ${esc(name)} 已经建出，同时删除它，连同磁盘、配置和分配的地址`, `Also delete ${esc(name)} if it was already made, with its disk, settings and addresses`)}</span></label>
+          <div class="cmdline"><code>${esc(`pvm create --cancel ${name}${d.form.del ? ' --delete' : ''}`)}</code></div>`,
+        foot: dlgBtn(L('不取消', 'Keep creating'), 'dlg-close', 'btn--ghost') + dlgBtn(d.form.del ? L(`取消并删除 ${esc(name)}`, `Cancel and delete ${esc(name)}`) : L('取消创建', 'Cancel creation'), 'dlg-ok', 'btn--danger') };
     },
-    ok: (d) => { const t = D().tasks.find((x) => x.id === d.args.task); closeDlg(); cancelCreate(t); },
+    ok: (d) => { const t = D().tasks.find((x) => x.id === d.args.task); const del = !!d.form.del; closeDlg(); cancelCreate(t, del); },
   },
   cancelJob: {
     render: (d) => ({ title: L(`取消创建 ${esc(d.args.vm)}？`, `Cancel creating ${esc(d.args.vm)}?`), icon: 'trash', danger: true, size: 'narrow',
       body: `<p>${L('pvm 会丢掉这次创建的进度，之后不能再继续。', 'pvm forgets how far the creation got, so it cannot be resumed.')}</p>
         <p>${L(`<b>${esc(d.args.vm)}</b> 已经建好。除非同时删除，它会留在虚拟机列表里。`, `<b>${esc(d.args.vm)}</b> was already created. It stays in the VM list unless you delete it too.`)}</p>
         <label class="check"><input type="checkbox" data-c="dlg" data-key="del" data-k="dlg-del" ${d.form.del ? 'checked' : ''}><span>${L(`同时删除 ${esc(d.args.vm)}，连同它的磁盘和配置`, `Also delete ${esc(d.args.vm)}, with its disk and settings`)}</span></label>
-        <div class="cmdline"><code>${esc(`pvm create --cancel ${d.args.vm}`)}</code></div>${d.form.del ? `<div class="cmdline"><code>${esc(`pvm rm ${d.args.vm} -y`)}</code></div>` : ''}`,
+        <div class="cmdline"><code>${esc(`pvm create --cancel ${d.args.vm}${d.form.del ? ' --delete' : ''}`)}</code></div>`,
       foot: dlgBtn(L('先保留', 'Keep it'), 'dlg-close', 'btn--ghost') + dlgBtn(d.form.del ? L(`取消并删除 ${esc(d.args.vm)}`, `Cancel and delete ${esc(d.args.vm)}`) : L('取消创建', 'Cancel creation'), 'dlg-ok', 'btn--danger') }),
     ok: (d) => { const j = getJob(d.args.vm); const del = !!d.form.del; closeDlg(); discardJob(j, del); },
+  },
+
+  /* --- the legacy global rules are only cleared, all at once --- */
+  clearLegacy: {
+    render: () => {
+      const n = D().legacy.length;
+      const blocks = D().legacy.filter((r) => r.to === 'noexit').map((r) => (r.type === 'any' ? '*' : r.value));
+      return { title: L('清除旧的全局规则？', 'Clear the legacy global rules?'), icon: 'trash', danger: true, size: 'narrow',
+        body: `<p>${L(`${n} 条规则会一次全部删除。之后，没有走规则组的虚拟机只按自己的路由转发。`, `${n === 1 ? 'The rule is' : `All ${n} rules are`} deleted at once. VMs not routed through a rule group then go by their own route only.`)}</p>
+          ${blocks.length ? notice('warn', 'alert', L(`其中有规则正在拦截流量：${esc(blocks.join('、'))}。清除后，这些流量会按各虚拟机的路由发出去。`, `Some of them block traffic now: ${esc(blocks.join(', '))}. Once they are cleared, that traffic goes out through each VM’s route.`)) : ''}
+          <p class="hint">${L('想保留某条规则的效果，先把它加进一个规则组，让相关虚拟机走这个规则组，再清除。', 'To keep what a rule does, add it to a rule group and route those VMs through the group before you clear.')}</p>
+          <div class="cmdline"><code>pvm route legacy clear -y</code></div>`,
+        foot: cancelBtn() + dlgBtn(L(`清除 ${n} 条规则`, `Clear ${n} rule${n === 1 ? '' : 's'}`), 'dlg-ok', 'btn--danger') };
+    },
+    ok: () => {
+      const n = D().legacy.length;
+      closeDlg();
+      quickTask(['清除旧的全局规则', 'Clear the legacy global rules'], { type: 'rules', id: 'legacy' }, ['pvm route legacy clear -y'], [['清除', 'Clearing', 600, [`cleared ${n} legacy global rule(s)`]]], () => {
+        D().legacy = [];
+        S.ui.ruleSel = '';
+        toast(L('旧的全局规则已清除', 'Legacy global rules cleared'), { icon: 'route' });
+      });
+      renderAll();
+    },
   },
 
   /* --- upgrading the apps of a stopped VM starts it first --- */

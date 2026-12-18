@@ -276,8 +276,9 @@ function resumeJob(j) {
   if (S.ui.create && S.ui.create.name === j.name) { S.ui.create.task = t.id; S.ui.runOut = false; }
   return t;
 }
-/* cancelCreate stops a create that runs. The daemon forgets it; a VM it made stays. */
-function cancelCreate(t) {
+/* cancelCreate stops a create that runs. The daemon waits for it to end, then
+   forgets it and, when asked, deletes the VM it made; else that VM stays. */
+function cancelCreate(t, alsoDelete = false) {
   if (!t || t.state !== 'run') return;
   const now = performance.now();
   const name = t.obj.id;
@@ -295,8 +296,11 @@ function cancelCreate(t) {
   delete S.creates[name];
   if (t.onFail) t.onFail(t);
   emit(t, 'fail');
-  quickTask([`取消创建 ${name}`, `Cancel create ${name}`], { type: 'job', id: name }, [`pvm create --cancel ${name}`], [['取消', 'Cancelling', 400, [`cancelled ${name}`]]],
-    () => toast(v ? L(`已取消创建 ${name}；虚拟机 ${name} 留在列表里`, `Cancelled creating ${name}; the VM ${name} stays in the list`) : L(`已取消创建 ${name}`, `Cancelled creating ${name}`)));
+  const del = alsoDelete && !!v;
+  quickTask([`取消创建 ${name}`, `Cancel create ${name}`], { type: 'job', id: name }, [`pvm create --cancel ${name}${alsoDelete ? ' --delete' : ''}`], [['取消', 'Cancelling', 600, [`cancelled create job ${name}${del ? ' and deleted VM' : ''}`]]], () => {
+    if (del) dropVm(name);
+    toast(del ? L(`已取消创建并删除 ${name}`, `Cancelled creating ${name} and deleted it`) : v ? L(`已取消创建 ${name}；虚拟机 ${name} 留在列表里`, `Cancelled creating ${name}; the VM ${name} stays in the list`) : L(`已取消创建 ${name}`, `Cancelled creating ${name}`));
+  });
   renderAll();
   const a = document.activeElement;
   if (!a || a === document.body) {
@@ -304,27 +308,35 @@ function cancelCreate(t) {
     if (h) h.focus(); else focusMain();
   }
 }
-/* discardJob cancels a kept create that does not run; the daemon never deletes
-   the VM it made, so deleting it too is a pvm rm of its own, once the cancel ran */
+/* discardJob cancels a kept create that does not run, in one call that also
+   deletes the VM it made when asked. When that delete fails, the cancel has
+   gone through and the VM stays. */
 function discardJob(j, alsoDelete = false) {
   if (!j) return;
-  quickTask([`取消创建 ${j.name}`, `Cancel create ${j.name}`], { type: 'vm', id: j.name }, [`pvm create --cancel ${j.name}`], [['取消', 'Cancelling', 400, [`cancelled ${j.name}`]]], () => {
-    D().jobs = D().jobs.filter((x) => x !== j);
-    if (alsoDelete && getVm(j.name)) {
-      quickTask([`删除 ${j.name}`, `Delete ${j.name}`], { type: 'vm', id: j.name }, [`pvm rm ${j.name} -y`], [['删除磁盘和配置', 'Deleting the disk and settings', 900, ['removed']]], () => {
-        dropVm(j.name);
-        toast(L(`已取消创建并删除 ${j.name}`, `Cancelled creating ${j.name} and deleted it`));
-      });
-      return;
-    }
-    toast(getVm(j.name) ? L(`已取消创建 ${j.name}；虚拟机 ${j.name} 留在列表里`, `Cancelled creating ${j.name}; the VM ${j.name} stays in the list`) : L(`已取消创建 ${j.name}`, `Cancelled creating ${j.name}`));
-    window.setTimeout(() => {
-      const a = document.activeElement;
-      if (a && a !== document.body) return;
-      const c = S.ui.drawer ? $('#drawer [data-k="drawer-close"]') : null;
-      if (c) c.focus(); else focusMain();
-    }, 0);
-  });
+  const name = j.name;
+  const made = !!getVm(name);
+  const fails = alsoDelete && made && D().cancelDeleteFail.has(name);
+  const why = `create job "${name}" was cancelled, but deleting VM "${name}" failed (the disk is in use by another process); remove it with \`pvm rm ${name} -y\``;
+  const refocus = () => window.setTimeout(() => {
+    const a = document.activeElement;
+    if (a && a !== document.body) return;
+    const c = S.ui.drawer ? $('#drawer [data-k="drawer-close"]') : null;
+    if (c) c.focus(); else focusMain();
+  }, 0);
+  startTask({ kind: 'task', title: [`取消创建 ${name}`, `Cancel create ${name}`], obj: { type: 'vm', id: name }, cmds: [`pvm create --cancel ${name}${alsoDelete ? ' --delete' : ''}`],
+    steps: steps([['取消', 'Cancelling', 600, [`cancelled create job ${name}${alsoDelete && made ? ' and deleted VM' : ''}`], fails ? { fail: { msg: [why, why], out: [`error: ${why}`] } } : {}]]),
+    onDone() {
+      D().jobs = D().jobs.filter((x) => x !== j);
+      if (alsoDelete && made) dropVm(name);
+      toast(alsoDelete && made ? L(`已取消创建并删除 ${name}`, `Cancelled creating ${name} and deleted it`) : made ? L(`已取消创建 ${name}；虚拟机 ${name} 留在列表里`, `Cancelled creating ${name}; the VM ${name} stays in the list`) : L(`已取消创建 ${name}`, `Cancelled creating ${name}`));
+      refocus();
+    },
+    onFail() {
+      D().jobs = D().jobs.filter((x) => x !== j);
+      D().cancelDeleteFail.delete(name);
+      toast(L(`已取消创建 ${name}，但没能删除 ${name}；请在虚拟机列表里删除它`, `Creating ${name} was cancelled, but ${name} could not be deleted; delete it from the VM list`), { icon: 'alert', ms: 6000 });
+      refocus();
+    } });
   renderAll();
 }
 /* upgradeApps upgrades apps in a VM to their plugin's version; a stopped VM starts first once the user agrees */
@@ -567,7 +579,7 @@ function refreshRulesMeta() {
   if (!dr) return;
   const rs = rulesStatus(dr, scope);
   const save = $('#view [data-a="rules-save"]');
-  if (save && !taskFor('rules', scope || 'all')) save.disabled = !rs.dirty || !!rs.bad;
+  if (save && !taskFor('rules', scope)) save.disabled = !rs.dirty || !!rs.bad;
   $$('#view [data-i="rule"]').forEach((inp) => {
     const r = dr.find((x) => x.id === inp.dataset.id);
     inp.setAttribute('aria-invalid', String(!!(r && r.value !== '' && ruleError(r))));
@@ -662,8 +674,9 @@ function setScenario(id) {
   S.appWins = [];
   S.notes = [];
   S.creates = {};
-  S.ui = freshUi(id === 'nodegone' ? 'exits' : id === 'errors' ? 'vms' : 'apps');
+  S.ui = freshUi(id === 'nodegone' || id === 'legacy' ? 'exits' : id === 'errors' ? 'vms' : 'apps');
   if (id === 'nodegone') S.ui.exitSel = 'my-sub';
+  if (id === 'legacy') S.ui.exitsTab = 'rules';
   if (id === 'empty') S.ui.exitSel = 'direct';
   $('#win').hidden = false;
   renderProto();
@@ -872,13 +885,21 @@ const ACT = {
     const ok = $('#dlg .dlg-foot .btn--primary:not([disabled])');
     if (s && !s.disabled) s.focus(); else if (ok) ok.focus();
   },
-  'open-global-rules': () => {
+  'open-legacy': () => {
     closeDlg();
     S.ui.exitsTab = 'rules';
     S.ui.ruleSel = '';
     goView('exits');
-    const tab = $('#view [data-a="exits-tab"][data-id="rules"]');
-    if (tab) tab.focus();
+    const it = $('#view [data-a="rg-sel"][data-id=""]');
+    if (it) it.focus();
+  },
+  'open-group': (el) => {
+    closeDlg();
+    S.ui.exitsTab = 'exits';
+    S.ui.exitSel = el.dataset.id;
+    goView('exits');
+    const it = $(`#view [data-a="exit-sel"][data-id="${el.dataset.id}"]`);
+    if (it) it.focus();
   },
   'ws-browse': () => { S.dlg.form.host = 'D:\\work\\reports'; rerenderDlgKeepCaret(); },
 
@@ -1122,11 +1143,11 @@ const ACT = {
     if (!cmds.length) return;
     const next = JSON.parse(JSON.stringify(dr));
     const g = getRuleGroup(scope);
-    const word = (c) => (c.includes(' move ') ? ['移动规则', 'Moving a rule'] : / (rm|remove-rule) /.test(c) ? ['删除旧规则', 'Removing a rule'] : ['添加规则', 'Adding a rule']);
-    startTask({ kind: 'task', title: g ? [`保存规则组 ${g.name}`, `Save rule group ${g.name}`] : ['保存路由规则', 'Save routing rules'], obj: { type: 'rules', id: scope || 'all' }, cmds, steps: steps(cmds.map((c) => [...word(c), 350, ['ok']])), onDone() {
-      if (g) g.rules = next; else D().rules = next;
+    const word = (c) => (c.includes(' move ') ? ['移动规则', 'Moving a rule'] : c.includes(' remove-rule ') ? ['删除旧规则', 'Removing a rule'] : ['添加规则', 'Adding a rule']);
+    startTask({ kind: 'task', title: [`保存规则组 ${g.name}`, `Save rule group ${g.name}`], obj: { type: 'rules', id: scope }, cmds, steps: steps(cmds.map((c) => [...word(c), 350, ['ok']])), onDone() {
+      g.rules = next;
       delete S.ui.rulesDrafts[scope];
-      toast(g ? L(`规则组 ${g.name} 已保存`, `Rule group ${g.name} saved`) : L('路由规则已保存', 'Routing rules saved'), { icon: 'route' });
+      toast(L(`规则组 ${g.name} 已保存`, `Rule group ${g.name} saved`), { icon: 'route' });
     } });
     renderAll();
   },
@@ -1138,14 +1159,16 @@ const ACT = {
     if (!host) { out.textContent = L('输入一个域名或 IP。', 'Enter a domain or an IP.'); $('#exHost').focus(); return; }
     const v = getVm(vmn);
     const route = v ? vmExit(v) : D().defaultExit;
-    /* a VM routed through a rule group meets only its rules, and what none matches is blocked */
+    /* a VM routed through a rule group meets only its rules, and what none
+       matches is blocked; any other VM meets the legacy rules first */
     const g = getRuleGroup(route);
-    const rules = g ? g.rules : D().rules;
+    const rules = g ? g.rules : D().legacy;
     const i = rules.findIndex((r) => ruleHit(r, host));
     const what = (r) => (r.type === 'any' ? ruleTypeName('any') : `${ruleTypeName(r.type)} ${r.value}`);
     const where = (n) => {
       if (n === 'noexit') return L('不联网（拦截）', 'noexit (blocked)');
       if (n === 'direct') return L('直连', 'direct');
+      if (n === 'internal') return L('内部 DNS', 'internal DNS');
       const eg = getGroup(n);
       const act = eg ? groupActive(eg) : '';
       if (eg) return act ? L(`出口组 ${n}（当前走 ${act}）`, `exit group ${n} (now ${act})`) : L(`出口组 ${n}`, `exit group ${n}`);
@@ -1155,7 +1178,7 @@ const ACT = {
     let why;
     if (i >= 0) {
       to = rules[i].to;
-      why = g ? L(`命中规则组 ${g.name} 的第 ${i + 1} 条：${what(rules[i])}`, `matches rule ${i + 1} of the rule group ${g.name}: ${what(rules[i])}`) : L(`命中第 ${i + 1} 条规则：${what(rules[i])}`, `matches rule ${i + 1}: ${what(rules[i])}`);
+      why = g ? L(`命中规则组 ${g.name} 的第 ${i + 1} 条：${what(rules[i])}`, `matches rule ${i + 1} of the rule group ${g.name}: ${what(rules[i])}`) : L(`命中旧的全局规则第 ${i + 1} 条：${what(rules[i])}`, `matches legacy global rule ${i + 1}: ${what(rules[i])}`);
     } else if (g) {
       to = 'noexit';
       why = L(`规则组 ${g.name} 没有规则命中，所以拦截`, `no rule of the rule group ${g.name} matches, so it is blocked`);
@@ -1163,7 +1186,7 @@ const ACT = {
       to = route;
       why = L(`没有命中规则，走 ${vmn || '虚拟机'} 自己的出口`, `no rule matches, so it uses ${vmn || 'the VM'}’s own exit`);
     }
-    const dr = S.ui.rulesDrafts[g ? g.name : ''];
+    const dr = g ? S.ui.rulesDrafts[g.name] : null;
     const dirty = dr && JSON.stringify(dr) !== JSON.stringify(rules);
     out.innerHTML = `<b>${esc(host)}</b> → <b>${esc(where(to))}</b> · ${esc(why)}${dirty ? `<br>${L('按已保存的规则计算。', 'Based on the saved rules.')}` : ''}<br><code>${esc(`pvm route explain ${vmn} ${host}`)}</code>`;
   },
