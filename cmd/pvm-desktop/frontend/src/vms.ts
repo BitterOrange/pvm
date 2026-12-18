@@ -1,4 +1,4 @@
-import { backend, errorText, type AppConfig, type CatalogApp, type CreateRequest, type Exit, type QEMUBuild, type Task, type VM } from "./api";
+import { backend, errorText, type AppConfig, type AppPlugin, type AppRecommended, type CatalogApp, type CreateRequest, type Exit, type QEMUBuild, type Task, type VM } from "./api";
 import {
   badge,
   banner,
@@ -10,6 +10,7 @@ import {
   field,
   fold,
   focusKey,
+  groupedSelect,
   h,
   iconButton,
   input,
@@ -25,6 +26,7 @@ import {
   tag,
   type Child,
   type MenuItem,
+  type OptionGroup,
 } from "./dom";
 import type { Part } from "./en";
 import { t } from "./i18n";
@@ -59,16 +61,32 @@ export function stageBars(stage: string, named = false): HTMLElement | null {
   );
 }
 
-// exitChoices are the values `pvm route --via` takes.
-// "default" follows the default exit; only a VM's route takes it.
-export function exitChoices(followable: boolean): { value: string; label: string }[] {
+// routeChoices are where a route can go, in groups: the exits, the exit
+// groups, the rule groups and the routes pvm has by itself. follow adds
+// "follow the default exit", for a VM. ruleGroups false leaves the rule
+// groups out, as for a rule, which never names one. skip leaves out one
+// name, such as the one being removed.
+export function routeChoices(opts: { follow?: boolean; ruleGroups?: boolean; skip?: string } = {}): OptionGroup[] {
+  const keep = (name: string): boolean => name !== opts.skip;
   return [
-    ...(followable ? [{ value: "default", label: t.common.followDefault(t.common.exitName(data.defaultExit ?? "")) }] : []),
-    ...(data.exits ?? []).map((e) => ({ value: e.name, label: e.name + " · " + kindName(e) })),
-    { value: "direct", label: t.common.exitName("direct") },
-    { value: "noexit", label: t.common.exitName("noexit") },
+    { label: t.routes.exits, options: (data.exits ?? []).filter((e) => keep(e.name)).map((e) => ({ value: e.name, label: e.name + " · " + kindName(e) })) },
+    { label: t.routes.exitGroups, options: (data.exitGroups ?? []).filter((g) => keep(g.name)).map((g) => ({ value: g.name, label: g.name + " · " + g.members.join(" → ") })) },
+    ...(opts.ruleGroups === false
+      ? []
+      : [{ label: t.routes.ruleGroups, options: (data.routeGroups ?? []).filter((g) => keep(g.name)).map((g) => ({ value: g.name, label: g.name + " · " + t.routes.ruleCount(g.rules.length) })) }]),
+    {
+      label: t.routes.builtin,
+      options: [
+        ...(opts.follow ? [{ value: "default", label: t.common.followDefault(t.common.exitName(data.defaultExit ?? "")) }] : []),
+        { value: "direct", label: t.common.exitName("direct") },
+        { value: "noexit", label: t.common.exitName("noexit") },
+      ],
+    },
   ];
 }
+
+// choicesIn lists the choices of groups, to look a value up among them.
+export const choicesIn = (groups: OptionGroup[]): { value: string; label: string }[] => groups.flatMap((g) => g.options);
 
 // qemuName is a build as the lists name it: a project build by its tag.
 export function qemuName(b: QEMUBuild): string {
@@ -82,9 +100,9 @@ export function kindName(exit: Exit): string {
 export function exitDialog(vm: { name: string; exit: string; exit_own: boolean }): void {
   const name = vm.name;
   const current = vm.exit_own ? vm.exit : "default";
-  const choices = exitChoices(true);
-  const gone = !choices.some((c) => c.value === current);
-  const via = select(choices, gone ? choices[0].value : current);
+  const choices = routeChoices({ follow: true });
+  const gone = !choicesIn(choices).some((c) => c.value === current);
+  const via = groupedSelect(choices, gone ? "default" : current);
   dialog({
     title: t.vms.exitTitle(mono(name)),
     text: t.vms.exitNow(gone ? h("span", null, t.vms.exitRemoved(current)) : mono(vm.exit_own ? vm.exit : t.common.followDefault(vm.exit))),
@@ -217,7 +235,7 @@ export function qemuDialog(vm: VM): void {
 
 // The settings chosen from a list; render_cpus is a number and scale a
 // slider of its own.
-type ChoiceSetting = Exclude<keyof AppConfig, "render_cpus" | "scale" | ReadOnly>;
+export type ChoiceSetting = Exclude<keyof AppConfig, "render_cpus" | "scale" | ReadOnly>;
 // what AppSettings reports but `pvm app config` does not set
 type ReadOnly = "motion_mode" | "virgl" | "virgl_next" | "virgl_ok";
 
@@ -554,6 +572,68 @@ export function configFlags(c: AppConfig): string[] {
   return order.filter(([key]) => c[key] !== "").map(([key, flag]) => flag + " " + c[key]);
 }
 
+// The settings a plugin may recommend, in the order App settings shows
+// them.
+const recommendable = ["clipboard", "drop", "notifications", "audio", "gpu", "keyring", "passkeys"] as const satisfies (keyof AppRecommended & Setting)[];
+export interface Recommendation {
+  setting: (typeof recommendable)[number];
+  value: string;
+  // apps are the names of the apps whose plugins recommend it
+  apps: string[];
+}
+
+// recommendations gathers what the plugins of apps recommend: each setting
+// once, at the value the first app that names it asks for.
+export function recommendations(apps: Pick<AppPlugin, "name" | "recommended">[]): Recommendation[] {
+  const out: Recommendation[] = [];
+  for (const setting of recommendable) {
+    for (const app of apps) {
+      const value = app.recommended[setting];
+      const had = out.find((r) => r.setting === setting);
+      if (value === "" || (had && had.value !== value)) {
+        continue;
+      }
+      if (had) {
+        had.apps.push(app.name);
+      } else {
+        out.push({ setting, value, apps: [app.name] });
+      }
+    }
+  }
+  return out;
+}
+
+// recommendedChange is the change of App settings that takes recs and
+// leaves the rest as it is.
+export function recommendedChange(recs: Recommendation[]): AppConfig {
+  const unchanged = Object.fromEntries(settingGroups.flatMap(([, keys]) => keys).map((k) => [k, ""]));
+  return { ...newAppConfig, ...unchanged, ...Object.fromEntries(recs.map((r) => [r.setting, r.value])) };
+}
+
+// settingSaid is a setting of the choices and its value in words, as
+// "Clipboard: Both ways".
+export function settingSaid(setting: ChoiceSetting, value: string): string {
+  return settingSpecs[setting].name() + ": " + (appConfigChoices()[setting].find((o) => o.value === value)?.label ?? value);
+}
+
+// recommendList says recs one by one: the setting, its value and, when
+// several apps recommend, which.
+export function recommendList(recs: Recommendation[]): HTMLElement {
+  const several = new Set(recs.flatMap((r) => r.apps)).size > 1;
+  return h(
+    "ul",
+    { class: "recommend-list" },
+    ...recs.map((r) =>
+      h(
+        "li",
+        null,
+        h("span", null, settingSaid(r.setting, r.value)),
+        several && h("span", { class: "hint", lang: "en" }, t.recommend.by(r.apps.join(t.exits.listSep))),
+      ),
+    ),
+  );
+}
+
 // settingRows lays the App settings out as the prototype does: the common
 // ones in rows, the rest folded under Advanced.
 const common: Setting[] = ["clipboard", "drop", "notifications", "audio", "scale"];
@@ -744,10 +824,57 @@ export function installDialog(vm: VM): void {
   const list = h("div", { class: "pick-grid pick-grid--stack", role: "group", "aria-labelledby": "dialog-title" }, loading());
   let boxes: HTMLInputElement[] = [];
   const chosen = () => boxes.filter((b) => b.checked).map((b) => b.value);
+  // What the plugins of the apps ticked recommend that the VM's App
+  // settings do not have yet. Taking it changes the settings at once,
+  // whether or not the apps are installed then.
+  const hint = h("div", { class: "slot", "aria-live": "polite" });
+  let plugins: AppPlugin[] = [];
+  let config: AppConfig | null = null;
+  let applying = false;
+  const showHint = (): void => {
+    const recs = config ? recommendations(plugins.filter((p) => chosen().includes(p.id))).filter((r) => config?.[r.setting] !== r.value) : [];
+    redraw(hint, [recs, applying], () =>
+      recs.length === 0
+        ? []
+        : [
+            callout(
+              "info",
+              "note",
+              h("p", null, t.recommend.lead([...new Set(recs.flatMap((r) => r.apps))].join(t.exits.listSep))),
+              recommendList(recs),
+              button(
+                t.recommend.apply,
+                () => {
+                  applying = true;
+                  showHint();
+                  void saveAppSettings(vm.name, config, recommendedChange(recs))
+                    .then(() => backend().AppSettings(vm.name))
+                    .then((c) => (config = c), () => {})
+                    .finally(() => {
+                      applying = false;
+                      showHint();
+                    });
+                },
+                { size: "sm", disabled: applying, key: "install:recommend" },
+              ),
+            ),
+          ],
+    );
+  };
+  list.addEventListener("change", showHint);
+  void Promise.all([backend().AppPlugins(), backend().AppSettings(vm.name)]).then(
+    ([p, c]) => {
+      plugins = p;
+      config = c;
+      showHint();
+    },
+    // without them the dialog only installs
+    () => {},
+  );
   const d = dialog({
     title: t.vms.installTitle(mono(vm.name)),
     text: [t.vms.installText],
-    content: [list],
+    content: [list, hint],
     submit: t.vms.installSubmit(0),
     submitState: () => ({ disabled: chosen().length === 0, label: t.vms.installSubmit(chosen().length) }),
     onSubmit: () => {
@@ -1126,9 +1253,11 @@ function layoutSwitch(): HTMLElement {
 
 const head = h("header", { class: "page-head" });
 const notice = h("div", { class: "slot" });
+// jobsSlot holds the creates that did not finish, which jobs.ts draws.
+export const jobsSlot = h("div", { class: "vm-jobs", hidden: true });
 const rest = h("div", { class: "slot" });
 const list = h("div", { class: "vm-list" });
-const page = h("div", { class: "page" }, head, h("div", { class: "page-body" }, notice, rest, list));
+const page = h("div", { class: "page" }, head, h("div", { class: "page-body" }, notice, jobsSlot, rest, list));
 
 export function enter(): void {
   stagger(list);

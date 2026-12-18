@@ -80,26 +80,72 @@ function dropVm(name) {
   S.appWins = S.appWins.filter((w) => !gone(w.app));
   if (dd.defaultVm === name) dd.defaultVm = null;
 }
+/* rmExitCmds is what deleting an exit runs: its users move first, the rules
+   of rule groups as saving the group does */
 function rmExitCmds(e, to) {
+  const dd = D();
   const cmds = [];
-  if (D().defaultExit === e.name) cmds.push(`pvm route default --via ${to}`);
-  D().vms.filter((v) => v.route === e.name).forEach((v) => cmds.push(`pvm route ${v.name} --via ${to}`));
-  const rules = D().rules;
-  const first = rules.findIndex((r) => r.to === e.name);
-  if (first >= 0) {
-    /* rules are append-only: drop from the first affected one, then add them back with the new target */
-    for (let i = rules.length; i > first; i -= 1) cmds.push(`pvm route rm ${i}`);
-    rules.slice(first).forEach((r) => cmds.push(ruleCmd(r.to === e.name ? { ...r, to } : r)));
-  }
+  if (dd.defaultExit === e.name) cmds.push(`pvm route default --via ${to}`);
+  dd.vms.filter((v) => v.route === e.name).forEach((v) => cmds.push(`pvm route ${v.name} --via ${to}`));
+  dd.ruleGroups.forEach((rg) => cmds.push(...ruleDiffCmds(rg.rules, movedRules(rg.rules, e.name, to), rg.name)));
   cmds.push(`pvm exit rm ${e.name}`);
   return cmds;
 }
+/* directNote warns that moving to direct sends that traffic out of this host */
+const directNote = (to) => (to === 'direct' ? notice('warn', 'warning', L('选直连时，这些流量会从这台电脑的网络直接出去，不再经过出口。', 'With direct, this traffic leaves through this computer’s network instead of an exit.')) : '');
+/* legacyRefusal is why pvm does not delete what a legacy rule still names */
+const legacyRefusal = (u) => notice('warn', 'alert', L(`旧的全局规则仍把流量发往它：${esc(u.legacy.map((r) => r.value).join('、'))}。还有旧规则指向它时，pvm 不会删除它；请先清除旧规则。`, `Legacy global rules send traffic to it: ${esc(u.legacy.map((r) => r.value).join(', '))}. pvm does not delete what a legacy rule still names; clear the legacy rules first.`), btn(L('查看旧的全局规则', 'Show the legacy rules'), 'open-legacy', { cls: 'btn--sm' }));
 function exitNameError(n) {
   if (!n) return L('起个名字。', 'Give it a name.');
   if (!/^[a-z][a-z0-9-]{0,30}$/.test(n)) return L('只能用小写字母、数字和连字符，以字母开头。', 'Lowercase letters, digits and hyphens, starting with a letter.');
   if (getExit(n) || n === 'direct' || n === 'noexit' || n === 'default') return L(`已经有叫 ${n} 的出口。`, `An exit called ${n} already exists.`);
+  if (getGroup(n) || getRuleGroup(n)) return L(`已有名为 ${n} 的出口组或规则组。`, `An exit group or rule group named ${n} already exists.`);
   return '';
 }
+/* routeNameError says why n cannot name a new group: a route names any of
+   them, so exits, exit groups and rule groups share one set of names */
+function routeNameError(n) {
+  if (!n) return L('起个名字。', 'Give it a name.');
+  if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/.test(n)) return L('名称只能使用字母、数字、- 和 _，以字母开头，最多 32 个字符。', 'Use letters, digits, - and _, start with a letter, at most 32 characters.');
+  if (['direct', 'noexit', 'default'].includes(n)) return L(`${n} 是内置路由名，不能用作名称。`, `${n} is a built-in route and cannot be used as a name.`);
+  if (getExit(n)) return L(`名为 ${n} 的出口已存在。`, `An exit named ${n} already exists.`);
+  if (getGroup(n) || getRuleGroup(n)) return L(`已有名为 ${n} 的出口组或规则组。`, `An exit group or rule group named ${n} already exists.`);
+  return '';
+}
+/* fieldError shows what is wrong under a field of the dialog */
+function fieldError(key, text) {
+  const e = $(`#f-${key}-e`);
+  if (e) e.textContent = text;
+  const i = $(`#f-${key}`);
+  if (i) i.setAttribute('aria-invalid', String(!!text));
+  return !text;
+}
+/* rmGroupCmds is what deleting an exit group runs: its users move first */
+function rmGroupCmds(g, to) {
+  const dd = D();
+  const cmds = [];
+  if (dd.defaultExit === g.name) cmds.push(`pvm route default --via ${to}`);
+  dd.vms.filter((v) => v.route === g.name).forEach((v) => cmds.push(`pvm route ${v.name} --via ${to}`));
+  dd.ruleGroups.forEach((rg) => cmds.push(...ruleDiffCmds(rg.rules, movedRules(rg.rules, g.name, to), rg.name)));
+  cmds.push(`pvm exit group rm ${g.name}`);
+  return cmds;
+}
+function rmRuleGroupCmds(g, to) {
+  const dd = D();
+  const cmds = [];
+  if (dd.defaultExit === g.name) cmds.push(`pvm route default --via ${to}`);
+  dd.vms.filter((v) => v.route === g.name).forEach((v) => cmds.push(`pvm route ${v.name} --via ${to}`));
+  cmds.push(`pvm route group rm ${g.name}`);
+  return cmds;
+}
+/* a public key that signs a source's index or a package */
+const KEY_RE = /^(ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|ssh-ed25519) [A-Za-z0-9+/]+={0,2}( \S.*)?$/;
+const area = (key, label, val, hint) => `<div class="field"><label for="f-${key}">${label}</label><textarea id="f-${key}" class="textarea input--mono" rows="3" data-i="dlg" data-key="${key}" data-k="dlg-${key}" spellcheck="false" placeholder="ssh-ed25519 AAAA…" aria-describedby="f-${key}-h">${esc(val)}</textarea><span class="hint" id="f-${key}-h">${hint}</span><span class="err" id="f-${key}-e" role="alert"></span></div>`;
+const srcCmd = (f) => `pvm app source add ${f.name.trim() || '<name>'} ${f.link.trim() || '<index link>'} --key <public key>`;
+const pkgTarget = (f) => (f.from === 'file' ? f.path : f.link.trim());
+const pkgCmd = (f) => `pvm app plugin install ${pkgTarget(f) || '<package>'}${f.key.trim() ? ' --key <public key>' : ''}${f.unsigned ? ' --allow-unsigned' : ''}${f.override ? ' --override' : ''}`;
+/* what the plugins of the programs ticked recommend that the VM lacks */
+const installRecs = (v, ids) => (v ? recommendations(ids).filter((r) => String(v.set[r.k]) !== String(r.v)) : []);
 function freeExitName(base) {
   let n = base;
   let i = 2;
@@ -206,10 +252,14 @@ const DLG = {
       const n = Object.keys(d.form.sel).filter((k) => d.form.sel[k]).length;
       return { title: L('安装程序', 'Install programs'), icon: 'download',
         body: `${d.args.vm ? '' : `<div class="field"><label for="f-ivm">${L('装到', 'Install into')}</label><select id="f-ivm" class="select" data-c="dlg" data-key="vm" data-k="dlg-vm">${D().vms.map((x) => opt(x.name, x.name, d.form.vm)).join('')}</select></div>`}
-          <div class="form-stack">${CATALOG.map((pid) => {
+          <div class="form-stack">${CATALOG.filter((pid) => getPlugin(pid)).map((pid) => {
             const has = v && (v.apps.includes(pid) || v.cli.includes(pid));
             return `<label class="radio-card" style="${has ? 'opacity:.75' : ''}"><input type="checkbox" data-c="dlg-sel" data-key="${pid}" ${has ? 'disabled checked' : d.form.sel[pid] ? 'checked' : ''}>${appIcon(pid, 'appicon--sm')}<span><b>${esc(prog(pid).name)}</b><span class="hint">${prog(pid).gui ? L('图形程序，会出现在应用菜单里', 'Graphical; shows up in the app menu') : L('命令行程序', 'Command line')}${has ? L(' · 已安装', ' · installed') : ''}</span></span></label>`;
           }).join('')}</div>
+          ${(() => {
+            const recs = installRecs(v, Object.keys(d.form.sel).filter((k) => d.form.sel[k]));
+            return recs.length ? `<div class="notice notice--info">${ic('info')}<div class="notice-body">${recLead(recs)}${recList(recs)}<div class="notice-actions">${btn(L('采用建议的设置', 'Apply recommended settings'), 'install-rec', { cls: 'btn--sm', dis: !!taskFor('vm', v.name), k: 'install-rec' })}</div></div></div>` : '';
+          })()}
           ${n ? `<div class="cmdline"><code>${esc(`pvm app install ${d.form.vm} ${Object.keys(d.form.sel).filter((k) => d.form.sel[k]).join(' ')}`)}</code></div>` : ''}`,
         foot: cancelBtn() + dlgBtn(n ? L(`安装 ${n} 个程序`, `Install ${n} program${n > 1 ? 's' : ''}`) : L('安装', 'Install'), 'dlg-ok', 'btn--primary', n ? '' : 'disabled') };
     },
@@ -264,11 +314,9 @@ const DLG = {
     init: (d) => { d.form.to = getVm(d.args.vm).route; },
     render: (d) => {
       const v = getVm(d.args.vm);
-      const choices = [['default', L(`跟随默认（现在是 ${exitLabel(D().defaultExit)}）`, `Follow the default (now ${exitLabel(D().defaultExit)})`), L('默认出口变了，它跟着变。', 'Moves with the default exit.')]]
-        .concat(D().exits.map((e) => [e.name, `${e.name} · ${kindLabel(e.kind)}`, e.kind === 'mihomo' ? e.chain.join(' → ') : e.base ? e.base.place : '']))
-        .concat([['direct', L('直连', 'direct'), L('用本机网络', 'This host’s network')], ['noexit', L('不联网', 'noexit'), L('没有外部网络；SSH、挂载和端口映射照常', 'No external network; SSH, mounts and port maps stay up')]]);
+      const groups = routeChoices({ follow: true });
       return { title: L(`更换 ${esc(v.name)} 的出口`, `Change the exit for ${esc(v.name)}`), icon: 'globe',
-        body: `<div class="form-stack" role="radiogroup" aria-label="${L('出口', 'Exit')}">${choices.map(([val, label, hint]) => `<label class="radio-card"><input type="radio" name="route" data-c="dlg" data-key="to" value="${esc(val)}" data-k="dlg-to-${esc(val)}" ${d.form.to === val ? 'checked' : ''}><span><b>${esc(label)}</b>${hint ? `<span class="hint">${esc(hint)}</span>` : ''}</span></label>`).join('')}</div>
+        body: `<div class="form-stack" role="radiogroup" aria-label="${L('出口', 'Exit')}">${groups.map(([glabel, list]) => `<div class="radio-group-label">${esc(glabel)}</div>${list.map(([val, label, hint]) => `<label class="radio-card"><input type="radio" name="route" data-c="dlg" data-key="to" value="${esc(val)}" data-k="dlg-to-${esc(val)}" ${d.form.to === val ? 'checked' : ''}><span><b>${esc(label)}</b>${hint ? `<span class="hint">${esc(hint)}</span>` : ''}</span></label>`).join('')}`).join('')}</div>
           <div class="cmdline"><code>pvm route ${esc(v.name)} --via ${esc(d.form.to)}</code></div>`,
         foot: cancelBtn() + dlgBtn(d.form.to === v.route ? L('没有改动', 'No change') : L(`改用 ${esc(d.form.to === 'default' ? L('默认出口', 'the default') : exitLabel(d.form.to))}`, `Use ${esc(d.form.to === 'default' ? 'the default' : exitLabel(d.form.to))}`), 'dlg-ok', 'btn--primary', d.form.to === v.route ? 'disabled' : '') };
     },
@@ -675,22 +723,38 @@ const DLG = {
     init: (d) => { d.form.to = 'noexit'; },
     render: (d) => {
       const e = getExit(d.args.exit);
+      const dd = D();
       const u = exitUsers(e.name);
-      const isDef = D().defaultExit === e.name;
+      const isDef = dd.defaultExit === e.name;
+      const own = dd.vms.filter((v) => v.route === e.name);
+      const ruled = u.rg.length > 0;
+      const used = isDef || own.length || ruled;
+      const running = own.filter((v) => v.state === 'running' || v.state === 'starting').map((v) => v.name);
       const host = e.server ? e.server.split(':')[0] : '';
       const what = e.kind === 'pvm' ? L(`会在 ${esc(host)} 上撤销这台电脑的 peer 和 token。`, `Revokes this host’s peer and token on ${esc(host)}.`) : e.kind === 'warp' ? L('会删除这台电脑在 Cloudflare 注册的 WARP 设备。', 'Deletes the WARP device this host registered with Cloudflare.') : e.src && e.src.type === 'sub' ? L('订阅链接和节点设置会从本机删除。', 'The subscription link and node settings are removed from this host.') : L('导入的配置和节点设置会从本机删除。', 'The imported config and node settings are removed from this host.');
-      const others = D().exits.filter((x) => x.name !== e.name);
+      /* pvm refuses, before it changes anything, while an exit group has the
+         exit or a legacy rule names it; the rules of rule groups move with
+         the VMs */
+      const blocked = u.groups.length || u.legacy.length;
+      const refusal = [
+        u.groups.length && notice('warn', 'alert', L(`它是出口组 ${esc(u.groups.join('、'))} 的成员。请先把它移出出口组，或删除出口组；出口组里还有它时，pvm 不会删除它。`, `It is a member of exit group ${esc(u.groups.join(', '))}. Take it out of the group or delete the group first; pvm does not delete an exit a group still has.`),
+          u.groups.map((g) => btn(L(`打开出口组 ${esc(g)}`, `Open exit group ${esc(g)}`), 'open-group', { id: g, cls: 'btn--sm' })).join('')),
+        u.legacy.length && legacyRefusal(u),
+      ].filter(Boolean).join('');
       return { title: L(`删除 ${esc(e.name)}？`, `Delete ${esc(e.name)}?`), icon: 'trash', danger: true, size: 'narrow',
-        body: `<p>${what}</p>
-          ${u.vms.length || u.rules.length || isDef ? `<p>${usedLine(e.name)}${isDef ? L('；它是默认出口', '; it is the default exit') : ''}${L('。', '.')}</p>
-            <div class="field"><label for="f-rto">${L('它们改用', 'Move them to')}</label><select id="f-rto" class="select" data-c="dlg" data-key="to" data-k="dlg-to">${others.map((x) => opt(x.name, x.name, d.form.to)).join('')}${opt('direct', L('直连', 'direct'), d.form.to)}${opt('noexit', L('不联网', 'noexit'), d.form.to)}</select><span class="hint">${L('选“不联网”，虚拟机不会悄悄改用本机网络上网。', 'With noexit, VMs never quietly fall back to this host’s network.')}</span></div>` : `<p class="hint">${L('没有虚拟机或规则在用它。', 'No VM or rule uses it.')}</p>`}
+        body: blocked ? `<p>${what}</p>${refusal}<p class="hint">${usedLine(e.name)}</p>` : `<p>${what}</p>
+          ${used ? `${u.vms.length || ruled ? `<p>${usedLine(e.name)}${L('。', '.')}</p>` : ''}${isDef ? `<p>${L('它是默认出口。', 'It is the default exit.')}</p>` : ''}
+            <div class="field"><label for="f-rto">${L('它们改用', 'Move them to')}</label><select id="f-rto" class="select" data-c="dlg" data-key="to" data-k="dlg-to">${routeOpts(routeChoices({ skip: e.name, ruleGroups: !ruled }), d.form.to)}</select><span class="hint">${L('选“不联网”，虚拟机不会悄悄改用本机网络上网。', 'With noexit, VMs never quietly fall back to this host’s network.')}${ruled ? ` ${L('规则不能把流量发往规则组，所以这里不列出规则组。', 'A rule cannot send traffic to a rule group, so rule groups are not offered here.')}` : ''}</span></div>
+            ${directNote(d.form.to)}
+            ${running.length ? notice('warn', 'warning', L(`运行中的虚拟机会重启以更换出口：${esc(running.join('、'))}。`, `Running VMs restart to change their exit: ${esc(running.join(', '))}.`)) : ''}` : `<p class="hint">${L('没有虚拟机或规则在用它。', 'No VM or rule uses it.')}</p>`}
           <div class="cmdlines">${rmExitCmds(e, d.form.to).map((c) => `<code>${esc(c)}</code>`).join('')}</div>`,
-        foot: cancelBtn() + dlgBtn(L(`删除 ${esc(e.name)}`, `Delete ${esc(e.name)}`), 'dlg-ok', 'btn--danger') };
+        foot: cancelBtn() + dlgBtn(L(`删除 ${esc(e.name)}`, `Delete ${esc(e.name)}`), 'dlg-ok', 'btn--danger', blocked ? 'disabled' : '') };
     },
     ok: (d) => {
       const e = getExit(d.args.exit);
-      const to = d.form.to;
       const u = exitUsers(e.name);
+      if (u.groups.length || u.legacy.length) return;
+      const to = d.form.to;
       const isDef = D().defaultExit === e.name;
       const cmds = rmExitCmds(e, to);
       closeDlg();
@@ -698,9 +762,9 @@ const DLG = {
         const dd = D();
         if (isDef) dd.defaultExit = to;
         dd.vms.forEach((v) => { if (v.route === e.name) v.route = to; });
-        dd.rules.forEach((r) => { if (r.to === e.name) r.to = to; });
+        dd.ruleGroups.forEach((rg) => { rg.rules = movedRules(rg.rules, e.name, to); });
         dd.exits = dd.exits.filter((x) => x.name !== e.name);
-        S.ui.rulesDraft = null;
+        S.ui.rulesDrafts = {};
         S.ui.exitSel = dd.exits[0] ? dd.exits[0].name : 'direct';
         toast(L(`出口 ${e.name} 已删除`, `Exit ${e.name} deleted`));
       });
@@ -820,6 +884,345 @@ const DLG = {
       quickTask([`删除 QEMU ${tag}`, `Delete QEMU ${tag}`], { type: 'qemu', id: 'install' }, [`pvm qemu rm ${tag} -y`], [['删除', 'Deleting', 700, ['removed']]], () => { D().builds = D().builds.filter((b) => b.tag !== tag); toast(L(`QEMU ${tag} 已删除`, `QEMU ${tag} deleted`)); });
     },
   }),
+  /* --- an exit group: its members in failover order --- */
+  group: {
+    init: (d) => { const g = getGroup(d.args.group); Object.assign(d.form, { name: g ? g.name : '', members: g ? g.members.slice() : [], add: '' }); },
+    live: true,
+    render: (d) => {
+      const g = getGroup(d.args.group);
+      const f = d.form;
+      const exits = D().exits;
+      const avail = exits.filter((e) => !f.members.includes(e.name));
+      const rows = f.members.map((m, i) => {
+        const e = getExit(m);
+        return `<li class="hop-row" data-member="${esc(m)}"><button type="button" class="grip" data-a="noop" aria-label="${esc(L(`${m}，拖动排序；也可以用右边的上移、下移`, `${m}; drag to reorder, or use move up and down`))}">${ic('grip')}</button><span class="role">${memberRole(i)}</span><span class="grow">${esc(m)} <span class="member-kind">${e ? kindLabel(e.kind) : ''}</span></span>
+          <button type="button" class="btn btn--ghost btn--icon btn--sm" data-a="gm-move" data-id="${i}" data-dir="-1" data-k="gm-up-${esc(m)}" ${i === 0 ? 'disabled' : ''} aria-label="${esc(L(`上移 ${m}`, `Move ${m} up`))}">${ic('arrowUp')}</button>
+          <button type="button" class="btn btn--ghost btn--icon btn--sm" data-a="gm-move" data-id="${i}" data-dir="1" data-k="gm-dn-${esc(m)}" ${i === f.members.length - 1 ? 'disabled' : ''} aria-label="${esc(L(`下移 ${m}`, `Move ${m} down`))}">${ic('arrowDown')}</button>
+          <button type="button" class="btn btn--ghost btn--icon btn--sm" data-a="gm-rm" data-id="${i}" data-k="gm-rm-${esc(m)}" aria-label="${esc(L(`移除 ${m}`, `Remove ${m}`))}">${ic('cross')}</button></li>`;
+      }).join('');
+      const note = !exits.length ? L('请先添加出口；出口组由出口组成。', 'Add an exit first; a group is made of exits.') : !f.members.length ? L('至少添加一个出口。', 'Add at least one exit.') : !avail.length ? L('所有出口都已在组里。', 'Every exit is in the group.') : '';
+      const unchanged = g && JSON.stringify(f.members) === JSON.stringify(g.members);
+      return { title: g ? L(`编辑出口组 ${esc(g.name)}`, `Edit exit group ${esc(g.name)}`) : L('新建出口组', 'New exit group'), icon: 'layers',
+        body: `${g ? '' : fld('name', L('出口组名称', 'Group name'), f.name, { mono: true, ph: 'my-group', hint: L('字母、数字、- 和 _，以字母开头。', 'Letters, digits, - and _, starting with a letter.'), desc: true, auto: true })}
+          <div class="field"><span class="flabel" id="gm-label">${L('成员', 'Members')}</span>
+            ${f.members.length ? `<ol class="hop-list" id="memberList" aria-labelledby="gm-label" style="list-style:none;margin:0;padding:0">${rows}</ol>` : ''}
+            ${note ? `<p class="hint" style="margin:0">${note}</p>` : ''}
+            <div class="row-gap"><select class="select" style="width:auto;flex:1" data-c="dlg" data-key="add" data-k="dlg-add" aria-label="${L('要添加的出口', 'Exit to add')}" ${avail.length ? '' : 'disabled'}>${opt('', L('选择出口…', 'Choose an exit…'), f.add)}${avail.map((e) => opt(e.name, `${e.name} · ${kindLabel(e.kind)}`, f.add)).join('')}</select>${btn(L('添加', 'Add'), 'gm-add', { cls: 'btn--sm', icon: 'plus', dis: !f.add, k: 'gm-add' })}</div>
+            <span class="hint">${L('按切换顺序排列，第一个是首选。', 'In failover order; the first is the primary.')}</span></div>
+          <p class="hint">${groupText()}</p>
+          <div class="cmdline"><code id="grpPrev">${esc(`pvm exit group set ${(g ? g.name : f.name.trim()) || '<name>'} ${f.members.join(' ')}`)}</code></div>`,
+        foot: cancelBtn() + dlgBtn(g ? L('保存出口组', 'Save group') : L('创建出口组', 'Create group'), 'dlg-ok', 'btn--primary', !f.members.length || unchanged ? 'disabled' : '') };
+    },
+    onInput: (d) => { const p = $('#grpPrev'); if (p) p.textContent = `pvm exit group set ${d.form.name.trim() || '<name>'} ${d.form.members.join(' ')}`; },
+    ok: (d) => {
+      const g = getGroup(d.args.group);
+      const name = g ? g.name : d.form.name.trim();
+      if (!g && !fieldError('name', routeNameError(name))) { $('#f-name').focus(); return; }
+      const members = d.form.members.slice();
+      closeDlg();
+      quickTask([`保存出口组 ${name}`, `Save exit group ${name}`], { type: 'exit', id: name }, [`pvm exit group set ${name} ${members.join(' ')}`], [['保存', 'Saving', 600, [`exit group ${name} -> ${members.join(' -> ')}`]]], () => {
+        if (g) g.members = members;
+        else {
+          D().exitGroups.push({ name, members });
+          S.ui.exitsTab = 'exits';
+          S.ui.exitSel = name;
+        }
+        toast(L(`出口组 ${name}：${members.join(' → ')}`, `Exit group ${name}: ${members.join(' → ')}`), { icon: 'layers' });
+      });
+      renderAll();
+    },
+  },
+  rmGroup: {
+    init: (d) => { d.form.to = 'noexit'; },
+    render: (d) => {
+      const g = getGroup(d.args.group);
+      const dd = D();
+      const u = exitUsers(g.name);
+      const isDef = dd.defaultExit === g.name;
+      const own = dd.vms.filter((v) => v.route === g.name);
+      const used = isDef || own.length || u.rg.length;
+      const running = own.filter((v) => v.state === 'running' || v.state === 'starting').map((v) => v.name);
+      /* pvm refuses to delete a group a legacy rule names; the removal moves
+         the routes and the rules of rule groups */
+      const body = u.legacy.length ? `${legacyRefusal(u)}<p class="hint">${usedLine(g.name)}</p>`
+        : used ? `<p>${usedLine(g.name)}${isDef ? L('；它是默认路由', '; it is the default route') : ''}${L('。', '.')}</p>
+          <div class="field"><label for="f-gto">${L('它们改用', 'Move them to')}</label><select id="f-gto" class="select" data-c="dlg" data-key="to" data-k="dlg-to">${routeOpts(routeChoices({ skip: g.name, ruleGroups: !u.rg.length }), d.form.to)}</select><span class="hint">${L('选“不联网”，虚拟机不会悄悄改用本机网络上网。', 'With noexit, VMs never quietly fall back to this host’s network.')}${u.rg.length ? ` ${L('规则不能把流量发往规则组，所以这里不列出规则组。', 'A rule cannot send traffic to a rule group, so rule groups are not offered here.')}` : ''}</span></div>
+          ${directNote(d.form.to)}
+          ${running.length ? notice('warn', 'warning', L(`运行中的虚拟机会重启以更换出口：${esc(running.join('、'))}。`, `Running VMs restart to change their exit: ${esc(running.join(', '))}.`)) : ''}
+          <div class="cmdlines">${rmGroupCmds(g, d.form.to).map((c) => `<code>${esc(c)}</code>`).join('')}</div>`
+          : `<p class="hint">${L('没有虚拟机或规则在用它。', 'No VM or rule uses it.')}</p><div class="cmdlines"><code>${esc(`pvm exit group rm ${g.name}`)}</code></div>`;
+      return { title: L(`删除出口组 ${esc(g.name)}？`, `Delete exit group ${esc(g.name)}?`), icon: 'trash', danger: true, size: 'narrow',
+        body: `<p>${L('成员出口会保留。', 'The member exits stay.')}</p>${body}`,
+        foot: cancelBtn() + dlgBtn(L(`删除 ${esc(g.name)}`, `Delete ${esc(g.name)}`), 'dlg-ok', 'btn--danger', u.legacy.length ? 'disabled' : '') };
+    },
+    ok: (d) => {
+      const g = getGroup(d.args.group);
+      if (exitUsers(g.name).legacy.length) return;
+      const to = d.form.to;
+      const cmds = rmGroupCmds(g, to);
+      closeDlg();
+      quickTask([`删除出口组 ${g.name}`, `Remove exit group ${g.name}`], { type: 'exit', id: g.name }, cmds, cmds.map((c) => [c.includes(' rm ') ? '删除出口组' : '改用其他路由', c.includes(' rm ') ? 'Removing the group' : 'Moving a user', 400, ['ok']]), () => {
+        const dd = D();
+        if (dd.defaultExit === g.name) dd.defaultExit = to;
+        dd.vms.forEach((v) => { if (v.route === g.name) v.route = to; });
+        dd.ruleGroups.forEach((rg) => { rg.rules = movedRules(rg.rules, g.name, to); });
+        dd.exitGroups = dd.exitGroups.filter((x) => x !== g);
+        S.ui.rulesDrafts = {};
+        S.ui.exitSel = dd.exits[0] ? dd.exits[0].name : 'direct';
+        toast(L(`出口组 ${g.name} 已删除`, `Exit group ${g.name} deleted`));
+      });
+      renderAll();
+    },
+  },
+
+  /* --- rule groups --- */
+  newRuleGroup: {
+    init: (d) => { d.form.name = ''; },
+    render: (d) => ({ title: L('新建规则组', 'New rule group'), icon: 'rows', size: 'narrow',
+      body: `<p class="hint">${L('新建的规则组是空的，会拦截全部流量；先添加规则，再让虚拟机走它。', 'It starts empty and blocks everything; add its rules, then route VMs through it.')}</p>
+        ${fld('name', L('规则组名称', 'Group name'), d.form.name, { mono: true, ph: 'my-rules', hint: L('字母、数字、- 和 _，以字母开头。', 'Letters, digits, - and _, starting with a letter.'), desc: true, auto: true })}
+        <div class="cmdline"><code id="rgPrev">${esc(`pvm route group create ${d.form.name.trim() || '<name>'}`)}</code></div>`,
+      foot: cancelBtn() + dlgBtn(L('创建规则组', 'Create group'), 'dlg-ok', 'btn--primary') }),
+    onInput: (d) => { const p = $('#rgPrev'); if (p) p.textContent = `pvm route group create ${d.form.name.trim() || '<name>'}`; },
+    ok: (d) => {
+      const name = d.form.name.trim();
+      if (!fieldError('name', routeNameError(name))) { $('#f-name').focus(); return; }
+      closeDlg();
+      quickTask([`创建规则组 ${name}`, `Create rule group ${name}`], { type: 'exit', id: name }, [`pvm route group create ${name}`], [['创建', 'Creating', 500, [`created rule group ${name}`]]], () => {
+        D().ruleGroups.push({ name, rules: [] });
+        S.ui.exitsTab = 'rules';
+        S.ui.ruleSel = name;
+        toast(L(`规则组 ${name} 已创建`, `Rule group ${name} created`), { icon: 'rows' });
+      });
+      renderAll();
+    },
+  },
+  rmRuleGroup: {
+    init: (d) => { d.form.to = 'noexit'; },
+    render: (d) => {
+      const g = getRuleGroup(d.args.group);
+      const dd = D();
+      const users = dd.vms.filter((v) => vmExit(v) === g.name);
+      const isDef = dd.defaultExit === g.name;
+      const own = dd.vms.filter((v) => v.route === g.name);
+      const used = isDef || own.length;
+      const running = own.filter((v) => v.state === 'running' || v.state === 'starting').map((v) => v.name);
+      return { title: L(`删除规则组 ${esc(g.name)}？`, `Delete rule group ${esc(g.name)}?`), icon: 'trash', danger: true, size: 'narrow',
+        body: `<p>${L('它的规则会一起删除，出口不受影响。', 'Its rules are deleted with it. The exits stay.')}</p>
+          ${used ? `<p>${esc(L(`虚拟机：${users.map((v) => v.name).join('、')}`, `VMs: ${users.map((v) => v.name).join(', ')}`))}${isDef ? L('；它是默认路由', '; it is the default route') : ''}${L('。', '.')}</p>
+            <div class="field"><label for="f-rgto">${L('它们改用', 'Move them to')}</label><select id="f-rgto" class="select" data-c="dlg" data-key="to" data-k="dlg-to">${routeOpts(routeChoices({ skip: g.name }), d.form.to)}</select><span class="hint">${L('选“不联网”，虚拟机不会悄悄改用本机网络上网。', 'With noexit, VMs never quietly fall back to this host’s network.')}</span></div>
+            ${directNote(d.form.to)}
+            ${running.length ? notice('warn', 'warning', L(`运行中的虚拟机会重启以更换出口：${esc(running.join('、'))}。`, `Running VMs restart to change their exit: ${esc(running.join(', '))}.`)) : ''}`
+            : `<p class="hint">${L('没有虚拟机走它。', 'No VM is routed through it.')}</p>`}
+          <div class="cmdlines">${rmRuleGroupCmds(g, d.form.to).map((c) => `<code>${esc(c)}</code>`).join('')}</div>`,
+        foot: cancelBtn() + dlgBtn(L(`删除 ${esc(g.name)}`, `Delete ${esc(g.name)}`), 'dlg-ok', 'btn--danger') };
+    },
+    ok: (d) => {
+      const g = getRuleGroup(d.args.group);
+      const to = d.form.to;
+      const cmds = rmRuleGroupCmds(g, to);
+      closeDlg();
+      quickTask([`删除规则组 ${g.name}`, `Remove rule group ${g.name}`], { type: 'exit', id: g.name }, cmds, cmds.map((c) => [c.includes(' rm ') ? '删除规则组' : '改用其他路由', c.includes(' rm ') ? 'Removing the group' : 'Moving a user', 400, ['ok']]), () => {
+        const dd = D();
+        if (dd.defaultExit === g.name) dd.defaultExit = to;
+        dd.vms.forEach((v) => { if (v.route === g.name) v.route = to; });
+        dd.ruleGroups = dd.ruleGroups.filter((x) => x !== g);
+        delete S.ui.rulesDrafts[g.name];
+        S.ui.ruleSel = '';
+        toast(L(`规则组 ${g.name} 已删除`, `Rule group ${g.name} deleted`));
+      });
+      renderAll();
+    },
+  },
+
+  /* --- cancelling a create: the VM it made goes only when asked --- */
+  cancelCreate: {
+    render: (d) => {
+      const t = D().tasks.find((x) => x.id === d.args.task);
+      const name = t ? t.obj.id : '';
+      /* the create may make the VM before it stops, so deleting is offered either way */
+      return { title: L(`取消创建 ${esc(name)}？`, `Cancel creating ${esc(name)}?`), icon: 'stop', danger: true, size: 'narrow',
+        body: `<p>${L('正在运行的这一步会停下，pvm 会丢掉这次创建的进度，之后不能再继续。', 'The step that runs now stops, and pvm forgets how far the creation got, so it cannot be resumed.')}</p>
+          <label class="check"><input type="checkbox" data-c="dlg" data-key="del" data-k="dlg-del" ${d.form.del ? 'checked' : ''}><span>${L(`如果 ${esc(name)} 已经建出，同时删除它，连同磁盘、配置和分配的地址`, `Also delete ${esc(name)} if it was already made, with its disk, settings and addresses`)}</span></label>
+          <div class="cmdline"><code>${esc(`pvm create --cancel ${name}${d.form.del ? ' --delete' : ''}`)}</code></div>`,
+        foot: dlgBtn(L('不取消', 'Keep creating'), 'dlg-close', 'btn--ghost') + dlgBtn(d.form.del ? L(`取消并删除 ${esc(name)}`, `Cancel and delete ${esc(name)}`) : L('取消创建', 'Cancel creation'), 'dlg-ok', 'btn--danger') };
+    },
+    ok: (d) => { const t = D().tasks.find((x) => x.id === d.args.task); const del = !!d.form.del; closeDlg(); cancelCreate(t, del); },
+  },
+  cancelJob: {
+    render: (d) => ({ title: L(`取消创建 ${esc(d.args.vm)}？`, `Cancel creating ${esc(d.args.vm)}?`), icon: 'trash', danger: true, size: 'narrow',
+      body: `<p>${L('pvm 会丢掉这次创建的进度，之后不能再继续。', 'pvm forgets how far the creation got, so it cannot be resumed.')}</p>
+        <p>${L(`<b>${esc(d.args.vm)}</b> 已经建好。除非同时删除，它会留在虚拟机列表里。`, `<b>${esc(d.args.vm)}</b> was already created. It stays in the VM list unless you delete it too.`)}</p>
+        <label class="check"><input type="checkbox" data-c="dlg" data-key="del" data-k="dlg-del" ${d.form.del ? 'checked' : ''}><span>${L(`同时删除 ${esc(d.args.vm)}，连同它的磁盘和配置`, `Also delete ${esc(d.args.vm)}, with its disk and settings`)}</span></label>
+        <div class="cmdline"><code>${esc(`pvm create --cancel ${d.args.vm}${d.form.del ? ' --delete' : ''}`)}</code></div>`,
+      foot: dlgBtn(L('先保留', 'Keep it'), 'dlg-close', 'btn--ghost') + dlgBtn(d.form.del ? L(`取消并删除 ${esc(d.args.vm)}`, `Cancel and delete ${esc(d.args.vm)}`) : L('取消创建', 'Cancel creation'), 'dlg-ok', 'btn--danger') }),
+    ok: (d) => { const j = getJob(d.args.vm); const del = !!d.form.del; closeDlg(); discardJob(j, del); },
+  },
+
+  /* --- the legacy global rules are only cleared, all at once --- */
+  clearLegacy: {
+    render: () => {
+      const n = D().legacy.length;
+      const blocks = D().legacy.filter((r) => r.to === 'noexit').map((r) => (r.type === 'any' ? '*' : r.value));
+      return { title: L('清除旧的全局规则？', 'Clear the legacy global rules?'), icon: 'trash', danger: true, size: 'narrow',
+        body: `<p>${L(`${n} 条规则会一次全部删除。之后，没有走规则组的虚拟机只按自己的路由转发。`, `${n === 1 ? 'The rule is' : `All ${n} rules are`} deleted at once. VMs not routed through a rule group then go by their own route only.`)}</p>
+          ${blocks.length ? notice('warn', 'alert', L(`其中有规则正在拦截流量：${esc(blocks.join('、'))}。清除后，这些流量会按各虚拟机的路由发出去。`, `Some of them block traffic now: ${esc(blocks.join(', '))}. Once they are cleared, that traffic goes out through each VM’s route.`)) : ''}
+          <p class="hint">${L('想保留某条规则的效果，先把它加进一个规则组，让相关虚拟机走这个规则组，再清除。', 'To keep what a rule does, add it to a rule group and route those VMs through the group before you clear.')}</p>
+          <div class="cmdline"><code>pvm route legacy clear -y</code></div>`,
+        foot: cancelBtn() + dlgBtn(L(`清除 ${n} 条规则`, `Clear ${n} rule${n === 1 ? '' : 's'}`), 'dlg-ok', 'btn--danger') };
+    },
+    ok: () => {
+      const n = D().legacy.length;
+      closeDlg();
+      quickTask(['清除旧的全局规则', 'Clear the legacy global rules'], { type: 'rules', id: 'legacy' }, ['pvm route legacy clear -y'], [['清除', 'Clearing', 600, [`cleared ${n} legacy global rule(s)`]]], () => {
+        D().legacy = [];
+        S.ui.ruleSel = '';
+        toast(L('旧的全局规则已清除', 'Legacy global rules cleared'), { icon: 'route' });
+      });
+      renderAll();
+    },
+  },
+
+  /* --- upgrading the apps of a stopped VM starts it first --- */
+  upgradeStart: {
+    render: (d) => {
+      const nm = `<b>${esc(d.args.vm)}</b>`;
+      return { title: L(`先启动 ${esc(d.args.vm)}？`, `Start ${esc(d.args.vm)} first?`), icon: 'power', size: 'narrow',
+        body: `<p>${d.args.all ? L(`${nm} 已停止。PVM Desktop 会先启动它，就绪后升级它的全部应用。`, `${nm} is stopped. PVM Desktop starts it, then upgrades all its apps once it is ready.`) : L(`${nm} 已停止。PVM Desktop 会先启动它，就绪后升级 ${esc(prog(d.args.ids[0]).name)}。`, `${nm} is stopped. PVM Desktop starts it, then upgrades ${esc(prog(d.args.ids[0]).name)} once it is ready.`)}</p>
+          <p class="hint">${L('如果启动失败，或者期间虚拟机被停止，就不会升级。', 'If the start fails, or the VM is stopped meanwhile, nothing is upgraded.')}</p>`,
+        foot: cancelBtn() + dlgBtn(L('启动并升级', 'Start and upgrade'), 'dlg-ok', 'btn--primary') };
+    },
+    ok: (d) => {
+      const v = getVm(d.args.vm);
+      closeDlg();
+      const t = startVm(v);
+      t.listeners.push((ev) => { if (ev === 'done') runUpgrade(v, d.args.ids, d.args.all); });
+      renderAll();
+    },
+  },
+
+  /* --- plugins --- */
+  addSource: {
+    init: (d) => { Object.assign(d.form, { name: '', link: '', key: '' }); },
+    render: (d) => ({ title: L('添加来源', 'Add a source'), icon: 'link',
+      body: `<p class="hint">${L('来源是一份用公钥签名的插件索引。添加后 pvm 会同步一次。', 'A source is an index of plugins, signed with its key. pvm syncs it once it is added.')}</p>
+        ${fld('name', L('名称', 'Name'), d.form.name, { mono: true, ph: 'my-apps', hint: L('小写字母、数字和 -，最多 32 个字符。', 'Lowercase letters, digits and -, at most 32.'), desc: true, auto: true })}
+        ${fld('link', L('索引链接', 'Index link'), d.form.link, { mono: true, ph: 'https://example.com/index.json', hint: L('它的 index.json 的 https:// 链接；pvm 会一并获取旁边的 index.json.sig。', 'The https:// link of its index.json; pvm fetches index.json.sig beside it.'), desc: true })}
+        ${area('key', L('公钥', 'Public key'), d.form.key, L('给索引签名的 OpenSSH 公钥（ecdsa-sha2-nistp384、ecdsa-sha2-nistp521 或 ssh-ed25519）。', 'The OpenSSH public key that signs the index (ecdsa-sha2-nistp384, ecdsa-sha2-nistp521 or ssh-ed25519).'))}
+        <div class="cmdline"><code id="srcPrev">${esc(srcCmd(d.form))}</code></div>`,
+      foot: cancelBtn() + dlgBtn(L('添加来源', 'Add source'), 'dlg-ok', 'btn--primary') }),
+    onInput: (d) => { const p = $('#srcPrev'); if (p) p.textContent = srcCmd(d.form); },
+    ok: (d) => {
+      const n = d.form.name.trim();
+      const link = d.form.link.trim();
+      const key = d.form.key.trim();
+      const checks = [
+        ['name', !/^[a-z0-9][a-z0-9-]{0,31}$/.test(n) ? L('只能使用小写字母、数字和 -，以字母或数字开头，最多 32 个字符。', 'Use lowercase letters, digits and -, starting with a letter or digit, at most 32 characters.') : D().sources.some((s) => s.name === n) ? L(`名为 ${n} 的来源已存在。`, `A source named ${n} already exists.`) : ''],
+        ['link', /^https:\/\/\S+$/.test(link) ? '' : L('请输入以 https:// 开头的链接。', 'Enter a link that starts with https://.')],
+        ['key', !key ? L('请粘贴来源的公钥。', 'Paste the public key of the source.') : KEY_RE.test(key) ? '' : L('请粘贴一个 OpenSSH 公钥，类型为 ecdsa-sha2-nistp384、ecdsa-sha2-nistp521 或 ssh-ed25519。', 'Paste one OpenSSH public key of type ecdsa-sha2-nistp384, ecdsa-sha2-nistp521 or ssh-ed25519.')],
+      ];
+      const bad = checks.filter(([k, text]) => !fieldError(k, text));
+      if (bad.length) { $(`#f-${bad[0][0]}`).focus(); return; }
+      closeDlg();
+      /* a source lists its apps once it is synced */
+      quickTask([`添加来源 ${n}`, `Add app source ${n}`], { type: 'source', id: n }, [srcCmd(d.form), `pvm app source sync ${n}`],
+        [['添加来源', 'Adding the source', 500, [`added source ${n}`]], ['同步', 'Syncing', 900, ['fetched index.json and index.json.sig', 'signature ok', `${n}: 1 app`]]], () => {
+          D().sources.push({ name: n, host: link.replace(/^https:\/\//, '').split('/')[0], builtin: false, apps: 1, synced: ['刚刚', 'just now'], fp: 'SHA256:ExampleOnlyNotARealFingerprintNew000000000000', err: '' });
+          toast(L(`来源 ${n} 已添加并同步`, `Added and synced the source ${n}`), { icon: 'link' });
+        });
+      renderAll();
+    },
+  },
+  rmSource: confirmDlg({
+    title: (d) => L(`移除来源 ${esc(d.args.source)}？`, `Remove the source ${esc(d.args.source)}?`),
+    body: (d) => {
+      const s = D().sources.find((x) => x.name === d.args.source);
+      return `<p>${L('pvm 会丢掉它的索引，不再列出它的应用。从它安装的插件，以及装有它的应用的虚拟机，都不受影响。', 'pvm forgets its index and stops listing its apps. Plugins installed from it, and VMs that have its apps, stay.')}</p>
+        ${s && s.builtin ? `<p class="hint">${L('这是 pvm 自己的来源：要再次列出它的应用，需要用名称 official 及其链接和公钥重新添加。', 'It is pvm’s own source: to list its apps again, add it back by the name official, with its link and key.')}</p>` : ''}
+        <div class="cmdline"><code>${esc(`pvm app source rm ${d.args.source}`)}</code></div>`;
+    },
+    ok: () => L('移除来源', 'Remove source'),
+    run: (d) => {
+      const name = d.args.source;
+      closeDlg();
+      quickTask([`移除来源 ${name}`, `Remove app source ${name}`], { type: 'source', id: name }, [`pvm app source rm ${name}`], [['移除', 'Removing', 500, [`removed source ${name}`]]], () => {
+        const dd = D();
+        dd.sources = dd.sources.filter((s) => s.name !== name);
+        dd.plugins = dd.plugins.filter((p) => p.origin !== `source:${name}` || p.installed);
+        toast(L(`来源 ${name} 已移除`, `Removed the source ${name}`));
+      });
+      renderAll();
+    },
+  }),
+  rmPlugin: confirmDlg({
+    title: (d) => L(`移除 ${esc(getPlugin(d.args.plugin).name)} 的插件？`, `Remove the plugin of ${esc(getPlugin(d.args.plugin).name)}?`),
+    body: (d) => {
+      const p = getPlugin(d.args.plugin);
+      const src = p.origin.startsWith('source:') ? p.origin.slice(7) : '';
+      return `<p>${L('已经装了这个应用的虚拟机会保留它，以及它们保存的卸载脚本。之后新的安装不再用这个插件。', 'VMs that have the app keep it, and the uninstall script they keep. New installs no longer use this plugin.')}</p>
+        ${p.overridden === 'builtin' ? `<p>${L('内置的应用会重新顶上。', 'The built-in app takes its place again.')}</p>` : ''}
+        ${src ? `<p class="hint">${L(`来源 ${esc(src)} 仍然列出它，可以再次下载。`, `The source ${esc(src)} still lists it, to download again.`)}</p>` : ''}
+        <div class="cmdline"><code>${esc(`pvm app plugin rm ${p.id}`)}</code></div>`;
+    },
+    ok: () => L('移除插件', 'Remove plugin'),
+    run: (d) => {
+      const p = getPlugin(d.args.plugin);
+      closeDlg();
+      quickTask([`移除插件 ${p.id}`, `Remove app plugin ${p.id}`], { type: 'plugin', id: p.id }, [`pvm app plugin rm ${p.id}`], [['移除', 'Removing', 500, [`removed plugin ${p.id}`]]], () => {
+        if (p.overridden === 'builtin') Object.assign(p, { origin: 'builtin', ver: 'builtin', overridden: '', desc: p.desc.map((x) => x.replace(/，来自本机安装的软件包$|, from a package installed on this computer$/, '')) });
+        else if (p.origin.startsWith('source:')) p.installed = false;
+        else D().plugins = D().plugins.filter((x) => x !== p);
+        toast(L(`${p.name} 的插件已移除`, `Removed the plugin of ${p.name}`));
+      });
+      renderAll();
+    },
+  }),
+  package: {
+    init: (d) => { Object.assign(d.form, { from: 'file', path: '', link: '', key: '', unsigned: false, override: false, err: '' }); },
+    render: (d) => {
+      const f = d.form;
+      return { title: L('安装插件软件包', 'Install a plugin package'), icon: 'download',
+        body: `<p class="hint">${L('来自本机文件或 https:// 链接的 .pvmapp 软件包。', 'A .pvmapp package from a file on this computer or from an https:// link.')}</p>
+          <div class="field"><span class="flabel">${L('来自', 'From')}</span><div class="seg" role="group" aria-label="${L('来自', 'From')}" style="align-self:flex-start">${[['file', '文件', 'File'], ['link', '链接', 'Link']].map(([id, zh, en]) => `<button type="button" aria-pressed="${f.from === id}" data-a="pkg-from" data-id="${id}">${L(zh, en)}</button>`).join('')}</div></div>
+          ${f.from === 'file' ? `<div class="field"><span class="flabel">${L('文件', 'File')}</span><div class="row-gap">${btn(L('选择文件…', 'Choose a file…'), 'pkg-file', { cls: 'btn--sm', icon: 'folder', k: 'pkg-file' })}${f.path ? `<code>${esc(f.path)}</code>` : ''}</div><span class="err" id="f-path-e" role="alert"></span></div>`
+            : fld('link', L('链接', 'Link'), f.link, { mono: true, ph: 'https://example.com/my-app_1.0.0.pvmapp', auto: true })}
+          ${area('key', L('公钥', 'Public key'), f.key, L('可选：给软件包签名的 OpenSSH 公钥。', 'Optional: the OpenSSH public key the package is signed with.'))}
+          <label class="check"><input type="checkbox" data-c="dlg" data-key="unsigned" data-k="dlg-unsigned" ${f.unsigned ? 'checked' : ''}><span>${L('允许未签名的软件包', 'Allow an unsigned package')}</span></label>
+          ${f.unsigned ? notice('warn', 'warning', L('pvm 无法确认未签名的软件包是谁做的、有没有被改过。只安装来自你信任之处的软件包。', 'pvm cannot tell who made an unsigned package, or whether it was changed. Install one only from a place you trust.')) : ''}
+          <label class="check"><input type="checkbox" data-c="dlg" data-key="override" data-k="dlg-override" ${f.override ? 'checked' : ''}><span>${L('替换同一 id 的应用', 'Replace an app with the same id')}<small>${L('同一 id 的内置应用或其他来源的应用，会让位给这个软件包。', 'A built-in app, or one from another origin, gives way to this package.')}</small></span></label>
+          ${f.err && !f.override ? notice('danger', 'alert', esc(f.err)) : ''}
+          <div class="cmdline"><code id="pkgPrev">${esc(pkgCmd(f))}</code></div>`,
+        foot: cancelBtn() + dlgBtn(L('安装', 'Install'), 'dlg-ok', 'btn--primary') };
+    },
+    onInput: (d) => { d.form.err = ''; const p = $('#pkgPrev'); if (p) p.textContent = pkgCmd(d.form); },
+    ok: (d) => {
+      const f = d.form;
+      const target = pkgTarget(f);
+      if (f.from === 'file' && !fieldError('path', target ? '' : L('请选择一个 .pvmapp 文件。', 'Choose a .pvmapp file.'))) { $('#dlg [data-k="pkg-file"]').focus(); return; }
+      if (f.from === 'link' && !fieldError('link', /^https:\/\/\S+$/.test(target) ? '' : L('请输入以 https:// 开头的链接。', 'Enter a link that starts with https://.'))) { $('#f-link').focus(); return; }
+      if (!fieldError('key', !f.key.trim() || KEY_RE.test(f.key.trim()) ? '' : L('请粘贴一个 OpenSSH 公钥，类型为 ecdsa-sha2-nistp384、ecdsa-sha2-nistp521 或 ssh-ed25519。', 'Paste one OpenSSH public key of type ecdsa-sha2-nistp384, ecdsa-sha2-nistp521 or ssh-ed25519.'))) { $('#f-key').focus(); return; }
+      const id = (target.split(/[\\/]/).pop() || '').replace(/[_.].*$/, '').toLowerCase() || 'demo';
+      const was = getPlugin(id);
+      /* an id the catalog has needs --override; the dialog says so and stays */
+      if (was && (was.origin === 'builtin' || (was.installed && was.origin !== 'local')) && !f.override) {
+        f.err = L('目录里已经有这个 id 的应用。勾选“替换同一 id 的应用”，即可用这个软件包替换它。', 'The catalog already has an app with this id. Tick Replace an app with the same id to install the package in its place.');
+        renderDlg();
+        const o = $('#dlg [data-k="dlg-override"]');
+        if (o) o.focus();
+        return;
+      }
+      const cmd = pkgCmd(f);
+      closeDlg();
+      quickTask([`安装插件 ${id}`, `Install app plugin ${id}`], { type: 'plugin', id }, [cmd], [['读取软件包', 'Reading the package', 600, [`read ${id} 2.0.0`]], ['安装', 'Installing', 700, [`installed plugin ${id}`]]], () => {
+        const dd = D();
+        const np = plugin(id, was ? was.name : id, '2.0.0', 'local', { overridden: was && was.origin !== 'local' && (was.origin === 'builtin' || was.installed) ? was.origin : '', window: was ? was.window : true, desc: was ? was.desc : ['来自本机软件包的应用', 'An app from a local package'], rec: was ? was.rec : {} });
+        dd.plugins = [...dd.plugins.filter((p) => p.id !== id), np].sort((a, b) => a.id.localeCompare(b.id));
+        toast(L(`插件 ${id} 已安装`, `Installed the plugin ${id}`), { icon: 'plug' });
+      });
+      renderAll();
+    },
+  },
+
   qemuMore: {
     init: (d) => { d.form.tag = '11.0'; },
     render: (d) => {
@@ -959,6 +1362,16 @@ function exitMenuItems(name) {
   if (e.kind === 'mihomo') it.push({ label: L('编辑链路…', 'Edit chain…'), icon: 'edit', run: () => openDlg('chain', { exit: name }) });
   it.push({ sep: true }, { label: L(`删除 ${name}…`, `Delete ${name}…`), icon: 'trash', danger: true, run: () => openDlg('rmExit', { exit: name }) });
   return it;
+}
+function groupMenuItems(name) {
+  return [
+    { label: L('编辑成员…', 'Edit members…'), icon: 'edit', run: () => openDlg('group', { group: name }) },
+    { sep: true },
+    { label: L(`删除 ${name}…`, `Delete ${name}…`), icon: 'trash', danger: true, run: () => openDlg('rmGroup', { group: name }) },
+  ];
+}
+function ruleGroupMenuItems(name) {
+  return [{ label: L(`删除 ${name}…`, `Delete ${name}…`), icon: 'trash', danger: true, run: () => openDlg('rmRuleGroup', { group: name }) }];
 }
 function trayItems() {
   const d = D();

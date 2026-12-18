@@ -8,6 +8,7 @@ import * as exits from "./exits";
 import { language, onLanguage, t } from "./i18n";
 import { icon, type IconName } from "./icons";
 import * as images from "./images";
+import * as plugins from "./plugins";
 import * as prefs from "./prefs";
 import * as qemu from "./qemu";
 import * as settings from "./settings";
@@ -40,6 +41,7 @@ const screens: Record<string, Screen> = {
   exits: { icon: "globe", label: () => t.nav.exits, render: exits.render, enter: exits.enter },
   workspaces: { icon: "folder", label: () => t.nav.workspaces, render: workspaces.render, enter: workspaces.enter },
   images: { icon: "drive", label: () => t.nav.images, render: images.render, enter: images.enter },
+  plugins: { icon: "plug", label: () => t.nav.plugins, render: plugins.render, enter: plugins.enter },
   qemu: { icon: "cpu", label: () => t.nav.qemu, render: qemu.screen },
   diag: { icon: "pulse", label: () => t.nav.diag, render: diag.render, enter: diag.enter },
   settings: { icon: "gear", label: () => t.nav.settings, render: settings.render, enter: settings.enter },
@@ -49,7 +51,7 @@ const screens: Record<string, Screen> = {
 // The two groups of the sidebar, apart by a line.
 const groups = [
   ["apps", "vms", "create", "exits", "workspaces"],
-  ["images", "qemu", "diag", "settings"],
+  ["images", "plugins", "qemu", "diag", "settings"],
 ];
 const marked = (id: string): string => (id === "vm" ? "vms" : id);
 
@@ -318,6 +320,8 @@ function navBadges(): Record<string, string> {
   const out: Record<string, string> = {};
   if ((data.vms ?? []).some((vm) => vm.state === "failed")) {
     out.vms = t.nav.badgeVMs;
+  } else if ((data.createJobs ?? []).some((j) => j.status !== "running")) {
+    out.vms = t.nav.badgeJobs;
   }
   const st = data.state;
   if (st && (st.qemu.problem !== "" || st.qemu.blocked.length > 0)) {
