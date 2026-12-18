@@ -52,7 +52,7 @@ const SCENES = [
   ['normal', '正常使用', 'Normal use', '双击桌面快捷方式，或点标题栏左上角的应用菜单。', 'Double-click a desktop shortcut, or open the app menu at the top left of the window.'],
   ['fail', '虚拟机启动失败', 'VM fails to start', '双击“Claude Desktop (dev1)”看失败的启动卡片。', 'Double-click “Claude Desktop (dev1)” to see a failed launch.'],
   ['nodegone', '订阅节点消失', 'Subscription node gone', '打开“出口” → my-sub。', 'Open Exits → my-sub.'],
-  ['errors', '出错与恢复', 'Errors and recovery', '新建一台虚拟机，看失败、重试和恢复；dev2 和 apptest 没有完成启动。', 'Create a VM to see a failure, a retry and recovery; dev2 and apptest did not finish starting.'],
+  ['errors', '出错与恢复', 'Errors and recovery', '新建一台虚拟机，看失败和继续创建；dev3 和 lab 的创建没有完成，dev2 和 apptest 没有完成启动。', 'Create a VM to see a failure and a resume; the creates of dev3 and lab did not finish, and dev2 and apptest did not finish starting.'],
 ];
 function effectiveTheme() {
   const pv = document.documentElement.getAttribute('data-pvm');
@@ -102,6 +102,7 @@ const NAV = [
   ['ws', 'folder', '工作区', 'Workspaces'],
   null,
   ['images', 'drive', '镜像', 'Images'],
+  ['plugins', 'plug', '插件', 'Plugins'],
   ['qemu', 'cpu', 'QEMU', 'QEMU'],
   ['diag', 'pulse', '诊断', 'Diagnostics'],
   ['settings', 'gear', '设置', 'Settings'],
@@ -110,6 +111,7 @@ function navBadge(id) {
   const d = D();
   if (id === 'exits' && d.exits.some((e) => e.missing)) return L('有出口需要处理', 'An exit needs attention');
   if (id === 'vms' && d.vms.some((v) => v.err || v.state === 'failed' || (v.rec && v.state === 'stopped'))) return L('有虚拟机启动失败', 'A VM failed to start');
+  if (id === 'vms' && d.jobs.some((j) => j.status !== 'running')) return L('有虚拟机没有创建完', 'A VM was not finished creating');
   if (id === 'qemu' && (!d.builds.length || d.vms.some((v) => !buildOk(vmBuild(v))))) return L('需要安装 QEMU 构建', 'A QEMU build is needed');
   return '';
 }
@@ -143,7 +145,7 @@ function taskStatus(t) {
   return L('已取消', 'Cancelled');
 }
 function objChip(t) {
-  if (!t.obj) return '';
+  if (!t.obj || t.obj.id === '*') return '';
   const id = t.obj.type === 'app' ? t.obj.vm : t.obj.id;
   return `<span class="chip chip--line">${esc(id)}</span>`;
 }
@@ -201,6 +203,7 @@ function renderDrawer() {
       ${rest.length ? `<button type="button" class="btn btn--ghost btn--sm" data-a="tasks-clear">${L('清除已结束的', 'Clear finished')}</button>` : ''}
       <button type="button" class="btn btn--ghost btn--icon btn--sm" data-a="drawer" data-k="drawer-close" aria-label="${L('关闭任务面板', 'Close the task panel')}">${ic('cross')}</button></div>
     <div class="drawer-body">
+      ${jobsSection('drawer')}
       <h3 class="h3">${L('运行中', 'Running')} · ${run.length}</h3>
       ${run.map(taskNode).join('') || `<p class="hint" style="margin:0 0 14px">${L('没有正在运行的任务。', 'Nothing is running.')}</p>`}
       ${rest.length ? `<h3 class="h3" style="margin-top:14px">${L('最近', 'Recent')}</h3>${rest.map(taskNode).join('')}` : ''}
@@ -403,9 +406,43 @@ function vVms() {
   const head = pageHead(L('虚拟机', 'Virtual machines'), L(`${d.vms.length} 台，${run} 台在运行`, `${d.vms.length} VMs, ${run} running`), right);
   const title = (v) => `<div class="vm-title"><button type="button" class="name" data-a="vm-open" data-vm="${esc(v.name)}">${esc(v.name)}</button>${d.defaultVm === v.name ? `<span class="chip chip--accent">${L('默认', 'Default')}</span>` : ''}${vmStatus(v)}</div>`;
   if (S.ui.vmLayout === 'cards') {
-    return `<div class="page page--wide">${head}<div class="vm-cards">${d.vms.map((v) => `<div class="card">${title(v)}${vmMeta(v)}${vmNote(v)}<div class="acts">${vmActions(v, true)}</div>${progressBar(taskFor('vm', v.name), 'edge-progress')}</div>`).join('')}</div></div>`;
+    return `<div class="page page--wide">${head}${jobsSection('vms')}<div class="vm-cards">${d.vms.map((v) => `<div class="card">${title(v)}${vmMeta(v)}${vmNote(v)}<div class="acts">${vmActions(v, true)}</div>${progressBar(taskFor('vm', v.name), 'edge-progress')}</div>`).join('')}</div></div>`;
   }
-  return `<div class="page page--wide">${head}<div class="list">${d.vms.map((v) => `<div class="li vmrow"><div>${title(v)}${vmMeta(v)}</div><div class="acts">${vmActions(v)}</div>${vmNote(v)}${progressBar(taskFor('vm', v.name), 'edge-progress')}</div>`).join('')}</div></div>`;
+  return `<div class="page page--wide">${head}${jobsSection('vms')}<div class="list">${d.vms.map((v) => `<div class="li vmrow"><div>${title(v)}${vmMeta(v)}</div><div class="acts">${vmActions(v)}</div>${vmNote(v)}${progressBar(taskFor('vm', v.name), 'edge-progress')}</div>`).join('')}</div></div>`;
+}
+
+/* ===== creates the daemon kept ===== */
+const JOB_STEPS = { image: ['镜像', 'Image'], disk: ['磁盘', 'Disk'], route: ['出口路由', 'Exit route'], app_config: ['应用设置', 'App settings'], gateway: ['网关与路由', 'Gateway and route'], boot: ['启动与 cloud-init', 'Boot and cloud-init'], agent: ['客户机代理', 'Guest agent'], ready: ['就绪', 'Ready'], apps: ['安装应用', 'Install apps'] };
+/* jobPhases are the steps of a create as the daemon plans them, grouped by
+   the command that does them: the route, the App settings and the apps only
+   when the request has them */
+const jobPhases = (f) => [['image', 'disk'], ...(f.exit !== 'default' ? [['route']] : []), ...(setFlags(PVMSET(), f.set).length ? [['app_config']] : []), ['gateway', 'boot', 'agent', 'ready'], ...(CATALOG.some((p) => f.progs[p]) ? [['apps']] : [])];
+const jobPlan = (f) => jobPhases(f).flat();
+function jobCard(j, place) {
+  const failed = j.status === 'failed';
+  const f = j.req;
+  const nm = `<code>${esc(j.name)}</code>`;
+  const via = f.exit === 'default' ? L('经默认出口', 'via the default exit') : L(`经 ${f.exit}`, `via ${f.exit}`);
+  const sub = [f.image, via, CATALOG.filter((p) => f.progs[p]).join(', ')].filter(Boolean).join(' · ');
+  const busy = !!taskFor('vm', j.name);
+  const steps = jobPlan(f).map((id) => {
+    const st = j.done.includes(id) ? 'done' : id === j.at ? (failed ? 'failed' : 'stopped') : 'pending';
+    return `<li class="job-step" data-state="${st}"><span class="job-mark" aria-hidden="true">${st === 'done' ? ic('check') : st === 'failed' ? ic('cross') : st === 'stopped' ? ic('minus') : ''}</span>${P(JOB_STEPS[id])}${st === 'stopped' ? `<span class="sr-only">${L('（停在这里）', ' (stopped here)')}</span>` : ''}</li>`;
+  }).join('');
+  return `<article class="job" data-state="${j.status}">
+    <div class="job-head"><span class="job-icon" aria-hidden="true">${ic(failed ? 'alert' : 'warning')}</span><div class="job-words"><h4 class="job-title">${failed ? L(`创建 ${nm} 失败`, `Creating ${nm} failed`) : L(`创建 ${nm} 被中断`, `Creating ${nm} was interrupted`)}</h4><p class="job-sub">${esc(sub)} · ${L('更新于 ', 'changed ')}${esc(P(j.ago))}</p></div></div>
+    <ol class="job-steps" aria-label="${esc(L(`创建 ${j.name} 的步骤`, `Steps of creating ${j.name}`))}">${steps}</ol>
+    ${failed && j.error ? `<p class="job-error" lang="en">${esc(j.error)}</p>` : ''}
+    <p class="hint">${failed ? L('排除问题后，继续创建会从失败的那一步接着做。', 'Resume goes on from the step that failed, once its cause is fixed.') : L('运行时守护进程或这台电脑停了下来。继续创建会从停下的地方接着做。', 'The daemon or this computer stopped while it ran. Resume goes on from where it stopped.')}</p>
+    <div class="row-gap">${btn(L('继续创建', 'Resume'), 'job-resume', { vm: j.name, cls: 'btn--sm btn--primary', icon: 'play', dis: busy, k: `${place}-resume-${j.name}`, aria: L(`继续创建 ${j.name}`, `Resume creating ${j.name}`) })}${btn(L('取消创建', 'Cancel creation'), 'job-cancel', { vm: j.name, cls: 'btn--sm btn--ghost', dis: busy, k: `${place}-cancel-${j.name}`, aria: L(`取消创建 ${j.name}`, `Cancel creating ${j.name}`) })}</div>
+  </article>`;
+}
+/* jobsSection heads the VM list and the task drawer while a create waits */
+function jobsSection(place) {
+  const list = D().jobs.filter((j) => j.status !== 'running');
+  if (!list.length) return '';
+  const title = place === 'drawer' ? `<h3 class="h3" id="jobs-${place}">${L('未完成的创建', 'Unfinished creations')}</h3>` : `<h2 class="list-label jobs-title" id="jobs-${place}">${L('未完成的创建', 'Unfinished creations')}</h2>`;
+  return `<section class="jobs jobs--${place}" aria-labelledby="jobs-${place}">${title}${list.map((j) => jobCard(j, place)).join('')}</section>`;
 }
 
 /* ===== VM detail ===== */
@@ -430,7 +467,7 @@ function vVm() {
 }
 const VM_PANELS = {
   overview(v) {
-    const e = getExit(vmExit(v));
+    const e = getExit(routeExit(vmExit(v)));
     const usedPct = Math.round((v.used / v.disk) * 100);
     return `<div class="stat-grid">
       <div class="stat"><div class="k">${ic('power')}${L('状态', 'State')}</div><div class="v">${P({ running: ['运行中', 'Running'], starting: ['启动中', 'Starting'], stopping: ['正在停止', 'Stopping'], failed: ['启动失败', 'Failed to start'] }[v.state] || ['已停止', 'Stopped'])}</div></div>
@@ -440,7 +477,7 @@ const VM_PANELS = {
     </div>
     <div class="block" style="margin-top:12px"><dl class="kv">
       <dt>${L('出口', 'Exit')}</dt><dd>${esc(exitLabel(vmExit(v)))}${v.route === 'default' ? `<span class="chip">${L('跟随默认', 'follows default')}</span>` : ''}${btn(L('更换', 'Change'), 'dlg', { id: 'route', vm: v.name, cls: 'btn--sm btn--ghost' })}</dd>
-      <dt>${L('出口 IP', 'Exit IP')}</dt><dd>${e && e.base ? `${esc(e.base.ip)} · ${esc(e.base.place)}` : e && e.kind === 'warp' ? '203.0.113.21' : e && e.kind === 'mihomo' ? '203.0.113.30' : vmExit(v) === 'noexit' ? L('无外部网络', 'no external network') : L('本机网络', 'this host’s network')}</dd>
+      <dt>${L('出口 IP', 'Exit IP')}</dt><dd>${getRuleGroup(vmExit(v)) ? L(`按规则组 ${esc(vmExit(v))} 分流`, `Split by the rule group ${esc(vmExit(v))}`) : e && e.base ? `${esc(e.base.ip)} · ${esc(e.base.place)}` : e && e.kind === 'warp' ? '203.0.113.21' : e && e.kind === 'mihomo' ? '203.0.113.30' : vmExit(v) === 'noexit' ? L('无外部网络', 'no external network') : L('本机网络', 'this host’s network')}</dd>
       <dt>${L('虚拟机 IP', 'VM IP')}</dt><dd><code>${esc(v.ip)}</code></dd>
       <dt>${L('时区 · 语言', 'Time zone · locale')}</dt><dd>${e ? `${esc(e.tz === 'auto' ? e.tzAuto : e.tz)} · ${esc(e.locale === 'auto' ? e.localeAuto : e.locale)}` : 'UTC · en_US.UTF-8'}</dd>
       <dt>QEMU</dt><dd>${esc(vmBuild(v))}${v.qemu === 'default' ? `<span class="chip">${L('跟随默认构建', 'default build')}</span>` : `<span class="chip">${L('固定', 'pinned')}</span>`}${v.avx ? '<span class="chip chip--line">AVX</span>' : ''}<button type="button" class="linkbtn" data-a="vm-tab" data-id="adv">${L('在“高级”里更改', 'Change under Advanced')}</button></dd>
@@ -479,11 +516,16 @@ const VM_PANELS = {
   },
   apps(v) {
     const progs = v.apps.concat(v.cli);
-    return `<div class="block-head"><h2 class="h2" style="margin:0">${L('已装程序', 'Installed programs')}</h2>${btn(L('安装程序…', 'Install programs…'), 'dlg', { id: 'install', vm: v.name, cls: 'btn--sm', icon: 'download' })}</div>
+    const busy = !!taskFor('vm', v.name);
+    const upgradable = progs.some((pid) => appStatus(v, pid));
+    return `<div class="block-head"><h2 class="h2" style="margin:0">${L('已装程序', 'Installed programs')}</h2><div class="row-gap">${upgradable ? btn(L('全部升级', 'Upgrade all'), 'vm-upgrade-all', { vm: v.name, cls: 'btn--sm', icon: 'refresh', dis: busy, aria: L(`升级 ${v.name} 里的全部应用`, `Upgrade all apps in ${v.name}`) }) : ''}${btn(L('安装程序…', 'Install programs…'), 'dlg', { id: 'install', vm: v.name, cls: 'btn--sm', icon: 'download' })}</div></div>
       <div class="list">${progs.map((pid) => {
         const p = prog(pid);
         const id = `${v.name}/${pid}`;
-        return `<div class="li">${appIcon(pid, 'appicon--sm')}<div class="grow"><div class="name">${esc(p.name)}</div><div class="sub">${p.gui ? L('图形程序', 'Graphical') : L('命令行程序，在终端里用', 'Command line, used in a terminal')}</div></div><div class="acts">${p.gui ? `${btn(L('打开', 'Open'), 'launch', { app: id, cls: 'btn--sm', extra: 'data-src="detail"' })}<button type="button" class="btn btn--sm btn--icon" data-a="app-menu" data-app="${esc(id)}" data-src="detail" aria-haspopup="menu" aria-label="${esc(L(`${p.name} 的更多操作`, `More for ${p.name}`))}">${ic('more')}</button>` : `${btn(L('在终端里打开', 'Open in a terminal'), 'vm-term', { vm: v.name, cls: 'btn--sm' })}<button type="button" class="btn btn--sm btn--icon" data-a="cli-menu" data-app="${esc(id)}" aria-haspopup="menu" aria-label="${esc(L(`${p.name} 的更多操作`, `More for ${p.name}`))}">${ic('more')}</button>`}</div></div>`;
+        const s = appStatus(v, pid);
+        const migrate = s && s.migrate ? `<div class="sub sub--warn">${ic('warning')}<span>${L(`${esc(p.name)} 是由旧版插件安装的，当前插件已经取代了它。请升级，迁移到当前插件。`, `${esc(p.name)} was installed by an older version of its plugin, which the current one replaces. Upgrade it to move it over.`)}</span></div>` : '';
+        const up = s ? btn(L('升级', 'Upgrade'), 'vm-upgrade', { vm: v.name, app: pid, cls: `btn--sm ${s.migrate ? 'btn--primary' : ''}`, dis: busy, aria: L(`升级 ${p.name}`, `Upgrade ${p.name}`) }) : '';
+        return `<div class="li">${appIcon(pid, 'appicon--sm')}<div class="grow"><div class="name">${esc(p.name)}${s ? ` <span class="chip chip--line">${esc(originName(s.origin))}</span>` : ''}</div><div class="sub">${p.gui ? L('图形程序', 'Graphical') : L('命令行程序，在终端里用', 'Command line, used in a terminal')}${s ? ` · ${esc(appVersions(s))}` : ''}</div>${migrate}</div><div class="acts">${up}${p.gui ? `${btn(L('打开', 'Open'), 'launch', { app: id, cls: 'btn--sm', extra: 'data-src="detail"' })}<button type="button" class="btn btn--sm btn--icon" data-a="app-menu" data-app="${esc(id)}" data-src="detail" aria-haspopup="menu" aria-label="${esc(L(`${p.name} 的更多操作`, `More for ${p.name}`))}">${ic('more')}</button>` : `${btn(L('在终端里打开', 'Open in a terminal'), 'vm-term', { vm: v.name, cls: 'btn--sm' })}<button type="button" class="btn btn--sm btn--icon" data-a="cli-menu" data-app="${esc(id)}" aria-haspopup="menu" aria-label="${esc(L(`${p.name} 的更多操作`, `More for ${p.name}`))}">${ic('more')}</button>`}</div></div>`;
       }).join('')}</div>
       <div class="section"><h2 class="h2">${L('应用设置', 'App settings')}</h2>${(() => {
         const dr = vmSetDraft(v);
@@ -551,35 +593,15 @@ function setFlags(a, b) {
 }
 
 /* ===== Create ===== */
-/* The guide of App settings: ways to work set six settings together. The form
-   starts from the everyday desktop; only what differs from what pvm create
-   leaves a VM becomes a pvm app config step. */
-const GUIDE_KEYS = ['clipboard', 'drop', 'notifications', 'audio', 'keyring', 'passkeys'];
-const PRESETS = {
-  desktop: { clipboard: 'both', drop: 'on', notifications: 'on', audio: 'out', keyring: 'host', passkeys: 'host' },
-  pvm: { clipboard: 'off', drop: 'off', notifications: 'off', audio: 'out', keyring: 'off', passkeys: 'off' },
-  strict: { clipboard: 'off', drop: 'off', notifications: 'off', audio: 'off', keyring: 'off', passkeys: 'off' },
-};
-/* the catalog's browsers: sites ask for passkeys there */
-const BROWSERS = ['firefox'];
-/* guideMissed is what the hint suggests for the programs ticked: the keyring
-   and the clipboard for a graphical program, passkeys for a browser */
-function guideMissed(f) {
-  const gui = CATALOG.some((p) => f.progs[p] && prog(p).gui);
-  const web = BROWSERS.some((p) => f.progs[p]);
-  return [...(gui ? ['keyring', 'clipboard'] : []), ...(web ? ['passkeys'] : [])].filter((k) => f.set[k] === 'off' && !f.kept.includes(k));
-}
-/* the settings of display and performance, folded under the six */
-const FOLDED = ['scale', 'motion', 'gpu', 'renderCpus', 'silence'];
-const presetOf = (set) => Object.keys(PRESETS).find((p) => GUIDE_KEYS.every((k) => PRESETS[p][k] === set[k])) || 'custom';
+/* What a new VM starts from: the first free devN, the default image while it is
+   prepared, and pvm's resources; the wizard (wizard.js) adds the rest. */
 function createDefaults() {
   const d = D();
-  const names = d.vms.map((v) => v.name);
+  const taken = (n) => d.vms.some((v) => v.name === n) || d.jobs.some((j) => j.name === n);
   let n = 1;
-  while (names.includes(`dev${n}`)) n += 1;
-  /* a prepared image first: it creates without a bake */
+  while (taken(`dev${n}`)) n += 1;
   const img = d.images.find((i) => i.ready && i.spec === d.defaultImage) || d.images.find((i) => i.ready) || d.images[0];
-  return { name: `dev${n}`, image: img.spec, user: 'dev', cpus: 4, mem: 8, disk: 40, exit: 'default', progs: { 'claude-desktop': true, firefox: false, 'claude-code': false, codex: false }, set: { ...PVMSET(), ...PRESETS.desktop }, mode: 'desktop', own: null, kept: [], qemu: 'default', filledFrom: null };
+  return { name: `dev${n}`, image: img.spec, user: 'dev', cpus: 4, mem: 8, disk: 40, exit: 'default', progs: {}, set: PVMSET(), qemu: 'default', filledFrom: null };
 }
 /* createCmd lists the commands a create runs, in their order */
 function createCmd(f) {
@@ -600,111 +622,17 @@ function nameError(n) {
   if (!n) return L('起个名字。', 'Give it a name.');
   if (!/^[a-z][a-z0-9-]{0,30}$/.test(n)) return L('只能用小写字母、数字和连字符，以字母开头。', 'Use lowercase letters, digits and hyphens, starting with a letter.');
   if (getVm(n)) return L(`已经有一台叫 ${n} 的虚拟机。`, `There is already a VM called ${n}.`);
+  if (getJob(n)) return L(`${n} 还有一次未完成的创建，请在“虚拟机”页继续或取消它。`, `${n} has an unfinished creation; resume or cancel it on the VMs page.`);
   return '';
-}
-function guideHtml(f) {
-  const s = f.set;
-  const recommended = `<span class="chip chip--accent">${L('推荐', 'Recommended')}</span>`;
-  const ways = [
-    ['desktop', 'monitor', L('日常桌面', 'Everyday desktop'), L('双向剪贴板、拖入文件、通知显示在主机、播放声音但不开麦克风，登录状态和通行密钥由主机保管。适合日常使用浏览器、Claude Desktop、编辑器。', 'Clipboard both ways, files dropped in, notifications shown here, sound without the microphone, sign-ins and passkeys kept by this host. For daily work in a browser, Claude Desktop or an editor.')],
-    ['pvm', 'terminal', L('pvm 默认', 'pvm’s defaults'), L('和命令行 pvm create 建出来的一样：剪贴板、拖放、通知、密钥环和通行密钥关闭，只播放声音。', 'As pvm create leaves a VM: clipboard, dropped files, notifications, the keyring and passkeys off, sound played.')],
-    ['strict', 'shield', L('严格隔离', 'Strict isolation'), L('剪贴板、拖放、通知、声音、密钥环和通行密钥全部关闭。适合运行不受信任的代码。', 'Clipboard, dropped files, notifications, sound, the keyring and passkeys all off. For code you do not trust.')],
-    ['custom', 'sliders', L('自定义', 'Custom'), L('下面六项各自按需选择。', 'Your own choice for each of the six below.')],
-  ].map(([m, icn, name, text]) => `<button type="button" class="preset" aria-pressed="${f.mode === m}" data-a="cf-preset" data-id="${m}"><span class="preset-icon" aria-hidden="true">${ic(icn)}</span><span class="preset-words"><span class="preset-name">${name}${m === 'desktop' ? recommended : ''}<span class="preset-check">${ic('check')}</span></span><span class="preset-text">${text}</span></span></button>`).join('');
-  const feature = (key, icn, title, text, options, note = '') => `<section class="feature" role="radiogroup" aria-labelledby="cf-g-${key}" aria-describedby="cf-g-${key}-t">
-      <div class="feature-head"><span class="feature-icon" aria-hidden="true">${ic(icn)}</span><div><h4 class="feature-title" id="cf-g-${key}">${title}</h4><p class="hint" id="cf-g-${key}-t">${text}</p></div></div>
-      <div class="feature-options" data-count="${options.length}">${options.map(([v, name, hint]) => `<label class="radio-card feature-option"><input type="radio" name="cf-g-${key}" value="${v}" data-c="cf-guide" data-key="${key}" ${s[key] === v ? 'checked' : ''}><span><span class="feature-option-name">${name}${PRESETS.desktop[key] === v ? recommended : ''}</span><span class="hint">${hint}</span></span></label>`).join('')}</div>${note}</section>`;
-  const off = L('关闭', 'Off');
-  const mic = `<div class="feature-note" role="status">${s.audio === 'both' ? `<div class="notice notice--warn">${ic('warning')}<div class="notice-body">${L('主机的麦克风将对虚拟机里的程序可见。', 'This host’s microphone will be open to the programs in the VM.')}</div></div>` : ''}</div>`;
-  const features = [
-    feature('clipboard', 'copy', L('剪贴板', 'Clipboard'), L('主机和虚拟机窗口之间，复制的内容可以往哪边粘贴。', 'Which way copied text may travel between this host and the VM’s windows.'), [
-      ['off', off, L('两边互不相通，敏感内容不会经剪贴板泄漏。', 'Nothing crosses, so nothing sensitive leaks through the clipboard.')],
-      ['to-guest', L('主机到虚拟机', 'Host to VM'), L('在主机复制，到虚拟机里粘贴；虚拟机里复制的内容到不了主机。适合只往隔离环境里贴东西。', 'Copy here, paste in the VM. What is copied in the VM does not reach this host: for pasting into a VM kept apart.')],
-      ['to-host', L('虚拟机到主机', 'VM to host'), L('在虚拟机里复制，到主机粘贴；虚拟机拿不到主机复制的内容。', 'Copy in the VM, paste here. The VM does not get what is copied on this host.')],
-      ['both', L('双向', 'Both ways'), L('两边可以互相复制粘贴。适合日常使用。', 'Copy and paste freely between the two. For daily use.')],
-    ]),
-    feature('drop', 'upload', L('拖放文件', 'Drop files'), L('把主机上的文件拖到虚拟机的应用窗口上，文件会传进虚拟机的 ~/Downloads。', 'A file dropped from this host on one of the VM’s windows is uploaded to ~/Downloads in the VM.'), [
-      ['off', off, L('不能拖入文件。高隔离的虚拟机保持关闭。', 'Files cannot be dropped in. Keep it off for a VM kept apart.')],
-      ['on', L('开启', 'On'), L('可以拖入文件。适合日常桌面工作。', 'Files can be dropped in. For daily desktop work.')],
-    ]),
-    feature('notifications', 'bell', L('应用通知', 'Notifications'), L('虚拟机里应用发出的通知（比如网页提醒、Claude Desktop 的消息）是否显示在主机上。', 'Whether the notifications of apps in the VM, such as a web page’s alerts or Claude Desktop’s, show on this host.'), [
-      ['off', off, L('通知留在虚拟机里，不打扰主机。', 'Notifications stay in the VM and do not disturb this host.')],
-      ['on', L('开启', 'On'), L('显示在主机的通知中心，标题前加上虚拟机名；链接和按钮会被去掉。适合日常使用。', 'They show in this host’s notification center, each title starting with the VM’s name; links and buttons are left out. For daily use.')],
-    ]),
-    feature('audio', 'volume', L('声音和麦克风', 'Sound and microphone'), L('在主机上播放虚拟机的声音是一回事，让虚拟机听到主机的麦克风是另一回事。', 'Playing the VM’s sound on this host is one thing; letting the VM hear this host’s microphone is another.'), [
-      ['out', L('只播放声音', 'Sound only'), L('虚拟机的声音从主机扬声器播放，麦克风不给虚拟机用。', 'The VM’s sound plays on this host’s speakers. The microphone stays closed to the VM.')],
-      ['both', L('声音和麦克风', 'Sound and microphone'), L('虚拟机里的程序还能听到主机的麦克风。只在需要语音输入或开会时选。', 'Programs in the VM also hear this host’s microphone. Only for voice input or calls.')],
-      ['off', off, L('不播放声音，也不开麦克风。', 'No sound either way.')],
-    ], mic),
-    feature('keyring', 'key', L('登录密钥环', 'Sign-in keyring'), L('虚拟机里的图形应用（比如 Claude Desktop、Chromium）把登录凭证存在虚拟机的密钥环里。这里决定密钥环的密码由谁保管。', 'Graphical apps in the VM, such as Claude Desktop and Chromium, keep their sign-ins in the VM’s keyring. This decides who holds its password.'), [
-      ['off', L('交给虚拟机', 'Left to the VM'), L('pvm 不碰密钥环，主机上也不保存密码。应用可能要你输入密钥环密码，或在虚拟机重启后重新登录。', 'pvm leaves the keyring alone and keeps no password on this host. Apps may ask for the keyring’s password, or sign in again after the VM restarts.')],
-      ['host', L('密码保存在本机', 'Password kept on this host'), L('密钥环用保存在主机上的密码加密，pvm 在应用启动前自动解锁。重启虚拟机后应用仍保持登录，不用手动输密码。', 'The keyring is encrypted with a password kept on this host, and pvm unlocks it before apps start. Apps stay signed in after a restart, with no password to type.')],
-    ]),
-    feature('passkeys', 'fingerprint', L('通行密钥', 'Passkeys'), L('虚拟机里的浏览器和应用可以用通行密钥注册和登录网站，密钥由 pvm 在主机上为这台虚拟机单独保管。', 'Browsers and apps in the VM can sign up and sign in with passkeys, through a security key pvm keeps on this host for this VM alone.'), [
-      ['off', off, L('虚拟机里没有安全密钥，网站只能用密码或其他方式登录。', 'No security key in the VM: sites fall back to passwords or other ways to sign in.')],
-      ['host', L('保存在本机，每次使用时验证', 'Kept on this computer, verified on each use'), L('每次注册或登录都先在主机上核验（Windows Hello 或确认框），并写明虚拟机、网站和账号。密钥不会写入虚拟机磁盘。', 'Each sign-up or sign-in asks on this host first (Windows Hello or a confirmation), naming the VM, the site and the account. The keys never reach the VM’s disk.')],
-    ]),
-  ].join('');
-  const gui = CATALOG.filter((p) => f.progs[p] && prog(p).gui).map((p) => prog(p).name);
-  const web = BROWSERS.filter((p) => f.progs[p]).map((p) => prog(p).name);
-  const missed = guideMissed(f);
-  const words = {
-    keyring: [L('密钥环交给了虚拟机：应用可能要你输入密钥环密码，或在虚拟机重启后重新登录。', 'With the keyring left to the VM, apps may ask for its password or be signed out after the VM restarts.'), L('改为密码保存在本机', 'Keep the password on this host')],
-    clipboard: [L('剪贴板是关闭的：没法在主机和虚拟机窗口之间复制粘贴。', 'With the clipboard off, nothing can be copied between the VM’s windows and this host.'), L('改为双向剪贴板', 'Turn the clipboard on both ways')],
-    passkeys: [L(`通行密钥是关闭的：${esc(web.join('、'))} 不能用通行密钥注册或登录网站。`, `With passkeys off, ${esc(web.join(', '))} cannot sign up or sign in to sites with a passkey.`), L('开启通行密钥', 'Turn passkeys on')],
-  };
-  const line = (k) => `<li><div class="guide-hint-line"><span>${words[k][0]}</span>${btn(words[k][1], 'cf-adopt', { id: k, cls: 'btn--sm' })}</div></li>`;
-  const hint = missed.length ? `<div class="notice notice--info">${ic('info')}<div class="notice-body"><p>${L(`你选了图形程序 ${esc(gui.join('、'))}，会作为窗口显示在主机上。`, `You picked ${esc(gui.join(', '))}, which ${gui.length === 1 ? 'opens as a window' : 'open as windows'} on this host.`)}</p><ul class="guide-lines">${missed.map(line).join('')}</ul>${btn(L('保持现在这样', 'Keep it as it is'), 'cf-keep', { cls: 'btn--sm btn--ghost' })}</div></div>` : '';
-  const more = `<details class="fold flat" ${S.ui.cfMore ? 'open' : ''} data-fold="cfMore"><summary>${ic('chev', 'chev')}${L('更多显示与性能设置', 'More display and performance settings')}<span class="hint">${L('窗口缩放、动画、GPU 绘制、渲染进程 CPU、静音', 'Window scale, animations, GPU drawing, renderer CPUs, silence')}</span></summary>
-    <div class="fold-body" style="padding:10px 0 0;border:0"><div class="setrows">${FOLDED.map((k) => setRow(s, 'cf', '', k)).join('')}</div></div></details>`;
-  return `<div class="guide"><p class="hint" style="margin:0">${L('主机和虚拟机窗口之间可以互通什么。先选一种用法，下面每一项都还能单独改。', 'What may pass between this host and the VM’s windows. Pick a way to work, then change any part of it.')}</p>
-    <div class="guide-presets" role="group" aria-label="${L('用法', 'Way to work')}">${ways}</div>
-    <div class="guide-hint" role="status">${hint}</div>
-    <div class="guide-features">${features}</div>${more}</div>`;
 }
 function vCreate() {
   const d = D();
-  const head = pageHead(L('新建虚拟机', 'New VM'), L('填好名称和镜像就能创建，其他都有默认值，创建后还能改。', 'A name and an image are enough; everything else has a default and can change later.'));
+  const head = pageHead(L('新建虚拟机', 'New VM'), L('分步完成。最先选择的线路承载一路上的所有下载，也是虚拟机自己的上网线路。', 'Step by step. The route picked first carries every download on the way, and the VM itself.'));
   const run = S.ui.create && d.tasks.find((x) => x.id === S.ui.create.task);
   if (run) return `<div class="page">${head}${createRun(run)}</div>`;
   S.ui.create = null;
-  const f = S.ui.createForm || (S.ui.createForm = createDefaults());
-  const noQemu = !d.builds.length;
-  const exits = [['default', L(`跟随默认（${exitLabel(d.defaultExit)}）`, `Default (${exitLabel(d.defaultExit)})`)]].concat(d.exits.map((e) => [e.name, `${e.name} · ${kindLabel(e.kind)}`]), [['direct', L('直连', 'direct')], ['noexit', L('不联网', 'noexit')]]);
-  const ne = nameError(f.name);
-  const img = d.images.find((i) => i.spec === f.image);
-  const raw = img && !img.ready;
-  const notes = [
-    noQemu ? notice('warn', 'warning', `<b>${L('还没有安装 QEMU', 'QEMU is not installed yet')}</b><br>${L('装好 QEMU 才能创建虚拟机。', 'Install QEMU before creating a VM.')}`, btn(L('去安装 QEMU', 'Install QEMU'), 'nav', { id: 'qemu', cls: 'btn--sm btn--primary' })) : '',
-    f.filledFrom ? notice('info', 'info', L(`已按刚删除的 <b>${esc(f.filledFrom)}</b> 的设置填好。核对后再创建。`, `Filled in with the settings of <b>${esc(f.filledFrom)}</b>, which was deleted. Check them, then create it again.`)) : '',
-  ].filter(Boolean);
-  return `<div class="page">${head}
-    ${notes.length ? `<div class="form-stack" style="margin-bottom:14px">${notes.join('')}</div>` : ''}
-    <form id="createForm" class="form-stack" novalidate>
-      <div class="block"><div class="form-grid">
-        <div class="field"><label for="cf-name">${L('名称', 'Name')}</label><input id="cf-name" class="input" data-i="cf" data-key="name" value="${esc(f.name)}" autocomplete="off" spellcheck="false" aria-describedby="cf-name-err" aria-invalid="${!!ne}"><span class="err" id="cf-name-err">${esc(ne)}</span></div>
-        <div class="field"><label for="cf-image">${L('镜像', 'Image')}</label><select id="cf-image" class="select" data-c="cf" data-key="image" ${raw ? 'aria-describedby="cf-image-h"' : ''}>${d.images.map((x) => opt(x.spec, x.ready ? x.spec : L(`${x.spec}（尚未准备）`, `${x.spec} (not prepared yet)`), f.image)).join('')}</select>${raw ? `<span class="hint" id="cf-image-h">${L(`${esc(f.image)} 还没有准备好的镜像：第一次创建时会下载并制作一份，需要几分钟。`, `${esc(f.image)} has no prepared image yet: the first create downloads and bakes one, which takes a few minutes.`)}</span>` : ''}</div>
-        <div class="field"><label for="cf-user">${L('用户名', 'User name')}</label><input id="cf-user" class="input" data-i="cf" data-key="user" value="${esc(f.user)}" autocomplete="off" spellcheck="false"></div>
-      </div></div>
-      <div class="block"><div class="block-head"><h3>${L('资源', 'Resources')}</h3><span class="hint">${L('这台电脑有 12 个逻辑处理器、32 GB 内存。', 'This host has 12 logical processors and 32 GB of memory.')}</span></div>
-        <div class="form-stack">
-          ${slider('cpus', 'CPU', f.cpus, 1, 12, 1, '')}
-          ${slider('mem', L('内存', 'Memory'), f.mem, 2, 24, 1, ' GB')}
-          ${slider('disk', L('磁盘', 'Disk'), f.disk, 10, 200, 5, ' GB')}
-        </div></div>
-      <div class="block"><div class="form-grid">
-        <div class="field"><label for="cf-exit">${L('出口', 'Exit')}</label><select id="cf-exit" class="select" data-c="cf" data-key="exit">${exits.map(([v2, l2]) => opt(v2, l2, f.exit)).join('')}</select><span class="hint">${L('虚拟机通过它上网。', 'The VM reaches the internet through it.')}</span></div>
-      </div></div>
-      <div class="block"><div class="block-head"><h3>${L('程序', 'Programs')}</h3><span class="hint">${L('创建时一起装好，之后也能装。', 'Installed with the VM; more can be added later.')}</span></div>
-        <div class="form-grid">${CATALOG.map((pid) => `<label class="check"><input type="checkbox" data-c="cf-prog" data-key="${pid}" ${f.progs[pid] ? 'checked' : ''}><span>${esc(prog(pid).name)}<small>${prog(pid).gui ? L('图形程序', 'Graphical') : L('命令行', 'Command line')}</small></span></label>`).join('')}</div></div>
-      <div class="block"><div class="block-head"><h3>${L('应用设置', 'App settings')}</h3><span class="hint">${L('创建后可以在虚拟机的“应用”标签里修改。', 'They can change later on the VM’s Apps tab.')}</span></div>${guideHtml(f)}</div>
-      <details class="fold" ${S.ui.cfAdv ? 'open' : ''} data-fold="cfAdv"><summary>${ic('chev', 'chev')}${L('高级', 'Advanced')}<span class="hint">QEMU ${esc(f.qemu === 'default' ? d.defaultBuild || '—' : f.qemu)}</span></summary>
-        <div class="fold-body"><div class="form-grid" style="margin-top:10px">
-          <div class="field"><label for="cf-qemu">${L('QEMU 构建', 'QEMU build')}</label><select id="cf-qemu" class="select" data-c="cf" data-key="qemu">${opt('default', L(`默认（${d.defaultBuild || '—'}）`, `Default (${d.defaultBuild || '—'})`), f.qemu)}${d.builds.map((b) => opt(b.tag, `QEMU ${b.tag}`, f.qemu)).join('')}</select><span class="hint">${L('除非这台虚拟机需要别的构建，否则保持默认构建。', 'Keep the default build unless this VM needs another.')}</span></div>
-        </div></div></details>
-      <div class="block" style="background:var(--bg-sunken)"><div class="block-head"><h3>${L('将要运行', 'Will run')}</h3></div><div id="cf-cmd">${createCmd(f).map((c) => `<div class="cmdline" style="margin-bottom:6px"><code>${esc(c)}</code></div>`).join('')}</div></div>
-      <div class="row-gap"><button type="submit" class="btn btn--primary" data-a="create" ${noQemu ? 'disabled' : ''}>${L(`创建 ${esc(f.name || '虚拟机')}`, `Create ${esc(f.name || 'the VM')}`)}</button><button type="button" class="btn btn--ghost" data-a="cf-reset">${L('恢复默认', 'Reset')}</button></div>
-    </form></div>`;
+  const f = S.ui.createForm || (S.ui.createForm = cwDefaults());
+  return `<div class="page page--create">${head}${cwView(f)}</div>`;
 }
 /* stepName says what a command of the create does; the command shows with its output */
 function stepName(cmd) {
@@ -733,24 +661,27 @@ function createRun(t) {
   const sec = simElapsed(t);
   const via = f.exit === 'direct' ? L('使用本机网络。', 'It uses this host’s network.') : f.exit === 'noexit' ? L('没有外部网络。', 'It has no external network.')
     : f.exit === 'default' ? L(`跟随默认出口，当前为 ${esc(exitLabel(d.defaultExit))}。`, `It follows the default exit, now ${esc(exitLabel(d.defaultExit))}.`) : L(`流量从 ${esc(f.exit)} 出去。`, `Its traffic leaves through ${esc(f.exit)}.`);
-  const title = ph === 'success' ? L(`${nm} 已创建，正在运行`, `${nm} is created and running`) : ph === 'failed' ? L(`创建 ${nm} 失败`, `Creating ${nm} failed`) : L(`正在创建 ${nm}`, `Creating ${nm}`);
+  const title = ph === 'success' ? L(`${nm} 已创建，正在运行`, `${nm} is created and running`) : ph === 'failed' ? (t.cancelled ? L(`已取消创建 ${nm}`, `Creating ${nm} was cancelled`) : L(`创建 ${nm} 失败`, `Creating ${nm} failed`)) : L(`正在创建 ${nm}`, `Creating ${nm}`);
   const eta = ph === 'running' ? taskEtaText(t) : '';
-  const hint = ph === 'running' ? `${L('可以离开这一页，进度在任务面板里。', 'You can leave this page; progress stays in the task panel.')}<span class="run-clock">${ic('clock')}<span class="sr-only">${L('已用时', 'Elapsed')}</span><span data-clock="${t.id}">${mmss(sec)}</span></span><span class="run-eta" data-te="${t.id}"${eta ? '' : ' hidden'}>${esc(eta)}</span>`
+  const hint = ph === 'running' ? `<span class="run-clock">${ic('clock')}<span class="sr-only">${L('已用时', 'Elapsed')}</span><span data-clock="${t.id}">${mmss(sec)}</span></span><span class="run-eta" data-te="${t.id}"${eta ? '' : ' hidden'}>${esc(eta)}</span>`
     : ph === 'success' ? L(`用时 ${Math.floor(sec / 60)} 分 ${Math.floor(sec % 60)} 秒。${via}`, `Created in ${Math.floor(sec / 60)} min ${Math.floor(sec % 60)} s. ${via}`) : '';
   const o = createOffer(t);
   const acts = [
     ph === 'success' && btn(L(`查看 ${esc(name)}`, `Open ${esc(name)}`), 'vm-open', { vm: name, cls: 'btn--primary' }),
     ph === 'success' && btn(L('去“应用”页', 'Go to Apps'), 'nav', { id: 'apps' }),
     ph === 'success' && btn(L('再建一台', 'Create another'), 'create-again', { cls: 'btn--ghost' }),
+    o.resume && btn(L('继续创建', 'Resume'), 'create-resume', { id: t.id, cls: 'btn--primary', icon: 'play', aria: L(`继续创建 ${name}`, `Resume creating ${name}`) }),
     o.retry && btn(L('重试', 'Retry'), 'create-retry', { id: t.id, cls: 'btn--primary', icon: 'refresh', aria: L(`重试创建 ${name}`, `Retry creating ${name}`) }),
-    o.open && btn(L(`查看 ${esc(name)}`, `Open ${esc(name)}`), 'vm-open', { vm: name, cls: 'btn--primary', icon: 'server' }),
-    ph === 'failed' && btn(L('返回修改', 'Back to the form'), 'create-back', { cls: o.retry || o.open ? '' : 'btn--primary' }),
+    o.open && btn(L(`查看 ${esc(name)}`, `Open ${esc(name)}`), 'vm-open', { vm: name, cls: o.resume ? '' : 'btn--primary', icon: 'server' }),
+    ph === 'failed' && btn(L('返回确认页', 'Back to the review'), 'create-back', { cls: o.retry || o.open || o.resume ? '' : 'btn--primary' }),
+    ph === 'running' && btn(L('取消创建', 'Cancel creation'), 'create-cancel', { id: t.id, cls: 'btn--ghost', aria: L(`取消创建 ${name}`, `Cancel creating ${name}`) }),
     btn(S.ui.runOut ? L('收起命令和输出', 'Hide commands and output') : L('查看命令和输出', 'Show commands and output'), 'run-out', { cls: 'btn--ghost', extra: `aria-expanded="${S.ui.runOut}"` }),
   ].filter(Boolean).join('');
   return `<section class="block run">
     <div class="block-head"${ph === 'failed' ? ' role="alert"' : ph === 'success' ? ' role="status"' : ''}><h2 class="run-title">${title}</h2><span class="hint run-hint">${hint}</span></div>
     ${ph === 'running' && t.firstUse ? `<p class="hint" style="margin:0">${L(`首次使用 ${esc(f.image)} 要下载并制作镜像，这一步会比较久。`, `The first use of ${esc(f.image)} downloads and bakes an image, so this one takes longer.`)}</p>` : ''}
     ${runBar(t)}
+    ${ph === 'running' ? notice('info', 'info', L('关闭 PVM Desktop 不会中断创建：守护进程会继续执行，重新打开 PVM Desktop 后可在这里和任务面板里继续查看进度。', 'Closing PVM Desktop does not interrupt the creation: the daemon carries on, and when you open PVM Desktop again it shows the progress here and in the task panel.')) : ''}
     <ol class="csteps csteps--run" data-run-steps="${t.id}" aria-label="${L('步骤', 'Steps')}">${runRows(t)}</ol>
     ${ph === 'failed' ? `<div class="run-note">${failNotice(t)}${offerHtml(t, o)}${remainingHtml(t, o)}</div>` : ''}
     <div class="row-gap">${acts}</div>
@@ -770,8 +701,54 @@ function patchRun(t) {
     if (atEnd) out.scrollTop = out.scrollHeight;
   }
 }
-function slider(key, label, val, min, max, step, unit) {
-  return `<div class="field"><label for="cf-${key}">${label}</label><div class="slider-row"><input id="cf-${key}" type="range" min="${min}" max="${max}" step="${step}" value="${val}" data-i="cf" data-key="${key}" aria-valuetext="${val}${unit}"><output for="cf-${key}" id="cf-${key}-out">${val}${unit}</output></div></div>`;
+
+/* ===== routes: exit groups and rule groups ===== */
+/* routeChoices are where a route can go, in groups: the exits, the exit
+   groups, the rule groups and the routes pvm has by itself. follow adds the
+   default, for a VM; ruleGroups false leaves them out, as for a rule */
+function routeChoices(o = {}) {
+  const d = D();
+  const keep = (n) => n !== o.skip;
+  const count = (g) => L(`${g.rules.length} 条规则`, `${g.rules.length} rule${g.rules.length === 1 ? '' : 's'}`);
+  return [
+    [L('出口', 'Exits'), d.exits.filter((e) => keep(e.name)).map((e) => [e.name, `${e.name} · ${kindLabel(e.kind)}`, e.kind === 'mihomo' ? e.chain.join(' → ') : e.base ? e.base.place : ''])],
+    [L('出口组', 'Exit groups'), d.exitGroups.filter((g) => keep(g.name)).map((g) => [g.name, `${g.name} · ${g.members.join(' → ')}`, L('按顺序故障切换', 'Fails over in order')])],
+    ...(o.ruleGroups === false ? [] : [[L('规则组', 'Rule groups'), d.ruleGroups.filter((g) => keep(g.name)).map((g) => [g.name, `${g.name} · ${count(g)}`, L('按它的规则分流，其余拦截', 'Split by its rules; the rest is blocked')])]]),
+    [L('内置', 'Built in'), [
+      ...(o.follow ? [['default', L(`跟随默认（${exitLabel(d.defaultExit)}）`, `Default (${exitLabel(d.defaultExit)})`), L('默认出口变了，它跟着变。', 'Moves with the default exit.')]] : []),
+      ['direct', L('直连', 'direct'), L('用本机网络', 'This host’s network')],
+      ['noexit', L('不联网', 'noexit'), L('没有外部网络；SSH、挂载和端口映射照常', 'No external network; SSH, mounts and port maps stay up')],
+    ]],
+  ].filter(([, list]) => list.length);
+}
+const routeOpts = (groups, cur) => groups.map(([label, list]) => `<optgroup label="${esc(label)}">${list.map(([v2, l2]) => opt(v2, l2, cur)).join('')}</optgroup>`).join('');
+/* the gateway runs while a VM does, and knows then which member of a group
+   that a route or rule names is up: in this prototype always the primary */
+function groupActive(g) {
+  const d = D();
+  const up = d.vms.some((v) => ['running', 'starting', 'failed'].includes(v.state));
+  const named = d.defaultExit === g.name || d.vms.some((v) => v.route === g.name) || d.rules.some((r) => r.to === g.name) || d.ruleGroups.some((rg) => rg.rules.some((r) => r.to === g.name));
+  return up && named ? g.members[0] : '';
+}
+const groupText = () => L('流量走排在最前、且可用的成员；它出故障时按顺序换到下一个。首选出口恢复健康满 60 秒后，流量自动切回。走这个组的虚拟机，时区和语言区域跟随首选出口。', 'Traffic goes through the first member that is up and moves down the list when it fails. Once the primary has been healthy for 60 seconds, traffic goes back to it. VMs on the group take their time zone and locale from the primary.');
+const memberRole = (i) => (i === 0 ? L('首选', 'Primary') : L(`备用 ${i}`, `Fallback ${i}`));
+function groupDetail(g) {
+  const d = D();
+  const act = groupActive(g);
+  const busy = !!taskFor('exit', g.name);
+  const rows = g.members.map((m, i) => {
+    const e = getExit(m);
+    return `<li class="hop-row ${m === act ? 'hop-row--active' : ''}"><span class="role">${memberRole(i)}</span><span class="grow">${esc(m)} <span class="member-kind">${e ? kindLabel(e.kind) : L('已不存在', 'no longer exists')}</span></span>${m === act ? `<span class="chip chip--ok">${L('使用中', 'Active')}</span>` : ''}</li>`;
+  }).join('');
+  const del = L(`删除 ${g.name}…`, `Delete ${g.name}…`);
+  return `<div class="detail-head"><h2>${esc(g.name)} <span class="chip chip--line">${L('出口组', 'Exit group')}</span>${d.defaultExit === g.name ? `<span class="chip chip--accent">${L('默认', 'Default')}</span>` : ''}</h2>
+      <div class="acts">${d.defaultExit === g.name ? '' : btn(L('设为默认', 'Make default'), 'exit-default', { id: g.name, cls: 'btn--sm', dis: busy })}${btn(L('测试连通性', 'Test reachability'), 'group-test', { id: g.name, cls: 'btn--sm', icon: 'pulse', dis: busy || !!groupTesting(g.name) })}${btn(L('编辑…', 'Edit…'), 'dlg', { id: 'group', cls: 'btn--sm', icon: 'edit', dis: busy, extra: `data-group="${esc(g.name)}"` })}<button type="button" class="btn btn--sm btn--ghost btn--icon" data-a="dlg" data-id="rmGroup" data-group="${esc(g.name)}" ${busy ? 'disabled' : ''} aria-label="${esc(del)}" title="${esc(del)}">${ic('trash')}</button></div></div>
+    <p class="hint" style="margin:-6px 0 12px">${usedLine(g.name)}</p>
+    <div class="block"><div class="block-head"><h3>${L('切换顺序', 'Failover order')}</h3></div>
+      <ol class="hop-list" style="list-style:none;margin:0;padding:0">${rows}</ol>
+      <p class="hint" style="margin:10px 0 0">${groupText()}</p>
+      ${act ? '' : `<p class="hint" style="margin:6px 0 0">${L('有运行中的虚拟机走这个组时，这里会显示正在使用的成员。', 'The active member shows here once a running VM uses this group.')}</p>`}
+    </div>${groupTestOut(g.name)}`;
 }
 
 /* ===== Exits ===== */
@@ -779,7 +756,10 @@ function exitUsers(name) {
   const d = D();
   const vms = d.vms.filter((v) => vmExit(v) === name);
   const rules = d.rules.filter((r) => r.to === name);
-  return { vms, rules };
+  /* the rule groups whose rules name the route, with those rules */
+  const rg = d.ruleGroups.map((g) => [g.name, g.rules.filter((r) => r.to === name)]).filter(([, rs]) => rs.length);
+  const groups = d.exitGroups.filter((g) => g.members.includes(name)).map((g) => g.name);
+  return { vms, rules, rg, groups };
 }
 function usedLine(name) {
   const u = exitUsers(name);
@@ -787,6 +767,8 @@ function usedLine(name) {
   const parts = [];
   if (vm.length) parts.push(L(`虚拟机：${vm.join('、')}`, `VMs: ${vm.join(', ')}`));
   if (u.rules.length) parts.push(L(`规则：${u.rules.map((r) => r.value).join('、')}`, `Rules: ${u.rules.map((r) => r.value).join(', ')}`));
+  if (u.rg.length) parts.push(L(`规则组：${u.rg.map(([g, rs]) => `${g}（${rs.map((r) => r.value).join('、')}）`).join('、')}`, `Rule groups: ${u.rg.map(([g, rs]) => `${g} (${rs.map((r) => r.value).join(', ')})`).join(', ')}`));
+  if (u.groups.length) parts.push(L(`出口组：${u.groups.join('、')}`, `Exit groups: ${u.groups.join(', ')}`));
   return parts.length ? esc(parts.join(L('；', '; '))) : L('没有虚拟机或规则在用', 'Not used by any VM or rule');
 }
 const EXIT_IC = { pvm: 'server', warp: 'cloud', mihomo: 'route', direct: 'globe', noexit: 'lock' };
@@ -809,21 +791,27 @@ function pendingExitItem() {
 }
 function vExits() {
   const d = D();
-  const tabs = `<div class="seg" role="group" aria-label="${L('出口页', 'Exits page')}" style="margin-bottom:14px"><button type="button" aria-pressed="${S.ui.exitsTab === 'exits'}" data-a="exits-tab" data-id="exits">${L(`出口 · ${d.exits.length}`, `Exits · ${d.exits.length}`)}</button><button type="button" aria-pressed="${S.ui.exitsTab === 'rules'}" data-a="exits-tab" data-id="rules">${L(`路由规则 · ${d.rules.length}`, `Routing rules · ${d.rules.length}`)}</button></div>`;
-  const defBar = `<div class="default-exit"><label for="defExit">${L('默认出口', 'Default exit')}</label><select id="defExit" class="select" data-c="defExit">${d.exits.map((e) => opt(e.name, `${e.name} · ${kindLabel(e.kind)}`, d.defaultExit)).join('')}${opt('direct', L('直连', 'direct'), d.defaultExit)}${opt('noexit', L('不联网', 'noexit'), d.defaultExit)}</select><span class="hint">${L('没有单独设置出口的虚拟机用它。', 'For VMs without an exit of their own.')} ${(() => { const f = d.vms.filter((v) => v.route === 'default').map((v) => v.name); return f.length ? L(`现在：${esc(f.join('、'))}`, `Now: ${esc(f.join(', '))}`) : ''; })()}</span>${progressBar(taskFor('exit', '__default'), '')}</div>`;
+  const ruleTotal = d.rules.length + d.ruleGroups.reduce((n, g) => n + g.rules.length, 0);
+  const tabs = `<div class="seg" role="group" aria-label="${L('出口页', 'Exits page')}" style="margin-bottom:14px"><button type="button" aria-pressed="${S.ui.exitsTab === 'exits'}" data-a="exits-tab" data-id="exits">${L(`出口 · ${d.exits.length}`, `Exits · ${d.exits.length}`)}</button><button type="button" aria-pressed="${S.ui.exitsTab === 'rules'}" data-a="exits-tab" data-id="rules">${L(`路由规则 · ${ruleTotal}`, `Routing rules · ${ruleTotal}`)}</button></div>`;
+  const defBar = `<div class="default-exit"><label for="defExit">${L('默认出口', 'Default exit')}</label><select id="defExit" class="select" data-c="defExit">${routeOpts(routeChoices(), d.defaultExit)}</select><span class="hint">${L('没有单独设置出口的虚拟机用它。', 'For VMs without an exit of their own.')} ${(() => { const f = d.vms.filter((v) => v.route === 'default').map((v) => v.name); return f.length ? L(`现在：${esc(f.join('、'))}`, `Now: ${esc(f.join(', '))}`) : ''; })()}</span>${progressBar(taskFor('exit', '__default'), '')}</div>`;
   const head = pageHead(L('出口', 'Exits'), L('虚拟机通过出口上网。每个出口有自己的时区、语言和 IP 漂移保护。', 'VMs reach the internet through an exit. Each exit has its own time zone, locale and IP drift protection.'), btn(L('添加出口', 'Add an exit'), 'dlg', { id: 'addExit', cls: 'btn--primary', icon: 'plus' }));
-  if (S.ui.exitsTab === 'rules') return `<div class="page page--wide">${head}${defBar}${tabs}${rulesEditor()}</div>`;
+  if (S.ui.exitsTab === 'rules') return `<div class="page page--wide">${head}${defBar}${tabs}<div class="split"><div>${routingList()}</div><div>${routingDetail()}</div></div></div>`;
   const list = `<div class="exit-list" role="list">
       ${d.exits.length ? '' : `<p class="hint" style="margin:4px 12px 8px">${L('还没有添加出口。虚拟机现在直接用本机网络。', 'No exits yet. VMs use this host’s network directly.')}</p>`}
       ${d.exits.map((e) => exitItem(e.name, EXIT_IC[e.kind], esc(e.name), exitSub(e), e.missing ? `<span class="warnic" role="img" aria-label="${L('节点已不在订阅中', 'Node no longer in the subscription')}">${ic('warning')}</span>` : '')).join('')}
       ${pendingExitItem()}
+      <div class="list-label">${L('出口组', 'Exit groups')}</div>
+      ${d.exitGroups.length ? '' : `<p class="hint" style="margin:4px 12px 8px">${L('出口组按顺序在几个出口之间故障切换。', 'An exit group fails over between exits in order.')}</p>`}
+      ${d.exitGroups.map((g) => exitItem(g.name, 'layers', esc(g.name), esc(g.members.join(' → ')))).join('')}
+      <div class="exit-list-add">${btn(L('新建出口组…', 'New exit group…'), 'dlg', { id: 'group', cls: 'btn--sm btn--ghost', icon: 'plus' })}</div>
       <div class="list-label">${L('内置', 'Built in')}</div>
       ${exitItem('direct', 'globe', L('直连', 'direct'), L('用本机网络', 'this host’s network'))}
       ${exitItem('noexit', 'lock', L('不联网', 'noexit'), L('没有外部网络', 'no external network'))}
     </div>`;
   const sel = S.ui.exitSel;
   const e = getExit(sel);
-  const detail = e ? exitDetail(e) : (sel === 'direct' || sel === 'noexit') ? builtinDetail(sel) : `<p class="hint">${L('选一个出口。', 'Pick an exit.')}</p>`;
+  const g = getGroup(sel);
+  const detail = e ? exitDetail(e) : g ? groupDetail(g) : (sel === 'direct' || sel === 'noexit') ? builtinDetail(sel) : `<p class="hint">${L('选一个出口。', 'Pick an exit.')}</p>`;
   return `<div class="page page--wide">${head}${defBar}${tabs}<div class="split"><div>${list}</div><div>${detail}</div></div></div>`;
 }
 function builtinDetail(name) {
@@ -955,62 +943,131 @@ function mihomoDetail(e) {
     ${testBlock(e)}`;
 }
 
-/* routing rules */
+/* routing rules: the global ones, and the rules of each rule group */
 const RULE_TYPES = [['domain-suffix', '域名后缀', 'Domain suffix'], ['domain-prefix', '域名前缀', 'Domain prefix'], ['domain-keyword', '域名关键词', 'Domain keyword'], ['cidr', 'IP 段（CIDR）', 'IP range (CIDR)']];
+/* a rule group's rule may match everything that is left */
+const RULE_ANY = ['any', '全部流量（*）', 'Everything (*)'];
+const ruleTypeName = (type) => { const t = [...RULE_TYPES, RULE_ANY].find((x) => x[0] === type); return t ? L(t[1], t[2]) : type; };
+/* the table shown: the global rules (scope ''), or a rule group's */
+const ruleScope = () => (getRuleGroup(S.ui.ruleSel) ? S.ui.ruleSel : '');
+const savedRules = (scope) => (scope ? getRuleGroup(scope).rules : D().rules);
+/* each table is a draft of its own while the window is open */
+function rulesDraft(scope = ruleScope()) {
+  const drafts = S.ui.rulesDrafts || (S.ui.rulesDrafts = {});
+  return drafts[scope] || (drafts[scope] = JSON.parse(JSON.stringify(savedRules(scope))));
+}
+/* a rule sends traffic to an exit or an exit group, never to a rule group */
 function ruleTargets(cur) {
   const d = D();
-  return d.exits.map((e) => opt(e.name, L(`出口 ${e.name}`, `exit ${e.name}`), cur)).join('') + opt('direct', L('直连', 'direct'), cur) + opt('noexit', L('不联网（拦截）', 'noexit (block)'), cur);
+  const ex = d.exits.map((e) => opt(e.name, L(`出口 ${e.name}`, `exit ${e.name}`), cur)).join('');
+  const gs = d.exitGroups.map((g) => opt(g.name, L(`出口组 ${g.name}`, `exit group ${g.name}`), cur)).join('');
+  return `${ex ? `<optgroup label="${L('出口', 'Exits')}">${ex}</optgroup>` : ''}${gs ? `<optgroup label="${L('出口组', 'Exit groups')}">${gs}</optgroup>` : ''}${opt('direct', L('直连', 'direct'), cur)}${opt('noexit', L('不联网（拦截）', 'noexit (block)'), cur)}`;
 }
-function ruleCmd(r) {
-  const flag = r.type === 'cidr' ? '--cidr' : `--${r.type}`;
-  if (r.to === 'direct') return `pvm route add direct ${flag} ${r.value || '…'}`;
-  return `pvm route add proxy ${flag} ${r.value || '…'} --via ${r.to}`;
+function ruleCmd(r, scope = '') {
+  const match = r.type === 'any' ? '--any' : `--${r.type} ${r.value || '…'}`;
+  const head = scope ? `pvm route group add ${scope}` : 'pvm route add';
+  if (r.to === 'direct') return `${head} direct ${match}`;
+  return `${head} proxy ${match} --via ${r.to}`;
 }
-function ruleDiffCmds(saved, draft) {
-  const same = (a, b) => a.type === b.type && a.value === b.value && a.to === b.to;
+const sameRule = (a, b) => a.type === b.type && a.value === b.value && a.to === b.to;
+/* movedOnce finds want as was with one rule moved, from where to where */
+function movedOnce(was, want) {
+  if (was.length !== want.length || was.length < 2) return null;
+  for (let i = 0; i < was.length; i += 1) {
+    const rest = was.filter((_, x) => x !== i);
+    for (let j = 0; j < want.length; j += 1) {
+      const cand = [...rest.slice(0, j), was[i], ...rest.slice(j)];
+      if (i !== j && cand.every((r, x) => sameRule(r, want[x]))) return [i, j];
+    }
+  }
+  return null;
+}
+/* ruleDiffCmds lists what saving runs. pvm route add only appends, so the
+   rules from the first change on go and come back; a rule group moves one
+   rule in one step when that is the only change */
+function ruleDiffCmds(saved, draft, scope = '') {
+  if (scope && saved.length === draft.length && saved.every((r, i) => sameRule(r, draft[i]))) return [];
+  const mv = scope ? movedOnce(saved, draft) : null;
+  if (mv) return [`pvm route group move ${scope} ${mv[0]} ${mv[1]}`];
   let k = 0;
-  while (k < saved.length && k < draft.length && same(saved[k], draft[k])) k += 1;
+  while (k < saved.length && k < draft.length && sameRule(saved[k], draft[k])) k += 1;
   const cmds = [];
-  for (let i = saved.length; i > k; i -= 1) cmds.push(`pvm route rm ${i}`);
-  draft.slice(k).forEach((r) => cmds.push(ruleCmd(r)));
+  if (scope) for (let i = saved.length - 1; i >= k; i -= 1) cmds.push(`pvm route group remove-rule ${scope} ${i}`);
+  else for (let i = saved.length; i > k; i -= 1) cmds.push(`pvm route rm ${i}`);
+  draft.slice(k).forEach((r) => cmds.push(ruleCmd(r, scope)));
   return cmds;
 }
-function rulesCmdsHtml(draft) {
+function rulesCmdsHtml(draft, scope = '') {
   if (draft.some((r) => ruleError(r))) return `<p class="hint" style="margin:6px 0 0">${L('先改好标红的规则，这里才会列出命令。', 'Fix the rules marked in red first; the commands show up here then.')}</p>`;
-  const cmds = ruleDiffCmds(D().rules, draft);
-  return cmds.length ? cmds.map((c) => `<div class="cmdline" style="margin-top:6px"><code>${esc(c)}</code></div>`).join('') + `<p class="hint" style="margin:8px 0 0">${L('pvm route add 总是加在最后，所以第一处改动之后的规则会先删掉，再按新顺序加回来。', 'pvm route add always appends, so rules after the first change are removed and added back in the new order.')}</p>` : `<p class="hint" style="margin:6px 0 0">${L('没有改动。', 'No changes.')}</p>`;
+  const cmds = ruleDiffCmds(savedRules(scope), draft, scope);
+  return cmds.length ? cmds.map((c) => `<div class="cmdline" style="margin-top:6px"><code>${esc(c)}</code></div>`).join('') + (scope ? '' : `<p class="hint" style="margin:8px 0 0">${L('pvm route add 总是加在最后，所以第一处改动之后的规则会先删掉，再按新顺序加回来。', 'pvm route add always appends, so rules after the first change are removed and added back in the new order.')}</p>`) : `<p class="hint" style="margin:6px 0 0">${L('没有改动。', 'No changes.')}</p>`;
 }
-function rulesStatus(draft) {
-  const dirty = JSON.stringify(draft) !== JSON.stringify(D().rules);
+function rulesStatus(draft, scope = '') {
+  const dirty = JSON.stringify(draft) !== JSON.stringify(savedRules(scope));
   const i = draft.findIndex((r) => ruleError(r));
   const bad = i >= 0 ? L(`第 ${i + 1} 条：${ruleError(draft[i])}`, `Rule ${i + 1}: ${ruleError(draft[i])}`) : '';
   return { dirty, bad, text: bad || (dirty ? L('有没保存的改动。', 'Unsaved changes.') : L('已保存。', 'Saved.')) };
 }
-function rulesEditor() {
-  const draft = S.ui.rulesDraft || (S.ui.rulesDraft = JSON.parse(JSON.stringify(D().rules)));
-  const rs = rulesStatus(draft);
+function rulesEditor(scope = '') {
+  const draft = rulesDraft(scope);
+  const rs = rulesStatus(draft, scope);
   const dirty = rs.dirty;
-  const t = taskFor('rules', 'all');
+  const t = taskFor('rules', scope || 'all');
+  const types = scope ? [...RULE_TYPES, RULE_ANY] : RULE_TYPES;
   const rows = draft.map((r, i) => `<tr data-rule="${esc(r.id)}">
       <td class="idx"><button type="button" class="grip" data-a="noop" aria-label="${L(`第 ${i + 1} 条，拖动排序；也可以用右边的上移、下移`, `Rule ${i + 1}; drag to reorder, or use move up and down`)}">${ic('grip')}</button></td>
       <td class="idx">${i + 1}</td>
-      <td><select class="select select--sm" data-c="rule" data-id="${esc(r.id)}" data-key="type" aria-label="${L(`第 ${i + 1} 条的类型`, `Type of rule ${i + 1}`)}">${RULE_TYPES.map(([v2, zh, en]) => opt(v2, L(zh, en), r.type)).join('')}</select></td>
-      <td><input class="input input--sm input--mono" data-i="rule" data-id="${esc(r.id)}" data-key="value" value="${esc(r.value)}" placeholder="${r.type === 'cidr' ? '203.0.113.0/24' : 'example.com'}" aria-label="${L(`第 ${i + 1} 条的值`, `Value of rule ${i + 1}`)}" aria-invalid="${!!(r.value !== '' && ruleError(r))}" spellcheck="false"></td>
+      <td><select class="select select--sm" data-c="rule" data-id="${esc(r.id)}" data-key="type" aria-label="${L(`第 ${i + 1} 条的类型`, `Type of rule ${i + 1}`)}">${types.map(([v2, zh, en]) => opt(v2, L(zh, en), r.type)).join('')}</select></td>
+      <td><input class="input input--sm input--mono" data-i="rule" data-id="${esc(r.id)}" data-key="value" value="${esc(r.type === 'any' ? '*' : r.value)}" ${r.type === 'any' ? 'disabled' : ''} placeholder="${r.type === 'cidr' ? '203.0.113.0/24' : 'example.com'}" aria-label="${L(`第 ${i + 1} 条的值`, `Value of rule ${i + 1}`)}" aria-invalid="${!!(r.value !== '' && ruleError(r))}" spellcheck="false"></td>
       <td><select class="select select--sm" data-c="rule" data-id="${esc(r.id)}" data-key="to" aria-label="${L(`第 ${i + 1} 条的去向`, `Target of rule ${i + 1}`)}">${ruleTargets(r.to)}</select></td>
       <td class="ops">
         <button type="button" class="btn btn--ghost btn--icon btn--sm" data-a="rule-move" data-id="${esc(r.id)}" data-dir="-1" data-k="rule-up-${esc(r.id)}" ${i === 0 ? 'disabled' : ''} aria-label="${L(`上移第 ${i + 1} 条`, `Move rule ${i + 1} up`)}">${ic('arrowUp')}</button>
         <button type="button" class="btn btn--ghost btn--icon btn--sm" data-a="rule-move" data-id="${esc(r.id)}" data-dir="1" data-k="rule-dn-${esc(r.id)}" ${i === draft.length - 1 ? 'disabled' : ''} aria-label="${L(`下移第 ${i + 1} 条`, `Move rule ${i + 1} down`)}">${ic('arrowDown')}</button>
         <button type="button" class="btn btn--ghost btn--icon btn--sm" data-a="rule-rm" data-id="${esc(r.id)}" aria-label="${L(`删除第 ${i + 1} 条`, `Delete rule ${i + 1}`)}">${ic('trash')}</button>
       </td></tr>`).join('');
-  return `<p class="hint" style="margin:0 0 12px">${L('规则对所有虚拟机生效，从上往下匹配。没有命中的流量走各虚拟机自己的出口。', 'Rules apply to every VM and match from the top. Traffic no rule matches goes through each VM’s own exit.')}</p>
-    <div class="card" style="overflow:visible">${draft.length ? `<table class="rules"><thead><tr><th class="idx"><span class="sr-only">${L('拖动', 'Drag')}</span></th><th class="idx">#</th><th>${L('类型', 'Type')}</th><th>${L('值', 'Value')}</th><th>${L('去向', 'Goes to')}</th><th class="ops"><span class="sr-only">${L('操作', 'Actions')}</span></th></tr></thead><tbody id="ruleBody">${rows}</tbody></table>` : `<p class="hint" style="padding:16px;margin:0">${L('还没有规则。所有流量都走各虚拟机自己的出口。', 'No rules yet. All traffic goes through each VM’s own exit.')}</p>`}
+  /* what no rule of a group matches is blocked: a last row that stays */
+  const terminal = scope ? `<tr class="terminal"><td class="idx"><span class="lock" aria-hidden="true">${ic('lock')}</span></td><td class="idx"></td><td colspan="2">${L('其余未命中的流量', 'All unmatched traffic')}</td><td>${L('不联网（默认拦截）', 'noexit (fail-closed)')}</td><td class="ops"><span class="sr-only">${L('最后一条固定不变：没有命中的流量一律拦截。', 'The last rule is fixed: traffic no rule matches is blocked.')}</span></td></tr>` : '';
+  const anyAt = draft.findIndex((r) => r.type === 'any');
+  const text = scope ? L('走这个规则组的虚拟机只按这里的规则从上往下匹配，全局规则对它不生效。没有命中的流量一律拦截。', 'A VM routed through this group meets only these rules, from the top; the global rules don’t apply to it. Traffic no rule matches is blocked.')
+    : L('全局规则对所有没有走规则组的虚拟机生效，从上往下匹配。没有命中的流量走各虚拟机自己的路由。', 'Global rules apply to every VM that is not routed through a rule group, and match from the top. Traffic no rule matches goes through each VM’s own route.');
+  return `<p class="hint" style="margin:0 0 12px">${text}</p>
+    <div class="card" style="overflow:visible">${draft.length || scope ? `<table class="rules"><thead><tr><th class="idx"><span class="sr-only">${L('拖动', 'Drag')}</span></th><th class="idx">#</th><th>${L('类型', 'Type')}</th><th>${L('值', 'Value')}</th><th>${L('去向', 'Goes to')}</th><th class="ops"><span class="sr-only">${L('操作', 'Actions')}</span></th></tr></thead><tbody id="ruleBody">${rows}${terminal}</tbody></table>` : `<p class="hint" style="padding:16px;margin:0">${L('还没有规则。所有流量都走各虚拟机自己的出口。', 'No rules yet. All traffic goes through each VM’s own exit.')}</p>`}
+      ${anyAt >= 0 && anyAt < draft.length - 1 ? `<div style="padding:10px 10px 0">${notice('warn', 'warning', L(`第 ${anyAt + 1} 条匹配全部流量，它后面的规则永远不会命中。`, `Rule ${anyAt + 1} matches everything, so the rules after it never match.`))}</div>` : ''}
       <div style="padding:10px;border-top:1px solid var(--border)">${btn(L('添加规则', 'Add a rule'), 'rule-add', { cls: 'btn--sm', icon: 'plus' })}</div></div>
     <div class="row-gap" style="margin-top:12px">${btn(t ? L('正在保存…', 'Saving…') : L('保存规则', 'Save rules'), 'rules-save', { cls: 'btn--primary', dis: !dirty || !!t || !!rs.bad })}${dirty ? btn(L('放弃改动', 'Discard changes'), 'rules-reset', { cls: 'btn--ghost' }) : ''}<span class="hint ${rs.bad ? 'err-text' : ''}" id="rulesState" role="status">${esc(rs.text)}</span></div>
     ${progressBar(t)}
-    <details class="fold" style="margin-top:14px"><summary>${ic('chev', 'chev')}${L('将要运行的命令', 'Commands that will run')}</summary><div class="fold-body" id="rulesCmds">${rulesCmdsHtml(draft)}</div></details>
+    <details class="fold" style="margin-top:14px"><summary>${ic('chev', 'chev')}${L('将要运行的命令', 'Commands that will run')}</summary><div class="fold-body" id="rulesCmds">${rulesCmdsHtml(draft, scope)}</div></details>
     <div class="block" style="margin-top:14px"><div class="block-head"><h3>${L('试一个地址', 'Try an address')}</h3><span class="hint"><code>pvm route explain</code></span></div>
       <div class="row-gap"><select class="select" style="width:auto" id="exVm" aria-label="${L('虚拟机', 'VM')}">${D().vms.map((v) => opt(v.name, v.name, 'dev1')).join('') || opt('', L('没有虚拟机', 'No VMs'), '')}</select><input class="input input--mono" style="flex:1;min-width:160px" id="exHost" placeholder="www.example.org" aria-label="${L('域名或 IP', 'Domain or IP')}" spellcheck="false">${btn(L('看它走哪里', 'Explain'), 'route-explain', { cls: 'btn--sm' })}</div>
       <p class="hint" id="exOut" role="status" style="margin:8px 0 0"></p></div>`;
+}
+/* the Routing tab lists the global rules and the rule groups, as the Exits
+   tab lists the exits */
+function routingList() {
+  const d = D();
+  const sel = ruleScope();
+  const item = (id, icon, title, sub) => `<button type="button" class="exit-item" data-a="rg-sel" data-id="${esc(id)}" aria-current="${sel === id}"><span class="ei">${ic(icon)}</span><span class="grow"><span class="name">${title}${id && d.defaultExit === id ? `<span class="chip chip--accent">${L('默认', 'Default')}</span>` : ''}</span><span class="sub">${sub}</span></span>${progressBar(taskFor('rules', id || 'all'), 'edge-progress')}</button>`;
+  const count = (n) => L(`${n} 条规则`, `${n} rule${n === 1 ? '' : 's'}`);
+  const vms = (name) => { const n = d.vms.filter((v) => vmExit(v) === name).length; return n ? ` · ${L(`${n} 台虚拟机`, `${n} VM${n > 1 ? 's' : ''}`)}` : ''; };
+  return `<div class="exit-list" role="list">
+      ${item('', 'list', L('全局规则', 'Global rules'), `${count(d.rules.length)} · ${L('未走规则组的虚拟机', 'VMs without a rule group')}`)}
+      <div class="list-label">${L('规则组', 'Rule groups')}</div>
+      ${d.ruleGroups.length ? '' : `<p class="hint" style="margin:4px 12px 8px">${L('规则组是一组分流规则，虚拟机可以走它，而不是直接走某个出口。', 'A rule group is a set of rules a VM can be routed through instead of an exit.')}</p>`}
+      ${d.ruleGroups.map((g) => item(g.name, 'rows', esc(g.name), `${count(g.rules.length)}${vms(g.name)}`)).join('')}
+      <div class="exit-list-add">${btn(L('新建规则组…', 'New rule group…'), 'dlg', { id: 'newRuleGroup', cls: 'btn--sm btn--ghost', icon: 'plus' })}</div>
+    </div>`;
+}
+function routingDetail() {
+  const g = getRuleGroup(ruleScope());
+  if (!g) return rulesEditor('');
+  const d = D();
+  const users = d.vms.filter((v) => vmExit(v) === g.name).map((v) => `${v.name}${v.route === 'default' ? L('（跟随默认）', ' (default)') : ''}`);
+  const busy = !!taskFor('exit', g.name);
+  const del = L(`删除 ${g.name}…`, `Delete ${g.name}…`);
+  return `<div class="detail-head"><h2>${esc(g.name)} <span class="chip chip--line">${L('规则组', 'Rule group')}</span>${d.defaultExit === g.name ? `<span class="chip chip--accent">${L('默认', 'Default')}</span>` : ''}</h2>
+      <div class="acts">${d.defaultExit === g.name ? '' : btn(L('设为默认', 'Make default'), 'exit-default', { id: g.name, cls: 'btn--sm', dis: busy })}${btn(L('测试连通性', 'Test reachability'), 'group-test', { id: g.name, cls: 'btn--sm', icon: 'pulse', dis: busy || !!groupTesting(g.name) })}<button type="button" class="btn btn--sm btn--ghost btn--icon" data-a="dlg" data-id="rmRuleGroup" data-group="${esc(g.name)}" ${busy ? 'disabled' : ''} aria-label="${esc(del)}" title="${esc(del)}">${ic('trash')}</button></div></div>
+    <p class="hint" style="margin:-6px 0 12px">${users.length ? esc(L(`虚拟机：${users.join('、')}`, `VMs: ${users.join(', ')}`)) : L('没有虚拟机走它。', 'No VM is routed through it.')}</p>
+    ${groupTestOut(g.name)}${rulesEditor(g.name)}`;
 }
 
 /* ===== Workspaces ===== */
@@ -1229,4 +1286,100 @@ function vImages() {
   return `<div class="page">${head}${intro}<div class="form-stack">${panels}</div></div>`;
 }
 
-const VIEWS = { apps: vApps, vms: vVms, vm: vVm, create: vCreate, exits: vExits, ws: vWs, images: vImages, qemu: vQemu, diag: vDiag, settings: vSettings };
+/* ===== Plugins ===== */
+/* originName says where an app comes from: built into pvm, a source (pvm's
+   own is the official one) or a package installed on this computer */
+function originName(o) {
+  if (o === 'builtin') return L('内置', 'Built in');
+  if (o === 'local') return L('本地', 'Local');
+  const s = o.replace(/^source:/, '');
+  return s === 'official' ? L('官方', 'Official') : L(`来源：${s}`, `Source: ${s}`);
+}
+/* appStatus is how a program of the catalog was installed in a VM: by which
+   plugin and version, and whether that install needs moving over */
+function appStatus(v, pid) {
+  const pl = getPlugin(pid);
+  if (!pl) return null;
+  const own = (v.appState || {})[pid] || {};
+  return { origin: pl.origin, app: own.app || '1.0.0', plugin: own.plugin || pl.ver, migrate: !!own.migrate };
+}
+function appVersions(s) {
+  return [L(`应用 ${s.app}`, `app ${s.app}`), s.plugin !== 'builtin' ? L(`插件 ${s.plugin}`, `plugin ${s.plugin}`) : ''].filter(Boolean).join(' · ');
+}
+/* what a plugin may recommend, in the order App settings shows it */
+const REC_KEYS = ['clipboard', 'drop', 'notifications', 'audio', 'gpu', 'keyring', 'passkeys'];
+/* recommendations gathers what the plugins of pids recommend: each setting
+   once, at the value the first app that names it asks for */
+function recommendations(pids) {
+  const out = [];
+  REC_KEYS.forEach((k) => pids.forEach((pid) => {
+    const pl = getPlugin(pid);
+    const v = pl && pl.rec[k];
+    if (!v) return;
+    const had = out.find((r) => r.k === k);
+    if (!had) out.push({ k, v, apps: [pl.name] });
+    else if (had.v === v) had.apps.push(pl.name);
+  }));
+  return out;
+}
+const recApps = (recs) => [...new Set(recs.flatMap((r) => r.apps))];
+const recLead = (recs) => `<p>${L(`${esc(recApps(recs).join('、'))} 的插件建议：`, `The plugins of ${esc(recApps(recs).join(', '))} recommend:`)}</p>`;
+/* recList names the app behind each setting only when several recommend */
+function recList(recs) {
+  const several = recApps(recs).length > 1;
+  return `<ul class="recommend-list">${recs.map((r) => {
+    const o = SETTINGS[r.k].opts.find(([v]) => String(v) === String(r.v));
+    return `<li><span>${P(SETTINGS[r.k].label)}${L('：', ': ')}${o ? L(o[1], o[2]) : esc(r.v)}</span>${several ? `<span class="hint" lang="en">${L(`（${esc(r.apps.join('、'))}）`, ` (${esc(r.apps.join(', '))})`)}</span>` : ''}</li>`;
+  }).join('')}</ul>`;
+}
+const shortFp = (fp) => (fp.length > 24 ? `${fp.slice(0, 15)}…${fp.slice(-6)}` : fp);
+function sourceRow(s) {
+  const busy = !!taskFor('source', s.name) || !!taskFor('source', '*');
+  const del = L(`移除来源 ${s.name}`, `Remove the source ${s.name}`);
+  return `<div class="li source"><span class="src-icon" aria-hidden="true">${ic(s.builtin ? 'shield' : 'link')}</span><div class="grow">
+      <div class="name">${esc(s.name)}${s.builtin ? ` <span class="chip chip--accent">${L('内置', 'Built in')}</span>` : ''}</div>
+      <div class="sub"><code>${esc(s.host)}</code> · ${L(`${s.apps} 个应用`, `${s.apps} app${s.apps === 1 ? '' : 's'}`)} · ${s.synced ? `${L('同步于 ', 'synced ')}${esc(P(s.synced))}` : L('还没有同步过', 'not synced yet')}</div>
+      <div class="sub src-key">${L('公钥', 'Key')} <code title="${esc(s.fp)}">${esc(shortFp(s.fp))}</code><button type="button" class="btn btn--ghost btn--icon btn--sm" data-a="src-copy" data-id="${esc(s.name)}" aria-label="${esc(L(`复制 ${s.name} 的公钥指纹`, `Copy the key fingerprint of ${s.name}`))}" title="${L('复制', 'Copy')}">${ic('copy')}</button></div>
+      ${s.err ? notice('danger', 'alert', `<p style="margin:0">${L('上次同步失败：', 'The last sync failed:')}</p><p class="err-msg" lang="en" style="margin:2px 0 0">${esc(s.err)}</p>`) : ''}
+    </div><div class="acts">${btn(L('同步', 'Sync'), 'src-sync', { id: s.name, cls: 'btn--sm', icon: 'refresh', dis: busy, aria: L(`同步来源 ${s.name}`, `Sync the source ${s.name}`) })}<button type="button" class="btn btn--sm btn--ghost btn--icon" data-a="dlg" data-id="rmSource" data-source="${esc(s.name)}" ${busy ? 'disabled' : ''} aria-label="${esc(del)}" title="${esc(del)}">${ic('trash')}</button></div>${progressBar(taskFor('source', s.name), 'edge-progress')}</div>`;
+}
+function pluginCard(p) {
+  const busy = !!taskFor('plugin', p.id);
+  const over = p.overridden ? `<span class="chip chip--warn">${L(`覆盖${p.overridden === 'builtin' ? '内置应用' : originName(p.overridden)}`, `Overrides ${p.overridden === 'builtin' ? 'the built-in app' : originName(p.overridden)}`)}</span>` : '';
+  return `<article class="plugin">
+    <div class="plugin-head">${appIcon(p.id, 'appicon--sm')}<div class="plugin-words"><h3 class="plugin-name"><span>${esc(p.name)}</span>${p.ver !== 'builtin' ? `<span class="plugin-ver">v${esc(p.ver)}</span>` : ''}</h3>
+      <div class="plugin-tags"><span class="chip chip--line">${esc(originName(p.origin))}</span><span class="chip chip--line">${p.window ? L('窗口', 'Window') : L('终端', 'Terminal')}</span>${over}</div></div></div>
+    <p class="plugin-desc">${esc(P(p.desc))}</p>
+    <p class="hint mono" lang="en">${esc(`${p.distros.join(', ')} · ${p.arches.join(', ')}`)}</p>
+    ${p.installed ? '' : `<p class="hint">${L('还没有下载；在虚拟机里安装这个应用时也会下载。', 'Not downloaded yet; installing it in a VM downloads it too.')}</p>`}
+    ${!p.installed || p.origin !== 'builtin' ? `<div class="row-gap">${!p.installed ? btn(L('下载', 'Download'), 'pl-download', { id: p.id, cls: 'btn--sm', icon: 'download', dis: busy, aria: L(`下载 ${p.name} 的插件`, `Download the plugin of ${p.name}`) }) : `<button type="button" class="btn btn--sm btn--ghost" data-a="dlg" data-id="rmPlugin" data-plugin="${esc(p.id)}" ${busy ? 'disabled' : ''} aria-label="${esc(L(`移除 ${p.name} 的插件`, `Remove the plugin of ${p.name}`))}">${L('移除…', 'Remove…')}</button>`}</div>` : ''}
+    ${progressBar(taskFor('plugin', p.id), 'edge-progress')}
+  </article>`;
+}
+/* pluginShown are the apps the search and the filter leave */
+function pluginShown() {
+  const q = S.ui.plQ.trim().toLowerCase();
+  return D().plugins.filter((p) => (S.ui.plShow === 'all' || (S.ui.plShow === 'installed') === p.installed)
+    && (!q || [p.id, p.name, P(p.desc), originName(p.origin)].some((x) => x.toLowerCase().includes(q))));
+}
+const pluginCards = (list) => (list.length ? list.map(pluginCard).join('') : `<p class="hint">${L('没有匹配的应用。', 'No app matches.')}</p>`);
+function vPlugins() {
+  const d = D();
+  const syncing = !!taskFor('source', '*');
+  const head = pageHead(L('插件', 'Plugins'), L('pvm 用插件把应用装进虚拟机：插件或内置于 pvm，或来自签名的来源，或来自你安装的软件包。', 'pvm installs apps in VMs from plugins: built into pvm, from signed sources, or from a package you install.'),
+    btn(L('安装软件包…', 'Install a package…'), 'dlg', { id: 'package', cls: 'btn--primary', icon: 'download' }));
+  const shows = [['all', '全部', 'All'], ['installed', '已在本机', 'On this computer'], ['available', '待下载', 'To download']];
+  return `<div class="page">${head}
+    <section class="section"><div class="block-head"><h2 class="h2" style="margin:0">${L('来源', 'Sources')}</h2><div class="row-gap">${d.sources.length ? btn(L('全部同步', 'Sync all'), 'src-sync-all', { cls: 'btn--sm', icon: 'refresh', dis: syncing }) : ''}${btn(L('添加来源…', 'Add a source…'), 'dlg', { id: 'addSource', cls: 'btn--sm', icon: 'plus' })}</div></div>
+      <p class="hint" style="margin:0 0 10px">${L('pvm 会先用来源的公钥校验它的索引，通过后才列出其中的应用。', 'pvm lists the apps of a source only after it checks the source’s index against its key.')}</p>
+      ${d.sources.length ? `<div class="list">${d.sources.map(sourceRow).join('')}</div>` : `<p class="hint">${L('没有来源：目录里只有内置应用和本机安装的软件包。', 'No sources: the catalog has the built-in apps and the packages installed here.')}</p>`}
+      ${progressBar(taskFor('source', '*'))}
+    </section>
+    <section class="section"><div class="block-head"><h2 class="h2" style="margin:0">${L('应用', 'Apps')} <span class="count count--idle">${d.plugins.length}</span></h2></div>
+      <div class="toolbar"><div class="search">${ic('search')}<input class="input" type="search" data-i="plQ" value="${esc(S.ui.plQ)}" placeholder="${L('搜索应用', 'Search apps')}" aria-label="${L('搜索应用', 'Search apps')}"></div>
+        <div class="seg" role="group" aria-label="${L('显示', 'Show')}">${shows.map(([id, zh, en]) => `<button type="button" aria-pressed="${S.ui.plShow === id}" data-a="pl-show" data-id="${id}">${L(zh, en)}</button>`).join('')}</div></div>
+      <div class="plugin-grid" id="pluginGrid">${pluginCards(pluginShown())}</div>
+    </section></div>`;
+}
+
+const VIEWS = { apps: vApps, vms: vVms, vm: vVm, create: vCreate, exits: vExits, ws: vWs, images: vImages, plugins: vPlugins, qemu: vQemu, diag: vDiag, settings: vSettings };

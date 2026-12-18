@@ -46,6 +46,7 @@ const IC = {
   grip: 'M9 5a1 1 0 1 0 0 2a1 1 0 0 0 0-2z M15 5a1 1 0 1 0 0 2a1 1 0 0 0 0-2z M9 11a1 1 0 1 0 0 2a1 1 0 0 0 0-2z M15 11a1 1 0 1 0 0 2a1 1 0 0 0 0-2z M9 17a1 1 0 1 0 0 2a1 1 0 0 0 0-2z M15 17a1 1 0 1 0 0 2a1 1 0 0 0 0-2z',
   info: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M12 16v-4 M12 8h.01',
   key: 'M14.5 3a6.5 6.5 0 0 0-6.2 8.5L3 16.8V21h4.2v-2.2h2.2v-2.2h2.2l1.3-1.3A6.5 6.5 0 1 0 14.5 3z M16.5 7.5h.01',
+  layers: 'M12 3 3 7.5l9 4.5 9-4.5z M3 12l9 4.5 9-4.5 M3 16.5 12 21l9-4.5',
   link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1 M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
   list: 'M9 6h11 M9 12h11 M9 18h11 M4.5 6h.01 M4.5 12h.01 M4.5 18h.01',
   lock: 'M7 11V7a5 5 0 0 1 10 0v4 M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z',
@@ -54,6 +55,7 @@ const IC = {
   moon: 'M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z',
   more: 'M5 11a1 1 0 1 0 0 2a1 1 0 0 0 0-2z M12 11a1 1 0 1 0 0 2a1 1 0 0 0 0-2z M19 11a1 1 0 1 0 0 2a1 1 0 0 0 0-2z',
   pin: 'M12 17v5 M9 3h6 M10 3v6l-3 4v2h10v-2l-3-4V3',
+  plug: 'M9 3v5 M15 3v5 M6 8h12v3a6 6 0 0 1-12 0z M12 17v4',
   play: 'M7 4.5v15l12-7.5z',
   plus: 'M12 5v14 M5 12h14',
   plusCircle: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M12 8v8 M8 12h8',
@@ -93,8 +95,9 @@ const PROG = {
   gimp: { name: 'GIMP', mono: 'G', color: '#7A6650', gui: true },
   'claude-code': { name: 'Claude Code', mono: '>_', color: '#4A4945', gui: false, cat: true },
   codex: { name: 'Codex', mono: 'Cx', color: '#3D3C38', gui: false, cat: true },
+  'team-notes': { name: 'Team Notes', mono: 'TN', color: '#2F7A8A', gui: true, cat: true },
 };
-const CATALOG = ['claude-desktop', 'firefox', 'claude-code', 'codex'];
+const CATALOG = ['claude-desktop', 'firefox', 'claude-code', 'codex', 'team-notes'];
 function prog(id) {
   if (!PROG[id]) PROG[id] = { name: id, mono: (id[0] || '?').toUpperCase(), color: '#7D7A72', gui: true };
   return PROG[id];
@@ -108,6 +111,11 @@ const pvmMark = (cls = '') => `<span class="pvm-mark ${cls}" aria-hidden="true">
 /* ===== scenario data ===== */
 /* what `pvm create` leaves a VM while `pvm app config` has not run */
 const PVMSET = () => ({ clipboard: 'off', drop: 'off', notifications: 'off', audio: 'out', scale: '1', gpu: 'off', motion: 'default', renderCpus: 2, silence: 'skip', keyring: 'off', passkeys: 'off' });
+/* plugin is an app of the catalog: built into pvm, listed by a source and
+   downloaded on first use, or a package installed on this computer (local) */
+function plugin(id, name, ver, origin, o = {}) {
+  return Object.assign({ id, name, ver, origin, overridden: '', installed: !origin.startsWith('source:'), window: true, distros: ['ubuntu', 'debian'], arches: ['amd64', 'arm64'], rec: {}, desc: ['', ''] }, o);
+}
 function vm(name, o) {
   return Object.assign({ name, state: 'stopped', image: 'ubuntu:26.04', gv: 1, user: 'dev', cpus: 2, mem: 4, disk: 20, used: 5, route: 'default', ip: '', up: 0, qemu: 'default', avx: true, ports: [], snaps: [], apps: [], cli: [], set: PVMSET(), err: null, rec: null }, o);
 }
@@ -120,9 +128,10 @@ function freshData(scen) {
           { name: 'before-upgrade', ram: true, build: '11.1', at: ['2 天前', '2 days ago'], size: '6.1 GB' },
           { name: 'clean-install', ram: false, build: '11.1', at: ['3 周前', '3 weeks ago'], size: '2.4 GB' },
         ],
-        apps: ['claude-desktop', 'firefox', 'code'], cli: ['claude-code'], set: { ...PVMSET(), clipboard: 'both', drop: 'on', notifications: 'on', keyring: 'host', passkeys: 'host' } }),
+        apps: ['claude-desktop', 'firefox', 'code'], cli: ['claude-code'], set: { ...PVMSET(), clipboard: 'both', drop: 'on', notifications: 'on', keyring: 'host', passkeys: 'host' },
+        appState: { 'claude-desktop': { app: '0.9.0', plugin: '0.9.0', migrate: true } } }),
       vm('dev2', { image: 'debian:13', gv: 1, cpus: 2, mem: 4, disk: 20, used: 6.2, route: 'my-sub', ip: '100.99.1.12', apps: ['firefox', 'libreoffice-writer'], set: { ...PVMSET(), clipboard: 'both', drop: 'on' } }),
-      vm('apptest', { image: 'ubuntu:24.04', gv: 1, user: 'test', cpus: 2, mem: 4, disk: 30, used: 9.8, route: 'my-exit', ip: '100.99.1.13', qemu: '10.2', avx: false,
+      vm('apptest', { image: 'ubuntu:24.04', gv: 1, user: 'test', cpus: 2, mem: 4, disk: 30, used: 9.8, route: 'my-failover', ip: '100.99.1.13', qemu: '10.2', avx: false,
         snaps: [{ name: 'fresh', ram: true, build: '10.2', at: ['5 天前', '5 days ago'], size: '3.9 GB' }],
         apps: ['claude-desktop', 'gimp'], cli: ['codex'], set: { ...PVMSET(), clipboard: 'to-guest', drop: 'on', scale: '1.25' } }),
     ],
@@ -162,6 +171,30 @@ function freshData(scen) {
       { id: 'r2', type: 'cidr', value: '203.0.113.128/25', to: 'noexit' },
       { id: 'r3', type: 'domain-suffix', value: 'example.org', to: 'my-sub' },
     ],
+    /* exit groups fail over between exits in order; a rule group is rules a
+       VM is routed through in place of an exit, which block what they miss */
+    exitGroups: [{ name: 'my-failover', members: ['my-exit', 'my-warp'] }],
+    ruleGroups: [{ name: 'my-split', rules: [
+      { id: 'g1', type: 'domain-suffix', value: 'example.com', to: 'my-failover' },
+      { id: 'g2', type: 'cidr', value: '203.0.113.0/24', to: 'direct' },
+      { id: 'g3', type: 'domain-keyword', value: 'docs', to: 'my-sub' },
+    ] }],
+    /* the creates the daemon keeps that did not finish */
+    jobs: [],
+    /* where the apps pvm installs in VMs come from */
+    sources: [
+      { name: 'official', host: 'apps.example.com', builtin: true, apps: 3, synced: ['2 小时前', '2 h ago'], fp: 'SHA256:ExampleOnlyNotARealFingerprint000000000000000', err: '' },
+      { name: 'team', host: 'apps.example.com', builtin: false, apps: 1, synced: ['1 天前', '1 d ago'], fp: 'SHA256:ExampleOnlyNotARealFingerprintTeam00000000000', err: 'fetch https://apps.example.com/team/index.json.sig: 404 Not Found' },
+    ],
+    plugins: [
+      plugin('claude-code', 'Claude Code', '1.2.0', 'source:official', { installed: true, window: false, desc: ['Anthropic 的终端编程助手', 'Anthropic’s coding agent for the terminal'] }),
+      plugin('claude-desktop', 'Claude Desktop', '1.1.0', 'source:official', { installed: true, rec: { clipboard: 'both', keyring: 'host' }, desc: ['Anthropic 的桌面应用（Linux 测试版）', 'Anthropic’s desktop app (Linux beta)'] }),
+      plugin('codex', 'Codex', '1.0.0', 'source:official', { window: false, desc: ['OpenAI 的终端编程助手', 'OpenAI’s coding agent for the terminal'] }),
+      plugin('firefox', 'Firefox', 'builtin', 'builtin', { desc: ['Mozilla 的网页浏览器', 'Mozilla’s web browser'] }),
+      plugin('gedit', 'gedit', '1.0.1', 'local', { overridden: 'builtin', desc: ['GNOME 文本编辑器，来自本机安装的软件包', 'GNOME text editor, from a package installed on this computer'] }),
+      plugin('team-notes', 'Team Notes', '0.3.0', 'source:team', { rec: { clipboard: 'both', notifications: 'on' }, desc: ['team 来源的共享笔记应用', 'A shared notes app of the team source'] }),
+      plugin('thunar', 'Thunar', 'builtin', 'builtin', { desc: ['Xfce 文件管理器', 'Xfce file manager'] }),
+    ],
     ws: [
       { id: 'my-project', vm: 'dev1', mode: 'mount', host: 'D:\\work\\my-project', guest: '/workspace/my-project', last: null },
       { id: 'notes', vm: 'dev2', mode: 'sync', host: 'D:\\work\\notes', guest: '/workspace/notes', last: ['12 分钟前', '12 min ago'] },
@@ -190,7 +223,7 @@ function freshData(scen) {
   );
   const g = (n) => d.vms.find((v) => v.name === n);
   if (scen === 'empty') {
-    Object.assign(d, { vms: [], defaultVm: null, builds: [], defaultBuild: null, exits: [], defaultExit: 'direct', rules: [], ws: [], favs: [], recent: [], shortcuts: [], tasks: [], accel: 'TCG', defaultImage: null });
+    Object.assign(d, { vms: [], defaultVm: null, builds: [], defaultBuild: null, exits: [], defaultExit: 'direct', rules: [], exitGroups: [], ruleGroups: [], ws: [], favs: [], recent: [], shortcuts: [], tasks: [], accel: 'TCG', defaultImage: null });
     d.images.forEach((i) => { Object.assign(i, { ready: false, golden: [], base: null }); });
   }
   if (scen === 'errors') {
@@ -201,6 +234,16 @@ function freshData(scen) {
     d.failedOnce.add('apptest');
     Object.assign(g('dev2'), { state: 'failed', rec: { kind: 'restart', hint: 'provisioning stopped: the vm could not reach its exit my-sub; test the exit, then start dev2 again' } });
     g('apptest').rec = { kind: 'recreate', hint: setupHint('apptest') };
+    /* two creates the daemon kept: dev3 stopped with the daemon after its disk
+       and route, lab failed while it baked its image */
+    d.vms.push(vm('dev3', { image: 'debian:13', gv: 1, cpus: 2, mem: 4, disk: 20, used: 3.1, route: 'my-warp', ip: '100.99.1.14' }));
+    d.failedOnce.add('dev3');
+    d.failedOnce.add('lab');
+    const req = (name, image, exit, progs) => ({ name, image, user: 'dev', cpus: 2, mem: 4, disk: 20, exit, qemu: 'default', set: PVMSET(), progs: Object.fromEntries(CATALOG.map((p) => [p, progs.includes(p)])) });
+    d.jobs = [
+      { name: 'dev3', status: 'interrupted', req: req('dev3', 'debian:13', 'my-warp', ['claude-code']), done: ['image', 'disk', 'route'], at: 'boot', error: 'interrupted by daemon or host restart; resume to continue', vmCreated: true, ago: ['5 小时前', '5 h ago'] },
+      { name: 'lab', status: 'failed', req: req('lab', 'ubuntu:24.04', 'default', []), done: [], at: 'image', error: 'bake: installing packages failed: temporary failure resolving the package mirror (exit status 100)', vmCreated: false, ago: ['24 分钟前', '24 min ago'] },
+    ];
   }
   if (scen === 'fail') {
     const v = g('dev1');
@@ -240,7 +283,7 @@ const S = {
     view: 'apps', vm: null, vmTab: 'overview', exitSel: 'my-exit', exitsTab: 'exits', vmLayout: 'rows',
     appQ: '', appVm: 'all', appGroup: 'flat', launcher: false, launchQ: '', drawer: false, openTask: null,
     winHidden: false, winMax: false, deskSel: null, nodeQ: '', diag: null, diagVm: 'dev1', create: null,
-    createForm: null, cfMore: false, runOut: false, outOpen: {}, testOpt: {},
+    createForm: null, runOut: false, outOpen: {}, testOpt: {}, ruleSel: '', rulesDrafts: {}, plQ: '', plShow: 'all',
   },
   /* the last create request under each name, kept for a retry */
   creates: {},
@@ -251,6 +294,13 @@ const S = {
 const D = () => S.d;
 const getVm = (n) => D().vms.find((v) => v.name === n);
 const getExit = (n) => D().exits.find((e) => e.name === n);
+const getGroup = (n) => D().exitGroups.find((g) => g.name === n);
+const getRuleGroup = (n) => D().ruleGroups.find((g) => g.name === n);
+const getPlugin = (id) => D().plugins.find((p) => p.id === id);
+const getJob = (n) => D().jobs.find((j) => j.name === n);
+/* routeExit is the exit a route's traffic leaves by for its time zone and
+   address: an exit group's primary; a rule group has none of its own */
+const routeExit = (n) => (getGroup(n) ? getGroup(n).members[0] : n);
 const vmBuild = (v) => (v.qemu === 'default' ? D().defaultBuild : v.qemu);
 const buildOk = (tag) => !!tag && D().builds.some((b) => b.tag === tag);
 const vmExit = (v) => (v.route === 'default' ? D().defaultExit : v.route);

@@ -188,21 +188,11 @@ function setDefaultVm(name) {
     () => toast(name ? L(`默认虚拟机是 ${name}`, `${name} is the default VM`) : L('已取消默认虚拟机', 'No default VM')));
   renderAll();
 }
-/* createVm runs a create from the form, or again from the request a failed one kept */
+/* createVm runs a create from the wizard's request, or again from the one a failed create kept */
 function createVm(req) {
   const d = D();
-  const f = req || S.ui.createForm;
+  const f = req;
   if (!f || !d.builds.length) return;
-  if (!req) {
-    const ne = nameError(f.name);
-    if (ne) {
-      const e = $('#cf-name-err');
-      if (e) e.textContent = ne;
-      const i = $('#cf-name');
-      if (i) { i.setAttribute('aria-invalid', 'true'); i.focus(); }
-      return;
-    }
-  }
   const t = createTask(JSON.parse(JSON.stringify(f)));
   S.creates[f.name] = t.id;
   S.ui.create = { task: t.id, name: f.name };
@@ -213,7 +203,7 @@ function createVm(req) {
 /* createTask runs the commands of a create in order: pvm create (which bakes the
    image when it is not prepared), the exit, the App settings that differ from
    pvm's, the start and the programs */
-function createTask(f) {
+function createTask(f, o = {}) {
   const d = D();
   const name = f.name;
   const img = d.images.find((i) => i.spec === f.image);
@@ -235,23 +225,125 @@ function createTask(f) {
     c += 1;
   }
   trees.push(startTree());
-  ph.push(...startPhases(name, c, { tag: f.qemu === 'default' ? d.defaultBuild : f.qemu, fail: d.bootFail && !d.failedOnce.has(name) ? firstBootFailure(name) : null }));
+  /* a VM whose first boot failed fails again: starting it does not rerun cloud-init */
+  const made = getVm(name);
+  const broken = !!(made && made.rec && made.rec.kind === 'recreate');
+  ph.push(...startPhases(name, c, { tag: f.qemu === 'default' ? d.defaultBuild : f.qemu, fail: (d.bootFail && !d.failedOnce.has(name)) || broken ? firstBootFailure(name) : null }));
   if (progs.length) {
     trees.push(installTree(progs));
     ph.push(...installPhases(name, progs, c + 1, false));
   }
+  /* a resumed create runs from the first command it has not done */
+  const from = o.from || 0;
+  const phases = ph.filter((p) => (p.c || 0) >= from).map((p) => ({ ...p, c: (p.c || 0) - from }));
+  if (from) phases[0].pre = [`resuming the creation of ${name}`, ...(phases[0].pre || [])];
   const t = startTask({
-    kind: 'create', title: [`新建 ${name}`, `Create ${name}`], obj: { type: 'vm', id: name }, cmds: createCmd(f), steps: ph, trees,
+    kind: 'create', title: [`新建 ${name}`, `Create ${name}`], obj: { type: 'vm', id: name }, cmds: createCmd(f).slice(from), steps: phases, trees: trees.slice(from),
     onDone() {
       if (!d.defaultVm) d.defaultVm = name;
       delete S.creates[name];
+      d.jobs = d.jobs.filter((j) => j.name !== name);
       toast(L(`${name} 建好了`, `${name} is ready`));
     },
-    onFail(t2) { if (S.ui.create && S.ui.create.task === t2.id) S.ui.runOut = true; },
+    onFail(t2) {
+      if (t2.cancelled) return;
+      keepJob(t2, from);
+      if (S.ui.create && S.ui.create.task === t2.id) S.ui.runOut = true;
+    },
   });
   t.req = f;
-  t.firstUse = bakes;
+  t.firstUse = bakes && !from;
   return t;
+}
+/* the daemon keeps a create that failed, with the steps it got through */
+function keepJob(t, from) {
+  const f = t.req;
+  const phases = jobPhases(f);
+  const at = Math.min(phases.length - 1, from + Math.max(0, t.failCmd));
+  const root = t.failPath.split('/')[0];
+  const step = phases[at].includes(root) ? root : at === 0 ? 'image' : phases[at][0] === 'gateway' ? 'boot' : phases[at][0];
+  const job = { name: f.name, status: 'failed', req: JSON.parse(JSON.stringify(f)), done: phases.slice(0, at).flat(), at: step, error: t.error, vmCreated: !!getVm(f.name), ago: ['刚刚', 'just now'] };
+  D().jobs = D().jobs.filter((j) => j.name !== f.name).concat(job).sort((a, b) => a.name.localeCompare(b.name));
+}
+/* the first command of a kept create that has steps left */
+const firstUndone = (j) => Math.max(0, jobPhases(j.req).findIndex((ids) => !ids.every((id) => j.done.includes(id))));
+/* resumeJob goes on with a create the daemon kept, as pvm create --resume does */
+function resumeJob(j) {
+  if (!j || j.status === 'running' || taskFor('vm', j.name)) return null;
+  const t = createTask(JSON.parse(JSON.stringify(j.req)), { from: firstUndone(j) });
+  j.status = 'running';
+  S.creates[j.name] = t.id;
+  if (S.ui.create && S.ui.create.name === j.name) { S.ui.create.task = t.id; S.ui.runOut = false; }
+  return t;
+}
+/* cancelCreate stops a create that runs. The daemon forgets it; a VM it made stays. */
+function cancelCreate(t) {
+  if (!t || t.state !== 'run') return;
+  const now = performance.now();
+  const name = t.obj.id;
+  const c = Math.max(0, runningCmd(t));
+  const st = t.steps[t.i];
+  const n = st ? phaseNode(t, st) : null;
+  if (n && n.state === 'running') Object.assign(n, { state: 'failed', elapsed: ((now - n.began) * SPEED) / 1000, rate: 0 });
+  if (t.cmdTimes[c]) t.cmdTimes[c].ended = now;
+  Object.assign(t, { state: 'fail', cancelled: true, failCmd: c, failPath: '', error: `creation of ${name} cancelled`, err: ['创建已取消', 'Creation cancelled'], remaining: t.cmds.slice(c + 1), ended: now });
+  t.out.push({ k: 'w', s: `cancelled: pvm create --cancel ${name}`, c });
+  const v = getVm(name);
+  if (v && v.state === 'starting') v.state = 'stopped';
+  t.vmCreated = !!v;
+  D().jobs = D().jobs.filter((j) => j.name !== name);
+  delete S.creates[name];
+  if (t.onFail) t.onFail(t);
+  emit(t, 'fail');
+  quickTask([`取消创建 ${name}`, `Cancel create ${name}`], { type: 'job', id: name }, [`pvm create --cancel ${name}`], [['取消', 'Cancelling', 400, [`cancelled ${name}`]]],
+    () => toast(v ? L(`已取消创建 ${name}；虚拟机 ${name} 留在列表里`, `Cancelled creating ${name}; the VM ${name} stays in the list`) : L(`已取消创建 ${name}`, `Cancelled creating ${name}`)));
+  renderAll();
+  const a = document.activeElement;
+  if (!a || a === document.body) {
+    const h = S.ui.drawer ? $(`#task-${t.id} .task-head`) : null;
+    if (h) h.focus(); else focusMain();
+  }
+}
+/* discardJob cancels a kept create that does not run; the daemon never deletes
+   the VM it made, so deleting it too is a pvm rm of its own, once the cancel ran */
+function discardJob(j, alsoDelete = false) {
+  if (!j) return;
+  quickTask([`取消创建 ${j.name}`, `Cancel create ${j.name}`], { type: 'vm', id: j.name }, [`pvm create --cancel ${j.name}`], [['取消', 'Cancelling', 400, [`cancelled ${j.name}`]]], () => {
+    D().jobs = D().jobs.filter((x) => x !== j);
+    if (alsoDelete && getVm(j.name)) {
+      quickTask([`删除 ${j.name}`, `Delete ${j.name}`], { type: 'vm', id: j.name }, [`pvm rm ${j.name} -y`], [['删除磁盘和配置', 'Deleting the disk and settings', 900, ['removed']]], () => {
+        dropVm(j.name);
+        toast(L(`已取消创建并删除 ${j.name}`, `Cancelled creating ${j.name} and deleted it`));
+      });
+      return;
+    }
+    toast(getVm(j.name) ? L(`已取消创建 ${j.name}；虚拟机 ${j.name} 留在列表里`, `Cancelled creating ${j.name}; the VM ${j.name} stays in the list`) : L(`已取消创建 ${j.name}`, `Cancelled creating ${j.name}`));
+    window.setTimeout(() => {
+      const a = document.activeElement;
+      if (a && a !== document.body) return;
+      const c = S.ui.drawer ? $('#drawer [data-k="drawer-close"]') : null;
+      if (c) c.focus(); else focusMain();
+    }, 0);
+  });
+  renderAll();
+}
+/* upgradeApps upgrades apps in a VM to their plugin's version; a stopped VM starts first once the user agrees */
+function upgradeApps(v, ids, all) {
+  if (!v || taskFor('vm', v.name)) return;
+  if (v.state === 'stopped') { openDlg('upgradeStart', { vm: v.name, ids, all }); return; }
+  runUpgrade(v, ids, all);
+}
+function runUpgrade(v, ids, all) {
+  const list = all ? v.apps.concat(v.cli).filter((p) => appStatus(v, p)) : ids;
+  if (!list.length) return;
+  quickTask(all ? [`升级 ${v.name} 的全部应用`, `Upgrade all apps in ${v.name}`] : [`升级 ${prog(list[0]).name}`, `Upgrade ${prog(list[0]).name}`], { type: 'vm', id: v.name },
+    [`pvm app upgrade ${v.name} ${all ? '--all' : list.join(' ')} -y`],
+    list.map((p, i) => [`升级 ${prog(p).name}`, `Upgrading ${prog(p).name}`, 700, [`upgrading ${p}`, ...(i === list.length - 1 ? [`upgraded ${list.join(', ')}`] : [])]]), () => {
+      v.appState = v.appState || {};
+      list.forEach((p) => { const pl = getPlugin(p); v.appState[p] = { app: '1.1.0', plugin: pl ? pl.ver : '', migrate: false }; });
+      toast(all ? L(`${v.name} 的应用都已升级`, `All apps in ${v.name} are upgraded`) : L(`${prog(list[0]).name} 已升级`, `${prog(list[0]).name} is upgraded`));
+    });
+  renderAll();
 }
 /* createTemplate reads a VM's settings as a create request, before it is deleted:
    the programs its create asked for, else the ones it has */
@@ -260,38 +352,11 @@ function createTemplate(v) {
   return { name: v.name, image: v.image, user: v.user, cpus: v.cpus, mem: v.mem, disk: v.disk, exit: v.route, qemu: v.qemu,
     progs: Object.fromEntries(CATALOG.map((p) => [p, has(p)])), set: { ...PVMSET(), ...v.set } };
 }
-/* prefillCreate fills the form in with a deleted VM's settings; the guide shows the
-   way to work they amount to, and the fold opens when one of its settings differs */
+/* prefillCreate fills the wizard in with a deleted VM's settings, at its first step */
 function prefillCreate(r) {
-  const mode = presetOf(r.set);
   S.ui.create = null;
   S.ui.runOut = false;
-  S.ui.createForm = { ...r, mode, own: mode === 'custom' ? Object.fromEntries(GUIDE_KEYS.map((k) => [k, r.set[k]])) : null, kept: [], filledFrom: r.name };
-  S.ui.cfMore = FOLDED.some((k) => String(r.set[k]) !== String(PVMSET()[k]));
-}
-/* a choice made by hand makes the way to work Custom, and Custom keeps it */
-function guideByHand(f) {
-  f.mode = 'custom';
-  f.own = Object.fromEntries(GUIDE_KEYS.map((k) => [k, f.set[k]]));
-}
-/* a button of the hint goes with its line: the focus moves to what is left of the
-   hint, or to the way to work right above it */
-function fromHint() {
-  const b = $('#view .guide-hint button') || $('#view .preset[aria-pressed="true"]');
-  if (b) b.focus({ preventScroll: true });
-}
-function patchCreate() {
-  const f = S.ui.createForm;
-  if (!f) return;
-  const box = $('#cf-cmd');
-  if (box) box.innerHTML = createCmd(f).map((c) => `<div class="cmdline" style="margin-bottom:6px"><code>${esc(c)}</code></div>`).join('');
-  const ne = nameError(f.name);
-  const err = $('#cf-name-err');
-  if (err) err.textContent = ne;
-  const nm = $('#cf-name');
-  if (nm) nm.setAttribute('aria-invalid', String(!!ne));
-  const sub = $('#createForm [type="submit"]');
-  if (sub) sub.textContent = L(`创建 ${f.name || '虚拟机'}`, `Create ${f.name || 'the VM'}`);
+  S.ui.createForm = cwFill(r);
 }
 
 /* ===== exits ===== */
@@ -416,6 +481,20 @@ function installUpdate() {
   }, 2600);
 }
 
+/* ===== plugins ===== */
+/* syncSources fetches each source's index again and checks it against its key */
+function syncSources(list, all) {
+  if (!list.length) return;
+  const n = (s) => Math.max(1, s.apps);
+  quickTask(all ? ['同步全部来源', 'Sync app sources'] : [`同步来源 ${list[0].name}`, `Sync app source ${list[0].name}`], { type: 'source', id: all ? '*' : list[0].name },
+    list.map((s) => `pvm app source sync ${s.name}`),
+    list.map((s) => [`同步 ${s.name}`, `Syncing ${s.name}`, 900, ['fetched index.json and index.json.sig', `signature ok (${s.fp})`, `${s.name}: ${n(s)} app${n(s) === 1 ? '' : 's'}`]]), () => {
+      list.forEach((s) => Object.assign(s, { err: '', synced: ['刚刚', 'just now'], apps: n(s) }));
+      toast(all ? L('来源都已同步', 'All sources are synced') : L(`来源 ${list[0].name} 已同步`, `Synced the source ${list[0].name}`), { icon: 'refresh' });
+    });
+  renderAll();
+}
+
 /* ===== a folder from Explorer ===== */
 /* wsIdFor makes a workspace id from a folder's name, as the app does */
 function wsIdFor(dir) {
@@ -462,6 +541,7 @@ function inCidr(ip, cidr) {
   return ((a & mask) >>> 0) === ((b & mask) >>> 0);
 }
 function ruleHit(r, host) {
+  if (r.type === 'any') return true;
   const h = host.toLowerCase();
   const v = String(r.value).toLowerCase();
   if (!v) return false;
@@ -472,6 +552,7 @@ function ruleHit(r, host) {
   return h.includes(v);
 }
 function ruleError(r) {
+  if (r.type === 'any') return '';
   const v = String(r.value || '');
   if (!v) return L('填一个值。', 'Fill in a value.');
   if (r.type === 'cidr') {
@@ -481,11 +562,12 @@ function ruleError(r) {
   return '';
 }
 function refreshRulesMeta() {
-  const dr = S.ui.rulesDraft;
+  const scope = ruleScope();
+  const dr = S.ui.rulesDrafts[scope];
   if (!dr) return;
-  const rs = rulesStatus(dr);
+  const rs = rulesStatus(dr, scope);
   const save = $('#view [data-a="rules-save"]');
-  if (save && !taskFor('rules', 'all')) save.disabled = !rs.dirty || !!rs.bad;
+  if (save && !taskFor('rules', scope || 'all')) save.disabled = !rs.dirty || !!rs.bad;
   $$('#view [data-i="rule"]').forEach((inp) => {
     const r = dr.find((x) => x.id === inp.dataset.id);
     inp.setAttribute('aria-invalid', String(!!(r && r.value !== '' && ruleError(r))));
@@ -493,15 +575,16 @@ function refreshRulesMeta() {
   const st = $('#rulesState');
   if (st) { st.textContent = rs.text; st.classList.toggle('err-text', !!rs.bad); }
   const cm = $('#rulesCmds');
-  if (cm) cm.innerHTML = rulesCmdsHtml(dr);
+  if (cm) cm.innerHTML = rulesCmdsHtml(dr, scope);
 }
 /* installQemu reports as pvm qemu install does. This host has set up no QEMU before,
    so only the download and the unpacking, by their rate, have a time left. */
 function installQemu(tag, use, o = {}) {
-  if (taskFor('qemu', 'install')) return;
+  if (taskFor('qemu', 'install')) return null;
   const d = D();
   const useIt = use || !d.builds.length;
-  const cmd = o.file ? `pvm qemu install --file ${o.file}${useIt ? ' --use' : ''}` : `pvm qemu install ${tag}${useIt ? ' --use' : ''}`;
+  const via = o.via ? ` --via ${o.via}` : '';
+  const cmd = o.file ? `pvm qemu install --file ${o.file}${useIt ? ' --use' : ''}` : `pvm qemu install ${useIt && !o.file && o.via ? '--use' : tag}${useIt && !o.via ? ' --use' : ''}${via} -y`;
   const asset = `pvm-qemu-${tag}-windows-amd64.tar.gz`;
   const trees = [[stepNode('download', 'Download'), stepNode('verify', 'Attestation and checksum checks'), stepNode('unpack', 'Unpacking'), stepNode('probe', 'Capability probe and test start')]];
   const ph = [
@@ -511,7 +594,7 @@ function installQemu(tag, use, o = {}) {
     { path: 'unpack', label: ['解压', 'Unpacking'], ms: 900, detail: asset, doneDetail: 'verifying file checksums', m: { kind: 'bytes', total: 148 * MiB } },
     { path: 'probe', label: ['检查构建', 'Checking the build'], ms: 800, pre: [`checking ${tag}`], out: [`installed QEMU ${tag}${useIt ? ' and made it the default' : ''}`] },
   ];
-  startTask({ kind: 'task', title: [`安装 QEMU ${tag}`, `Install QEMU ${tag}`], obj: { type: 'qemu', id: 'install' }, cmds: [cmd], steps: ph, trees, onDone() {
+  const t = startTask({ kind: 'task', title: [`安装 QEMU ${tag}`, `Install QEMU ${tag}`], obj: { type: 'qemu', id: 'install' }, cmds: [cmd], steps: ph, trees, onDone() {
     if (!d.builds.some((b) => b.tag === tag)) d.builds.push({ tag, rec: tag === '11.1', size: tag === '11.1' ? '148 MB' : '141 MB', at: ['刚刚', 'just now'] });
     d.builds.sort((a, b) => (a.tag < b.tag ? 1 : -1));
     if (useIt) d.defaultBuild = tag;
@@ -519,6 +602,7 @@ function installQemu(tag, use, o = {}) {
     toast(L(`QEMU ${tag} 装好了`, `QEMU ${tag} installed`));
   } });
   renderAll();
+  return t;
 }
 
 /* ===== apps ===== */
@@ -565,7 +649,7 @@ function freshUi(view) {
     view, vm: null, vmTab: 'overview', exitSel: 'my-exit', exitsTab: 'exits', vmLayout: 'rows',
     appQ: '', appVm: 'all', appGroup: 'flat', launcher: false, launchQ: '', drawer: false, openTask: null,
     winHidden: false, winMax: S.ui.winMax, deskSel: null, nodeQ: '', diag: null, diagVm: 'dev1', create: null,
-    createForm: null, cfMore: false, runOut: false, outOpen: {},
+    createForm: null, runOut: false, outOpen: {}, testOpt: {}, ruleSel: '', rulesDrafts: {}, plQ: '', plShow: 'all',
   };
 }
 function setScenario(id) {
@@ -667,7 +751,7 @@ const ACT = {
   'vm-qemu-default': (el) => vmUseQemu(getVm(el.dataset.vm), 'default'),
   'vm-default': (el) => setDefaultVm(el.dataset.id === 'set' ? el.dataset.vm : null),
   'show-task': (el) => { if (el.dataset.id) showTask(el.dataset.id); },
-  dlg: (el) => openDlg(el.dataset.id, { vm: el.dataset.vm, appId: el.dataset.app, snap: el.dataset.snap, exit: el.dataset.exit, ws: el.dataset.ws, tag: el.dataset.tag, spec: el.dataset.spec, v: Number(el.dataset.v || 0) }),
+  dlg: (el) => openDlg(el.dataset.id, { vm: el.dataset.vm, appId: el.dataset.app, snap: el.dataset.snap, exit: el.dataset.exit, ws: el.dataset.ws, tag: el.dataset.tag, spec: el.dataset.spec, v: Number(el.dataset.v || 0), group: el.dataset.group, plugin: el.dataset.plugin, source: el.dataset.source }),
   'cli-menu': (el) => openMenu(el, [{ label: L(`从 ${appVm(el.dataset.app)} 卸载…`, `Uninstall from ${appVm(el.dataset.app)}…`), icon: 'trash', danger: true, run: () => openDlg('uninstall', { appId: el.dataset.app }) }], { label: L(`${appName(el.dataset.app)} 的操作`, `Actions for ${appName(el.dataset.app)}`) }),
   'dlg-close': () => closeDlg(),
   'dlg-ok': () => { const d = S.dlg; if (d) DLG[d.kind].ok(d); },
@@ -753,6 +837,49 @@ const ACT = {
     const s = $('#dlg [data-k="dlg-add"]');
     if (s) s.focus();
   },
+  'gm-move': (el) => {
+    const ms = S.dlg.form.members;
+    const i = Number(el.dataset.id);
+    const dir = Number(el.dataset.dir);
+    const j = i + dir;
+    if (j < 0 || j >= ms.length) return;
+    [ms[i], ms[j]] = [ms[j], ms[i]];
+    const m = ms[j];
+    renderDlg();
+    const same = $(`#dlg [data-k="gm-${dir < 0 ? 'up' : 'dn'}-${m}"]`);
+    const other = $(`#dlg [data-k="gm-${dir < 0 ? 'dn' : 'up'}-${m}"]`);
+    (same && !same.disabled ? same : other).focus();
+    announce(L(`${m} 移到第 ${j + 1} 位`, `${m} moved to position ${j + 1}`));
+  },
+  'gm-rm': (el) => {
+    const ms = S.dlg.form.members;
+    const i = Number(el.dataset.id);
+    const m = ms[i];
+    ms.splice(i, 1);
+    renderDlg();
+    const next = ms[i] || ms[i - 1];
+    const f = next ? $(`#dlg [data-k="gm-rm-${next}"]`) : $('#dlg [data-k="dlg-add"]');
+    if (f) f.focus();
+    announce(L(`已移除 ${m}`, `Removed ${m}`));
+  },
+  'gm-add': () => {
+    const f = S.dlg.form;
+    if (!f.add) return;
+    f.members.push(f.add);
+    f.add = '';
+    renderDlg();
+    const s = $('#dlg [data-k="dlg-add"]');
+    const ok = $('#dlg .dlg-foot .btn--primary:not([disabled])');
+    if (s && !s.disabled) s.focus(); else if (ok) ok.focus();
+  },
+  'open-global-rules': () => {
+    closeDlg();
+    S.ui.exitsTab = 'rules';
+    S.ui.ruleSel = '';
+    goView('exits');
+    const tab = $('#view [data-a="exits-tab"][data-id="rules"]');
+    if (tab) tab.focus();
+  },
   'ws-browse': () => { S.dlg.form.host = 'D:\\work\\reports'; rerenderDlgKeepCaret(); },
 
   /* task drawer */
@@ -822,6 +949,27 @@ const ACT = {
     });
     renderAll();
   },
+  'vm-upgrade': (el) => upgradeApps(getVm(el.dataset.vm), [el.dataset.app], false),
+  'vm-upgrade-all': (el) => upgradeApps(getVm(el.dataset.vm), [], true),
+  'install-rec': () => {
+    const d = S.dlg;
+    const v = d && getVm(d.form.vm);
+    if (!v || taskFor('vm', v.name)) return;
+    const recs = installRecs(v, Object.keys(d.form.sel).filter((k) => d.form.sel[k]));
+    if (!recs.length) return;
+    const next = { ...v.set };
+    recs.forEach((r) => { next[r.k] = r.v; });
+    quickTask([`更新 ${v.name} 的应用设置`, `Update app settings for ${v.name}`], { type: 'vm', id: v.name }, [`pvm app config ${v.name} ${setFlags(v.set, next).join(' ')}`], [['保存设置', 'Saving settings', 600, ['saved']]], () => {
+      v.set = next;
+      if (S.ui.setDraft && S.ui.setDraft.vm === v.name) S.ui.setDraft = null;
+      toast(L(`${v.name} 采用了建议的设置`, `${v.name} has the recommended settings now`));
+      if (S.dlg && S.dlg.kind === 'install') renderDlg();
+    });
+    renderAll();
+    renderDlg();
+    const ok = $('#dlg .dlg-foot .btn--primary:not([disabled])');
+    if (ok) ok.focus();
+  },
   'appset-save': (el) => {
     const v = getVm(el.dataset.vm);
     const dr = vmSetDraft(v);
@@ -837,41 +985,54 @@ const ACT = {
     renderAll();
   },
 
-  /* create */
-  create: () => createVm(),
-  /* a reset lets go of the requests kept for a retry */
-  'cf-reset': () => { S.ui.createForm = createDefaults(); S.ui.cfMore = false; S.creates = {}; renderAll(); },
-  'create-again': () => { S.ui.create = null; S.ui.createForm = createDefaults(); S.ui.cfMore = false; renderView(); focusMain(); },
-  /* the form keeps its values, to change them instead */
-  'create-back': () => { S.ui.create = null; S.ui.runOut = false; renderView(); focusMain(); },
+  /* create: another VM starts the wizard again, with the route, build, system and settings kept */
+  'create-again': () => {
+    const old = S.ui.createForm;
+    S.ui.create = null;
+    S.ui.createForm = old ? Object.assign(cwDefaults(), { exit: old.exit, check: old.check, qemu: old.qemu, image: old.image, imgTab: old.imgTab, mode: old.mode, own: old.own }) : cwDefaults();
+    S.creates = {};
+    renderView();
+    focusMain();
+  },
+  /* the wizard keeps what was picked, to change it on its review */
+  'create-back': () => { S.ui.create = null; S.ui.runOut = false; if (S.ui.createForm) S.ui.createForm.step = 'review'; renderView(); focusMain(); },
   'create-retry': (el) => { const t = D().tasks.find((x) => x.id === el.dataset.id); if (t && createOffer(t).retry) createVm(t.req); },
+  'create-resume': (el) => {
+    const t0 = D().tasks.find((x) => x.id === el.dataset.id);
+    const t = t0 && t0.req ? resumeJob(getJob(t0.req.name)) : null;
+    if (!t) return;
+    renderAll();
+    if (el.closest('#drawer')) showTask(t.id); else focusMain();
+  },
+  'create-cancel': (el) => { const t = D().tasks.find((x) => x.id === el.dataset.id); if (t && t.state === 'run') openDlg('cancelCreate', { task: t.id }); },
+  'job-resume': (el) => { const t = resumeJob(getJob(el.dataset.vm)); if (t) { renderAll(); showTask(t.id); } },
+  /* a VM the create made stays, so that cancel asks first */
+  'job-cancel': (el) => {
+    const j = getJob(el.dataset.vm);
+    if (!j) return;
+    if (j.vmCreated || getVm(j.name)) openDlg('cancelJob', { vm: j.name }); else discardJob(j);
+  },
   'run-out': () => { S.ui.runOut = !S.ui.runOut; renderView(); },
-  'cf-preset': (el) => {
-    const f = S.ui.createForm;
-    const m = el.dataset.id;
-    if (m !== 'custom') Object.assign(f.set, PRESETS[m]);
-    else if (f.own) Object.assign(f.set, f.own);
-    f.mode = m;
-    f.kept = [];
-    renderView();
-  },
-  'cf-adopt': (el) => {
-    const f = S.ui.createForm;
-    f.set[el.dataset.id] = PRESETS.desktop[el.dataset.id];
-    guideByHand(f);
-    renderView();
-    fromHint();
-  },
-  'cf-keep': () => {
-    const f = S.ui.createForm;
-    f.kept.push(...guideMissed(f));
-    renderView();
-    fromHint();
-  },
 
   /* exits */
   'exit-sel': (el) => { S.ui.exitSel = el.dataset.id; S.ui.nodeQ = ''; renderView(); },
   'exits-tab': (el) => { S.ui.exitsTab = el.dataset.id; renderView(); },
+  'rg-sel': (el) => { S.ui.ruleSel = el.dataset.id || ''; renderView(); },
+  /* plugins */
+  'pl-show': (el) => { S.ui.plShow = el.dataset.id; renderView(); },
+  'pl-download': (el) => {
+    const p = getPlugin(el.dataset.id);
+    if (!p || p.installed || taskFor('plugin', p.id)) return;
+    quickTask([`下载 ${p.name} 的插件`, `Install app plugin ${p.id}`], { type: 'plugin', id: p.id }, [`pvm app plugin install ${p.id}`],
+      [['下载并校验', 'Downloading and verifying', 900, [`downloaded ${p.id} ${p.ver}`, 'sha256 ok', `installed plugin ${p.id}`]]],
+      () => { p.installed = true; toast(L(`${p.name} 的插件已下载`, `Downloaded the plugin of ${p.name}`), { icon: 'plug' }); });
+    renderAll();
+  },
+  'src-sync': (el) => syncSources(D().sources.filter((s) => s.name === el.dataset.id), false),
+  'src-sync-all': () => syncSources(D().sources.slice(), true),
+  'src-copy': (el) => { const s = D().sources.find((x) => x.name === el.dataset.id); if (s) copyText(s.fp, L('公钥指纹已复制（示例值）', 'Key fingerprint copied (a sample value)')); },
+  'pkg-from': (el) => { Object.assign(S.dlg.form, { from: el.dataset.id, err: '' }); renderDlg(); },
+  'pkg-file': () => { Object.assign(S.dlg.form, { path: 'D:\\Downloads\\firefox_2.0.0.pvmapp', err: '' }); renderDlg(); },
   'exit-default': (el) => setDefaultExit(el.dataset.id),
   'exit-test': (el) => exitTest(el.dataset.id),
   'exit-speed': (el) => exitTest(el.dataset.id, true),
@@ -916,7 +1077,7 @@ const ACT = {
     renderAll();
   },
   'rule-add': () => {
-    const dr = S.ui.rulesDraft;
+    const dr = rulesDraft();
     const r = { id: nid('r'), type: 'domain-suffix', value: '', to: D().exits[0] ? D().exits[0].name : 'direct' };
     dr.push(r);
     renderView();
@@ -924,7 +1085,7 @@ const ACT = {
     if (inp) inp.focus();
   },
   'rule-move': (el) => {
-    const dr = S.ui.rulesDraft;
+    const dr = rulesDraft();
     const i = dr.findIndex((r) => r.id === el.dataset.id);
     const j = i + Number(el.dataset.dir);
     if (i < 0 || j < 0 || j >= dr.length) return;
@@ -936,7 +1097,7 @@ const ACT = {
     announce(L(`已移到第 ${j + 1} 条`, `Moved to position ${j + 1}`));
   },
   'rule-rm': (el) => {
-    const dr = S.ui.rulesDraft;
+    const dr = rulesDraft();
     const i = dr.findIndex((r) => r.id === el.dataset.id);
     if (i < 0) return;
     dr.splice(i, 1);
@@ -947,7 +1108,8 @@ const ACT = {
     announce(L(`已删除第 ${i + 1} 条，保存后生效`, `Rule ${i + 1} removed; save to apply`));
   },
   'rules-save': () => {
-    const dr = S.ui.rulesDraft;
+    const scope = ruleScope();
+    const dr = rulesDraft(scope);
     const bad = dr.find((r) => ruleError(r));
     if (bad) {
       const st = $('#rulesState');
@@ -956,37 +1118,54 @@ const ACT = {
       if (inp) inp.focus();
       return;
     }
-    const cmds = ruleDiffCmds(D().rules, dr);
+    const cmds = ruleDiffCmds(savedRules(scope), dr, scope);
     if (!cmds.length) return;
     const next = JSON.parse(JSON.stringify(dr));
-    startTask({ kind: 'task', title: ['保存路由规则', 'Save routing rules'], obj: { type: 'rules', id: 'all' }, cmds, steps: steps(cmds.map((c) => [c.includes(' rm ') ? '删除旧规则' : '添加规则', c.includes(' rm ') ? 'Removing a rule' : 'Adding a rule', 350, ['ok']])), onDone() {
-      D().rules = next;
-      S.ui.rulesDraft = null;
-      toast(L('路由规则已保存', 'Routing rules saved'), { icon: 'route' });
+    const g = getRuleGroup(scope);
+    const word = (c) => (c.includes(' move ') ? ['移动规则', 'Moving a rule'] : / (rm|remove-rule) /.test(c) ? ['删除旧规则', 'Removing a rule'] : ['添加规则', 'Adding a rule']);
+    startTask({ kind: 'task', title: g ? [`保存规则组 ${g.name}`, `Save rule group ${g.name}`] : ['保存路由规则', 'Save routing rules'], obj: { type: 'rules', id: scope || 'all' }, cmds, steps: steps(cmds.map((c) => [...word(c), 350, ['ok']])), onDone() {
+      if (g) g.rules = next; else D().rules = next;
+      delete S.ui.rulesDrafts[scope];
+      toast(g ? L(`规则组 ${g.name} 已保存`, `Rule group ${g.name} saved`) : L('路由规则已保存', 'Routing rules saved'), { icon: 'route' });
     } });
     renderAll();
   },
-  'rules-reset': () => { S.ui.rulesDraft = null; renderView(); const a = $('#view [data-a="rule-add"]'); if (a) a.focus(); },
+  'rules-reset': () => { delete S.ui.rulesDrafts[ruleScope()]; renderView(); const a = $('#view [data-a="rule-add"]'); if (a) a.focus(); },
   'route-explain': () => {
     const vmn = $('#exVm') ? $('#exVm').value : '';
     const host = ($('#exHost') ? $('#exHost').value : '').trim();
     const out = $('#exOut');
     if (!host) { out.textContent = L('输入一个域名或 IP。', 'Enter a domain or an IP.'); $('#exHost').focus(); return; }
     const v = getVm(vmn);
-    const rules = D().rules;
+    const route = v ? vmExit(v) : D().defaultExit;
+    /* a VM routed through a rule group meets only its rules, and what none matches is blocked */
+    const g = getRuleGroup(route);
+    const rules = g ? g.rules : D().rules;
     const i = rules.findIndex((r) => ruleHit(r, host));
-    const tname = (r) => L(RULE_TYPES.find((x) => x[0] === r.type)[1], RULE_TYPES.find((x) => x[0] === r.type)[2]);
+    const what = (r) => (r.type === 'any' ? ruleTypeName('any') : `${ruleTypeName(r.type)} ${r.value}`);
+    const where = (n) => {
+      if (n === 'noexit') return L('不联网（拦截）', 'noexit (blocked)');
+      if (n === 'direct') return L('直连', 'direct');
+      const eg = getGroup(n);
+      const act = eg ? groupActive(eg) : '';
+      if (eg) return act ? L(`出口组 ${n}（当前走 ${act}）`, `exit group ${n} (now ${act})`) : L(`出口组 ${n}`, `exit group ${n}`);
+      return L(`出口 ${n}`, `exit ${n}`);
+    };
     let to;
     let why;
     if (i >= 0) {
       to = rules[i].to;
-      why = L(`命中第 ${i + 1} 条规则：${tname(rules[i])} ${rules[i].value}`, `matches rule ${i + 1}: ${tname(rules[i])} ${rules[i].value}`);
+      why = g ? L(`命中规则组 ${g.name} 的第 ${i + 1} 条：${what(rules[i])}`, `matches rule ${i + 1} of the rule group ${g.name}: ${what(rules[i])}`) : L(`命中第 ${i + 1} 条规则：${what(rules[i])}`, `matches rule ${i + 1}: ${what(rules[i])}`);
+    } else if (g) {
+      to = 'noexit';
+      why = L(`规则组 ${g.name} 没有规则命中，所以拦截`, `no rule of the rule group ${g.name} matches, so it is blocked`);
     } else {
-      to = v ? vmExit(v) : D().defaultExit;
+      to = route;
       why = L(`没有命中规则，走 ${vmn || '虚拟机'} 自己的出口`, `no rule matches, so it uses ${vmn || 'the VM'}’s own exit`);
     }
-    const dirty = S.ui.rulesDraft && JSON.stringify(S.ui.rulesDraft) !== JSON.stringify(rules);
-    out.innerHTML = `<b>${esc(host)}</b> → <b>${esc(to === 'noexit' ? L('不联网（拦截）', 'noexit (blocked)') : to === 'direct' ? L('直连', 'direct') : L(`出口 ${to}`, `exit ${to}`))}</b> · ${esc(why)}${dirty ? `<br>${L('按已保存的规则计算。', 'Based on the saved rules.')}` : ''}<br><code>${esc(`pvm route explain ${vmn} ${host}`)}</code>`;
+    const dr = S.ui.rulesDrafts[g ? g.name : ''];
+    const dirty = dr && JSON.stringify(dr) !== JSON.stringify(rules);
+    out.innerHTML = `<b>${esc(host)}</b> → <b>${esc(where(to))}</b> · ${esc(why)}${dirty ? `<br>${L('按已保存的规则计算。', 'Based on the saved rules.')}` : ''}<br><code>${esc(`pvm route explain ${vmn} ${host}`)}</code>`;
   },
 
   /* workspaces */
@@ -1134,17 +1313,7 @@ const CHG = {
   'port-udp': (el, v) => { (S.ui.portForm || (S.ui.portForm = { h: '', g: '', udp: false })).udp = v; },
   set: (el, v) => {
     const key = el.dataset.key;
-    if (el.dataset.scope === 'vmset') { vmSetDraft(getVm(el.dataset.vm)).set[key] = v; renderView(); } else if (el.dataset.scope === 'cf') { S.ui.createForm.set[key] = v; patchCreate(); } else if (el.dataset.scope === 'dlg' && S.dlg) { S.dlg.form.set[key] = v; renderDlg(); }
-  },
-  cf: (el, v) => { S.ui.createForm[el.dataset.key] = v; renderView(); },
-  'cf-prog': (el, v) => { S.ui.createForm.progs[el.dataset.key] = v; renderView(); },
-  'cf-guide': (el, v) => {
-    const f = S.ui.createForm;
-    if (!el.checked) return;
-    f.set[el.dataset.key] = v;
-    f.kept = f.kept.filter((k) => k !== el.dataset.key);
-    guideByHand(f);
-    renderView();
+    if (el.dataset.scope === 'vmset') { vmSetDraft(getVm(el.dataset.vm)).set[key] = v; renderView(); } else if (el.dataset.scope === 'dlg' && S.dlg) { S.dlg.form.set[key] = v; renderDlg(); }
   },
   'vm-qemu': (el, v) => vmUseQemu(getVm(el.dataset.vm), v),
   'vm-avx': (el, v) => vmAvx(getVm(el.dataset.vm), v),
@@ -1156,7 +1325,14 @@ const CHG = {
   'exit-ipmode': (el, v) => { const e = getExit(el.dataset.id); e.ipMode = v; exitSet(e, `--ip-mode ${v}${v === 'dynamic' ? ` --ip-scope ${e.ipScope}` : ''}`, [`${e.name} 的 IP 漂移保护`, `IP drift protection of ${e.name}`], () => toast(L(`${e.name} 的 IP 漂移保护已更新`, `Updated IP drift protection of ${e.name}`))); },
   'exit-ipscope': (el, v) => { const e = getExit(el.dataset.id); e.ipScope = v; exitSet(e, `--ip-mode dynamic --ip-scope ${v}`, [`${e.name} 的 IP 漂移范围`, `IP drift scope of ${e.name}`], () => toast(L(`${e.name} 的范围已更新`, `Updated the scope of ${e.name}`))); },
   'sub-auto': (el, v) => { const e = getExit(el.dataset.id); e.auto = v; exitSet(e, `--update-every ${v}`, [`${e.name} 的自动更新`, `Auto update of ${e.name}`], () => toast(v === 'off' ? L(`${e.name} 不再自动更新`, `${e.name} no longer updates on its own`) : L(`${e.name} 会自动更新订阅`, `${e.name} updates its subscription on its own`))); },
-  rule: (el, v) => { const r = S.ui.rulesDraft.find((x) => x.id === el.dataset.id); if (r) { r[el.dataset.key] = v; renderView(); } },
+  rule: (el, v) => {
+    const r = rulesDraft().find((x) => x.id === el.dataset.id);
+    if (!r) return;
+    /* a rule that matches everything has no value */
+    if (el.dataset.key === 'type' && (v === 'any' || r.type === 'any')) r.value = '';
+    r[el.dataset.key] = v;
+    renderView();
+  },
   diagVm: (el, v) => { S.ui.diagVm = v; if (S.ui.diag) S.ui.diag.vm = null; renderView(); },
   setting: (el, v) => {
     const key = el.dataset.key;
@@ -1206,16 +1382,13 @@ document.addEventListener('click', (e) => {
     if (!act || act === document.body) focusMain();
   }
 });
-document.addEventListener('submit', (e) => {
-  e.preventDefault();
-  if (e.target.id === 'createForm') createVm();
-});
+document.addEventListener('submit', (e) => e.preventDefault());
 document.addEventListener('input', (e) => {
   const el = e.target;
   const k = el.dataset && el.dataset.i;
   if (!k) return;
   const val = el.value;
-  if (k === 'appQ') { S.ui.appQ = val; paintIn('#appResults', appResults()); } else if (k === 'launchQ') { S.ui.launchQ = val; paintIn('#launchResults', launchResults()); } else if (k === 'nodeQ') {
+  if (k === 'appQ') { S.ui.appQ = val; paintIn('#appResults', appResults()); } else if (k === 'plQ') { S.ui.plQ = val; paintIn('#pluginGrid', pluginCards(pluginShown())); } else if (k === 'launchQ') { S.ui.launchQ = val; paintIn('#launchResults', launchResults()); } else if (k === 'nodeQ') {
     S.ui.nodeQ = val;
     const ex = getExit(S.ui.exitSel);
     if (ex && ex.nodes) paintIn('#nodeList', nodeRows(ex));
@@ -1224,19 +1397,9 @@ document.addEventListener('input', (e) => {
     f[k === 'port-h' ? 'h' : 'g'] = val.trim();
     const pe = $('#port-err');
     if (pe) pe.textContent = '';
-  } else if (k === 'cf') {
-    const f = S.ui.createForm;
-    const key = el.dataset.key;
-    if (el.type === 'range') {
-      f[key] = Number(val);
-      const unit = key === 'cpus' ? '' : ' GB';
-      const o = $(`#cf-${key}-out`);
-      if (o) o.textContent = `${f[key]}${unit}`;
-      el.setAttribute('aria-valuetext', `${f[key]}${unit}`);
-    } else f[key] = val.trim();
-    patchCreate();
   } else if (k === 'rule') {
-    const r = S.ui.rulesDraft && S.ui.rulesDraft.find((x) => x.id === el.dataset.id);
+    const dr = S.ui.rulesDrafts[ruleScope()];
+    const r = dr && dr.find((x) => x.id === el.dataset.id);
     if (r) { r[el.dataset.key] = val.trim(); refreshRulesMeta(); }
   } else if (k === 'dlg') {
     const d = S.dlg;
@@ -1284,9 +1447,9 @@ document.addEventListener('pointerdown', (e) => {
   if (S.ui.launcher && !t.closest('#launcher') && !t.closest('[data-a="launcher"]') && !t.closest('#dlg') && !t.closest('.menu')) toggleLauncher(false, false);
   const w = t.closest('.appwin, #win');
   if (w) raise(w);
-  /* rules drag only from the grip */
-  const grip = t.closest('#ruleBody .grip');
-  if (grip) grip.closest('tr').setAttribute('draggable', 'true');
+  /* rules and group members drag only from the grip */
+  const grip = t.closest('#ruleBody .grip, #memberList .grip');
+  if (grip) grip.closest('tr, li').setAttribute('draggable', 'true');
   /* move an app window by its title bar */
   const bar = t.closest('.appwin-bar');
   if (bar && !t.closest('button') && e.button === 0) {
@@ -1312,15 +1475,15 @@ document.addEventListener('pointerdown', (e) => {
 }, true);
 document.addEventListener('pointerup', () => {
   pointerIsDown = false;
-  $$('#ruleBody tr[draggable]').forEach((tr) => { if (!drag) tr.removeAttribute('draggable'); });
+  $$('#ruleBody tr[draggable], #memberList li[draggable]').forEach((row) => { if (!drag) row.removeAttribute('draggable'); });
   if (flushWanted) { flushWanted = false; window.setTimeout(flushView, 0); }
 }, true);
 
-/* drag and drop: tiles (favorites, all apps) and rules */
+/* drag and drop: tiles (favorites, all apps), rules and the members of an exit group */
 function clearDrop() { $$('.drop-before, .drop-after').forEach((x) => x.classList.remove('drop-before', 'drop-after')); }
 function endDrag() {
   if (drag && drag.el) drag.el.classList.remove('dragging');
-  $$('#ruleBody tr[draggable]').forEach((tr) => tr.removeAttribute('draggable'));
+  $$('#ruleBody tr[draggable], #memberList li[draggable]').forEach((row) => row.removeAttribute('draggable'));
   clearDrop();
   drag = null;
 }
@@ -1329,8 +1492,10 @@ document.addEventListener('dragstart', (e) => {
   if (!t.closest) return;
   const tile = t.closest('.tile[draggable="true"]');
   const row = t.closest('#ruleBody tr[draggable="true"]');
+  const member = t.closest('#memberList li[draggable="true"]');
   if (tile) drag = { kind: 'tile', list: tile.dataset.list, id: tile.dataset.app, el: tile };
   else if (row) drag = { kind: 'rule', id: row.dataset.rule, el: row };
+  else if (member) drag = { kind: 'member', id: member.dataset.member, el: member };
   else return;
   drag.el.classList.add('dragging');
   e.dataTransfer.effectAllowed = 'move';
@@ -1338,7 +1503,7 @@ document.addEventListener('dragstart', (e) => {
 });
 document.addEventListener('dragover', (e) => {
   if (!drag || !e.target.closest) return;
-  const over = drag.kind === 'tile' ? e.target.closest(`.tile[data-list="${drag.list}"]`) : e.target.closest('#ruleBody tr');
+  const over = drag.kind === 'tile' ? e.target.closest(`.tile[data-list="${drag.list}"]`) : drag.kind === 'member' ? e.target.closest('#memberList li') : e.target.closest('#ruleBody tr[data-rule]');
   if (!over) { clearDrop(); drag.over = null; return; }
   e.preventDefault();
   e.dataTransfer.dropEffect = 'move';
@@ -1355,17 +1520,26 @@ document.addEventListener('dragover', (e) => {
 document.addEventListener('drop', (e) => {
   if (!drag) return;
   e.preventDefault();
+  if (drag.kind === 'member') {
+    const f = S.dlg && S.dlg.form;
+    const to = f && drag.over ? moveIn(f.members, drag.id, drag.over.dataset.member, drag.before) : -1;
+    if (to >= 0) announce(L(`${drag.id} 移到第 ${to + 1} 位`, `${drag.id} moved to position ${to + 1}`));
+    endDrag();
+    if (S.dlg) renderDlg();
+    return;
+  }
   if (drag.over) {
     if (drag.kind === 'tile') {
       const arr = drag.list === 'favs' ? D().favs : D().order;
       const to = moveIn(arr, drag.id, drag.over.dataset.app, drag.before);
       if (to >= 0) announce(L(`${appName(drag.id)} 移到第 ${to + 1} 位`, `${appName(drag.id)} moved to position ${to + 1}`));
     } else {
-      const dr = S.ui.rulesDraft;
+      const scope = ruleScope();
+      const dr = rulesDraft(scope);
       const ids = dr.map((r) => r.id);
       const to = moveIn(ids, drag.id, drag.over.dataset.rule, drag.before);
       if (to >= 0) {
-        S.ui.rulesDraft = ids.map((id) => dr.find((r) => r.id === id));
+        S.ui.rulesDrafts[scope] = ids.map((id) => dr.find((r) => r.id === id));
         announce(L(`已移到第 ${to + 1} 条`, `Moved to position ${to + 1}`));
       }
     }
@@ -1387,6 +1561,8 @@ document.addEventListener('contextmenu', (e) => {
   const exitIt = t.closest('.exit-item[data-id]');
   if (tile) { const b = tile.querySelector('.tile-btn'); items = appMenuItems(tile.dataset.app, b ? b.dataset.src : 'page'); } else if (desk) { selectDesk(desk.dataset.id); items = deskMenuItems(desk.dataset.id); } else if (tray) items = trayItems();
   else if (vmBox) { const n = vmBox.querySelector('[data-a="vm-open"]'); if (n) items = vmMenuItems(n.dataset.vm); } else if (exitIt && getExit(exitIt.dataset.id)) items = exitMenuItems(exitIt.dataset.id);
+  else if (exitIt && getGroup(exitIt.dataset.id)) items = groupMenuItems(exitIt.dataset.id);
+  else if (exitIt && getRuleGroup(exitIt.dataset.id)) items = ruleGroupMenuItems(exitIt.dataset.id);
   if (!items) return;
   e.preventDefault();
   let x = e.clientX;

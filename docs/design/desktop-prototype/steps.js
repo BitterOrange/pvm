@@ -230,6 +230,7 @@ function steppedStatus(t) {
     return `${L(`第 ${c + 1}/${t.cmds.length} 步`, `Step ${c + 1} of ${t.cmds.length}`)} · <span lang="en">${esc(leaf ? leaf.n.label : t.cmds[c])}</span>`;
   }
   if (t.state === 'done') return L('完成', 'Done');
+  if (t.state === 'fail' && t.cancelled) return L('已取消创建', 'Creation cancelled');
   if (t.state === 'fail') return `${L('失败：', 'Failed: ')}<span lang="en">${esc(t.error.split('\n')[0])}</span>`;
   return L('已取消', 'Cancelled');
 }
@@ -360,20 +361,25 @@ function drawerCmds(t) {
   }).join('');
 }
 function failNotice(t) {
+  if (t.cancelled) return notice('info', 'info', L('这次创建已取消，pvm 不再保留它的进度。', 'The creation was cancelled; pvm no longer keeps how far it got.'));
   const n = t.failPath ? nodeAt(t, t.failCmd, t.failPath) : null;
   return `<div class="notice notice--danger" role="alert">${ic('alert')}<div class="notice-body">${n ? `<p>${L('失败的步骤：', 'Failed in step ')}<b lang="en">${esc(n.label)}</b></p>` : ''}<p class="err-msg" lang="en">${esc(t.error)}</p></div></div>`;
 }
-/* createOffer is what a failed create can still do, by whether the VM exists:
-   run again while its request is kept, or open the VM it left */
+/* createOffer is what a failed create can still do: go on from where it failed
+   while the daemon keeps it, else by whether the VM exists, run again while its
+   request is kept, or open the VM it left */
 function createOffer(t) {
   if (t.kind !== 'create' || t.state !== 'fail' || !t.req) return {};
   const name = t.req.name;
+  const j = getJob(name);
+  if (j && j.status !== 'running') return { resume: true, open: !!getVm(name) };
   if (!t.vmCreated) return S.creates[name] === t.id ? { retry: true, resumes: t.failPath.startsWith('bake/') } : {};
   return getVm(name) ? { open: true } : {};
 }
 function offerHtml(t, o) {
   const name = t.obj.id;
   const nm = `<b lang="en">${esc(name)}</b>`;
+  if (o.resume) return `<p class="hint">${L(`pvm 保留了创建 ${nm} 的进度。继续创建会从失败的那一步接着做。`, `pvm kept how far creating ${nm} got. Resume goes on from the step that failed.`)}</p>`;
   if (o.retry) {
     return `<p class="hint">${L(`${nm} 没有创建出来，可以按同样的设置重试。`, `${nm} was not created, so the same create can run again.`)}${o.resumes ? L('重试会复用保留下来的构建虚拟机，不会从头开始。', ' The retry reuses the build VM that was kept, so it does not start from scratch.') : ''}</p>`;
   }
@@ -384,7 +390,7 @@ function offerHtml(t, o) {
 /* steps a retry runs, or steps of a VM that was never made, are not for the user to run */
 function remainingHtml(t, o) {
   if (!t.remaining.length) return '';
-  const lead = o.retry ? L('重试会重新创建，再运行以下步骤：', 'The retry creates it again, then runs these steps:')
+  const lead = o.resume ? L('继续创建会运行以下步骤：', 'Resume runs these steps:') : o.retry ? L('重试会重新创建，再运行以下步骤：', 'The retry creates it again, then runs these steps:')
     : t.kind === 'create' && !t.vmCreated ? L('以下步骤没有执行：', 'These steps were not run:')
       : L('以下步骤没有执行。解决问题后，请手动运行：', 'These steps were not run. Fix the problem, then run them by hand:');
   return `<p class="hint">${lead}</p><div class="cmdlines">${t.remaining.map((c) => `<code>${esc(c)}</code>`).join('')}</div>`;
@@ -396,10 +402,15 @@ function steppedTaskNode(t) {
   const o = createOffer(t);
   const name = t.obj ? t.obj.id : '';
   const acts = [
+    o.resume && btn(L('继续创建', 'Resume'), 'create-resume', { id: t.id, cls: 'btn--sm btn--primary', icon: 'play', aria: L(`继续创建 ${name}`, `Resume creating ${name}`) }),
     o.retry && btn(L('重试', 'Retry'), 'create-retry', { id: t.id, cls: 'btn--sm btn--primary', icon: 'refresh', aria: L(`重试创建 ${name}`, `Retry creating ${name}`) }),
-    o.open && btn(L(`查看 ${esc(name)}`, `Open ${esc(name)}`), 'vm-open', { vm: name, cls: 'btn--sm btn--primary', icon: 'server' }),
+    o.open && btn(L(`查看 ${esc(name)}`, `Open ${esc(name)}`), 'vm-open', { vm: name, cls: `btn--sm ${o.resume ? '' : 'btn--primary'}`, icon: 'server' }),
   ].filter(Boolean).join('');
-  const stoppable = run && t.stopAfter === null && runningCmd(t) < t.cmds.length - 1;
+  /* a create runs in the daemon and is cancelled as a whole, at any step */
+  const creates = t.kind === 'create';
+  const stoppable = run && (creates || (t.stopAfter === null && runningCmd(t) < t.cmds.length - 1));
+  const stopRow = creates ? `${btn(L('取消创建', 'Cancel creation'), 'create-cancel', { id: t.id, cls: 'btn--sm', aria: L(`取消创建 ${name}`, `Cancel creating ${name}`) })}<span class="hint">${L('停止这次创建；已经建好的虚拟机会保留。', 'Stops the creation; a VM made by then stays.')}</span>`
+    : `${btn(L('取消剩下的步骤', 'Cancel the remaining steps'), 'task-stop', { id: t.id, cls: 'btn--sm' })}<span class="hint">${L('正在运行的命令会跑完，之后的步骤不再运行。', 'The command that runs now finishes; the steps after it do not run.')}</span>`;
   return `<div class="task" id="task-${t.id}">
     <button type="button" class="task-head" data-a="task-toggle" data-id="${t.id}" aria-expanded="${open}">
       ${taskIcon(t)}
@@ -410,7 +421,7 @@ function steppedTaskNode(t) {
     ${open ? `<div class="task-detail">
       <ol class="csteps">${drawerCmds(t)}</ol>
       ${t.state === 'fail' ? `<div class="task-result">${failNotice(t)}${offerHtml(t, o)}${acts ? `<div class="row-gap">${acts}</div>` : ''}${remainingHtml(t, o)}</div>` : ''}
-      ${stoppable ? `<div class="task-stop">${btn(L('取消剩下的步骤', 'Cancel the remaining steps'), 'task-stop', { id: t.id, cls: 'btn--sm' })}<span class="hint">${L('正在运行的命令会跑完，之后的步骤不再运行。', 'The command that runs now finishes; the steps after it do not run.')}</span></div>` : ''}
+      ${stoppable ? `<div class="task-stop">${stopRow}</div>` : ''}
       ${run && t.stopAfter !== null ? `<p class="hint">${L('正在停止：这条命令跑完后，之后的步骤不再运行。', 'Stopping: once this command ends, the steps after it do not run.')}</p>` : ''}
     </div>` : ''}
   </div>`;
@@ -491,6 +502,7 @@ const APP_STEPS = {
   firefox: [['repository', 'Package repository', 5], ['download', 'Download Firefox', 18], ['install', 'Install and connect plugs', 16]],
   'claude-code': [['repository', 'APT repository', 4], ['download', 'Download packages', 12], ['install', 'Install Claude Code', 9]],
   codex: [['download', 'Download installer', null], ['install', 'Install Codex CLI', null]],
+  'team-notes': [['plugin', 'Download plugin', null], ['install', 'Install Team Notes', null]],
 };
 const installTree = (ids) => [...(ids.some((p) => prog(p).gui) ? [stepNode('xpra', 'Xpra app support', 14)] : []),
   ...ids.map((p) => stepNode(p, prog(p).name, null, (APP_STEPS[p] || []).map(([id, label, usual]) => stepNode(id, label, usual))))];
@@ -509,6 +521,8 @@ function installPhases(vmName, ids, c, hasWindows) {
     const v = getVm(vmName);
     if (!v) return;
     ids.forEach((x) => {
+      const pl = getPlugin(x);
+      if (pl) pl.installed = true;
       if (prog(x).gui) {
         if (!v.apps.includes(x)) v.apps.push(x);
         if (!D().order.includes(`${v.name}/${x}`)) D().order.push(`${v.name}/${x}`);
