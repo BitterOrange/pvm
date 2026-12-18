@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -180,6 +181,12 @@ func TestCheckNFTDetectsUplinkRename(t *testing.T) {
 	err := a.checkNFT(cfg)
 	if err == nil || !strings.Contains(err.Error(), "uplink changed from enp0s5 to enp0s4") {
 		t.Fatalf("expected uplink rename drift error, got %v", err)
+	}
+	// When no default route exists (e.g. isolated netns test or transient
+	// DHCP renewal), checkNFT falls back to the cached uplink name.
+	uplinkIfaceFn = func() (string, error) { return "", errors.New("no default route") }
+	if err := a.checkNFT(cfg); err != nil {
+		t.Fatalf("expected cached uplink fallback when no default route exists, got %v", err)
 	}
 }
 

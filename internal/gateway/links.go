@@ -86,17 +86,18 @@ func (a *Agent) checkNFT(c *Config) error {
 	if err != nil {
 		return fmt.Errorf("list pvm table: %w", err)
 	}
-	curUpl, err := uplinkIfaceFn()
-	if err != nil {
-		return fmt.Errorf("uplink: %w", err)
-	}
 	a.mu.Lock()
 	cachedUpl := a.upl
 	a.mu.Unlock()
-	if cachedUpl != "" && curUpl != cachedUpl {
-		return fmt.Errorf("uplink changed from %s to %s", cachedUpl, curUpl)
+	upl := cachedUpl
+	if curUpl, err := uplinkIfaceFn(); err == nil {
+		if cachedUpl != "" && curUpl != cachedUpl {
+			return fmt.Errorf("uplink changed from %s to %s", cachedUpl, curUpl)
+		}
+		upl = curUpl
+	} else if upl == "" {
+		return fmt.Errorf("uplink: %w", err)
 	}
-	upl := curUpl
 	// nft pads marks to 8 hex digits and flattens single-element oifname
 	// sets; each required rule lists the accepted spellings.
 	tproxy := fmt.Sprintf(`iifname "br0" ip daddr 198.18.0.0/16 udp dport != 53 tproxy ip to %s:%d`, c.GwIP, fakeUDPPort)
