@@ -1,35 +1,43 @@
-import { backend, errorText, type Exit, type ExitOptions, type ExitTestRequest, type MihomoHealth, type MihomoSource, type NodeHealth, type Task } from "./api";
+import { backend, errorText, type Exit, type ExitGroup, type ExitOptions, type ExitTestRequest, type MihomoHealth, type MihomoSource, type NodeHealth, type Task } from "./api";
 import { output, type Output } from "./diag";
-import { badge, banner, button, callout, command, contextMenu, dialog, field, h, iconButton, input, loading, mono, part, redraw, select, setFieldError, tag, type Child, type MenuItem } from "./dom";
+import {
+  badge,
+  banner,
+  button,
+  callout,
+  command,
+  contextMenu,
+  dialog,
+  field,
+  groupedSelect,
+  h,
+  iconButton,
+  input,
+  loading,
+  mono,
+  optionNodes,
+  part,
+  redraw,
+  select,
+  setFieldError,
+  tag,
+  type Child,
+  type MenuItem,
+} from "./dom";
+import * as groups from "./groups";
 import { language, t } from "./i18n";
 import { icon, type IconName } from "./icons";
 import * as prefs from "./prefs";
 import * as rules from "./rules";
 import { act, busy, data, refresh, toast, touched } from "./store";
-import { kindName } from "./vms";
+import { choicesIn, kindName, routeChoices } from "./vms";
 import { when } from "./workspaces";
 
-// The CLI's rule, exit.ValidName.
-const nameRule = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/;
 // What the backend takes as host:port: a name or an IPv4 address, or an
 // IPv6 address in brackets.
 const serverRule = /^([^\s:[\]-][^\s:[\]]*|\[[0-9a-fA-F:.]+\]):\d+$/;
 
-// Route targets that name no exit; `pvm exit` refuses them as names.
-const reserved = ["direct", "noexit", "default"];
-
-function checkName(name: string): string {
-  if (!nameRule.test(name)) {
-    return t.exits.nameBad;
-  }
-  if (reserved.includes(name)) {
-    return t.exits.nameReserved(name);
-  }
-  if (data.exits?.some((e) => e.name === name)) {
-    return t.exits.nameTaken(name);
-  }
-  return "";
-}
+const checkName = groups.nameProblem;
 
 // linkHost is the host of a subscription link, or why it is none.
 function linkHost(link: string): { host: string; bad: string } {
@@ -435,12 +443,15 @@ function nodeStep(): void {
 
 function exitUsers(name: string) {
   const vms = (data.vms ?? []).filter((vm) => vm.exit === name);
-  const exit = data.exits?.find((e) => e.name === name);
+  // the backend says "domain-suffix example.com" for a global rule and
+  // "work: domain-suffix example.com" for a rule group's
+  const lines = data.exits?.find((e) => e.name === name)?.rules ?? [];
   return {
     vms,
     own: vms.filter((vm) => vm.exit_own),
-    // the backend says "domain-suffix example.com"; the page shows the pattern
-    patterns: (exit?.rules ?? []).map((r) => r.slice(r.indexOf(" ") + 1)),
+    patterns: lines.filter((r) => !r.includes(": ")).map((r) => r.slice(r.indexOf(" ") + 1)),
+    groupRules: lines.filter((r) => r.includes(": ")),
+    memberOf: (data.exitGroups ?? []).filter((g) => g.members.includes(name)).map((g) => g.name),
   };
 }
 
@@ -452,6 +463,12 @@ function usedText(name: string): string {
   }
   if (u.patterns.length > 0) {
     parts.push(t.exits.usedRules(u.patterns.join(t.exits.listSep)));
+  }
+  if (u.groupRules.length > 0) {
+    parts.push(t.exits.usedRuleGroups(groups.byRuleGroup(u.groupRules)));
+  }
+  if (u.memberOf.length > 0) {
+    parts.push(t.exits.usedGroups(u.memberOf.join(t.exits.listSep)));
   }
   return parts.length > 0 ? parts.join(t.exits.usedSep) : t.exits.notUsed;
 }
@@ -478,14 +495,11 @@ function removeDialog(exit: Exit): void {
   const u = exitUsers(exit.name);
   const isDefault = data.defaultExit === exit.name;
   const used = isDefault || u.own.length > 0 || u.patterns.length > 0;
-  const to = select(
-    [
-      ...(data.exits ?? []).filter((e) => e.name !== exit.name).map((e) => ({ value: e.name, label: e.name })),
-      { value: "direct", label: t.common.exitName("direct") },
-      { value: "noexit", label: t.common.exitName("noexit") },
-    ],
-    "noexit",
-  );
+  // pvm refuses to delete an exit a group still has, and the removal
+  // leaves the rules of the rule groups as they are
+  const blocked = u.memberOf.length > 0 || u.groupRules.length > 0;
+  // a global rule cannot send traffic to a rule group
+  const to = groupedSelect(routeChoices({ skip: exit.name, ruleGroups: u.patterns.length === 0 }), "noexit");
   const restarting = u.own.filter((vm) => vm.state === "ready" || vm.state === "starting").map((vm) => vm.name);
   const cmds = h("div", { class: "cmd-list" });
   const show = () => cmds.replaceChildren(...removeCommands(exit.name, used ? to.value : "").map(command));
@@ -493,18 +507,24 @@ function removeDialog(exit: Exit): void {
   show();
   const what =
     exit.kind === "agent" ? t.exits.removeAgent(exit.server.replace(/:\d+$/, "")) : exit.kind === "warp" ? t.exits.removeWarp : exit.subscription ? t.exits.removeSub : t.exits.removeFile;
-  const content: Child[] = [h("p", null, what)];
-  if (used) {
+  const content: Child[] = [
+    h("p", null, what),
+    u.memberOf.length > 0 && callout("warn", "alert", t.exits.memberOf(u.memberOf.join(t.exits.listSep))),
+    u.groupRules.length > 0 && callout("warn", "alert", t.exits.ruleGroupRefs(groups.byRuleGroup(u.groupRules))),
+  ];
+  if (blocked) {
+    content.push(h("p", { class: "hint" }, usedText(exit.name)));
+  } else if (used) {
     content.push(
       u.vms.length + u.patterns.length > 0 && h("p", null, usedText(exit.name)),
       isDefault && h("p", null, t.exits.isDefault),
-      field(t.exits.moveTo, to, t.exits.moveHint),
+      field(t.exits.moveTo, to, t.exits.moveHint, u.patterns.length > 0 && t.common.gap + t.routes.noRuleGroups),
       restarting.length > 0 && callout("warn", "note", t.exits.restarts(restarting.join(t.exits.listSep))),
+      cmds,
     );
   } else {
-    content.push(h("p", { class: "hint" }, t.exits.noUsers));
+    content.push(h("p", { class: "hint" }, t.exits.noUsers), cmds);
   }
-  content.push(cmds);
   dialog({
     title: t.exits.removeTitle(mono(exit.name)),
     content,
@@ -512,6 +532,7 @@ function removeDialog(exit: Exit): void {
     submitIcon: "trash",
     danger: true,
     narrow: true,
+    submitState: () => ({ disabled: blocked }),
     onSubmit: () => void act(["exit:" + exit.name], () => backend().RemoveExit(exit.name, used ? to.value : "", true)),
   });
 }
@@ -624,18 +645,17 @@ async function exportConfig(exit: Exit): Promise<void> {
   }
 }
 
-function setDefault(name: string): void {
-  void act(["exit:" + name, "exit:__default"], () => backend().SetDefaultExit(name));
-}
-
 function setOptions(exit: Exit, o: Partial<ExitOptions>): void {
   void act(["exit:" + exit.name], () => backend().SetExitOptions(exit.name, { tz: "", locale: "", ip_mode: "", ip_scope: "", rebind: false, ...o }));
 }
 
 /* ---- the page ---- */
 
-// selected is the exit the detail shows; view is the tab of the page.
+// selected is the exit or exit group the detail shows on the Exits tab,
+// ruleSel the rule group on the Routing tab, "" for the global rules;
+// view is the tab of the page.
 let selected = "";
+let ruleSel = "";
 // opened is true while a narrow window shows the chosen exit in place of
 // the list; a wide one shows both and ignores it
 let opened = false;
@@ -760,15 +780,21 @@ let nodeQuery = "";
 
 const kindIcon = { agent: "server", warp: "cloud", mihomo: "route" } as const;
 
-// exitSub is the line under an exit's name; each part stays on one line
-// unless it is too long for a line alone.
+// subLine joins the parts of the line under a name; each stays on one
+// line unless it is too long for a line alone.
+const subLine = (parts: string[]): HTMLElement =>
+  h("span", null, ...parts.filter(Boolean).flatMap((part, i) => [i > 0 && " · ", h("span", { class: "exit-sub-part" }, part)]));
+
+// exitSub is the line under an exit's name.
 function exitSub(e: Exit): HTMLElement {
   const place = e.kind === "agent" ? e.anchor || e.server.replace(/:\d+$/, "") : e.kind === "mihomo" ? e.chain.join(" → ") : "";
-  const parts = [kindName(e), place, t.exits.vmCount(e.vms.length)].filter(Boolean);
-  return h("span", null, ...parts.flatMap((part, i) => [i > 0 && " · ", h("span", { class: "exit-sub-part" }, part)]));
+  return subLine([kindName(e), place, t.exits.vmCount(e.vms.length)]);
 }
 
-function item(name: string, glyph: IconName, title: string, sub: Child, mark: Child = null): HTMLElement {
+// entry is a route in the list: on the Exits tab an exit, an exit group
+// or a built-in route, on the Routing tab the global rules or a rule
+// group. name is busy while an action on it runs.
+function entry(name: string, glyph: IconName, title: string, sub: Child, mark: Child, current: boolean, pick: () => void): HTMLElement {
   const working = busy.has("exit:" + name);
   return h(
     "button",
@@ -776,12 +802,11 @@ function item(name: string, glyph: IconName, title: string, sub: Child, mark: Ch
       type: "button",
       class: "exit-item",
       role: "listitem",
-      "aria-current": selected === name ? "true" : undefined,
+      "aria-current": current ? "true" : undefined,
       "data-key": "exits:pick:" + name,
       onclick: () => {
-        selected = name;
+        pick();
         opened = true;
-        nodeQuery = "";
         touched();
       },
     },
@@ -795,16 +820,36 @@ function item(name: string, glyph: IconName, title: string, sub: Child, mark: Ch
   );
 }
 
-// withMenu opens the exit's menu on a right click, unless it is busy.
-function withMenu(exit: Exit, el: HTMLElement): HTMLElement {
+// item is an entry of the Exits tab.
+function item(name: string, glyph: IconName, title: string, sub: Child, mark: Child = null): HTMLElement {
+  return entry(name, glyph, title, sub, mark, selected === name, () => {
+    selected = name;
+    nodeQuery = "";
+  });
+}
+
+// withMenu opens the menu of the route name on a right click, unless it
+// is busy.
+function withMenu(name: string, menu: () => MenuItem[], el: HTMLElement): HTMLElement {
   el.addEventListener("contextmenu", (ev) => {
-    if (busy.has("exit:" + exit.name)) {
+    if (busy.has("exit:" + name)) {
       ev.preventDefault();
       return;
     }
-    contextMenu(ev, t.common.moreFor(exit.name), exitMenu(exit));
+    contextMenu(ev, t.common.moreFor(name), menu());
   });
   return el;
+}
+
+// groupMark warns in the list that an exit group failed over, or that no
+// member is up while a VM needs one.
+function groupMark(g: ExitGroup): Child {
+  const state = groups.groupState(g);
+  if (state !== "failover" && state !== "down") {
+    return null;
+  }
+  const label = state === "down" ? t.groups.markDown : t.groups.markFailover(g.active);
+  return h("span", { class: "exit-warn" + (state === "down" ? " exit-warn--danger" : ""), role: "img", "aria-label": label, "data-tip": label }, icon(state === "down" ? "alert" : "warning", "sm"));
 }
 
 function pendingItem(name: string): HTMLElement {
@@ -1234,7 +1279,7 @@ function detail(exit: Exit): Child[] {
       tag(kindName(exit)),
       exit.default && badge(t.common.isDefault, "accent"),
       h("span", { class: "grow" }),
-      !exit.default && button(t.exits.setDefault, () => setDefault(exit.name), { size: "sm", disabled: working, key: "exit:default" }),
+      !exit.default && button(t.exits.setDefault, () => groups.setDefault(exit.name), { size: "sm", disabled: working, key: "exit:default" }),
       button(t.exits.test, () => testFromHead(exit), { size: "sm", icon: "pulse", disabled: working, key: "exit:test-head" }),
     ),
     h("p", { class: "hint detail-used" }, usedText(exit.name)),
@@ -1257,7 +1302,7 @@ function builtinDetail(name: Builtin): Child[] {
       tag(t.exits.builtin),
       isDefault && badge(t.common.isDefault, "accent"),
       h("span", { class: "grow" }),
-      !isDefault && button(t.exits.builtinDefault, () => setDefault(name), { size: "sm", disabled: busy.has("exit:" + name), key: "exit:" + name + ":default" }),
+      !isDefault && button(t.exits.builtinDefault, () => groups.setDefault(name), { size: "sm", disabled: busy.has("exit:" + name), key: "exit:" + name + ":default" }),
     ),
     h("section", { class: "panel panel--pad" }, h("p", null, name === "direct" ? t.exits.directText : t.exits.noexitText), h("p", { class: "hint" }, usedText(name))),
   ];
@@ -1271,16 +1316,15 @@ const head = h("header", { class: "page-head" });
 const notice = h("div");
 const gone = h("div");
 const defaultLabel = h("label", { class: "default-label", for: "exits-default" });
-const defaultPick = select([], "direct", { id: "exits-default", "data-key": "exits:default", onchange: () => setDefault(defaultPick.value) });
+const defaultPick = select([], "direct", { id: "exits-default", "data-key": "exits:default", onchange: () => groups.setDefault(defaultPick.value) });
 const defaultHint = h("span", { class: "hint" });
 const defaultBar = h("div", { class: "panel panel--pad default-bar" }, defaultLabel, defaultPick, defaultHint);
 const tabs = h("div", { class: "exits-tabs" });
 const unread = h("div", { class: "slot" });
 const list = h("div", { class: "exit-list", role: "list" });
 const detailBox = h("div", { class: "exit-detail" });
-const rulesBox = h("div", { class: "slot" });
 const split = h("div", { class: "split" });
-const body = h("div", { class: "page-body" }, notice, gone, defaultBar, tabs, unread, split, rulesBox);
+const body = h("div", { class: "page-body" }, notice, gone, defaultBar, tabs, unread, split);
 const page = h("div", { class: "page page--wide" }, head, body);
 
 // The divider between the list and the detail sets the list's width: by a
@@ -1339,8 +1383,31 @@ const divider = h("div", {
 });
 split.append(list, divider, detailBox);
 
+// pageNav is what the group dialogs ask of the page: to show a route, or
+// the global rules.
+const pageNav: groups.Page = {
+  pick(name) {
+    if ((data.routeGroups ?? []).some((g) => g.name === name)) {
+      view = "rules";
+      ruleSel = name;
+    } else {
+      view = "exits";
+      selected = name;
+    }
+    opened = true;
+    touched();
+  },
+  rules() {
+    view = "rules";
+    ruleSel = "";
+    opened = true;
+    touched();
+  },
+};
+
 export function enter(): void {
   rules.enter();
+  groups.enter();
   pools.clear();
 }
 
@@ -1357,23 +1424,115 @@ function refill(box: HTMLElement, shows: unknown, build: () => Child[]): void {
   }
 }
 
+// exitsTab draws the list and the detail of the Exits tab: the exits, the
+// exit groups and the built-in routes.
+function exitsTab(all: Exit[], def: string | null): void {
+  const eg = data.exitGroups ?? [];
+  const working = (name: string): boolean => busy.has("exit:" + name);
+  const known = (name: string) => isBuiltin(name) || all.some((e) => e.name === name) || eg.some((g) => g.name === name);
+  if (!known(selected) && !adding.has(selected)) {
+    selected = def !== null && known(def) ? def : (all[0]?.name ?? "direct");
+  }
+  const pending = [...adding].filter((name) => !known(name));
+  redraw(list, ["exits", all, eg, pending, selected, def, (data.vms ?? []).map((vm) => [vm.name, vm.state]), [...all.map((e) => e.name), ...eg.map((g) => g.name), ...builtins].filter(working)], () => [
+    all.length === 0 && adding.size === 0 && h("p", { class: "hint exit-empty" }, t.exits.emptyHint),
+    ...all.map((e) =>
+      withMenu(
+        e.name,
+        () => exitMenu(e),
+        item(
+          e.name,
+          kindIcon[e.kind],
+          e.name,
+          exitSub(e),
+          (e.subscription?.kept.length ?? 0) > 0 && h("span", { class: "exit-warn", role: "img", "aria-label": t.exits.keptMark, "data-tip": t.exits.keptMark }, icon("warning", "sm")),
+        ),
+      ),
+    ),
+    ...pending.map(pendingItem),
+    h("div", { class: "exit-group" }, t.groups.listTitle),
+    eg.length === 0 && h("p", { class: "hint exit-empty" }, t.groups.empty),
+    ...eg.map((g) => withMenu(g.name, () => groups.exitGroupMenu(g, pageNav), item(g.name, "layers", g.name, subLine([g.members.join(" → "), t.exits.vmCount(g.vms.length)]), groupMark(g)))),
+    h("div", { class: "exit-list-add" }, button(t.groups.add, () => groups.exitGroupDialog(null, pageNav), { size: "sm", kind: "ghost", icon: "plus", key: "exits:add-group" })),
+    h("div", { class: "exit-group" }, t.exits.builtin),
+    item("direct", "globe", t.common.exitName("direct"), t.exits.directSub),
+    item("noexit", "lock", t.common.exitName("noexit"), t.exits.noexitSub),
+  ]);
+
+  const chosen = all.find((e) => e.name === selected);
+  const group = eg.find((g) => g.name === selected);
+  // what the detail shows, so that it is built again only for a change. A
+  // Mihomo exit's nodes and their last test are asked for here, which
+  // reads them when they are not there.
+  let shows: unknown;
+  if (chosen) {
+    shows = [chosen, working(chosen.name), usedText(chosen.name), chosen.kind === "mihomo" && [pool(chosen.name), health(chosen.name)]];
+  } else if (group) {
+    shows = ["group", group, working(group.name), groups.exitGroupUsed(group), groups.groupState(group), all.map((e) => [e.name, e.kind])];
+  } else if (isBuiltin(selected)) {
+    shows = [selected, def === selected, working(selected), usedText(selected)];
+  } else {
+    shows = [selected, adding.has(selected)];
+  }
+  refill(detailBox, shows, () => {
+    if (chosen) {
+      return detail(chosen);
+    }
+    if (group) {
+      return groups.exitGroupDetail(group, pageNav);
+    }
+    if (isBuiltin(selected)) {
+      return builtinDetail(selected);
+    }
+    return [h("p", { class: "hint" }, adding.has(selected) ? t.exits.adding : t.exits.pick)];
+  });
+}
+
+// rulesTab draws the list and the detail of the Routing tab: the global
+// rules and the rule groups, each with the tester under its rules.
+function rulesTab(): void {
+  const rg = data.routeGroups ?? [];
+  const working = (name: string): boolean => busy.has("exit:" + name);
+  if (ruleSel !== "" && !rg.some((g) => g.name === ruleSel)) {
+    ruleSel = "";
+  }
+  redraw(list, ["rules", rg, ruleSel, rules.count(), data.defaultExit, rg.map((g) => g.name).filter(working)], () => [
+    entry("__rules", "list", t.ruleGroups.global, t.ruleGroups.globalSub(rules.count()), null, ruleSel === "", () => (ruleSel = "")),
+    h("div", { class: "exit-group" }, t.ruleGroups.listTitle),
+    rg.length === 0 && h("p", { class: "hint exit-empty" }, t.ruleGroups.empty),
+    ...rg.map((g) =>
+      withMenu(
+        g.name,
+        () => groups.ruleGroupMenu(g),
+        entry(g.name, "rows", g.name, subLine([t.routes.ruleCount(g.rules.length), t.exits.vmCount(g.vms.length)]), null, ruleSel === g.name, () => (ruleSel = g.name)),
+      ),
+    ),
+    h("div", { class: "exit-list-add" }, button(t.ruleGroups.add, () => groups.newRuleGroupDialog(pageNav), { size: "sm", kind: "ghost", icon: "plus", key: "exits:add-rule-group" })),
+  ]);
+  const tester = rules.tester();
+  const group = rg.find((g) => g.name === ruleSel);
+  if (group) {
+    groups.editorOf(group.name).render();
+    refill(detailBox, ["rule group", group.name, group.default, working(group.name), groups.ruleGroupUsed(group)], () => [...groups.ruleGroupDetail(group), tester]);
+  } else {
+    const global = rules.render();
+    refill(detailBox, ["global rules"], () => [global, tester]);
+  }
+}
+
 export function render(): HTMLElement {
   const all = data.exits;
   const def = data.defaultExit;
   const error = data.errors.exits ?? "";
-  const known = (name: string) => isBuiltin(name) || (all ?? []).some((e) => e.name === name);
-  const defaultGone = all !== null && def !== null && !known(def);
-  if (all && !known(selected) && !adding.has(selected)) {
-    selected = def !== null && known(def) ? def : (all[0]?.name ?? "direct");
-  }
-  const working = (name: string): boolean => busy.has("exit:" + name);
+  const route = (name: string) =>
+    isBuiltin(name) || [...(all ?? []), ...(data.exitGroups ?? []), ...(data.routeGroups ?? [])].some((e) => e.name === name);
+  const defaultGone = all !== null && def !== null && !route(def);
   redraw(head, null, () => [
     h("div", null, h("h1", { class: "page-title" }, t.exits.title), h("p", { class: "page-sub" }, t.exits.text)),
     h("div", { class: "page-actions" }, button(t.exits.add, addWizard, { kind: "primary", icon: "plus", key: "exits:add" })),
   ]);
-  const listed = view === "exits" && all !== null;
-  body.classList.toggle("page-body--split", listed);
-  if (view === "exits" && opened) {
+  body.classList.toggle("page-body--split", all !== null);
+  if (opened) {
     body.dataset.open = "true";
   } else {
     delete body.dataset.open;
@@ -1382,31 +1541,24 @@ export function render(): HTMLElement {
   part(gone, defaultGone && def, () => [defaultGone && callout("warn", "alert", ...t.exits.defaultGone(def ?? "", mono("pvm route default --via <exit>")))]);
   redraw(unread, [all === null, error], () => [!all && (error !== "" ? banner(t.exits.readError, error) : loading())]);
   defaultBar.hidden = tabs.hidden = !all;
-  split.hidden = !listed;
+  split.hidden = !all;
   const tip = t.exits.resizeList;
   if (divider.dataset.tip !== tip) {
     divider.dataset.tip = tip;
     divider.setAttribute("aria-label", tip);
   }
   if (!all) {
-    redraw(rulesBox, false, () => []);
     return page;
   }
 
-  // the default exit: the choice stays, its list follows the exits
+  // the default route: the choice stays, its list follows the routes
+  const choices = routeChoices();
   redraw(defaultLabel, null, () => [t.exits.defaultLabel]);
-  redraw(defaultPick, [all.map((e) => [e.name, kindName(e)]), defaultGone && def], () =>
-    [
-      ...all.map((e) => ({ value: e.name, label: e.name + " · " + kindName(e) })),
-      { value: "direct", label: t.common.exitName("direct") },
-      { value: "noexit", label: t.common.exitName("noexit") },
-      ...(defaultGone && def ? [{ value: def, label: def }] : []),
-    ].map((o) => h("option", { value: o.value }, o.label)),
-  );
+  redraw(defaultPick, [choicesIn(choices), defaultGone && def], () => [...optionNodes(choices), defaultGone && def && h("option", { value: def }, def)]);
   if (defaultPick.value !== (def ?? "direct")) {
     defaultPick.value = def ?? "direct";
   }
-  defaultPick.disabled = working("__default");
+  defaultPick.disabled = busy.has("exit:__default");
   const following = (data.vms ?? []).filter((vm) => !vm.exit_own).map((vm) => vm.name);
   redraw(defaultHint, following, () => [t.exits.defaultText, following.length > 0 && t.common.gap + t.exits.defaultNow(following)]);
 
@@ -1419,80 +1571,41 @@ export function render(): HTMLElement {
         "data-key": "exits:view:" + id,
         onclick: () => {
           view = id;
+          opened = false;
           touched();
         },
       },
       label,
     );
-  redraw(tabs, [view, all.length, rules.count()], () => [
-    h("div", { class: "seg", role: "group", "aria-label": t.exits.pageTabs }, tabButton("exits", t.exits.tabExits(all.length)), tabButton("rules", t.exits.tabRules(rules.count()))),
+  const ruleTotal = rules.count() + (data.routeGroups ?? []).reduce((n, g) => n + g.rules.length, 0);
+  redraw(tabs, [view, all.length, ruleTotal], () => [
+    h("div", { class: "seg", role: "group", "aria-label": t.exits.pageTabs }, tabButton("exits", t.exits.tabExits(all.length)), tabButton("rules", t.exits.tabRules(ruleTotal))),
     // only a narrow window shows it: there the detail takes the list's place
-    view === "exits" &&
-      h(
-        "button",
-        {
-          type: "button",
-          class: "back exit-back",
-          "data-key": "exits:back",
-          onclick: () => {
-            opened = false;
-            touched();
-          },
+    h(
+      "button",
+      {
+        type: "button",
+        class: "back exit-back",
+        "data-key": "exits:back",
+        onclick: () => {
+          opened = false;
+          touched();
         },
-        icon("arrowLeft"),
-        t.nav.exits,
-      ),
-  ]);
-
-  if (view === "rules") {
-    const drawn = rules.render();
-    redraw(rulesBox, true, () => [drawn]);
-    return page;
-  }
-  redraw(rulesBox, false, () => []);
-
-  const pending = [...adding].filter((name) => !known(name));
-  redraw(list, [all, pending, selected, def, [...all.map((e) => e.name), ...builtins].filter(working)], () => [
-    all.length === 0 && adding.size === 0 && h("p", { class: "hint exit-empty" }, t.exits.emptyHint),
-    ...all.map((e) =>
-      withMenu(e, item(
-        e.name,
-        kindIcon[e.kind],
-        e.name,
-        exitSub(e),
-        (e.subscription?.kept.length ?? 0) > 0 && h("span", { class: "exit-warn", role: "img", "aria-label": t.exits.keptMark, "data-tip": t.exits.keptMark }, icon("warning", "sm")),
-      )),
+      },
+      icon("arrowLeft"),
+      view === "exits" ? t.nav.exits : t.exits.routingBack,
     ),
-    ...pending.map(pendingItem),
-    h("div", { class: "exit-group" }, t.exits.builtin),
-    item("direct", "globe", t.common.exitName("direct"), t.exits.directSub),
-    item("noexit", "lock", t.common.exitName("noexit"), t.exits.noexitSub),
   ]);
 
-  const chosen = all.find((e) => e.name === selected);
-  // what the detail shows, so that it is built again only for a change. A
-  // Mihomo exit's nodes and their last test are asked for here, which
-  // reads them when they are not there.
-  let shows: unknown;
-  if (chosen) {
-    shows = [chosen, working(chosen.name), usedText(chosen.name), chosen.kind === "mihomo" && [pool(chosen.name), health(chosen.name)]];
-  } else if (isBuiltin(selected)) {
-    shows = [selected, def === selected, working(selected), usedText(selected)];
+  if (view === "exits") {
+    exitsTab(all, def);
   } else {
-    shows = [selected, adding.has(selected)];
+    rulesTab();
   }
-  refill(detailBox, shows, () => {
-    if (chosen) {
-      return detail(chosen);
-    }
-    if (isBuiltin(selected)) {
-      return builtinDetail(selected);
-    }
-    return [h("p", { class: "hint" }, adding.has(selected) ? t.exits.adding : t.exits.pick)];
-  });
-  // another exit's detail starts at its top
-  if (detailBox.dataset.exit !== selected) {
-    detailBox.dataset.exit = selected;
+  // another route's detail starts at its top
+  const showing = view === "exits" ? selected : "rules:" + ruleSel;
+  if (detailBox.dataset.exit !== showing) {
+    detailBox.dataset.exit = showing;
     detailBox.scrollTop = 0;
   }
   return page;

@@ -2953,6 +2953,237 @@ details.fold--flat > .fold-body {
 .activity-tasks:empty {
   display: none;
 }
+/* The Plugins screen (plugins.ts): the sources, then the apps */
+.textarea {
+  height: auto;
+  min-height: calc(var(--control-h) * 2);
+  padding: 8px 10px;
+  line-height: 1.45;
+  resize: vertical;
+  overflow-wrap: anywhere;
+}
+.source {
+  align-items: flex-start;
+}
+.source-icon {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-md);
+  background: var(--bg-hover);
+  color: var(--text-2);
+}
+.source-key {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+}
+.source .callout {
+  margin-top: 8px;
+}
+.source .callout p {
+  margin: 0;
+}
+.plugin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: 10px;
+}
+.plugin {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+.plugin > .row-gap {
+  margin-top: auto;
+}
+.plugin p {
+  margin: 0;
+}
+.plugin-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.plugin-icon {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: var(--r-md);
+  object-fit: contain;
+}
+.plugin-icon--letter {
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font: 600 16px / 1 var(--font-ui);
+}
+.plugin-words {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.plugin-name {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin: 0;
+  font: 600 var(--fs-body) / 1.3 var(--font-ui);
+}
+.plugin-version {
+  color: var(--text-3);
+  font: 400 var(--fs-micro) / 1.3 var(--font-mono);
+}
+.plugin-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.plugin-desc {
+  color: var(--text-2);
+  font-size: var(--fs-small);
+}
+/* what the plugins of apps recommend (vms.ts recommendList) */
+.recommend-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 8px;
+  padding: 0;
+}
+.recommend-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 4px;
+}
+
+/* The creates the daemon kept (jobs.ts), atop the VM list and in the
+   task drawer */
+.vm-jobs,
+.drawer-jobs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.vm-jobs[hidden],
+.drawer-jobs[hidden] {
+  display: none;
+}
+.jobs-title {
+  margin: 0;
+  color: var(--text-3);
+  font: 600 var(--fs-micro) / 1.3 var(--font-ui);
+  letter-spacing: var(--caps-tracking);
+  text-transform: uppercase;
+}
+.job {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: 14px 16px;
+  border: 1px solid var(--warn-border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+.job[data-state="failed"] {
+  border-color: var(--danger-border);
+}
+.job-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.job-icon {
+  display: inline-flex;
+  margin-top: 1px;
+  color: var(--warn-text);
+}
+.job[data-state="failed"] .job-icon {
+  color: var(--danger-text);
+}
+.job-words {
+  min-width: 0;
+}
+.job-title {
+  margin: 0;
+  font: 600 var(--fs-body) / 1.35 var(--font-ui);
+}
+.job-sub {
+  margin: 2px 0 0;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  overflow-wrap: anywhere;
+}
+.job-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-small);
+}
+.job-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-3);
+}
+.job-step .step-mark {
+  width: 16px;
+  height: 16px;
+}
+.job-step .step-mark .ico {
+  width: 10px;
+  height: 10px;
+}
+.job-step[data-state="done"] {
+  color: var(--text-2);
+}
+.job-step[data-state="done"] .step-mark {
+  background: var(--ok);
+  box-shadow: none;
+  color: #FFFFFF;
+}
+.job-step[data-state="failed"],
+.job-step[data-state="stopped"] {
+  font-weight: 600;
+}
+.job-step[data-state="failed"] {
+  color: var(--danger-text);
+}
+.job-step[data-state="failed"] .step-mark {
+  background: var(--danger);
+  box-shadow: none;
+  color: #FFFFFF;
+}
+.job-step[data-state="stopped"] {
+  color: var(--warn-text);
+}
+.job-step[data-state="stopped"] .step-mark {
+  background: var(--warn);
+  box-shadow: none;
+  color: #FFFFFF;
+}
+.job-error {
+  margin: 0;
+  color: var(--danger-text);
+  font: var(--fs-small) / 1.45 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.job .hint {
+  margin: 0;
+}
 .drawer-group {
   margin: 4px 2px 0;
   font: 600 var(--fs-small) / 1.3 var(--font-ui);
@@ -4454,7 +4685,8 @@ details.fold--flat > .fold-body {
 .panel--pad .kv {
   padding: 0;
 }
-.page-body > .seg {
+.page-body > .seg,
+.field > .seg {
   align-self: flex-start;
 }
 /* The tabs, and in a narrow window the way back from an exit beside them */
@@ -4715,9 +4947,37 @@ details.fold--flat > .fold-body {
   gap: var(--sp-3);
   max-width: 920px;
 }
+/* Beside the list the table may be wider than its pane; it scrolls
+   sideways then rather than cut the type and the value short. */
 .rules-card {
   max-width: none;
-  overflow: visible;
+  overflow-x: auto;
+}
+.rules-type {
+  min-width: 124px;
+}
+.rules-value {
+  min-width: 140px;
+}
+.rules-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+/* A rule group's last row: what no rule matches is blocked. It is no
+   rule of the list, so it has no controls. */
+.rules-terminal td {
+  background: var(--bg-sunken);
+  color: var(--text-2);
+}
+.rules-terminal td:last-child {
+  border-radius: 0 0 var(--r-md) 0;
+}
+.rules-lock {
+  display: inline-grid;
+  place-items: center;
+  padding: 4px;
+  color: var(--text-3);
 }
 .rules {
   width: 100%;
@@ -4733,7 +4993,7 @@ details.fold--flat > .fold-body {
   text-align: left;
 }
 .rules td {
-  padding: 6px 8px;
+  padding: 6px;
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
 }
@@ -4751,14 +5011,21 @@ details.fold--flat > .fold-body {
   display: flex;
   gap: var(--sp-2);
 }
-.rules-dragging {
+/* a row being dragged, and where it would land (dom.ts sortable) */
+.dragging {
   opacity: 0.4;
 }
-.rules-before td {
+.drop-before td {
   box-shadow: inset 0 2px 0 var(--accent-solid);
 }
-.rules-after td {
+.drop-after td {
   box-shadow: inset 0 -2px 0 var(--accent-solid);
+}
+li.drop-before {
+  box-shadow: 0 -4px 0 -1px var(--accent-solid);
+}
+li.drop-after {
+  box-shadow: 0 4px 0 -1px var(--accent-solid);
 }
 .rules-add {
   padding: 10px;
@@ -4993,6 +5260,24 @@ label.node {
 }
 .exit-empty {
   margin: 4px 12px 8px;
+}
+/* the button that adds a group, under the groups of the list */
+.exit-list-add {
+  padding: 0 4px;
+}
+.exit-warn--danger {
+  color: var(--danger-text);
+}
+.member-kind {
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  font-weight: 400;
+}
+.hop-row--active {
+  border-color: var(--accent);
+}
+.hop-row .grip {
+  margin: -4px 0;
 }
 .detail-used {
   margin: -4px 0 0;

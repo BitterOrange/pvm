@@ -1,7 +1,7 @@
 // One VM's page: its state at a glance and, in tabs, its snapshot, port
 // maps, mounts, programs and the settings that need a stop.
 
-import { backend, errorText, type AppConfig, type CatalogApp, type Disk, type Mount, type PortMap, type QEMUBuild, type Snapshot, type Task, type VM } from "./api";
+import { backend, errorText, type AppConfig, type CatalogApp, type Disk, type Mount, type PortMap, type QEMUBuild, type Snapshot, type Task, type VM, type VMAppStatus } from "./api";
 import {
   badge,
   banner,
@@ -22,11 +22,13 @@ import {
   select,
   setFieldError,
   since,
+  tag,
   type Child,
 } from "./dom";
 import { t } from "./i18n";
 import { icon, type IconName } from "./icons";
 import { appIcon, appMenu, entryOf, launch, readIcons, iconsOf, uninstallDialog } from "./apps";
+import { originName } from "./plugins";
 import { act, actStart, appSettingsVersion, busy, data, memory, nav } from "./store";
 import {
   appSettingsForm,
@@ -42,6 +44,7 @@ import {
   powerMark,
   qemuName,
   recoveryOf,
+  readiness,
   recreateDialog,
   resizeDialog,
   saveAppSettings,
@@ -67,10 +70,12 @@ interface Detail {
   ports?: PortMap[];
   mounts?: Mount[];
   apps?: CatalogApp[];
+  // statuses say how each app was installed and whether it can upgrade
+  statuses?: VMAppStatus[];
   builds?: QEMUBuild[];
   // disk is read from the guest, so only while the VM runs
   disk?: Disk;
-  errors: Partial<Record<"snapshot" | "ports" | "mounts" | "apps" | "builds" | "disk", string>>;
+  errors: Partial<Record<"snapshot" | "ports" | "mounts" | "apps" | "statuses" | "builds" | "disk", string>>;
 }
 let detail: Detail = { vm: "", errors: {} };
 
@@ -83,6 +88,7 @@ async function load(name: string): Promise<void> {
     read("ports", () => backend().Ports(name), (v) => (d.ports = v)),
     read("mounts", () => backend().Mounts(name), (v) => (d.mounts = v)),
     read("apps", () => backend().InstalledApps(name), (v) => (d.apps = v)),
+    read("statuses", () => backend().VMInstalledApps(name), (v) => (d.statuses = v)),
     read("builds", () => backend().QEMUBuilds(), (v) => (d.builds = v)),
   ]);
   if (nav.vm === name) {
@@ -701,18 +707,46 @@ function appSettings(vm: VM): HTMLElement {
   return appSet.box;
 }
 
+// upgrade upgrades ids in vm, or all its apps. A stopped VM starts first
+// once the user agrees; one that starts is waited for.
+function upgrade(vm: VM, ids: string[], all: boolean, name: string): void {
+  const go = (start: boolean): void =>
+    void (start ? actStart(vm.name, () => backend().UpgradeApps(vm.name, ids, all, true)) : act(["vm:" + vm.name], () => backend().UpgradeApps(vm.name, ids, all, false))).then(reload);
+  const need = readiness(vm);
+  if (need !== "start") {
+    go(need === "wait");
+    return;
+  }
+  dialog({
+    title: t.vms.startTitle(mono(vm.name)),
+    content: [h("p", null, ...(all ? t.vm.upgradeStartAll(strong(vm.name)) : t.vm.upgradeStart(strong(vm.name), name))), h("p", { class: "hint" }, t.vm.upgradeStartNote)],
+    submit: t.vm.upgradeStartSubmit,
+    submitIcon: "play",
+    narrow: true,
+    onSubmit: () => go(true),
+  });
+}
+
 function appsTab(vm: VM): Child[] {
   const apps = detail.apps;
   const working = busy.has("vm:" + vm.name);
   // graphical programs first, as the Apps page shows only those
   const list = (apps ?? []).map((app) => ({ app, entry: entryOf(vm.name, app) })).sort((a, b) => Number(b.app.window) - Number(a.app.window));
   readIcons(list.map((x) => x.entry));
+  const statusOf = (id: string): VMAppStatus | undefined => detail.statuses?.find((s) => s.id === id);
+  const upgradable = list.some(({ app }) => statusOf(app.id)?.can_upgrade);
   return [
     h(
       "div",
       { class: "block-head" },
       h("h2", { class: "h2" }, t.vm.installed),
-      button(t.vms.install, () => installDialog(vm), { size: "sm", icon: "download", disabled: vm.state !== "ready", key: "vmpage:install" }),
+      h(
+        "div",
+        { class: "row-gap" },
+        upgradable &&
+          button(t.vm.upgradeAll, () => upgrade(vm, [], true, ""), { size: "sm", icon: "refresh", disabled: working, label: t.vm.upgradeAllOf(vm.name), key: "vmpage:upgrade-all" }),
+        button(t.vms.install, () => installDialog(vm), { size: "sm", icon: "download", disabled: vm.state !== "ready", key: "vmpage:install" }),
+      ),
     ),
     detail.errors.apps && banner(t.vm.readError, detail.errors.apps),
     !apps && !detail.errors.apps && loading(),
@@ -722,14 +756,30 @@ function appsTab(vm: VM): Child[] {
             "div",
             { class: "list" },
             ...list.map(({ app, entry }) => {
+              const st = statusOf(app.id);
+              const versions = st ? t.vm.versions(st.app_version, st.plugin_version) : "";
               const el = h(
                 "div",
                 { class: "li" },
                 appIcon(entry, "sm"),
-                h("div", { class: "grow" }, h("div", { class: "li-name", lang: "en" }, app.name), h("div", { class: "li-sub" }, app.window ? t.vm.graphical : t.vm.commandLine)),
+                h(
+                  "div",
+                  { class: "grow" },
+                  h("div", { class: "li-name" }, h("span", { lang: "en" }, app.name), st && st.origin !== "" && tag(originName(st.origin))),
+                  h("div", { class: "li-sub" }, app.window ? t.vm.graphical : t.vm.commandLine, versions !== "" && " · " + versions),
+                  st?.needs_migration && h("div", { class: "li-sub li-sub--warn" }, icon("warning", "sm"), " ", t.vm.migrate(app.name)),
+                ),
                 h(
                   "div",
                   { class: "row-gap" },
+                  st?.can_upgrade &&
+                    button(t.vm.upgrade, () => upgrade(vm, [app.id], false, app.name), {
+                      size: "sm",
+                      kind: st.needs_migration ? "primary" : undefined,
+                      disabled: working,
+                      label: t.vm.upgradeOf(app.name),
+                      key: "vmpage:upgrade:" + app.id,
+                    }),
                   app.window && button(t.vm.open, () => launch(entry), { size: "sm", disabled: working, key: "vmpage:open:" + app.id }),
                   app.window && moreButton(t.common.moreFor(app.name), appMenu(entry, "vm"), { key: "vmpage:app-more:" + app.id }),
                   !app.window &&

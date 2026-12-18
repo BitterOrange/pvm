@@ -1,13 +1,14 @@
-import { backend, type CatalogApp, type CreateRequest, errorText, type Image, type QEMUBuild, type Task } from "./api";
-import { banner, button, callout, command, field, focusKey, fold, h, input, mono, redraw, select, type Child } from "./dom";
+import { backend, type AppPlugin, type CatalogApp, type CreateRequest, errorText, type Image, type QEMUBuild, type Task } from "./api";
+import { banner, button, callout, command, field, focusKey, fold, h, input, mono, optionNodes, redraw, select, type Child, type OptionGroup } from "./dom";
 import { folded, settingsGuide, startConfig } from "./guide";
 import { onLanguage, t } from "./i18n";
 import { icon } from "./icons";
 import { cpuControl, sizeControl } from "./resources";
+import * as jobs from "./jobs";
 import { stepTree, type Tree } from "./progress";
-import { actStart, createForm, data, nav, onChange, refresh, toast } from "./store";
+import { actStart, busy, createForm, data, nav, onChange, refresh, toast } from "./store";
 import * as tasks from "./tasks";
-import { appSettingsForm, configFlags, exitChoices, newAppConfig, qemuControls, stageBars } from "./vms";
+import { appSettingsForm, choicesIn, configFlags, newAppConfig, qemuControls, recommendations, routeChoices, stageBars } from "./vms";
 
 // The CLI's rules: vm.ValidateName and the user rule of vm.ValidateSpec.
 const nameRule = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/;
@@ -72,6 +73,8 @@ const preview = h("div", { class: "cmd-list" });
 
 let images: Image[] = [];
 let catalog: CatalogApp[] | null = null;
+// plugins say which App settings their apps want
+let plugins: AppPlugin[] = [];
 let programBoxes: HTMLInputElement[] = [];
 // the default exit when it names an exit that was removed
 let goneExit = "";
@@ -146,9 +149,10 @@ function showImageNote(): void {
 }
 image.addEventListener("change", showImageNote);
 
-function setOptions(el: HTMLSelectElement, options: { value: string; label: string }[], fallback: string): void {
+function setOptions(el: HTMLSelectElement, groups: OptionGroup[], fallback: string): void {
   const before = el.value;
-  el.replaceChildren(...options.map((o) => h("option", { value: o.value }, o.label)));
+  const options = choicesIn(groups);
+  el.replaceChildren(...optionNodes(groups));
   const want = asked.get(el);
   if (want !== undefined) {
     el.value = want;
@@ -164,7 +168,7 @@ function setOptions(el: HTMLSelectElement, options: { value: string; label: stri
 function fillImages(): void {
   setOptions(
     image,
-    images.map((i) => ({ value: i.spec, label: i.golden ? i.spec : t.create.notPrepared(i.spec) })),
+    [{ label: "", options: images.map((i) => ({ value: i.spec, label: i.golden ? i.spec : t.create.notPrepared(i.spec) })) }],
     image.value !== "" ? image.value : (images.find((i) => i.golden)?.spec ?? ""),
   );
   showImageNote();
@@ -201,10 +205,11 @@ function fillPrograms(): void {
 
 // tellPicked tells the guide which graphical programs are ticked: they
 // are what its hint about the keyring, the clipboard and, for a browser,
-// passkeys is for.
+// passkeys is for. What the plugins of the programs recommend comes first.
 function tellPicked(): void {
   const ticked = new Set(programBoxes.filter((b) => b.checked).map((b) => b.value));
   guide.picked((catalog ?? []).filter((app) => app.window && ticked.has(app.id)));
+  guide.recommend(recommendations(plugins.filter((p) => ticked.has(p.id))));
 }
 programs.addEventListener("change", tellPicked);
 
@@ -259,10 +264,10 @@ export function enter(): void {
     disk.set(typed.has(disk.range) ? disk.value() : d.disk_gb, diskMost);
     cpus.set(typed.has(cpus.range) ? cpus.value() : d.cpus);
     fitRender();
-    const choices = exitChoices(true);
+    const choices = routeChoices({ follow: true });
     // a new VM follows the default exit unless another is picked
     setOptions(exit, choices, "default");
-    goneExit = d.exit === "" || choices.some((c) => c.value === d.exit) ? "" : d.exit;
+    goneExit = d.exit === "" || choicesIn(choices).some((c) => c.value === d.exit) ? "" : d.exit;
     showExitWarning();
     showPreview();
   }, failed("defaultsError"));
@@ -270,6 +275,14 @@ export function enter(): void {
     catalog = list;
     fillPrograms();
   }, failed("catalogError"));
+  // without them the guide only guesses
+  b.AppPlugins().then(
+    (list) => {
+      plugins = list;
+      tellPicked();
+    },
+    () => {},
+  );
   // without the list the VM follows the default build, as pvm create does
   b.QEMUBuilds().then(
     (list) => {
@@ -357,7 +370,7 @@ function prefill(r: CreateRequest): void {
   disk.set(r.disk_gb, diskMost);
   asked.set(image, r.image);
   asked.set(exit, r.exit === "" ? "default" : r.exit);
-  setOptions(exit, exitChoices(true), "default");
+  setOptions(exit, routeChoices({ follow: true }), "default");
   qemu.load(data.qemuBuilds ?? [], r.qemu === "" ? "default" : r.qemu);
   fields.forEach((el) => typed.add(el));
   // the VM's settings, with pvm's default where it has none
@@ -485,7 +498,7 @@ function label(): void {
   qemu.label();
   fillImages();
   const chosen = exit.value;
-  exit.replaceChildren(...exitChoices(true).map((o) => h("option", { value: o.value }, o.label)));
+  exit.replaceChildren(...optionNodes(routeChoices({ follow: true })));
   exit.value = chosen;
   fillPrograms();
   showProblem();
@@ -529,6 +542,9 @@ interface Run {
 // listed is true while the VM list has vm, which may have been deleted
 // since its create failed. Until the list is read it is taken to be there.
 const listed = (vm: string): boolean => data.vms?.some((v) => v.name === vm) ?? true;
+
+// resumable is true while the daemon keeps vm's create, stopped.
+const resumable = (vm: string): boolean => (data.createJobs ?? []).some((j) => j.name === vm && j.status !== "running");
 
 // pvm bakes the prepared image in a build VM and keeps it when a step in
 // there fails, so the next create goes on from it. Its steps are under
@@ -586,7 +602,10 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
   const phase = () => (ended === 0 ? (task ? "running" : "starting") : task?.ok ? "success" : "failed");
   // What a failed create can do, by what the backend says of the VM: run
   // again while it does not exist, or go to its page while it is there.
-  const after = (): "retry" | "exists" | "" => (phase() !== "failed" ? "" : task?.can_retry_create ? "retry" : task?.vm_created && listed(r.name) ? "exists" : "");
+  // a create the daemon kept goes on from where it failed; otherwise one
+  // that made no VM runs again, and one that did leads to the VM
+  const after = (): "resume" | "retry" | "exists" | "" =>
+    phase() !== "failed" ? "" : resumable(r.name) ? "resume" : task?.can_retry_create ? "retry" : task?.vm_created && listed(r.name) ? "exists" : "";
   const strong = () => h("strong", { lang: "en" }, r.name);
 
   const showOutput = (on: boolean) => {
@@ -622,7 +641,10 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
     const where = p === "failed" && task ? tasks.failedStep(task) : "";
     const next = after();
     const rest = task?.remaining ?? [];
-    redraw(actions, [p, outputOpen, task?.error, where, next, task?.failed_step, rest], () => [
+    const working = p === "running" || p === "starting";
+    const cancelling = busy.has("job:" + r.name);
+    const made = task?.vm_created === true && listed(r.name);
+    redraw(actions, [p, outputOpen, task?.error, where, next, task?.failed_step, rest, cancelling, made], () => [
       // why it failed, what that leaves to do, and the commands that did not run
       p === "failed" &&
         h(
@@ -638,12 +660,13 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
               h("span", { class: "mono", lang: "en" }, task?.error ?? ""),
             ),
           ),
+          next === "resume" && h("p", { class: "hint" }, ...t.jobs.resumeNote(strong())),
           next === "retry" && h("p", { class: "hint" }, ...c.retryNote(strong()), inBake(task?.failed_step ?? "") && t.common.gap + c.retryResumes),
           next === "exists" && h("p", { class: "hint" }, ...c.existsNote(strong())),
           // a create that was stopped before pvm said whether the VM exists
           next === "" && !task?.vm_created && h("p", { class: "hint" }, ...c.notUndone(strong())),
           // a retry runs them, so they are not for the user to run
-          rest.length > 0 && h("p", { class: "hint" }, next === "retry" ? c.retrySteps : t.common.notRunSteps),
+          rest.length > 0 && h("p", { class: "hint" }, next === "resume" ? t.jobs.resumeSteps : next === "retry" ? c.retrySteps : t.common.notRunSteps),
           rest.length > 0 && h("div", { class: "cmd-list" }, ...rest.map(command)),
         ),
       h(
@@ -652,9 +675,12 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
         p === "success" && button(c.openVM(r.name), () => nav.go("vm", r.name), { kind: "primary" }),
         p === "success" && button(c.toApps, () => nav.go("apps")),
         p === "success" && button(c.another, () => back(true), { kind: "ghost" }),
+        next === "resume" && button(t.jobs.resume, () => void create(r, false, true), { kind: "primary", icon: "play", label: t.jobs.resumeOf(r.name), key: "create:resume" }),
+        next === "resume" && made && button(c.openVM(r.name), () => nav.go("vm", r.name), { icon: "server", key: "create:open" }),
         next === "retry" && button(t.common.retry, () => void create(r), { kind: "primary", icon: "refresh", label: c.retryOf(r.name), key: "create:retry" }),
         next === "exists" && button(c.openVM(r.name), () => nav.go("vm", r.name), { kind: "primary", icon: "server", key: "create:open" }),
         p === "failed" && button(c.back, () => back(false), { kind: next === "" ? "primary" : undefined, key: "create:back" }),
+        working && button(t.jobs.cancel, () => jobs.cancelRunning(r.name), { kind: "ghost", disabled: cancelling, label: t.jobs.cancelOf(r.name), key: "create:cancel" }),
         button(
           outputOpen ? c.hideOutput : c.showOutputs,
           () => {
@@ -863,14 +889,15 @@ function back(reset: boolean): void {
 }
 
 // create runs r and shows it. reveal opens the task drawer at the new
-// task, as when it was asked for from there.
-async function create(r: CreateRequest, reveal = false): Promise<void> {
+// task, as when it was asked for from there. resuming goes on with the
+// create the daemon kept, from where it failed.
+async function create(r: CreateRequest, reveal = false, resuming = false): Promise<void> {
   current?.stop();
   const mine = { request: r, task: 0 };
   kept.set(r.name, mine);
   // an earlier failure of this name cannot be run again beside this one
   tasks.offersChanged();
-  const view = newRun(r, images.some((i) => i.spec === r.image && !i.golden));
+  const view = newRun(r, !resuming && images.some((i) => i.spec === r.image && !i.golden));
   current = view;
   showRun(true);
   // An action learns its task only when it ends; the steps show while
@@ -883,7 +910,7 @@ async function create(r: CreateRequest, reveal = false): Promise<void> {
     }
   });
 
-  const { task, error } = await actStart(r.name, () => backend().CreateVM(r), true);
+  const { task, error } = await actStart(r.name, () => (resuming ? backend().ResumeCreateVM(r.name) : backend().CreateVM(r)), true);
   cancel();
   // the request is done with once the VM is there, or when nothing ran
   if ((task?.ok || error !== undefined) && kept.get(r.name) === mine) {
@@ -923,13 +950,13 @@ function offer(task: Task): tasks.CreateOffer | null {
     return null;
   }
   const mine = [...kept.values()].find((k) => k.task === task.id);
-  // CreateVM titles its task with the name
-  const vm = mine?.request.name ?? (task.title.startsWith("Create ") ? task.title.slice("Create ".length) : "");
+  const vm = mine?.request.name ?? tasks.createName(task);
   if (vm === "") {
     return null;
   }
   return {
     vm,
+    resume: resumable(vm) ? () => jobs.resume(vm) : undefined,
     retry: task.can_retry_create && mine ? () => void create(mine.request, true) : undefined,
     resumes: inBake(task.failed_step),
     open: task.vm_created && listed(vm)
@@ -943,10 +970,11 @@ function offer(task: Task): tasks.CreateOffer | null {
 tasks.failedCreate.offer = offer;
 createForm.prefill = prefill;
 
-// A failed create leads to its VM only while the VM is there.
+// A failed create leads to its VM only while the VM is there, and goes
+// on only while the daemon keeps it.
 let names = "";
 onChange(() => {
-  const now = (data.vms ?? []).map((v) => v.name).join(" ");
+  const now = (data.vms ?? []).map((v) => v.name).join(" ") + "|" + (data.createJobs ?? []).map((j) => j.name + ":" + j.status).join(" ");
   if (now !== names) {
     names = now;
     tasks.offersChanged();

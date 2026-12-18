@@ -9,7 +9,7 @@ import type { AppConfig, CatalogApp } from "./api";
 import { badge, button, callout, fold, h, redraw } from "./dom";
 import { t } from "./i18n";
 import { icon, type IconName } from "./icons";
-import { newAppConfig, type AppSettingsForm, type Setting } from "./vms";
+import { newAppConfig, recommendList, type AppSettingsForm, type Recommendation, type Setting } from "./vms";
 
 // The settings the guide shows one by one.
 const guided = ["clipboard", "drop", "notifications", "audio", "keyring", "passkeys"] as const;
@@ -66,6 +66,8 @@ export interface Guide {
   sync(): void;
   // picked gives the graphical programs ticked for the new VM.
   picked(apps: CatalogApp[]): void;
+  // recommend gives what the plugins of the programs ticked recommend.
+  recommend(list: Recommendation[]): void;
   // more opens or shuts the settings of display and performance.
   more(open: boolean): void;
 }
@@ -80,8 +82,10 @@ export function settingsGuide(form: AppSettingsForm, key: string): Guide {
   // the names of the graphical programs ticked, and of the browsers among them
   let programs: string[] = [];
   let browsing: string[] = [];
+  // what the plugins of the programs ticked recommend
+  let recs: Recommendation[] = [];
   // the settings whose hint the user chose to leave as they are
-  const kept = new Set<Guided>();
+  const kept = new Set<Setting>();
   let radios: { setting: Guided; value: string; el: HTMLInputElement }[] = [];
   let ways: { mode: Mode; el: HTMLButtonElement }[] = [];
 
@@ -129,14 +133,30 @@ export function settingsGuide(form: AppSettingsForm, key: string): Guide {
     own = values();
   }
 
+  // takeAll takes what the plugins recommend; the choices may amount to a
+  // way to work, or else are the user's own.
+  function takeAll(list: Recommendation[]): void {
+    list.forEach((r) => form.set(r.setting, r.value));
+    const v = values();
+    mode = presetOf(v);
+    if (mode === "custom") {
+      own = v;
+    }
+    draw();
+    fromHint();
+    tell();
+  }
+
   function drawHint(v: Values): void {
     const g = t.create.guide;
     // a graphical program wants the keyring to stay signed in and the
     // clipboard to be of use; a browser, passkeys for the sites that ask
     const wanted: Missed[] = [...(programs.length === 0 ? [] : (["keyring", "clipboard"] as const)), ...(browsing.length === 0 ? [] : (["passkeys"] as const))];
-    const missed = wanted.filter((k) => v[k] === "off" && !kept.has(k));
-    redraw(hintBox, [programs, browsing, missed], () => {
-      if (missed.length === 0) {
+    // a plugin's word on a setting stands in for the guide's guess
+    const missed = wanted.filter((k) => v[k] === "off" && !kept.has(k) && !recs.some((r) => r.setting === k));
+    const open = recs.filter((r) => form.value(r.setting) !== r.value && !kept.has(r.setting));
+    redraw(hintBox, [programs, browsing, missed, open], () => {
+      if (missed.length === 0 && open.length === 0) {
         return [];
       }
       const words: Record<Missed, [string, string]> = {
@@ -159,12 +179,15 @@ export function settingsGuide(form: AppSettingsForm, key: string): Guide {
         callout(
           "info",
           "note",
-          h("p", null, g.picked(programs)),
-          h("ul", null, ...missed.map(line)),
+          open.length > 0 && h("p", null, t.recommend.lead([...new Set(open.flatMap((r) => r.apps))].join(t.exits.listSep))),
+          open.length > 0 && recommendList(open),
+          open.length > 0 && h("div", { class: "row-gap" }, button(t.recommend.apply, () => takeAll(open), { size: "sm", key: key + ":recommend" })),
+          missed.length > 0 && h("p", null, g.picked(programs)),
+          missed.length > 0 && h("ul", null, ...missed.map(line)),
           button(
             g.keep,
             () => {
-              missed.forEach((k) => kept.add(k));
+              [...missed, ...open.map((r) => r.setting)].forEach((k) => kept.add(k));
               draw();
               fromHint();
             },
@@ -173,7 +196,7 @@ export function settingsGuide(form: AppSettingsForm, key: string): Guide {
         ),
       ];
     });
-    hintBox.hidden = missed.length === 0;
+    hintBox.hidden = missed.length === 0 && open.length === 0;
   }
 
   function draw(): void {
@@ -317,6 +340,10 @@ export function settingsGuide(form: AppSettingsForm, key: string): Guide {
     picked(apps) {
       programs = apps.map((app) => app.name);
       browsing = apps.filter((app) => browsers.has(app.id)).map((app) => app.name);
+      draw();
+    },
+    recommend(list) {
+      recs = list;
       draw();
     },
     more(open) {
