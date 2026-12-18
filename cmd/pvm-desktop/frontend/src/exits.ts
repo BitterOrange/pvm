@@ -8,6 +8,7 @@ import {
   command,
   contextMenu,
   dialog,
+  empty,
   field,
   groupedSelect,
   h,
@@ -452,16 +453,17 @@ function nodeStep(): void {
 
 /* ---- the dialogs of one exit ---- */
 
+// exitUsers are what route through name: the VMs, the legacy rules, the
+// rule groups' rules and the exit groups. direct and noexit name no exit,
+// so their rules are left out.
 function exitUsers(name: string) {
   const vms = (data.vms ?? []).filter((vm) => vm.exit === name);
-  // the backend says "domain-suffix example.com" for a global rule and
-  // "work: domain-suffix example.com" for a rule group's
-  const lines = data.exits?.find((e) => e.name === name)?.rules ?? [];
+  const real = !isBuiltin(name);
   return {
     vms,
     own: vms.filter((vm) => vm.exit_own),
-    patterns: lines.filter((r) => !r.includes(": ")).map((r) => r.slice(r.indexOf(" ") + 1)),
-    groupRules: lines.filter((r) => r.includes(": ")),
+    legacy: real ? rules.legacyRefs(name).map((r) => r.pattern) : [],
+    ruleRefs: real ? groups.ruleRefs(name) : [],
     memberOf: (data.exitGroups ?? []).filter((g) => g.members.includes(name)).map((g) => g.name),
   };
 }
@@ -472,11 +474,11 @@ function usedText(name: string): string {
   if (u.vms.length > 0) {
     parts.push(t.exits.usedVMs(u.vms.map((vm) => vm.name + (vm.exit_own ? "" : t.exits.followsDefault)).join(t.exits.listSep)));
   }
-  if (u.patterns.length > 0) {
-    parts.push(t.exits.usedRules(u.patterns.join(t.exits.listSep)));
+  if (u.legacy.length > 0) {
+    parts.push(t.exits.usedRules(u.legacy.join(t.exits.listSep)));
   }
-  if (u.groupRules.length > 0) {
-    parts.push(t.exits.usedRuleGroups(groups.byRuleGroup(u.groupRules)));
+  if (u.ruleRefs.length > 0) {
+    parts.push(t.exits.usedRuleGroups(groups.byRuleGroup(u.ruleRefs)));
   }
   if (u.memberOf.length > 0) {
     parts.push(t.exits.usedGroups(u.memberOf.join(t.exits.listSep)));
@@ -484,7 +486,8 @@ function usedText(name: string): string {
   return parts.length > 0 ? parts.join(t.exits.usedSep) : t.exits.notUsed;
 }
 
-// removeCommands is what RemoveExit runs, as the backend lists it.
+// removeCommands is what RemoveExit runs, as the backend lists it: the
+// routes and the rule groups' rules move to to, then the exit goes.
 function removeCommands(name: string, to: string): string[] {
   const out: string[] = [];
   if (to !== "") {
@@ -492,10 +495,8 @@ function removeCommands(name: string, to: string): string[] {
       out.push("pvm route default --via " + to);
     }
     exitUsers(name).own.forEach((vm) => out.push("pvm route " + vm.name + " --via " + to));
-    const was = rules.saved();
-    if (was) {
-      const want = was.map((r) => (r.action === "proxy" && r.exit === name ? (to === "direct" ? { ...r, action: "direct" as const, exit: "" } : { ...r, exit: to }) : r));
-      out.push(...rules.commands(was, want));
+    for (const rg of data.routeGroups ?? []) {
+      out.push(...rules.groupCommands(rg.name, rg.rules, groups.moveRules(rg.rules, name, to)));
     }
   }
   out.push("pvm exit rm " + name);
@@ -505,38 +506,51 @@ function removeCommands(name: string, to: string): string[] {
 function removeDialog(exit: Exit): void {
   const u = exitUsers(exit.name);
   const isDefault = data.defaultExit === exit.name;
-  const used = isDefault || u.own.length > 0 || u.patterns.length > 0;
-  // pvm refuses to delete an exit a group still has, and the removal
-  // leaves the rules of the rule groups as they are
-  const blocked = u.memberOf.length > 0 || u.groupRules.length > 0;
-  // a global rule cannot send traffic to a rule group
-  const to = groupedSelect(routeChoices({ skip: exit.name, ruleGroups: u.patterns.length === 0 }), "noexit");
+  const ruled = u.ruleRefs.length > 0;
+  const used = isDefault || u.own.length > 0 || ruled;
+  // pvm refuses, before it changes anything, while an exit group has the
+  // exit or a legacy rule names it
+  const blocked = u.memberOf.length > 0 || u.legacy.length > 0;
+  // a rule cannot send traffic to a rule group
+  const to = groupedSelect(routeChoices({ skip: exit.name, ruleGroups: !ruled }), "noexit");
   const restarting = u.own.filter((vm) => vm.state === "ready" || vm.state === "starting").map((vm) => vm.name);
   const cmds = h("div", { class: "cmd-list" });
+  const direct = groups.directNote(to);
   const show = () => cmds.replaceChildren(...removeCommands(exit.name, used ? to.value : "").map(command));
   to.addEventListener("change", show);
   show();
   const what =
     exit.kind === "agent" ? t.exits.removeAgent(exit.server.replace(/:\d+$/, "")) : exit.kind === "warp" ? t.exits.removeWarp : exit.subscription ? t.exits.removeSub : t.exits.removeFile;
+  const open = (go: () => void) => () => {
+    d.close();
+    go();
+  };
   const content: Child[] = [
     h("p", null, what),
-    u.memberOf.length > 0 && callout("warn", "alert", t.exits.memberOf(u.memberOf.join(t.exits.listSep))),
-    u.groupRules.length > 0 && callout("warn", "alert", t.exits.ruleGroupRefs(groups.byRuleGroup(u.groupRules))),
+    u.memberOf.length > 0 &&
+      callout(
+        "warn",
+        "alert",
+        h("p", null, t.exits.memberOf(u.memberOf.join(t.exits.listSep))),
+        h("div", { class: "row-gap" }, ...u.memberOf.map((g) => button(t.exits.openGroup(g), open(() => pageNav.pick(g)), { size: "sm" }))),
+      ),
+    u.legacy.length > 0 && callout("warn", "alert", h("p", null, t.legacy.refs(u.legacy.join(t.exits.listSep))), button(t.legacy.show, open(pageNav.rules), { size: "sm" })),
   ];
   if (blocked) {
     content.push(h("p", { class: "hint" }, usedText(exit.name)));
   } else if (used) {
     content.push(
-      u.vms.length + u.patterns.length > 0 && h("p", null, usedText(exit.name)),
+      (u.vms.length > 0 || ruled) && h("p", null, usedText(exit.name)),
       isDefault && h("p", null, t.exits.isDefault),
-      field(t.exits.moveTo, to, t.exits.moveHint, u.patterns.length > 0 && t.common.gap + t.routes.noRuleGroups),
+      field(t.exits.moveTo, to, t.exits.moveHint, ruled && t.common.gap + t.routes.noRuleGroups),
+      direct,
       restarting.length > 0 && callout("warn", "note", t.exits.restarts(restarting.join(t.exits.listSep))),
       cmds,
     );
   } else {
     content.push(h("p", { class: "hint" }, t.exits.noUsers), cmds);
   }
-  dialog({
+  const d = dialog({
     title: t.exits.removeTitle(mono(exit.name)),
     content,
     submit: t.exits.removeSubmit(exit.name),
@@ -663,7 +677,7 @@ function setOptions(exit: Exit, o: Partial<ExitOptions>): void {
 /* ---- the page ---- */
 
 // selected is the exit or exit group the detail shows on the Exits tab,
-// ruleSel the rule group on the Routing tab, "" for the global rules;
+// ruleSel the rule group on the Routing tab, "" for the legacy rules;
 // view is the tab of the page.
 let selected = "";
 let ruleSel = "";
@@ -803,9 +817,10 @@ function exitSub(e: Exit): HTMLElement {
 }
 
 // entry is a route in the list: on the Exits tab an exit, an exit group
-// or a built-in route, on the Routing tab the global rules or a rule
-// group. name is busy while an action on it runs.
-function entry(name: string, glyph: IconName, title: string, sub: Child, mark: Child, current: boolean, pick: () => void): HTMLElement {
+// or a built-in route, on the Routing tab the legacy rules or a rule
+// group. name is busy while an action on it runs. A title that is a
+// string is a name.
+function entry(name: string, glyph: IconName, title: Child, sub: Child, mark: Child, current: boolean, pick: () => void): HTMLElement {
   const working = busy.has("exit:" + name);
   return h(
     "button",
@@ -825,7 +840,7 @@ function entry(name: string, glyph: IconName, title: string, sub: Child, mark: C
     h(
       "span",
       { class: "exit-words" },
-      h("span", { class: "exit-name" }, h("span", { lang: "en" }, title), data.defaultExit === name && badge(t.common.isDefault, "accent"), mark),
+      h("span", { class: "exit-name" }, typeof title === "string" ? h("span", { lang: "en" }, title) : title, data.defaultExit === name && badge(t.common.isDefault, "accent"), mark),
       h("span", { class: "exit-sub" }, sub),
     ),
   );
@@ -1394,8 +1409,8 @@ const divider = h("div", {
 });
 split.append(list, divider, detailBox);
 
-// pageNav is what the group dialogs ask of the page: to show a route, or
-// the global rules.
+// pageNav is what the dialogs ask of the page: to show a route, or the
+// legacy rules.
 const pageNav: groups.Page = {
   pick(name) {
     if ((data.routeGroups ?? []).some((g) => g.name === name)) {
@@ -1417,7 +1432,6 @@ const pageNav: groups.Page = {
 };
 
 export function enter(): void {
-  rules.enter();
   groups.enter();
   pools.clear();
 }
@@ -1499,16 +1513,23 @@ function exitsTab(all: Exit[], def: string | null): void {
   });
 }
 
-// rulesTab draws the list and the detail of the Routing tab: the global
-// rules and the rule groups, each with the tester under its rules.
+// rulesTab draws the list and the detail of the Routing tab: the rule
+// groups, and the legacy rules while there are some, each with the tester
+// under its rules. ruleSel "" is the legacy rules, or with none the
+// first rule group.
 function rulesTab(): void {
   const rg = data.routeGroups ?? [];
+  const old = rules.legacy();
   const working = (name: string): boolean => busy.has("exit:" + name);
   if (ruleSel !== "" && !rg.some((g) => g.name === ruleSel)) {
     ruleSel = "";
   }
-  redraw(list, ["rules", rg, ruleSel, rules.count(), data.defaultExit, rg.map((g) => g.name).filter(working)], () => [
-    entry("__rules", "list", t.ruleGroups.global, t.ruleGroups.globalSub(rules.count()), null, ruleSel === "", () => (ruleSel = "")),
+  if (ruleSel === "" && old.length === 0 && rg.length > 0) {
+    ruleSel = rg[0].name;
+  }
+  const oldMark = h("span", { class: "exit-warn", role: "img", "aria-label": t.legacy.mark, "data-tip": t.legacy.mark }, icon("warning", "sm"));
+  redraw(list, ["rules", rg, ruleSel, old.length, data.defaultExit, [...rg.map((g) => g.name), "__legacy"].filter(working)], () => [
+    old.length > 0 && entry("__legacy", "list", h("span", null, t.legacy.title), t.legacy.sub(old.length), oldMark, ruleSel === "", () => (ruleSel = "")),
     h("div", { class: "exit-group" }, t.ruleGroups.listTitle),
     rg.length === 0 && h("p", { class: "hint exit-empty" }, t.ruleGroups.empty),
     ...rg.map((g) =>
@@ -1525,9 +1546,14 @@ function rulesTab(): void {
   if (group) {
     groups.editorOf(group.name).render();
     refill(detailBox, ["rule group", group.name, group.default, working(group.name), groups.ruleGroupUsed(group)], () => [...groups.ruleGroupDetail(group), tester]);
+  } else if (old.length > 0) {
+    const named = [(data.exits ?? []).map((e) => e.name), (data.exitGroups ?? []).map((g) => g.name)];
+    refill(detailBox, ["legacy rules", old, named, working("__legacy")], () => [...rules.legacyDetail(), tester]);
   } else {
-    const global = rules.render();
-    refill(detailBox, ["global rules"], () => [global, tester]);
+    refill(detailBox, ["no rule groups"], () => [
+      empty("rows", t.ruleGroups.emptyTitle, t.ruleGroups.emptyText, button(t.ruleGroups.add, () => groups.newRuleGroupDialog(pageNav), { kind: "primary", icon: "plus", key: "rules:new-group" })),
+      tester,
+    ]);
   }
 }
 
@@ -1588,7 +1614,7 @@ export function render(): HTMLElement {
       },
       label,
     );
-  const ruleTotal = rules.count() + (data.routeGroups ?? []).reduce((n, g) => n + g.rules.length, 0);
+  const ruleTotal = rules.legacy().length + (data.routeGroups ?? []).reduce((n, g) => n + g.rules.length, 0);
   redraw(tabs, [view, all.length, ruleTotal], () => [
     h("div", { class: "seg", role: "group", "aria-label": t.exits.pageTabs }, tabButton("exits", t.exits.tabExits(all.length)), tabButton("rules", t.exits.tabRules(ruleTotal))),
     // only a narrow window shows it: there the detail takes the list's place

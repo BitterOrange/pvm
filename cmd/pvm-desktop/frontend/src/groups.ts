@@ -5,7 +5,7 @@
 
 import { backend, type ExitGroup, type RouteGroup, type RouteRule } from "./api";
 import { output, type Output } from "./diag";
-import { badge, button, callout, command, dialog, field, focusKey, groupedSelect, h, iconButton, input, mono, select, setFieldError, sortable, tag, type Child, type MenuItem } from "./dom";
+import { badge, button, callout, command, dialog, field, focusKey, groupedSelect, h, iconButton, input, mono, part, select, setFieldError, sortable, tag, type Child, type MenuItem } from "./dom";
 import { t } from "./i18n";
 import { icon } from "./icons";
 import * as rules from "./rules";
@@ -54,7 +54,7 @@ export interface Page {
   // pick shows a route: an exit group on the Exits tab, a rule group on
   // the Routing tab.
   pick(name: string): void;
-  // rules shows the global rules.
+  // rules shows the legacy global rules.
   rules(): void;
 }
 
@@ -77,26 +77,35 @@ const own = (name: string) => (data.vms ?? []).filter((vm) => vm.exit_own && vm.
 // restarting are the VMs of vms that restart when their route changes.
 const restarting = (vms: { name: string; state: string }[]): string[] => vms.filter((vm) => vm.state === "ready" || vm.state === "starting").map((vm) => vm.name);
 
-// byRuleGroup turns the backend's "group: type pattern" lines into one
-// part per rule group, such as work (example.com, 203.0.113.0/24).
-export function byRuleGroup(lines: string[]): string {
-  const groups = new Map<string, string[]>();
-  for (const line of lines) {
-    const at = line.indexOf(": ");
-    const rule = line.slice(at + 2);
-    groups.set(line.slice(0, at), [...(groups.get(line.slice(0, at)) ?? []), rule.slice(rule.indexOf(" ") + 1)]);
-  }
-  return listed([...groups].map(([group, patterns]) => t.exits.ruleGroupRules(group, listed(patterns))));
+// RuleRefs are the rule groups whose rules send traffic to a route, each
+// with the values those rules match.
+type RuleRefs = [group: string, patterns: string[]][];
+
+export function ruleRefs(name: string): RuleRefs {
+  return (data.routeGroups ?? []).flatMap((g): RuleRefs => {
+    const patterns = g.rules.filter((r) => r.action === "proxy" && r.exit === name).map((r) => (r.type === "any" ? "*" : r.pattern));
+    return patterns.length > 0 ? [[g.name, patterns]] : [];
+  });
 }
 
-// globalRefs are the patterns of the global rules that send traffic to
-// name, as far as the page has read them.
-export const globalRefs = (name: string): string[] => (rules.saved() ?? []).filter((r) => r.action === "proxy" && r.exit === name).map((r) => r.pattern);
+// byRuleGroup says refs one rule group at a time, such as
+// work (example.com, 203.0.113.0/24).
+export const byRuleGroup = (refs: RuleRefs): string => listed(refs.map(([group, patterns]) => t.exits.ruleGroupRules(group, listed(patterns))));
 
 // moveRules is rules with the traffic they send to name sent to to: a
 // rule cannot proxy to direct, so such a rule goes direct.
-function moveRules<R extends rules.Rule>(list: R[], name: string, to: string): R[] {
+export function moveRules(list: RouteRule[], name: string, to: string): RouteRule[] {
   return list.map((r) => (r.action === "proxy" && r.exit === name ? (to === "direct" ? { ...r, action: "direct", exit: "" } : { ...r, exit: to }) : r));
+}
+
+// directNote warns, while to chooses direct, that the traffic moved there
+// leaves through this computer's network.
+export function directNote(to: HTMLSelectElement): HTMLElement {
+  const note = h("div", { class: "slot" });
+  const show = (): void => part(note, to.value === "direct", () => [to.value === "direct" && callout("warn", "note", t.exits.toDirect)]);
+  to.addEventListener("change", show);
+  show();
+  return note;
 }
 
 // moveLines are the commands that move the default and the VMs' own
@@ -112,12 +121,13 @@ export function exitGroupUsed(g: ExitGroup): string {
   if (g.vms.length > 0) {
     parts.push(vmsLine(g.vms));
   }
-  const global = globalRefs(g.name);
-  if (global.length > 0) {
-    parts.push(t.exits.usedRules(listed(global)));
+  const legacy = rules.legacyRefs(g.name);
+  if (legacy.length > 0) {
+    parts.push(t.exits.usedRules(listed(legacy.map((r) => r.pattern))));
   }
-  if (g.rules.length > 0) {
-    parts.push(t.exits.usedRuleGroups(byRuleGroup(g.rules)));
+  const refs = ruleRefs(g.name);
+  if (refs.length > 0) {
+    parts.push(t.exits.usedRuleGroups(byRuleGroup(refs)));
   }
   return parts.length > 0 ? parts.join(t.exits.usedSep) : t.exits.notUsed;
 }
@@ -315,10 +325,11 @@ function removeExitGroupCommands(g: ExitGroup, to: string): string[] {
 }
 
 export function removeExitGroupDialog(g: ExitGroup, page: Page): void {
-  const global = globalRefs(g.name);
-  const used = g.default || own(g.name).length > 0 || g.rules.length > 0;
+  const legacy = rules.legacyRefs(g.name).map((r) => r.pattern);
+  const ruled = ruleRefs(g.name).length > 0;
+  const used = g.default || own(g.name).length > 0 || ruled;
   // a rule group's rule cannot send traffic to another rule group
-  const to = groupedSelect(routeChoices({ skip: g.name, ruleGroups: g.rules.length === 0 }), "noexit");
+  const to = groupedSelect(routeChoices({ skip: g.name, ruleGroups: !ruled }), "noexit");
   const cmds = h("div", { class: "cmd-list" });
   const show = (): void => cmds.replaceChildren(...removeExitGroupCommands(g, used ? to.value : "").map(command));
   to.addEventListener("change", show);
@@ -328,15 +339,15 @@ export function removeExitGroupDialog(g: ExitGroup, page: Page): void {
     title: t.groups.removeTitle(mono(g.name)),
     content: [
       h("p", null, t.groups.removeText),
-      // pvm refuses to remove a group a global rule names, and the backend
-      // moves only the routes and the rule groups' rules
-      global.length > 0 &&
+      // pvm refuses, before it changes anything, while a legacy rule names
+      // the group
+      legacy.length > 0 &&
         callout(
           "warn",
           "alert",
-          h("p", null, t.groups.globalRefs(listed(global))),
+          h("p", null, t.legacy.refs(listed(legacy))),
           button(
-            t.groups.openRules,
+            t.legacy.show,
             () => {
               d.close();
               page.rules();
@@ -344,13 +355,14 @@ export function removeExitGroupDialog(g: ExitGroup, page: Page): void {
             { size: "sm" },
           ),
         ),
-      ...(global.length > 0
+      ...(legacy.length > 0
         ? [h("p", { class: "hint" }, exitGroupUsed(g))]
         : used
           ? [
               h("p", null, exitGroupUsed(g)),
               g.default && h("p", null, t.groups.isDefault),
-              field(t.exits.moveTo, to, t.exits.moveHint, g.rules.length > 0 && t.common.gap + t.routes.noRuleGroups),
+              field(t.exits.moveTo, to, t.exits.moveHint, ruled && t.common.gap + t.routes.noRuleGroups),
+              directNote(to),
               restarts.length > 0 && callout("warn", "note", t.exits.restarts(listed(restarts))),
               cmds,
             ]
@@ -360,7 +372,7 @@ export function removeExitGroupDialog(g: ExitGroup, page: Page): void {
     submitIcon: "trash",
     danger: true,
     narrow: true,
-    submitState: () => ({ disabled: global.length > 0 }),
+    submitState: () => ({ disabled: legacy.length > 0 }),
     onSubmit: () => void act(["exit:" + g.name], () => backend().RemoveExitGroup(g.name, used ? to.value : "", true)),
   });
 }
@@ -377,10 +389,8 @@ export function editorOf(name: string): rules.RuleEditor {
       key: "rg:" + name,
       rowKey: "rg:" + name + ":rule",
       read: async () => (await backend().RouteGroups()).find((g) => g.name === name)?.rules ?? [],
-      // api.ts types a rule as a global one; a group's may match everything
-      save: (was, want) => backend().SaveRouteGroup(name, was as RouteRule[], want as RouteRule[]),
+      save: (was, want) => backend().SaveRouteGroup(name, was, want),
       commands: (was, want) => rules.groupCommands(name, was, want),
-      group: true,
     });
     editors.set(name, ed);
     ed.enter();
@@ -472,6 +482,7 @@ export function removeRuleGroupDialog(g: RouteGroup): void {
       used && h("p", null, ruleGroupUsed(g)),
       used && g.default && h("p", null, t.groups.isDefault),
       used && field(t.exits.moveTo, to, t.exits.moveHint),
+      used && directNote(to),
       used && restarts.length > 0 && callout("warn", "note", t.exits.restarts(listed(restarts))),
       !used && h("p", { class: "hint" }, t.ruleGroups.notUsed),
       cmds,

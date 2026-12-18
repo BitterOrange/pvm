@@ -1,6 +1,21 @@
 // What the screens show, and the one way they change anything.
 
-import { backend, errorText, type CreateJob, type CreateRequest, type Exit, type ExitGroup, type QEMUBuild, type RouteGroup, type Settings, type State, type Task, type VM, type Workspace } from "./api";
+import {
+  backend,
+  errorText,
+  type CreateJob,
+  type CreateRequest,
+  type Exit,
+  type ExitGroup,
+  type QEMUBuild,
+  type RouteGroup,
+  type RouteRule,
+  type Settings,
+  type State,
+  type Task,
+  type VM,
+  type Workspace,
+} from "./api";
 import { button, h } from "./dom";
 import { onLanguage, t } from "./i18n";
 import { icon } from "./icons";
@@ -16,6 +31,9 @@ export const data = {
   // rules a VM can be routed through. Both are route targets, as exits are.
   exitGroups: null as ExitGroup[] | null,
   routeGroups: null as RouteGroup[] | null,
+  // legacyRules are the global rules an older pvm made. They apply until
+  // cleared, and pvm no longer adds them, so most installs have none.
+  legacyRules: null as RouteRule[] | null,
   // defaultExit is direct or a name; the name of a removed exit stays.
   defaultExit: null as string | null,
   workspaces: null as Workspace[] | null,
@@ -87,7 +105,7 @@ export function appSettingsSaved(vm: string): void {
 // daemon, or before a QEMU is set up, which the daemon does not need.
 export const ready = (): boolean => data.state?.backend === "native" && data.state.daemon_healthy && data.state.qemu.ready;
 
-type Listed = "vms" | "exits" | "exitGroups" | "routeGroups" | "defaultExit" | "workspaces" | "settings" | "qemuBuilds" | "createJobs";
+type Listed = "vms" | "exits" | "exitGroups" | "routeGroups" | "legacyRules" | "defaultExit" | "workspaces" | "settings" | "qemuBuilds" | "createJobs";
 async function read<T>(key: Listed, call: () => Promise<T>): Promise<void> {
   try {
     (data[key] as T | null) = await call();
@@ -118,6 +136,7 @@ export function refresh(): Promise<void> {
           read("exits", () => backend().Exits()),
           read("exitGroups", () => backend().ExitGroups()),
           read("routeGroups", () => backend().RouteGroups()),
+          read("legacyRules", () => backend().RouteRules()),
           read("createJobs", () => backend().CreateJobs()),
           read("defaultExit", () => backend().DefaultExit()),
           read("workspaces", () => backend().Workspaces()),

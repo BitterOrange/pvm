@@ -12,9 +12,12 @@
 // failover (dev1 runs on the exit group my-failover, which has failed
 // over to its fallback), groupdown (no member of it is up), jobs (the
 // daemon keeps an interrupted create of dev3, a failed one of lab and a
-// running one of web1, which the app follows again) and official (VMs run
-// on the official QEMU, which makes no PerfVM, the recommended build was
-// never downloaded and the official app source never synced).
+// running one of web1, which the app follows again), cancelfail (as jobs,
+// where deleting the VM with a cancel fails after the cancel went
+// through), legacy (an older pvm left global rules, which name my-sub and
+// my-failover and block a domain) and official (VMs run on the official
+// QEMU, which makes no PerfVM, the recommended build was never downloaded
+// and the official app source never synced).
 // &planned=off greys out what pvm has no command for yet, as the app does.
 //
 // The long commands report their steps as pvm does: a create that has to
@@ -183,11 +186,9 @@ if (scene === "kept" && nodes[2]?.sub) {
 }
 let defaultExit = empty ? "direct" : "my-exit";
 
-// The exit groups and the rule groups. A rule group's rule may match
-// everything, which api.ts types only for the global rules.
-type GroupRule = Omit<RouteRule, "type"> & { type: RouteRule["type"] | "any" };
+// The exit groups and the rule groups.
 let exitGroups: { name: string; members: string[] }[] = empty ? [] : [{ name: "my-failover", members: ["my-exit", "my-warp"] }];
-let ruleGroups: { name: string; rules: GroupRule[] }[] = empty
+let ruleGroups: { name: string; rules: RouteRule[] }[] = empty
   ? []
   : [
       {
@@ -213,7 +214,7 @@ const routeTaken = (name: string): string =>
   nodes.some((n) => n.name === name) ? "an exit" : exitGroups.some((g) => g.name === name) ? "an exit group" : ruleGroups.some((g) => g.name === name) ? "a split-rule group" : "";
 const groupRuleLines = (name: string): string[] =>
   ruleGroups.flatMap((g) => g.rules.filter((r) => r.action === "proxy" && r.exit === name).map((r) => g.name + ": " + r.type + " " + r.pattern));
-const moveRules = <R extends GroupRule>(list: R[], name: string, to: string): R[] =>
+const moveRules = (list: RouteRule[], name: string, to: string): RouteRule[] =>
   list.map((r) => (r.action === "proxy" && r.exit === name ? (to === "direct" ? { ...r, action: "direct", exit: "" } : { ...r, exit: to }) : r));
 
 interface Detail {
@@ -241,13 +242,21 @@ const details: Record<string, Detail> = empty
 const detail = (name: string): Detail => (details[name] ??= { snapshot: null, ports: [], mounts: [] });
 const noSnapshot: Snapshot = { exists: false, cpus: 0, mem_mb: 0, created_at: "", consumed: false, build: "" };
 
-let routeRules: RouteRule[] = empty
-  ? []
-  : [
-      { type: "domain-suffix", pattern: "example.com", action: "proxy", exit: "my-exit", dns: "" },
-      { type: "cidr", pattern: "10.0.0.0/8", action: "direct", exit: "", dns: "" },
-      { type: "domain-suffix", pattern: "corp.example.com", action: "internal", exit: "", dns: "" },
-    ];
+// The global rules an older pvm made, in the scene legacy. They apply to
+// the VMs not on a rule group until they are cleared, all at once.
+let legacyRules: RouteRule[] =
+  scene === "legacy"
+    ? [
+        { type: "domain-suffix", pattern: "example.com", action: "proxy", exit: "my-sub", dns: "" },
+        { type: "domain-keyword", pattern: "ads", action: "proxy", exit: "noexit", dns: "" },
+        { type: "domain-suffix", pattern: "example.org", action: "proxy", exit: "my-failover", dns: "" },
+        { type: "cidr", pattern: "203.0.113.0/24", action: "direct", exit: "", dns: "" },
+        { type: "domain-suffix", pattern: "corp.example.com", action: "internal", exit: "", dns: "" },
+      ]
+    : [];
+// legacyRefs are the legacy rules that send traffic to name; an old rule
+// may name no action, which proxies.
+const legacyRefs = (name: string): RouteRule[] => legacyRules.filter((r) => r.action !== "direct" && r.action !== "internal" && r.exit === name);
 
 let workspaces: Workspace[] = empty
   ? []
@@ -1285,7 +1294,7 @@ function playJob(r: CreateRequest, from: number): Promise<Task> {
   });
 }
 
-if (scene === "jobs") {
+if (scene === "jobs" || scene === "cancelfail") {
   const request = (name: string, image: string, exit: string, apps: string[]): CreateRequest => ({
     name,
     image,
@@ -1528,6 +1537,80 @@ const planned: Planned = {
 // every read.
 const poweredSince = new Date(Date.now() - 95_000).toISOString();
 
+// forget deletes VM name: a VM created under its name later starts from
+// nothing.
+function forget(name: string): void {
+  machines = machines.filter((m) => m.name !== name);
+  [installed, appSettings, wanted, details].forEach((kept) => delete kept[name]);
+}
+
+// groupSteps turns the rules of rule group g into want as the backend
+// does when a route goes: the rules from the first change on are removed,
+// last first, and added back.
+function groupSteps(g: { name: string; rules: RouteRule[] }, want: RouteRule[]): Step[] {
+  let first = 0;
+  while (first < g.rules.length && JSON.stringify(g.rules[first]) === JSON.stringify(want[first])) {
+    first++;
+  }
+  const steps: Step[] = [];
+  for (let i = g.rules.length - 1; i >= first; i--) {
+    steps.push(said("pvm route group remove-rule " + g.name + " " + i, ["removed rule " + i + " of " + g.name]));
+  }
+  want.slice(first).forEach((r, i) =>
+    steps.push(
+      said(
+        "pvm route group add " + g.name + " " + r.action + (r.type === "any" ? " --any" : " --" + r.type + " " + r.pattern) + (r.action === "proxy" ? " --via " + r.exit : ""),
+        ["added rule " + (first + i) + " to " + g.name],
+        // the group has its new rules once the last one is added
+        first + i === want.length - 1 ? () => (g.rules = want) : undefined,
+      ),
+    ),
+  );
+  return steps;
+}
+
+// moveAway moves what routes through name, an exit or an exit group, to
+// moveTo, then runs last: the backend checks everything first and
+// refuses before it changes anything.
+function moveAway(what: string, name: string, moveTo: string, confirmed: boolean, last: Step): Promise<Task> {
+  const users: string[] = [];
+  const steps: Step[] = [];
+  if (defaultExit === name) {
+    users.push("the default exit");
+    steps.push(said("pvm route default --via " + moveTo, ["default -> " + moveTo], () => (defaultExit = moveTo)));
+  }
+  for (const m of machines.filter((x) => x.route === name).sort((a, b) => a.name.localeCompare(b.name))) {
+    users.push("vm " + m.name);
+    steps.push(said("pvm route " + m.name + " --via " + moveTo, [m.name + " -> " + moveTo], () => (m.route = moveTo)));
+  }
+  const ruled = ruleGroups.filter((g) => g.rules.some((r) => r.action === "proxy" && r.exit === name)).sort((a, b) => a.name.localeCompare(b.name));
+  for (const g of ruled) {
+    users.push("rule group " + g.name);
+    steps.push(...groupSteps(g, moveRules(g.rules, name, moveTo)));
+  }
+  if (users.length > 0) {
+    if (moveTo === "") {
+      return refuse(what + " " + name + " is still used by: " + users.join(", ") + "; choose where they go");
+    }
+    if (moveTo === name) {
+      return refuse("the users of " + name + " cannot move to " + name + " itself");
+    }
+    if (moveTo === "default") {
+      return refuse("the default exit cannot follow itself; choose an exit, direct or noexit");
+    }
+    if (ruled.length > 0 && ruleGroups.some((g) => g.name === moveTo)) {
+      return refuse("rule group " + JSON.stringify(moveTo) + " cannot be nested inside another rule group");
+    }
+    if (moveTo !== "direct" && moveTo !== "noexit" && routeTaken(moveTo) === "") {
+      return refuse("exit " + JSON.stringify(moveTo) + " is not registered");
+    }
+  }
+  if (!confirmed) {
+    return refuse("removing " + what + " " + name + " was not confirmed" + (users.length > 0 ? "; it is still used by: " + users.join(", ") : ""));
+  }
+  return runTask("Remove " + what + " " + name, [...steps, last]);
+}
+
 const backend: Backend = {
   State: () => (scene === "loading" ? never() : scene === "error" ? refuse("pvm.exe is not next to PVM Desktop (C:\\Users\\me\\pvm); run the pvm installer again") : Promise.resolve({ ...state })),
   VMs: async () =>
@@ -1618,7 +1701,7 @@ const backend: Backend = {
       file: n.file ?? "",
       subscription: n.sub ? structuredClone(n.sub) : null,
       vms: machines.filter((m) => (m.route === "" ? defaultExit : m.route) === n.name).map((m) => m.name).sort(),
-      rules: [...routeRules.filter((r) => r.action === "proxy" && r.exit === n.name).map((r) => r.type + " " + r.pattern), ...groupRuleLines(n.name)],
+      rules: [...legacyRules.filter((r) => r.exit === n.name).map((r) => r.type + " " + r.pattern), ...groupRuleLines(n.name)],
       ssh: n.ssh ?? "",
     })),
   DefaultExit: async () => defaultExit,
@@ -1780,13 +1863,7 @@ const backend: Backend = {
       m.stage = m.hint = "";
     }),
   DeleteVM: (name, confirmed) =>
-    confirmed
-      ? one("Delete " + name, "pvm rm " + name + " -y", ["deleted " + name], () => {
-          machines = machines.filter((m) => m.name !== name);
-          // a VM created under this name later starts from nothing
-          [installed, appSettings, wanted, details].forEach((kept) => delete kept[name]);
-        })
-      : refuse("deleting " + name + " was not confirmed"),
+    confirmed ? one("Delete " + name, "pvm rm " + name + " -y", ["deleted " + name], () => forget(name)) : refuse("deleting " + name + " was not confirmed"),
   RunApp: (name, target, start) => runTask("Open an app in " + name, [...startFirst(name, start), appStep(name, appArgs(target))]),
   RunCatalogApp: (name, id, start) => {
     const app = catalog().find((a) => a.id === id);
@@ -1884,37 +1961,21 @@ const backend: Backend = {
       }
     }),
   RemoveExit: (name, moveTo, confirmed) => {
-    const own = machines.filter((m) => m.route === name);
-    const first = routeRules.findIndex((r) => r.action === "proxy" && r.exit === name);
-    const used = defaultExit === name || own.length > 0 || first >= 0;
-    if (used && moveTo === "") {
-      return refuse("exit " + name + " is still used; choose where they go");
+    if (!nodes.some((n) => n.name === name)) {
+      return refuse("exit " + JSON.stringify(name) + " is not registered");
     }
-    if (!confirmed) {
-      return refuse("removing exit " + name + " was not confirmed");
+    const groups = exitGroups
+      .filter((g) => g.members.includes(name))
+      .map((g) => g.name)
+      .sort();
+    if (groups.length > 0) {
+      return refuse("exit " + name + " is still a member of exit group(s) " + groups.join(", ") + "; update or remove the group first with `pvm exit group set|rm`");
     }
-    const moved = routeRules.map((r) => (r.action === "proxy" && r.exit === name ? (moveTo === "direct" ? { ...r, action: "direct" as const, exit: "" } : { ...r, exit: moveTo }) : r));
-    const steps: Step[] = [];
-    if (defaultExit === name) {
-      steps.push(said("pvm route default --via " + moveTo, ["default -> " + moveTo], () => (defaultExit = moveTo)));
+    const legacy = legacyRefs(name);
+    if (legacy.length > 0) {
+      return refuse("exit " + name + " is still referenced by legacy global rules (" + legacy.map((r) => r.type + " " + r.pattern).join(", ") + "); clear legacy global rules first with `pvm route legacy clear -y`");
     }
-    own.forEach((m) => steps.push(said("pvm route " + m.name + " --via " + moveTo, [m.name + " -> " + moveTo], () => (m.route = moveTo))));
-    if (first >= 0) {
-      for (let i = routeRules.length - 1; i >= first; i--) {
-        steps.push(said("pvm route rm " + i, ["removed rule " + i]));
-      }
-      moved.slice(first).forEach((r) => steps.push(said("pvm route add " + r.action + " --" + r.type + " " + r.pattern + (r.action === "proxy" ? " --via " + r.exit : ""), ["added"])));
-    }
-    const group = exitGroups.find((g) => g.members.includes(name));
-    steps.push(
-      group
-        ? failing("pvm exit rm " + name, "exit " + JSON.stringify(name) + " is a member of exit group " + group.name + "; update or remove that group first (`pvm exit group set|rm`)")
-        : said("pvm exit rm " + name, ["exit " + JSON.stringify(name) + " removed"], () => {
-            routeRules = moved;
-            nodes = nodes.filter((n) => n.name !== name);
-          }),
-    );
-    return runTask("Remove exit " + name, steps);
+    return moveAway("exit", name, moveTo, confirmed, said("pvm exit rm " + name, ["exit " + JSON.stringify(name) + " removed"], () => (nodes = nodes.filter((n) => n.name !== name))));
   },
   RunWorkspaceApp: (id, target, start) => {
     const ws = workspaces.find((w) => w.id === id);
@@ -2010,7 +2071,7 @@ const backend: Backend = {
   },
   Ports: async (vm) => structuredClone(detail(machine(vm).name).ports),
   Mounts: async (vm) => structuredClone(detail(machine(vm).name).mounts),
-  RouteRules: async () => structuredClone(routeRules),
+  RouteRules: async () => structuredClone(legacyRules),
   // the rules as pvm keeps them: a rule group's may match everything
   RouteGroups: async () =>
     ruleGroups.map((g) => ({
@@ -2068,7 +2129,9 @@ const backend: Backend = {
     one("Mount a folder in " + vm, "pvm mount " + vm + (readOnly ? " --read-only " : " ") + host + ":" + guest, ["mounted " + guest], () => detail(vm).mounts.push({ host, guest, read_only: readOnly })),
   RemoveMount: (vm, guest) => one("Unmount " + guest, "pvm mount rm " + vm + " " + guest, ["unmounted"], () => (detail(vm).mounts = detail(vm).mounts.filter((m) => m.guest !== guest))),
   ClearLegacyRouteRules: (confirmed) =>
-    confirmed ? one("Clear legacy routing rules", "pvm route legacy clear -y", ["cleared"], () => (routeRules = [])) : refuse("clearing legacy routing rules was not confirmed"),
+    confirmed
+      ? one("Clear legacy routing rules", "pvm route legacy clear -y", ["cleared " + legacyRules.length + " legacy global rule(s)"], () => (legacyRules = []))
+      : refuse("clearing legacy routing rules was not confirmed"),
   CreateRouteGroup: (name) =>
     routeTaken(name) !== ""
       ? refuse("name " + JSON.stringify(name) + " is already used by " + routeTaken(name))
@@ -2121,28 +2184,16 @@ const backend: Backend = {
     });
   },
   RemoveExitGroup: (name, moveTo, confirmed) => {
-    if (!confirmed) {
-      return refuse("removing exit group was not confirmed");
+    if (!exitGroups.some((g) => g.name === name)) {
+      return refuse("exit group " + JSON.stringify(name) + " does not exist");
     }
-    const own = machines.filter((m) => m.route === name);
-    const ruled = ruleGroups.filter((g) => g.rules.some((r) => r.action === "proxy" && r.exit === name));
-    if ((defaultExit === name || own.length > 0 || ruled.length > 0) && moveTo === "") {
-      return refuse("exit group " + name + " is still used; choose where they go");
+    const legacy = legacyRefs(name);
+    if (legacy.length > 0) {
+      return refuse(
+        "exit group " + name + " is still referenced by legacy global rules (" + legacy.map((r) => r.type + " " + r.pattern).join(", ") + "); clear legacy global rules first with `pvm route legacy clear -y`",
+      );
     }
-    const steps: Step[] = [];
-    if (defaultExit === name) {
-      steps.push(said("pvm route default --via " + moveTo, ["default -> " + moveTo], () => (defaultExit = moveTo)));
-    }
-    own.forEach((m) => steps.push(said("pvm route " + m.name + " --via " + moveTo, [m.name + " -> " + moveTo], () => (m.route = moveTo))));
-    ruled.forEach((g) => steps.push(said("pvm route group ... " + g.name, ["moved the rules of " + g.name + " to " + moveTo], () => (g.rules = moveRules(g.rules, name, moveTo)))));
-    // as the daemon, which refuses while a global rule names the group
-    const rule = routeRules.find((r) => r.action === "proxy" && r.exit === name);
-    steps.push(
-      rule
-        ? failing("pvm exit group rm " + name, "exit group " + JSON.stringify(name) + " is in use by rule " + rule.pattern + "; move those routes first")
-        : said("pvm exit group rm " + name, ["removed exit group " + name], () => (exitGroups = exitGroups.filter((g) => g.name !== name))),
-    );
-    return runTask("Remove exit group " + name, steps);
+    return moveAway("exit group", name, moveTo, confirmed, said("pvm exit group rm " + name, ["removed exit group " + name], () => (exitGroups = exitGroups.filter((g) => g.name !== name))));
   },
   CreateJobs: async () => structuredClone(createJobs).sort((a, b) => a.name.localeCompare(b.name)),
   // the app follows a running create again from its next phase
@@ -2160,23 +2211,45 @@ const backend: Backend = {
     }
     return job.status === "running" ? refuse("creation of " + JSON.stringify(name) + " is already running") : playJob(job.request, firstUndone(job));
   },
-  CancelCreateVM: (name, deleteVM) =>
-    createJobs.some((j) => j.name === name)
-      ? one("Cancel create " + name, "pvm create --cancel " + name + (deleteVM ? " --delete" : ""), ["cancelled " + name], () => {
+  // The daemon waits for a running create to stop before it forgets it,
+  // and deletes what the create made when asked to.
+  CancelCreateVM: (name, deleteVM) => {
+    const command = "pvm create --cancel " + name + (deleteVM ? " --delete" : "");
+    if (!createJobs.some((j) => j.name === name)) {
+      return runTask("Cancel create " + name, [failing(command, "create job " + JSON.stringify(name) + " not found")]);
+    }
+    const made = machines.some((m) => m.name === name);
+    return runTask("Cancel create " + name, [
+      {
+        command,
+        async play(say) {
           const id = jobTasks.get(name);
           if (id !== undefined) {
             cancelledJobs.add(name);
             stopping.add(id);
           }
+          await sleep(600);
           createJobs = createJobs.filter((j) => j.name !== name);
-        })
-      : refuse("create job " + JSON.stringify(name) + " not found"),
-  // a VM on a rule group meets only its rules, the others the global
+          if (deleteVM && made && scene === "cancelfail") {
+            const error =
+              "create job " + JSON.stringify(name) + " was cancelled, but deleting VM " + JSON.stringify(name) + " failed (the disk is in use by another process); remove it with `pvm rm " + name + " -y`";
+            say("error: " + error);
+            throw new Error(error);
+          }
+          if (deleteVM && made) {
+            forget(name);
+          }
+          say("cancelled create job " + name + (deleteVM && made ? " and deleted VM" : ""));
+        },
+      },
+    ]);
+  },
+  // a VM on a rule group meets only its rules, the others the legacy
   // rules; the CIDR match is rough, as a mock may be
   ExplainRoute: (vm, target) => {
     const route = routeOf(machine(vm));
     const group = ruleGroups.find((g) => g.name === route);
-    const list: GroupRule[] = group ? group.rules : routeRules;
+    const list: RouteRule[] = group ? group.rules : legacyRules;
     const at = list.findIndex(
       (r) =>
         r.type === "any" ||

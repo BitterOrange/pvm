@@ -725,7 +725,7 @@ export const en = {
 
     usedVMs: (names: string) => "VMs: " + names,
     followsDefault: " (default)",
-    usedRules: (patterns: string) => "Rules: " + patterns,
+    usedRules: (patterns: string) => "Legacy global rules: " + patterns,
     usedGroups: (names: string) => "Exit groups: " + names,
     usedRuleGroups: (list: string) => "Rule groups: " + list,
     // a rule group and the patterns of its rules that name the exit
@@ -948,7 +948,8 @@ export const en = {
     noUsers: "No VM or rule uses it.",
     memberOf: (groups: string) =>
       "It is a member of exit group " + groups + ". Take it out of the group or delete the group first; pvm does not delete an exit a group still has.",
-    ruleGroupRefs: (list: string) => "Rule groups send traffic to it: " + list + ". Change those rules first; deleting the exit does not change them.",
+    openGroup: (name: string) => "Open exit group " + name,
+    toDirect: "With direct, this traffic leaves through this computer's network instead of an exit.",
     removeSubmit: (name: string) => "Delete " + name,
 
     inviteFor: (name: string) => "Invite someone to " + name,
@@ -1281,10 +1282,11 @@ export const en = {
     vmStays: (name: Node): Part[] => [name, " was already created. It stays in the VM list unless you delete it too."],
     deleteToo: (name: string) => "Also delete " + name + ", with its disk and settings",
     cancelDelete: (name: string) => "Cancel and delete " + name,
-    madeStays: "A VM made by then stays in the VM list; delete it there if you don't need it.",
+    deleteMade: (name: string) => "Also delete " + name + " if it was already made, with its disk, settings and addresses",
+    notDeleted: (name: string) => "Creating " + name + " was cancelled, but " + name + " could not be deleted; delete it from the VM list",
     keep: "Keep it",
     keepCreating: "Keep creating",
-    cancelHint: "Stops the creation; a VM made by then stays.",
+    cancelHint: "Stops the creation; you choose whether a VM made by then stays.",
   },
 
   tasks: {
@@ -1631,20 +1633,16 @@ export const en = {
     removeTitle: (name: Node): Part[] => ["Delete exit group ", name, "?"],
     removeText: "The member exits stay.",
     isDefault: "It is the default route.",
-    globalRefs: (patterns: string) => "Global rules send traffic to it: " + patterns + ". Change them first; pvm does not delete a group a rule still names.",
-    openRules: "Open the global rules",
     removeSubmit: (name: string) => "Delete " + name,
   },
 
   // Rule groups: a set of rules a VM is routed through instead of an exit.
   ruleGroups: {
     listTitle: "Rule groups",
-    global: "Global rules",
-    globalSub: (n: number) => plural(n, "rule", "rules") + " · VMs without a rule group",
     add: "New rule group…",
     empty: "A rule group is a set of rules a VM can be routed through instead of an exit.",
     tag: "Rule group",
-    text: "A VM routed through this group meets only these rules, from the top; the global rules don't apply to it. Traffic no rule matches is blocked.",
+    text: "A VM routed through this group meets only these rules, from the top. Traffic no rule matches is blocked.",
     notUsed: "No VM is routed through it.",
     terminal: "All unmatched traffic",
     terminalTarget: "noexit (fail-closed)",
@@ -1655,13 +1653,33 @@ export const en = {
     newText: "It starts empty and blocks everything; add its rules, then route VMs through it.",
     createSubmit: "Create group",
     removeTitle: (name: Node): Part[] => ["Delete rule group ", name, "?"],
-    removeText: "Its rules are deleted with it. The exits and the global rules stay.",
+    removeText: "Its rules are deleted with it. The exits stay.",
+    emptyTitle: "No rule groups yet",
+    emptyText:
+      "Route a VM through a rule group to send part of its traffic another way. Each rule sends what it matches to an exit, an exit group, direct or noexit, and traffic no rule matches is blocked.",
     removeSubmit: (name: string) => "Delete " + name,
   },
 
+  // The global rules an older pvm made: they apply until cleared, and pvm
+  // no longer adds or changes them.
+  legacy: {
+    title: "Legacy global rules",
+    tag: "Retired",
+    sub: (n: number) => plural(n, "rule", "rules") + " · apply until cleared",
+    mark: "Retired rules that still apply",
+    text: "These rules come from an older version of pvm, which applies them to every VM not routed through a rule group, before its own route. pvm no longer adds or changes global rules, but these apply until you clear them.",
+    keep: "To keep what a rule does, add it to a rule group and route those VMs through the group before you clear.",
+    clear: "Clear legacy rules…",
+    clearing: "Clearing…",
+    clearTitle: "Clear the legacy global rules?",
+    clearText: (n: number) => (n === 1 ? "The rule is" : "All " + n + " rules are") + " deleted at once. VMs not routed through a rule group then go by their own route only.",
+    clearBlocks: (patterns: string) => "Some of them block traffic now: " + patterns + ". Once they are cleared, that traffic goes out through each VM's route.",
+    clearSubmit: (n: number) => "Clear " + plural(n, "rule", "rules"),
+    refs: (patterns: string) => "Legacy global rules send traffic to it: " + patterns + ". pvm does not delete what a legacy rule still names; clear the legacy rules first.",
+    show: "Show the legacy rules",
+  },
+
   rules: {
-    text: "Global rules apply to every VM that is not routed through a rule group, and match from the top. Traffic no rule matches goes through each VM's own route.",
-    none: "No rules yet. All traffic goes through each VM's own exit.",
     add: "Add a rule",
     types: { "domain-suffix": "Domain suffix", "domain-prefix": "Domain prefix", "domain-keyword": "Domain keyword", cidr: "IP range (CIDR)", any: "Everything (*)" },
     direct: "direct",
@@ -1691,7 +1709,6 @@ export const en = {
     ruleBad: (n: number, why: string) => "Rule " + n + ": " + why,
     willRun: "Commands that will run",
     fixFirst: "Fix the rules marked in red first; the commands show up here then.",
-    appendNote: "pvm route add always appends, so rules after the first change are removed and added back in the new order.",
     save: "Save rules",
     saving: "Saving…",
     discard: "Discard changes",

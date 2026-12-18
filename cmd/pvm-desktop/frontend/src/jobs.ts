@@ -7,7 +7,7 @@ import { backend, type CreateJob } from "./api";
 import { button, checkbox, dialog, h, mono, redraw } from "./dom";
 import { language, onLanguage, t } from "./i18n";
 import { icon } from "./icons";
-import { act, actStart, busy, data, onChange } from "./store";
+import { act, actStart, busy, data, onChange, toast } from "./store";
 import * as tasks from "./tasks";
 import { configFlags, jobsSlot } from "./vms";
 import { when } from "./workspaces";
@@ -40,46 +40,64 @@ export function resume(name: string): void {
   void actStart(name, () => backend().ResumeCreateVM(name)).finally(found);
 }
 
-const cancelNow = (name: string): Promise<boolean> => act(["job:" + name], () => backend().CancelCreateVM(name, false)).then((o) => o.task?.ok === true);
+// cancelNow cancels name's create, and with deleteVM deletes the VM it
+// made too, in the one command. pvm says when the cancel went through but
+// the delete did not: the VM then stays to be deleted from the VM list.
+async function cancelNow(name: string, deleteVM: boolean): Promise<void> {
+  const { task, error } = await act(["job:" + name, ...(deleteVM ? ["vm:" + name] : [])], () => backend().CancelCreateVM(name, deleteVM), true);
+  if (error !== undefined) {
+    toast(t.common.notRun, error);
+  } else if (task && !task.ok) {
+    tasks.reveal(task.id);
+    toast(deleteVM && task.error.includes("was cancelled, but deleting VM") ? t.jobs.notDeleted(name) : t.common.failed(task.title), task.error);
+  }
+}
+
+// deleteBox offers to delete the VM with the cancel, and names the
+// dialog's button by what it does.
+function deleteBox(name: string, label: string): { el: HTMLElement; submit: () => { disabled: boolean; label: string }; checked: () => boolean } {
+  const box = checkbox([label], false, { "data-key": "job:" + name + ":delete" });
+  return {
+    el: box.el,
+    submit: () => ({ disabled: false, label: box.box.checked ? t.jobs.cancelDelete(name) : t.jobs.cancel }),
+    checked: () => box.box.checked,
+  };
+}
 
 // cancel discards a job that does not run. It asks first when the VM was
-// made: the daemon never deletes one, so the VM stays unless the app is
-// asked to delete it too, once the creation is cancelled.
+// made, which stays unless it is deleted with the cancel.
 function cancel(job: CreateJob): void {
   if (!job.vm_created) {
-    void cancelNow(job.name);
+    void cancelNow(job.name, false);
     return;
   }
-  const remove = checkbox([t.jobs.deleteToo(job.name)], false, { "data-key": "job:" + job.name + ":delete" });
+  const remove = deleteBox(job.name, t.jobs.deleteToo(job.name));
   dialog({
     title: t.jobs.cancelTitle(mono(job.name)),
     content: [h("p", null, t.jobs.cancelText), h("p", null, ...t.jobs.vmStays(h("strong", { lang: "en" }, job.name))), remove.el],
     submit: t.jobs.cancel,
-    submitState: () => ({ disabled: false, label: remove.box.checked ? t.jobs.cancelDelete(job.name) : t.jobs.cancel }),
+    submitState: remove.submit,
     danger: true,
     narrow: true,
     dismiss: t.jobs.keep,
-    onSubmit: () => {
-      const also = remove.box.checked;
-      void cancelNow(job.name).then((ok) => {
-        if (ok && also) {
-          void act(["vm:" + job.name], () => backend().DeleteVM(job.name, true));
-        }
-      });
-    },
+    onSubmit: () => void cancelNow(job.name, remove.checked()),
   });
 }
 
-// cancelRunning asks before it cancels a create that runs.
+// cancelRunning asks before it cancels a create that runs. The create
+// may be past making the VM by the time it stops, so deleting it is
+// offered whether or not the VM is there yet.
 export function cancelRunning(name: string): void {
+  const remove = deleteBox(name, t.jobs.deleteMade(name));
   dialog({
     title: t.jobs.cancelTitle(mono(name)),
-    content: [h("p", null, t.jobs.cancelRunning), h("p", null, t.jobs.madeStays)],
+    content: [h("p", null, t.jobs.cancelRunning), remove.el],
     submit: t.jobs.cancel,
+    submitState: remove.submit,
     danger: true,
     narrow: true,
     dismiss: t.jobs.keepCreating,
-    onSubmit: () => void cancelNow(name),
+    onSubmit: () => void cancelNow(name, remove.checked()),
   });
 }
 tasks.createJobs.cancel = cancelRunning;
