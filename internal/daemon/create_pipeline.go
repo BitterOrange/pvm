@@ -22,6 +22,7 @@ import (
 	"github.com/huangzheng2016/pvm/internal/cluster"
 	"github.com/huangzheng2016/pvm/internal/exit"
 	"github.com/huangzheng2016/pvm/internal/fsutil"
+	"github.com/huangzheng2016/pvm/internal/hostegress"
 	"github.com/huangzheng2016/pvm/internal/image"
 	"github.com/huangzheng2016/pvm/internal/native"
 	"github.com/huangzheng2016/pvm/internal/progress"
@@ -770,6 +771,10 @@ func (s *Server) runCreatePipeline(ctx context.Context, active *activeCreatePipe
 				finishErr("gateway", "cancelled", "start", err)
 				return
 			}
+			if err := s.pipelineEnsureGatewayBaseImage(ctx, req); err != nil {
+				finishErr("gateway", "image_error", "start", err)
+				return
+			}
 			if serr := s.pipelineStartAndWait(ctx, spec, tr); serr != nil {
 				failedStep := tr.ActiveStep()
 				if failedStep == "" {
@@ -798,7 +803,7 @@ func (s *Server) runCreatePipeline(ctx context.Context, active *activeCreatePipe
 				finishErr("apps", "cancelled", "start", err)
 				return
 			}
-			if aerr := s.pipelineInstallApps(ctx, spec, req.Apps, tr); aerr != nil {
+			if aerr := s.pipelineInstallApps(ctx, spec, req.Apps, req.Exit, tr); aerr != nil {
 				failedStep := tr.ActiveStep()
 				if failedStep == "" {
 					failedStep = "apps"
@@ -841,6 +846,27 @@ func (s *Server) pipelineEnsureImage(ctx context.Context, req CreatePipelineRequ
 	kernelArgs = prof.KernelArgs()
 	argsPending = kernelArgs != ""
 
+	var router *hostegress.Router
+	openRouter := func() (*hostegress.Router, error) {
+		if router != nil {
+			return router, nil
+		}
+		if s.P == nil {
+			return nil, nil
+		}
+		r, rerr := hostegress.Open(ctx, s.P, req.Exit)
+		if rerr != nil {
+			return nil, fmt.Errorf("open create egress %q: %w", req.Exit, rerr)
+		}
+		router = r
+		return router, nil
+	}
+	defer func() {
+		if router != nil {
+			router.Close()
+		}
+	}()
+
 	base := filepath.Join(s.P.Images, fmt.Sprintf("%s-%s.qcow2", imageFileStem(req.Image), native.Arch))
 	if req.NoGolden {
 		if fi, statErr := os.Stat(base); statErr == nil {
@@ -870,7 +896,15 @@ func (s *Server) pipelineEnsureImage(ctx context.Context, req CreatePipelineRequ
 		if s.fetchBaseImage != nil {
 			fetched, err = s.fetchBaseImage(ctx, ref, s.P.Images, onBytes)
 		} else {
-			fetched, err = image.FetchWithProgressContext(ctx, ref, s.P.Images, io.Discard, onBytes)
+			r, rerr := openRouter()
+			if rerr != nil {
+				return "", 0, false, "", nil, rerr
+			}
+			var client *http.Client
+			if r != nil {
+				client = r.HTTPClient(30 * time.Second)
+			}
+			fetched, err = image.FetchWithClientContext(ctx, client, ref, s.P.Images, io.Discard, onBytes)
 		}
 		if err != nil {
 			return "", 0, false, "", nil, fmt.Errorf("fetch base image: %w", err)
@@ -917,6 +951,31 @@ func (s *Server) pipelineEnsureImage(ctx context.Context, req CreatePipelineRequ
 		BuildMem:   6144,
 		BuildDisk:  25,
 		Proxy:      image.ProxyConfigFromEnv(),
+	}
+	if s.bakeImage == nil {
+		r, rerr := openRouter()
+		if rerr != nil {
+			return "", 0, false, "", nil, rerr
+		}
+		if r != nil {
+			bakeOpts.HTTPClient = r.HTTPClient(30 * time.Second)
+			if !r.IsDirect() {
+				proxyAddr, closeProxy, perr := r.StartHTTPProxy()
+				if perr != nil {
+					return "", 0, false, "", nil, fmt.Errorf("start host egress proxy for golden bake: %w", perr)
+				}
+				defer closeProxy()
+				bakeOpts.RestrictNetwork = true
+				bakeOpts.ReverseProxyAddr = proxyAddr
+				bakeOpts.Proxy = image.ProxyConfig{
+					HTTPProxy:    "http://127.0.0.1:18080",
+					HTTPSProxy:   "http://127.0.0.1:18080",
+					AllProxy:     "http://127.0.0.1:18080",
+					NoProxy:      "127.0.0.1,localhost",
+					KeepLoopback: true,
+				}
+			}
+		}
 	}
 	var entry *image.GoldenEntry
 	if s.bakeImage != nil {
@@ -1043,10 +1102,49 @@ func (s *Server) pipelineStartAndWait(ctx context.Context, spec *vm.Spec, tr *pr
 	return nil
 }
 
-func (s *Server) pipelineInstallApps(ctx context.Context, spec *vm.Spec, ids []string, tr *progress.Tracker) error {
+// pipelineEnsureGatewayBaseImage ensures a gateway-compatible Ubuntu base image
+// is present when the first VM created is a non-Ubuntu image (e.g. Debian),
+// fetching ubuntu:26.04 through the selected create egress.
+func (s *Server) pipelineEnsureGatewayBaseImage(ctx context.Context, req CreatePipelineRequest) error {
+	if s.P == nil || s.fetchBaseImage != nil || s.bakeImage != nil {
+		return nil
+	}
+	for _, spec := range []string{"ubuntu-26.04", "ubuntu-24.04", "ubuntu-22.04"} {
+		cand := filepath.Join(s.P.Images, fmt.Sprintf("%s-%s.qcow2", spec, native.Arch))
+		if _, err := os.Stat(cand); err == nil {
+			return nil
+		}
+	}
+	ref, err := image.Resolve("ubuntu:26.04")
+	if err != nil {
+		return err
+	}
+	router, err := hostegress.Open(ctx, s.P, req.Exit)
+	if err != nil {
+		return fmt.Errorf("open create egress %q for gateway base image: %w", req.Exit, err)
+	}
+	defer router.Close()
+	if _, err := image.FetchWithClientContext(ctx, router.HTTPClient(30*time.Second), ref, s.P.Images, io.Discard, nil); err != nil {
+		return fmt.Errorf("fetch gateway base image ubuntu:26.04: %w", err)
+	}
+	return nil
+}
+
+func (s *Server) pipelineInstallApps(ctx context.Context, spec *vm.Spec, ids []string, via string, tr *progress.Tracker) error {
 	var list []apps.App
 	for _, id := range ids {
 		a, ok := s.lookupCatalogApp(id)
+		if !ok && s.P != nil && catalogApp == nil {
+			store, cleanup, serr := s.appStoreWithVia(ctx, via)
+			if serr != nil {
+				return serr
+			}
+			_, ierr := store.InstallPlugin(ctx, id, "", false, false)
+			cleanup()
+			if ierr == nil {
+				a, ok = s.lookupCatalogApp(id)
+			}
+		}
 		if !ok {
 			return fmt.Errorf("unknown app %q", id)
 		}

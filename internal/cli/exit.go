@@ -20,6 +20,8 @@ import (
 
 	"github.com/huangzheng2016/pvm/internal/daemon"
 	"github.com/huangzheng2016/pvm/internal/exit"
+	"github.com/huangzheng2016/pvm/internal/gw/rules"
+	"github.com/huangzheng2016/pvm/internal/hostegress"
 	"github.com/huangzheng2016/pvm/internal/netcheck"
 	"github.com/huangzheng2016/pvm/internal/paths"
 	"github.com/huangzheng2016/pvm/internal/tunnel"
@@ -1016,13 +1018,40 @@ func exitTest(args []string) int {
 	default:
 		return fatalf("invalid --transport %q (want configured, udp, tcp or both)", *transport)
 	}
-	dir, err := exitsDir()
+	p, err := mustPaths()
 	if err != nil {
 		return fatalf("%v", err)
 	}
+	if name == exit.RouteDefault {
+		name = hostegress.ResolveVia(p, name)
+	}
+	if name == exit.RouteNoExit {
+		return fatalf("noexit blocks all network access and cannot be tested for internet reachability")
+	}
+	if name == exit.RouteDirect {
+		if *transport != "configured" || *node != "" || *chainOnly || *concurrency != 0 {
+			return fatalf("direct test does not accept --transport, --node, --chain-only or --concurrency")
+		}
+		return exitTestDirect(p)
+	}
+	dir := hostegress.ExitsDir(p)
 	e, err := exit.LoadEntry(dir, name)
 	if err != nil {
-		return fatalf("exit %q not found", name)
+		if g, gerr := exit.GetGroup(p.ExitGroupsFile(), name); gerr == nil && g != nil {
+			if *transport != "configured" || *node != "" || *chainOnly || *concurrency != 0 {
+				return fatalf("exit group test does not accept --transport, --node, --chain-only or --concurrency")
+			}
+			return exitTestGroup(p, g)
+		}
+		if rgs, rerr := hostegress.LoadRouteGroups(p); rerr == nil {
+			if rg, ok := rgs[name]; ok {
+				if *transport != "configured" || *node != "" || *chainOnly || *concurrency != 0 {
+					return fatalf("split-rule group test does not accept --transport, --node, --chain-only or --concurrency")
+				}
+				return exitTestRuleGroup(p, name, rg)
+			}
+		}
+		return fatalf("exit, exit group, or split-rule group %q not found", name)
 	}
 	if e.IsMihomo() {
 		if *transport != "configured" {
@@ -1383,4 +1412,165 @@ func splitCSV(s string) []string {
 		}
 	}
 	return out
+}
+
+type groupMemberProbe struct {
+	Target    string `json:"target"`
+	Reachable bool   `json:"reachable"`
+	RTTMS     int    `json:"rtt_ms,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+func probeViaTarget(ctx context.Context, p *paths.Paths, target string) groupMemberProbe {
+	res := groupMemberProbe{Target: target}
+	r, err := hostegress.Open(ctx, p, target)
+	if err != nil {
+		res.Error = err.Error()
+		return res
+	}
+	defer r.Close()
+	rtt, err := hostegress.ProbeHTTP(ctx, r, warpTCPURL)
+	if err != nil {
+		res.Error = err.Error()
+		return res
+	}
+	res.Reachable = true
+	res.RTTMS = rtt
+	return res
+}
+
+func exitTestDirect(p *paths.Paths) int {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pr := probeViaTarget(ctx, p, exit.RouteDirect)
+	if jsonOutput {
+		_ = writeJSONOut(map[string]any{
+			"status": "completed",
+			"data": map[string]any{
+				"name":      exit.RouteDirect,
+				"kind":      "direct",
+				"reachable": pr.Reachable,
+				"rtt_ms":    pr.RTTMS,
+				"error":     pr.Error,
+			},
+		})
+	} else if pr.Reachable {
+		fmt.Printf("direct internet reachability: ok (%dms)\n", pr.RTTMS)
+	} else {
+		fmt.Printf("direct internet reachability: failed (%s)\n", pr.Error)
+	}
+	if !pr.Reachable {
+		return fatalf("direct internet test failed: %s", pr.Error)
+	}
+	return 0
+}
+
+func exitTestGroup(p *paths.Paths, g *exit.Group) int {
+	if len(g.Members) == 0 {
+		return fatalf("exit group %q has no members", g.Name)
+	}
+	if !jsonOutput {
+		fmt.Printf("testing exit group %s (%s)...\n", g.Name, strings.Join(g.Members, ", "))
+	}
+	results := make([]groupMemberProbe, 0, len(g.Members))
+	reachable := 0
+	for _, m := range g.Members {
+		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+		pr := probeViaTarget(ctx, p, m)
+		cancel()
+		results = append(results, pr)
+		if pr.Reachable {
+			reachable++
+			if !jsonOutput {
+				fmt.Printf("  %s: ok (%dms)\n", m, pr.RTTMS)
+			}
+		} else if !jsonOutput {
+			fmt.Printf("  %s: failed (%s)\n", m, pr.Error)
+		}
+	}
+	if jsonOutput {
+		_ = writeJSONOut(map[string]any{
+			"status": "completed",
+			"data": map[string]any{
+				"name":      g.Name,
+				"kind":      "exit_group",
+				"reachable": reachable > 0,
+				"members":   results,
+			},
+		})
+	}
+	if reachable == 0 {
+		return fatalf("exit group %q has no reachable members", g.Name)
+	}
+	if !jsonOutput {
+		fmt.Printf("exit group %s: %d of %d member(s) reachable\n", g.Name, reachable, len(results))
+	}
+	return 0
+}
+
+func exitTestRuleGroup(p *paths.Paths, name string, rgRules []rules.Rule) int {
+	if len(rgRules) == 0 {
+		return fatalf("split-rule group %q has no rules", name)
+	}
+	seen := map[string]bool{}
+	var targets []string
+	hasDirect := false
+	for _, r := range rgRules {
+		switch r.Action {
+		case rules.Direct:
+			hasDirect = true
+		case rules.Proxy:
+			t := strings.TrimSpace(r.Exit)
+			if t == "" || t == exit.RouteNoExit {
+				continue
+			}
+			if !seen[t] {
+				seen[t] = true
+				targets = append(targets, t)
+			}
+		}
+	}
+	if len(targets) == 0 && !hasDirect {
+		return fatalf("split-rule group %q has no reachable internet target (only noexit/internal rules)", name)
+	}
+	if len(targets) == 0 {
+		targets = []string{exit.RouteDirect}
+	}
+	if !jsonOutput {
+		fmt.Printf("testing split-rule group %s (%s)...\n", name, strings.Join(targets, ", "))
+	}
+	results := make([]groupMemberProbe, 0, len(targets))
+	reachable := 0
+	for _, t := range targets {
+		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+		pr := probeViaTarget(ctx, p, t)
+		cancel()
+		results = append(results, pr)
+		if pr.Reachable {
+			reachable++
+			if !jsonOutput {
+				fmt.Printf("  %s: ok (%dms)\n", t, pr.RTTMS)
+			}
+		} else if !jsonOutput {
+			fmt.Printf("  %s: failed (%s)\n", t, pr.Error)
+		}
+	}
+	if jsonOutput {
+		_ = writeJSONOut(map[string]any{
+			"status": "completed",
+			"data": map[string]any{
+				"name":      name,
+				"kind":      "rule_group",
+				"reachable": reachable > 0,
+				"targets":   results,
+			},
+		})
+	}
+	if reachable == 0 {
+		return fatalf("split-rule group %q has no reachable targets", name)
+	}
+	if !jsonOutput {
+		fmt.Printf("split-rule group %s: %d of %d target(s) reachable\n", name, reachable, len(results))
+	}
+	return 0
 }

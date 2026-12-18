@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/huangzheng2016/pvm/internal/apps"
+	"github.com/huangzheng2016/pvm/internal/exit"
 )
 
 // AppRecommended holds optional VM app settings recommended by a plugin.
@@ -149,6 +150,12 @@ func (a *App) RemoveAppSource(name string, confirmed bool) (Task, error) {
 // SyncAppSources fetches and verifies index.json + index.json.sig for one
 // source (or all sources when name is empty).
 func (a *App) SyncAppSources(name string) (Task, error) {
+	return a.SyncAppSourcesVia(name, "")
+}
+
+// SyncAppSourcesVia is SyncAppSources routed through via (an exit, exit group,
+// split-rule group, "direct", or empty for default).
+func (a *App) SyncAppSourcesVia(name, via string) (Task, error) {
 	if err := a.native(); err != nil {
 		return Task{}, err
 	}
@@ -161,7 +168,14 @@ func (a *App) SyncAppSources(name string) (Task, error) {
 		argv = append(argv, name)
 		title = "Sync app source " + name
 	}
-	return a.runTask(title, one(argv...)), nil
+	via = strings.TrimSpace(via)
+	if via != "" {
+		if !exit.ValidName(via) {
+			return Task{}, fmt.Errorf("invalid exit name %q", via)
+		}
+		argv = append(argv, "--via", via)
+	}
+	return a.runTask(title, oneCancellable(argv...)), nil
 }
 
 // AppPlugins returns the rich catalog of built-in apps, host-installed
@@ -199,6 +213,12 @@ func (a *App) PickPluginPackage() (string, error) {
 // InstallAppPlugin installs a plugin from a synced source ID, local .pvmapp
 // file, or https:// .pvmapp URL.
 func (a *App) InstallAppPlugin(target, publicKey string, allowUnsigned, override bool) (Task, error) {
+	return a.InstallAppPluginVia(target, publicKey, allowUnsigned, override, "")
+}
+
+// InstallAppPluginVia is InstallAppPlugin with remote downloads routed through
+// via (an exit, exit group, split-rule group, "direct", or empty for default).
+func (a *App) InstallAppPluginVia(target, publicKey string, allowUnsigned, override bool, via string) (Task, error) {
 	if err := a.native(); err != nil {
 		return Task{}, err
 	}
@@ -220,7 +240,14 @@ func (a *App) InstallAppPlugin(target, publicKey string, allowUnsigned, override
 	if override {
 		argv = append(argv, "--override")
 	}
-	return a.runTask("Install app plugin "+cleanTarget, one(argv...)), nil
+	via = strings.TrimSpace(via)
+	if via != "" {
+		if !exit.ValidName(via) {
+			return Task{}, fmt.Errorf("invalid exit name %q", via)
+		}
+		argv = append(argv, "--via", via)
+	}
+	return a.runTask("Install app plugin "+cleanTarget, oneCancellable(argv...)), nil
 }
 
 // RemoveAppPlugin removes a host-installed plugin without modifying existing VMs.

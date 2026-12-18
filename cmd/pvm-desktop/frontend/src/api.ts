@@ -592,6 +592,7 @@ export interface Backend {
   SetPower(mode: string): Promise<Task>;
   EnableVirgl(name: string): Promise<Task>;
   InstallQEMU(): Promise<Task>;
+  InstallQEMUVia(tag: string, via: string): Promise<Task>;
   InstallQEMUFromFile(path: string): Promise<Task>;
   UseOfficialQEMU(): Promise<Task>;
   UseQEMU(id: string): Promise<Task>;
@@ -640,9 +641,11 @@ export interface Backend {
   AddAppSource(name: string, indexURL: string, publicKey: string): Promise<Task>;
   RemoveAppSource(name: string, confirmed: boolean): Promise<Task>;
   SyncAppSources(name: string): Promise<Task>;
+  SyncAppSourcesVia(name: string, via: string): Promise<Task>;
   AppPlugins(): Promise<AppPlugin[]>;
   PickPluginPackage(): Promise<string>;
   InstallAppPlugin(target: string, publicKey: string, allowUnsigned: boolean, override: boolean): Promise<Task>;
+  InstallAppPluginVia(target: string, publicKey: string, allowUnsigned: boolean, override: boolean, via: string): Promise<Task>;
   RemoveAppPlugin(id: string, confirmed: boolean): Promise<Task>;
   VMInstalledApps(vm: string): Promise<VMAppStatus[]>;
   UpgradeApps(vm: string, ids: string[], all: boolean, start: boolean): Promise<Task>;

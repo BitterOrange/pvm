@@ -1389,6 +1389,11 @@ const backend: Backend = {
     await sleep(300);
   },
   InstallQEMU: () => installQEMU("pvm qemu install --use -y", true),
+  InstallQEMUVia: (id, via) => {
+    const target = id ? id : "--use";
+    const viaFlag = via ? " --via " + via : "";
+    return installQEMU("pvm qemu install " + target + viaFlag + " -y", true);
+  },
   InstallQEMUFromFile: (path) => installQEMU("pvm qemu install --file " + path + " --use -y", false),
   UseOfficialQEMU: () => {
     const o = state.qemu.official;
@@ -1887,6 +1892,10 @@ const backend: Backend = {
     confirmed ? one("Remove app source " + name, "pvm app source rm " + name, ["removed source " + name]) : refuse("removing source " + name + " was not confirmed"),
   SyncAppSources: (name) =>
     one(name ? "Sync app source " + name : "Sync app sources", name ? "pvm app source sync " + name : "pvm app source sync", ["synced " + (name || "official") + " (3 apps)"]),
+  SyncAppSourcesVia: (name, via) => {
+    const args = [name, via ? "--via " + via : ""].filter(Boolean).join(" ");
+    return one(name ? "Sync app source " + name : "Sync app sources", "pvm app source sync" + (args ? " " + args : ""), ["synced " + (name || "official") + " (3 apps)"]);
+  },
   AppPlugins: async (): Promise<AppPlugin[]> => {
     const emptyRec = { clipboard: "", drop: "", notifications: "", audio: "", keyring: "", passkeys: "", gpu: "" };
     return [
@@ -1901,6 +1910,10 @@ const backend: Backend = {
   PickPluginPackage: async () => "C:\\Users\\me\\Downloads\\demo_1.0.0.pvmapp",
   InstallAppPlugin: (target, _publicKey, allowUnsigned, override) => {
     const flags = [allowUnsigned ? "--allow-unsigned" : "", override ? "--override" : ""].filter(Boolean).join(" ");
+    return one("Install app plugin " + target, "pvm app plugin install " + target + (flags ? " " + flags : ""), ["installed plugin " + target]);
+  },
+  InstallAppPluginVia: (target, _publicKey, allowUnsigned, override, via) => {
+    const flags = [allowUnsigned ? "--allow-unsigned" : "", override ? "--override" : "", via ? "--via " + via : ""].filter(Boolean).join(" ");
     return one("Install app plugin " + target, "pvm app plugin install " + target + (flags ? " " + flags : ""), ["installed plugin " + target]);
   },
   RemoveAppPlugin: (id, confirmed) =>

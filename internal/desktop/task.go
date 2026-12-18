@@ -42,6 +42,8 @@ type step struct {
 	env []string
 	// json passes --json to pvm and decodes progress.Event NDJSON lines.
 	json bool
+	// cancellable allows StopTask to cancel this step's subprocess immediately.
+	cancellable bool
 }
 
 type taskOpts struct {
@@ -303,7 +305,8 @@ func (a *App) stopAsked(id int64) bool {
 	return a.stopping[id]
 }
 
-// StopTask stops a running task once the step at work ends, or cancels a
+// StopTask stops a running task once the step at work ends, cancels the active
+// subprocess immediately when the step is cancellable, or cancels a
 // daemon-owned VM creation pipeline when id belongs to one.
 func (a *App) StopTask(id int64) error {
 	if err := a.native(); err != nil {
@@ -312,10 +315,15 @@ func (a *App) StopTask(id int64) error {
 	a.runningMu.Lock()
 	vmName, isCreate := a.createTaskVM[id]
 	_, ok := a.running[id]
+	var cancelStep context.CancelFunc
 	if ok {
 		a.stopping[id] = true
+		cancelStep = a.stepCancels[id]
 	}
 	a.runningMu.Unlock()
+	if cancelStep != nil {
+		cancelStep()
+	}
 	if isCreate {
 		code, err := a.run.run(command{argv: []string{"create", "--cancel", vmName}}, func(string) {})
 		if err != nil {
@@ -412,9 +420,33 @@ func (a *App) runStep(id int64, index int, s step, onEvent func(progress.Event))
 		emitLine(text)
 	}
 	if len(s.argv) > 0 {
-		code, err := a.run.run(command{argv: s.argv, dir: s.dir, env: s.env, json: s.json}, line)
+		var stepCtx context.Context
+		if s.cancellable {
+			var cancel context.CancelFunc
+			stepCtx, cancel = context.WithCancel(context.Background())
+			a.runningMu.Lock()
+			if a.stepCancels == nil {
+				a.stepCancels = map[int64]context.CancelFunc{}
+			}
+			a.stepCancels[id] = cancel
+			alreadyStopping := a.stopping[id]
+			a.runningMu.Unlock()
+			if alreadyStopping {
+				cancel()
+			}
+			defer func() {
+				cancel()
+				a.runningMu.Lock()
+				delete(a.stepCancels, id)
+				a.runningMu.Unlock()
+			}()
+		}
+		code, err := a.run.run(command{ctx: stepCtx, argv: s.argv, dir: s.dir, env: s.env, json: s.json}, line)
 		if err != nil {
 			return stepResult{err: err, failedStep: jsonFailStep, vmCreated: jsonVMCreated}
+		}
+		if stepCtx != nil && stepCtx.Err() != nil {
+			return stepResult{err: errors.New("cancelled"), failedStep: jsonFailStep, vmCreated: jsonVMCreated}
 		}
 		if code != 0 {
 			mu.Lock()
