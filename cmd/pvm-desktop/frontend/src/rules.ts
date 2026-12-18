@@ -410,8 +410,7 @@ const global = ruleEditor({
   key: "rules",
   rowKey: "rule",
   read: () => backend().RouteRules(),
-  // the global rules offer no rule that matches everything
-  save: (was, want) => backend().SaveRouteRules(was as RouteRule[], want as RouteRule[]),
+  save: () => backend().ClearLegacyRouteRules(true),
   commands,
   group: false,
 });

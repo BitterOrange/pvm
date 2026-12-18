@@ -2067,7 +2067,8 @@ const backend: Backend = {
   AddMount: (vm, host, guest, readOnly) =>
     one("Mount a folder in " + vm, "pvm mount " + vm + (readOnly ? " --read-only " : " ") + host + ":" + guest, ["mounted " + guest], () => detail(vm).mounts.push({ host, guest, read_only: readOnly })),
   RemoveMount: (vm, guest) => one("Unmount " + guest, "pvm mount rm " + vm + " " + guest, ["unmounted"], () => (detail(vm).mounts = detail(vm).mounts.filter((m) => m.guest !== guest))),
-  SaveRouteRules: (_was, want) => runTask("Save the routing rules", [said("pvm route ...", ["saved " + want.length + " rules"], () => (routeRules = structuredClone(want)))]),
+  ClearLegacyRouteRules: (confirmed) =>
+    confirmed ? one("Clear legacy routing rules", "pvm route legacy clear -y", ["cleared"], () => (routeRules = [])) : refuse("clearing legacy routing rules was not confirmed"),
   CreateRouteGroup: (name) =>
     routeTaken(name) !== ""
       ? refuse("name " + JSON.stringify(name) + " is already used by " + routeTaken(name))
@@ -2159,9 +2160,9 @@ const backend: Backend = {
     }
     return job.status === "running" ? refuse("creation of " + JSON.stringify(name) + " is already running") : playJob(job.request, firstUndone(job));
   },
-  CancelCreateVM: (name) =>
+  CancelCreateVM: (name, deleteVM) =>
     createJobs.some((j) => j.name === name)
-      ? one("Cancel create " + name, "pvm create --cancel " + name, ["cancelled " + name], () => {
+      ? one("Cancel create " + name, "pvm create --cancel " + name + (deleteVM ? " --delete" : ""), ["cancelled " + name], () => {
           const id = jobTasks.get(name);
           if (id !== undefined) {
             cancelledJobs.add(name);

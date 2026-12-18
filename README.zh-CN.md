@@ -101,12 +101,15 @@ pvm route dev1 --via my-exit
 pvm route default --via my-exit                       # 所有没有单独设置路由的虚拟机
 pvm route dev1 --via noexit                           # 断开外部网络，SSH 和端口映射保留
 pvm route dev1 --via default                          # 重新跟随集群默认出口
-pvm route add direct --domain-suffix example.com      # 分流
-pvm route add proxy --domain-suffix example.net --via noexit   # 对所有虚拟机屏蔽一个域名
+pvm route group create work-rules                     # 命名分流规则组（未命中的流量会被拦截）
+pvm route group add work-rules direct --domain-suffix example.com
+pvm route group add work-rules proxy --domain-suffix example.net --via noexit
+pvm route group add work-rules proxy --any --via my-exit
+pvm route dev1 --via work-rules                       # 绑定到单个虚拟机（或 `pvm route default --via work-rules` 供跟随默认线路的虚拟机使用）
 pvm route ls
 ```
 
-`direct`、`noexit` 和 `default` 是路由名而不是出口，出口不能使用这几个名字。只有显式的 `direct` 和 `internal` 规则会绕过出口。直连的虚拟机默认访问不到宿主机局域网，除非有规则放行。自己部署出口见[在 VPS 上部署出口](#在-vps-上部署出口)。
+`direct`、`noexit` 和 `default` 是路由名而不是出口，出口不能使用这几个名字。分流使用命名规则组；执行 `pvm route default --via <group>` 只对跟随集群默认线路的虚拟机生效，且规则组中未命中的流量会被拦截。只有显式的 `direct` 和 `internal` 规则会绕过出口。直连的虚拟机默认访问不到宿主机局域网，除非有规则放行。自己部署出口见[在 VPS 上部署出口](#在-vps-上部署出口)。
 
 ### 检查与自动化
 

@@ -354,10 +354,10 @@ export interface Mount {
 }
 
 export interface RouteRule {
-  type: "domain-suffix" | "domain-prefix" | "domain-keyword" | "cidr";
+  type: "domain-suffix" | "domain-prefix" | "domain-keyword" | "cidr" | "any"; // "any" is for rule groups only
   pattern: string;
   action: "direct" | "proxy" | "internal";
-  exit: string; // proxy: an exit or noexit
+  exit: string; // proxy: an exit, exit group or noexit
   dns: string; // internal: a resolver, "" for the host's
 }
 
@@ -572,7 +572,7 @@ export interface Backend {
   CreateJobs(): Promise<CreateJob[]>;
   WatchCreateVM(name: string): Promise<Task>;
   ResumeCreateVM(name: string): Promise<Task>;
-  CancelCreateVM(name: string): Promise<Task>;
+  CancelCreateVM(name: string, deleteVM: boolean): Promise<Task>;
   AddExit(request: AddExitRequest): Promise<Task>;
   AddWarpExit(name: string): Promise<Task>;
   TestExit(name: string, speed: boolean): Promise<Task>;
@@ -603,8 +603,8 @@ export interface Backend {
   UnmapPort(hostPort: number, udp: boolean): Promise<Task>;
   AddMount(vm: string, host: string, guest: string, readOnly: boolean): Promise<Task>;
   RemoveMount(vm: string, guest: string): Promise<Task>;
-  // was is the list the page read; a list changed since is refused
-  SaveRouteRules(was: RouteRule[], want: RouteRule[]): Promise<Task>;
+  // removes all deprecated legacy global rules at once
+  ClearLegacyRouteRules(confirmed: boolean): Promise<Task>;
   CreateRouteGroup(name: string): Promise<Task>;
   SaveRouteGroup(name: string, was: RouteRule[], want: RouteRule[]): Promise<Task>;
   RemoveRouteGroup(name: string, moveTo: string, confirmed: boolean): Promise<Task>;

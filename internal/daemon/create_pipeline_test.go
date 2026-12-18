@@ -260,3 +260,147 @@ func TestCreatePipelineRejectsAppsWithNoStart(t *testing.T) {
 		t.Fatalf("step specs = %v, want %v", ids, want)
 	}
 }
+
+func TestCreatePipelineCancelWithDelete(t *testing.T) {
+	t.Run("running_with_vm_created", func(t *testing.T) {
+		srv, p := newCreatePipelineTestServer(t)
+		cl, err := srv.Clusters.Ensure(cluster.DefaultClusterID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vnet, err := srv.Clusters.AddVM(cl.ID, "dev-run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := srv.Clusters.SetVMExit(cl.ID, "dev-run", "direct"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(p.VMDir("dev-run"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		spec := &vm.Spec{
+			Name: "dev-run", Image: "ubuntu:24.04", Role: "user", User: "dev",
+			CPUs: 2, MemMB: 2048, DiskGB: 20, ClusterID: cl.ID, IP: vnet.IP, MAC: vnet.MAC, ShareMode: vm.SharePrivate,
+		}
+		if err := spec.Save(p); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		active := &activeCreatePipeline{cancel: cancel, done: done}
+		srv.initCreatePipelines()
+		srv.createMu.Lock()
+		srv.createActive["dev-run"] = active
+		srv.createRecords["dev-run"] = &CreateJobRecord{Name: "dev-run", Status: CreateJobRunning, VMCreated: true}
+		srv.createMu.Unlock()
+
+		exited := false
+		go func() {
+			<-ctx.Done()
+			time.Sleep(40 * time.Millisecond)
+			exited = true
+			close(done)
+		}()
+
+		rr := httptest.NewRecorder()
+		srv.handler().ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/v1/create-jobs/dev-run/cancel?delete=1", nil))
+		if rr.Code != 200 {
+			t.Fatalf("cancel?delete=1 status=%d body=%s", rr.Code, rr.Body.String())
+		}
+		if !exited {
+			t.Fatal("cancel returned before running pipeline goroutine exited")
+		}
+		var resp struct {
+			Cancelled string `json:"cancelled"`
+			Deleted   bool   `json:"deleted"`
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil || !resp.Deleted || resp.Cancelled != "dev-run" {
+			t.Fatalf("unexpected cancel resp: %+v (err=%v)", resp, err)
+		}
+		if _, err := os.Stat(p.VMDir("dev-run")); !os.IsNotExist(err) {
+			t.Fatalf("VM dir still exists after cancel?delete=1: %v", err)
+		}
+		clNow := srv.Clusters.Get(cl.ID)
+		if clNow.VMs["dev-run"] != nil || clNow.VMExits["dev-run"] != "" {
+			t.Fatalf("cluster still has dev-run after cancel?delete=1: %+v", clNow)
+		}
+	})
+
+	t.Run("interrupted_vm_exists", func(t *testing.T) {
+		srv, p := newCreatePipelineTestServer(t)
+		cl, err := srv.Clusters.Ensure(cluster.DefaultClusterID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vnet, err := srv.Clusters.AddVM(cl.ID, "dev-int")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(p.VMDir("dev-int"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		spec := &vm.Spec{
+			Name: "dev-int", Image: "ubuntu:24.04", Role: "user", User: "dev",
+			CPUs: 2, MemMB: 2048, DiskGB: 20, ClusterID: cl.ID, IP: vnet.IP, MAC: vnet.MAC, ShareMode: vm.SharePrivate,
+		}
+		if err := spec.Save(p); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(p.CreateJobsDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		rec := CreateJobRecord{Name: "dev-int", Status: CreateJobInterrupted, VMCreated: true}
+		data, _ := json.Marshal(rec)
+		if err := fsutil.AtomicWrite(p.CreateJobFile("dev-int"), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		rr := httptest.NewRecorder()
+		srv.handler().ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/v1/create-jobs/dev-int/cancel?delete=1", nil))
+		if rr.Code != 200 {
+			t.Fatalf("cancel?delete=1 status=%d body=%s", rr.Code, rr.Body.String())
+		}
+		var resp struct {
+			Deleted bool `json:"deleted"`
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil || !resp.Deleted {
+			t.Fatalf("expected deleted=true, got %s", rr.Body.String())
+		}
+		if _, err := os.Stat(p.VMDir("dev-int")); !os.IsNotExist(err) {
+			t.Fatalf("VM dir still exists: %v", err)
+		}
+		if _, err := os.Stat(p.CreateJobFile("dev-int")); !os.IsNotExist(err) {
+			t.Fatalf("checkpoint still exists: %v", err)
+		}
+		if srv.Clusters.Get(cl.ID).VMs["dev-int"] != nil {
+			t.Fatal("cluster membership still exists")
+		}
+	})
+
+	t.Run("failed_vm_absent", func(t *testing.T) {
+		srv, p := newCreatePipelineTestServer(t)
+		if err := os.MkdirAll(p.CreateJobsDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		rec := CreateJobRecord{Name: "dev-fail", Status: CreateJobFailed, VMCreated: false}
+		data, _ := json.Marshal(rec)
+		if err := fsutil.AtomicWrite(p.CreateJobFile("dev-fail"), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		rr := httptest.NewRecorder()
+		srv.handler().ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/v1/create-jobs/dev-fail/cancel?delete=1", nil))
+		if rr.Code != 200 {
+			t.Fatalf("cancel?delete=1 status=%d body=%s", rr.Code, rr.Body.String())
+		}
+		var resp struct {
+			Deleted bool `json:"deleted"`
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil || resp.Deleted {
+			t.Fatalf("expected deleted=false, got %s", rr.Body.String())
+		}
+		if _, err := os.Stat(p.CreateJobFile("dev-fail")); !os.IsNotExist(err) {
+			t.Fatalf("checkpoint still exists: %v", err)
+		}
+	})
+}

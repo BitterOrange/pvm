@@ -40,7 +40,7 @@ export function resume(name: string): void {
   void actStart(name, () => backend().ResumeCreateVM(name)).finally(found);
 }
 
-const cancelNow = (name: string): Promise<boolean> => act(["job:" + name], () => backend().CancelCreateVM(name)).then((o) => o.task?.ok === true);
+const cancelNow = (name: string): Promise<boolean> => act(["job:" + name], () => backend().CancelCreateVM(name, false)).then((o) => o.task?.ok === true);
 
 // cancel discards a job that does not run. It asks first when the VM was
 // made: the daemon never deletes one, so the VM stays unless the app is

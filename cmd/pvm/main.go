@@ -71,9 +71,9 @@ workspace:
 
 network:
   map           map ports: pvm map [dev1] 8080:80 [--udp] | ls | rm <port> [--udp]
-  route         vm default route: pvm route dev1 --via my-exit|direct|noexit|default (noexit: no external egress; default: follow the cluster default)
-                split rules: pvm route add direct|proxy|internal [--domain-suffix|--domain-prefix|--domain-keyword|--cidr] <v> [--via <exit|noexit>] [--dns <srv>]
-                inspect: pvm route ls | pvm route explain dev1 example.com | pvm route rm <index>
+  route         vm default route: pvm route dev1 --via my-exit|exit-group|rule-group|direct|noexit|default (noexit: no external egress; default: follow the cluster default)
+                split-rule groups: pvm route group create <g> | add <g> direct|proxy|internal ... | move <g> <from> <to> | remove-rule <g> <i> | rm <g>
+                inspect: pvm route ls | pvm route explain dev1 example.com | pvm route legacy clear -y
   dns           inspect fake-ip mappings: pvm dns ls
   exit          manage exit nodes: add (--transport auto=probe&pick fastest) | add-warp | set | ls | rm | test [--only P,...] [--speed]
                 add cloudflare warp: pvm exit add-warp my-warp

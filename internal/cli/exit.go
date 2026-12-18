@@ -13,11 +13,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"text/tabwriter"
 	"time"
 
+	"github.com/huangzheng2016/pvm/internal/cluster"
 	"github.com/huangzheng2016/pvm/internal/daemon"
 	"github.com/huangzheng2016/pvm/internal/exit"
 	"github.com/huangzheng2016/pvm/internal/gw/rules"
@@ -570,6 +572,35 @@ func exitRm(args []string) int {
 	if p, err := paths.Default(); err == nil {
 		if refs, err := exit.GroupsReferencing(p.ExitGroupsFile(), args[0]); err == nil && len(refs) > 0 {
 			return fatalf("exit %q is a member of exit group %s; update or remove that group first (`pvm exit group set|rm`)", args[0], strings.Join(refs, ", "))
+		}
+		cs, err := cluster.LoadStore(p.Clusters)
+		if err != nil {
+			return fatalf("inspect cluster routes: %v", err)
+		}
+		var rgRefs []string
+		hasLegacy := false
+		for _, cl := range cs.List() {
+			for gName, rs := range cl.RuleGroups {
+				for _, r := range rs {
+					if r.Action == rules.Proxy && r.Exit == args[0] {
+						rgRefs = append(rgRefs, gName)
+						break
+					}
+				}
+			}
+			for _, r := range cl.Rules {
+				if r.Action == rules.Proxy && r.Exit == args[0] {
+					hasLegacy = true
+					break
+				}
+			}
+		}
+		if len(rgRefs) > 0 {
+			sort.Strings(rgRefs)
+			return fatalf("exit %q is still referenced by rule group(s) %s; update or remove those rules first (`pvm route group remove-rule|rm`)", args[0], strings.Join(rgRefs, ", "))
+		}
+		if hasLegacy {
+			return fatalf("exit %q is still referenced by legacy global rules; clear legacy global rules first (`pvm route legacy clear -y`)", args[0])
 		}
 	}
 	if e.IsWARP() {

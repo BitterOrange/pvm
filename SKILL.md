@@ -117,8 +117,8 @@ pvm exit test my-exit
 - Gateway peer keys persist in the gateway VM, so daemon/gateway restarts re-enroll as the same peer instead of leaking stale registrations. TCP exits use keepalives and bounded writes to recover from half-open connections.
 - Default-exit domains resolve only through the selected exit (on the VPS or through the WARP tunnel), return real IPv4 addresses, and use direct L3 tunnel forwarding. Only explicit domain proxy rules use fake-ip relays. `pvm exit test` runs parallel TCP, UDP, and ICMP reachability probes by default and only measures download throughput when `--speed` is passed (use `--transport configured|udp|tcp|both` on `pvm-exit`, or `--node` / `--chain-only` / `--concurrency` on Mihomo). `pvm exit set <name> --transport auto|udp|tcp` switches the WireGuard outer transport of a `pvm-exit` node.
 - TCP, UDP, and ICMP follow the selected exit for both real-IP flows and explicit fake-ip split rules. Only explicit direct/internal rules use the direct path. Unsupported packets and flows with no live tunnel or resolver are dropped; userspace NAT supports TCP, UDP, and ICMP, not arbitrary IP protocols.
-- Direct egress (`--via direct`, direct-domain rules and direct VMs) stays off the host LAN, slirp host loopback (`10.0.2.2`), CGNAT, link-local and reserved ranges. Only explicit `internal` domain rules and explicit `direct --cidr` rules may open private destinations; add a narrow `pvm route add direct --cidr <subnet>` when a VM must reach a LAN service.
-- Exit-routed traffic is held to the same ranges at the gateway, whatever the exit; reaching a private network behind an exit needs `pvm route add proxy --cidr <subnet> --via <exit>` plus `domain_allow_cidr` in that exit server's config.
+- Direct egress (`--via direct`, direct-domain rules and direct VMs) stays off the host LAN, slirp host loopback (`10.0.2.2`), CGNAT, link-local and reserved ranges. Only explicit `internal` domain rules and explicit `direct --cidr` rules may open private destinations; create a rule group (`pvm route group create <g>`), add a narrow `pvm route group add <g> direct --cidr <subnet>` (plus any fallback rule), and attach it with `pvm route <vm> --via <g>` when a VM must reach a LAN service.
+- Exit-routed traffic is held to the same ranges at the gateway, whatever the exit; reaching a private network behind an exit needs `pvm route group add <g> proxy --cidr <subnet> --via <exit>` (attached to the VM or cluster default) plus `domain_allow_cidr` in that exit server's config.
 
 ### 3. Cluster-wide default route
 
@@ -230,30 +230,41 @@ pvm map ls
 - `pvm route require-check <vm> [--off]` enables a fail-closed admission gate: the VM stays in `unverified4` (no external egress) until `pvm check <vm>` passes and the daemon renews a 90-second lease (`__grant`) every 30s; lease expiry or daemon loss cuts external traffic and flushes conntrack.
 - Deleting a VM cleans up its relays, desktop state, and agent connections.
 
-### 7. DNS and split-routing rules
+### 7. DNS and split-routing rule groups
 
 ```bash
+pvm route group create work-rules
 # internal domains: resolved via the host's DNS, traffic goes direct
-pvm route add internal --domain-suffix corp.internal
+pvm route group add work-rules internal --domain-suffix corp.internal
 # optionally pin a dedicated internal resolver
-pvm route add internal --domain-suffix corp.internal --dns 10.0.0.53
+pvm route group add work-rules internal --domain-suffix corp.internal --dns 10.0.0.53
 # plain direct rules
-pvm route add direct --domain-suffix example.com
-pvm route add direct --cidr 10.0.0.0/8
-# proxy rules: force a domain/CIDR through a specific exit
-pvm route add proxy --domain-suffix example.com --via my-exit
-# block rules: --via noexit drops the matched domains or CIDR for every VM
-pvm route add proxy --domain-suffix example.net --via noexit
-pvm route add proxy --cidr 198.51.100.0/24 --via noexit
-# match types: --domain-suffix / --domain-prefix / --domain-keyword / --cidr
+pvm route group add work-rules direct --domain-suffix example.com
+pvm route group add work-rules direct --cidr 10.0.0.0/8
+# proxy rules: force a domain/CIDR through a specific exit or exit group
+pvm route group add work-rules proxy --domain-suffix example.com --via my-exit
+# block rules: --via noexit drops matched domains or CIDRs for VMs using this group
+pvm route group add work-rules proxy --domain-suffix example.net --via noexit
+pvm route group add work-rules proxy --cidr 198.51.100.0/24 --via noexit
+# catch-all fallback (without one, unmatched traffic hits the group's terminal noexit and is blocked)
+pvm route group add work-rules proxy --any --via my-exit
+# attach to one VM, or set as cluster default for VMs following default:
+pvm route dev1 --via work-rules
+pvm route default --via work-rules
+# match types: --domain-suffix / --domain-prefix / --domain-keyword / --cidr / --any
 pvm route ls
-pvm route rm <index>
+pvm route group move work-rules 0 1
+pvm route group remove-rule work-rules <index>
+pvm route group rm work-rules
+pvm route legacy clear -y       # clear deprecated legacy global rules if any remain from older versions
 pvm dns ls
 ```
 
-- Explicit proxy-rule domains get a fake-ip (198.18.x.x) and use the policy relays. Direct/internal rules return real addresses and use their direct path. Unmatched domains also return real addresses: exit-bound VMs resolve only through their selected tunnel and forward TCP, UDP, and ICMP directly at L3; direct VMs use the host uplink DNS and normal direct forwarding. Unsupported packets are dropped.
+- Every split-rule group evaluates rules strictly top-to-bottom and ends in an immutable terminal `noexit`: any traffic unmatched by the group's rules is blocked. Setting `pvm route default --via <group>` applies that rule group only to VMs following the cluster default (VMs with their own `--via` are unaffected).
+- Explicit proxy-rule domains get a fake-ip (198.18.x.x) and use the policy relays. Direct/internal rules return real addresses and use their direct path. Unmatched domains on plain exit/direct VMs also return real addresses: exit-bound VMs resolve only through their selected tunnel and forward TCP, UDP, and ICMP directly at L3; direct VMs use the host uplink DNS and normal direct forwarding. Unsupported packets are dropped.
 - The cluster is IPv4-only: AAAA queries return NODATA on fake-ip, direct and internal paths so dual-stack clients fall back to A immediately. Non-A/AAAA query types for proxied names also return NODATA and are never forwarded to the host resolver. PTR for exit-routed real IPs returns NODATA because there is no in-tunnel PTR resolver. Direct/internal A queries and CIDRs use their designated direct resolver.
-- A proxy rule `--via noexit` blocks what it matches, whatever the VM's own route: a matched domain still gets a fake-ip, but every connection to it is refused at the gateway, and a matched CIDR is dropped. `pvm route ls` shows such a rule as `blocked`, and `pvm route explain` as `noexit`. A proxy rule refuses `--via direct` (add a direct rule instead) and `--via default`.
+- A proxy rule `--via noexit` blocks what it matches for VMs using that rule group: a matched domain still gets a fake-ip, but every connection to it is refused at the gateway, and a matched CIDR is dropped. `pvm route ls` shows such a rule as `blocked`, and `pvm route explain` as `noexit`. A proxy rule refuses `--via direct` (add a direct rule instead), `--via default`, and nested rule groups.
+- Deprecated legacy global rules from older versions stay active until explicitly cleared with `pvm route legacy clear -y` so existing `--via noexit` blocks never silently drop; once cleared, they stop applying.
 - Domain rules affect resolution that goes through the gateway DNS.
 - Rules take effect immediately, but established connections are not retroactively switched, and a name the guest already resolved keeps its cached answer until the TTL runs out. To apply a new domain rule, a block included, at once, run `sudo resolvectl flush-caches` in the VM; programs with their own DNS cache, such as browsers, need restarting.
 

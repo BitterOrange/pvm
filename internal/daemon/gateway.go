@@ -57,6 +57,7 @@ func (s *Server) ensureCluster(id int) (*cluster.Cluster, error) {
 		return nil, err
 	} else if st == nil {
 		s.refreshSockets(spec)
+		s.powerHold(spec.Name, 2*time.Minute, reasonStart)
 		if err := s.instance(spec).Start(); err != nil {
 			return nil, fmt.Errorf("start gateway: %w", err)
 		}
@@ -73,10 +74,6 @@ func (s *Server) ensureCluster(id int) (*cluster.Cluster, error) {
 // caller holds the gateway deploy gate, so the restarted gateway's own
 // deploy waits for this one.
 func (s *Server) ensureGatewayKernelArgs(ctx context.Context, gw *vm.Spec) (bool, error) {
-	// /etc/pvm and the grub drop-in only exist once runcmd finishes.
-	if out, err := s.sshRunCtx(ctx, gw, "sudo cloud-init status --wait"); err != nil {
-		return false, fmt.Errorf("cloud-init wait: %v%s", err, indentOutput(out))
-	}
 	st, err := s.instance(gw).Running()
 	if err != nil {
 		return false, err
@@ -97,6 +94,11 @@ func (s *Server) ensureGatewayKernelArgs(ctx context.Context, gw *vm.Spec) (bool
 	}
 	if cmdlineMatches(cmdline, want) && !gw.KernelArgsPending && want == gw.KernelArgs {
 		return false, nil
+	}
+	// First boot or kernel-args transition: wait for cloud-init so its
+	// grub write_files/runcmd cannot race our update-grub.
+	if out, err := s.sshRunCtx(ctx, gw, "sudo cloud-init status --wait"); err != nil {
+		return false, fmt.Errorf("cloud-init wait: %v%s", err, indentOutput(out))
 	}
 	if err := s.installKernelArgs(ctx, gw, want); err != nil {
 		return false, err
@@ -437,6 +439,9 @@ func (s *Server) deployGatewayAgentCtx(ctx context.Context, cl *cluster.Cluster)
 	if out, err := s.sshRunCtx(ctx, gwSpec, "sudo install -m 0755 /tmp/pvm-gateway /usr/local/bin/pvm-gateway"); err != nil {
 		return fmt.Errorf("install agent: %v\n%s", err, out)
 	}
+	if err := s.ensureGatewaySystemConfigCtx(ctx, gwSpec); err != nil {
+		return err
+	}
 	// The new agent writes the receipt only once it runs, so wait after
 	// the restart.
 	sum, err := s.pushGatewayConfigOpts(ctx, cl.ID, false)
@@ -453,6 +458,26 @@ func (s *Server) deployGatewayAgentCtx(ctx context.Context, cl *cluster.Cluster)
 		return err
 	}
 	log.Printf("gateway %s: agent deployed", cl.Gateway)
+	return nil
+}
+
+// ensureGatewaySystemConfigCtx installs the gateway's networkd rules and
+// service unit on existing gateways during agent deployment so stale netplan
+// set-name rules and dracut catch-all DHCP cannot stall or misroute boots.
+func (s *Server) ensureGatewaySystemConfigCtx(ctx context.Context, gwSpec *vm.Spec) error {
+	script := strings.Join([]string{
+		"sudo install -d -m 0755 /etc/cloud/cloud.cfg.d /etc/systemd/network /etc/systemd/system",
+		"printf %s " + shellQuote(vm.GatewayCloudInitNetCfgContent) + " | sudo tee " + vm.GatewayCloudInitNetCfgPath + " >/dev/null",
+		"printf %s " + shellQuote(vm.GatewayUplinkNetworkContent) + " | sudo tee " + vm.GatewayUplinkNetworkPath + " >/dev/null",
+		"printf %s " + shellQuote(vm.GatewayClusterLinksNetworkContent) + " | sudo tee " + vm.GatewayClusterLinksNetworkPath + " >/dev/null",
+		"printf %s " + shellQuote(vm.GatewayServiceUnitContent) + " | sudo tee " + vm.GatewayServiceUnitPath + " >/dev/null",
+		"sudo " + vm.GatewayNetplanCleanupCmd,
+		"sudo systemctl daemon-reload",
+		"(sudo networkctl reload || true)",
+	}, " && ")
+	if out, err := s.sshRunCtx(ctx, gwSpec, script); err != nil {
+		return fmt.Errorf("configure gateway networkd: %v%s", err, indentOutput(out))
+	}
 	return nil
 }
 
