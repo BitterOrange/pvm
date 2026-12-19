@@ -751,7 +751,7 @@ func (p *bakeProgressParser) handleLine(line string) {
 			p.prefetchDoneP, _ = strconv.ParseInt(fields[2], 10, 64)
 			p.prefetchDoneB, _ = strconv.ParseInt(fields[3], 10, 64)
 			if p.tr != nil && p.prefetchTotal > 0 {
-				detail := fmt.Sprintf("%d / %d packages (%d / %d MiB)", p.prefetchDoneP, p.prefetchPkgs, p.prefetchDoneB>>20, p.prefetchTotal>>20)
+				detail := fmt.Sprintf("%d / %d packages", p.prefetchDoneP, p.prefetchPkgs)
 				p.tr.SetByteBase(p.stepID("prefetch"), p.prefetchDoneB, p.prefetchTotal, detail)
 			}
 		}
@@ -765,7 +765,7 @@ func (p *bakeProgressParser) handleLine(line string) {
 		if p.tr != nil && p.prefetchTotal > 0 {
 			doneB := min(p.prefetchDoneB, p.prefetchTotal)
 			doneP := min(p.prefetchDoneP, p.prefetchPkgs)
-			detail := fmt.Sprintf("%d / %d packages (%d / %d MiB)", doneP, p.prefetchPkgs, doneB>>20, p.prefetchTotal>>20)
+			detail := fmt.Sprintf("%d / %d packages", doneP, p.prefetchPkgs)
 			p.tr.UpdateBytes(p.stepID("prefetch"), doneB, p.prefetchTotal, detail)
 		}
 		return
