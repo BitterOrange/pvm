@@ -141,17 +141,20 @@ func CmdImage(args []string) int {
 			{ID: "download", Label: "Base image download"},
 		}, nil, renderer.Emit)
 		tr.Start("download", ref.FileName())
-		baseSet := false
+		var baseTotal int64 = -1
+		var lastDone int64 = -1
 		path, err := image.FetchWithProgress(ref, p.Images, io.Discard, func(done, total int64, cached bool) {
 			if cached {
 				tr.Done("download", fmt.Sprintf("cached (%d MiB)", total>>20), false)
 				return
 			}
-			if !baseSet {
-				baseSet = true
+			if baseTotal < 0 || (baseTotal == 0 && total > 0) || done < lastDone {
+				baseTotal = total
+				lastDone = done
 				tr.SetByteBase("download", done, total, ref.FileName())
 				return
 			}
+			lastDone = done
 			tr.UpdateBytes("download", done, total, ref.FileName())
 		}, *force)
 		if err != nil {

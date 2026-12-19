@@ -1794,6 +1794,7 @@ func (s *Server) deleteVMForCancel(name string) (bool, error) {
 	delete(s.vms, name)
 	s.mu.Unlock()
 	s.resetStages(name)
+	s.discardStoppedCreateRecord(name)
 	if cleanupErr != nil {
 		return true, fmt.Errorf("VM files and membership deleted, but gateway cleanup is incomplete: %w; run `pvm daemon restart` to reconcile gateway state", cleanupErr)
 	}
@@ -1802,6 +1803,10 @@ func (s *Server) deleteVMForCancel(name string) (bool, error) {
 
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	if s.isCreatePipelineActive(name) {
+		writeErr(w, 409, fmt.Errorf("create job %q is currently running; cancel it first with `pvm create --cancel %s --delete`", name, name))
+		return
+	}
 	spec, err := s.getSpec(name)
 	if errors.Is(err, errVMNotFound) {
 		if cl := s.orphanMemberCluster(name); cl != nil {
@@ -1859,6 +1864,7 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	delete(s.vms, name)
 	s.mu.Unlock()
 	s.resetStages(name)
+	s.discardStoppedCreateRecord(name)
 	if cleanupErr != nil {
 		writeErr(w, 500, fmt.Errorf("VM files and membership deleted, but gateway cleanup is incomplete: %w; run `pvm daemon restart` to reconcile gateway state", cleanupErr))
 		return

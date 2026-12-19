@@ -170,7 +170,8 @@ func Bake(o *BakeOptions) (result *GoldenEntry, retErr error) {
 		if !o.FetchBase {
 			return nil, fmt.Errorf("base image %s not found; run `pvm image fetch %s`", base, o.Spec)
 		}
-		baseSet := false
+		var baseTotal int64 = -1
+		var lastDone int64 = -1
 		if _, err := FetchWithClientContext(ctx, o.HTTPClient, ref, o.P.Images, logOut, func(done, total int64, cached bool) {
 			if o.Tracker == nil {
 				return
@@ -179,11 +180,13 @@ func Bake(o *BakeOptions) (result *GoldenEntry, retErr error) {
 				o.Tracker.Done(stepID("download"), fmt.Sprintf("cached (%d MiB)", total>>20), false)
 				return
 			}
-			if !baseSet {
-				baseSet = true
+			if baseTotal < 0 || (baseTotal == 0 && total > 0) || done < lastDone {
+				baseTotal = total
+				lastDone = done
 				o.Tracker.SetByteBase(stepID("download"), done, total, ref.FileName())
 				return
 			}
+			lastDone = done
 			o.Tracker.UpdateBytes(stepID("download"), done, total, ref.FileName())
 		}); err != nil {
 			return nil, fmt.Errorf("fetch base image: %w", err)

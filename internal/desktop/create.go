@@ -30,20 +30,28 @@ type CreateJob struct {
 	Error          string        `json:"error"`
 	VMCreated      bool          `json:"vm_created"`
 	UpdatedAt      string        `json:"updated_at"` // RFC 3339
+	Steps          []Step        `json:"steps"`
+	Logs           []TaskOutput  `json:"logs"`
 	Request        CreateRequest `json:"request"`
 }
 
+type daemonCreateJobLog struct {
+	StepID string `json:"step_id"`
+	Line   string `json:"line"`
+}
+
 type daemonCreateJobRecord struct {
-	Name           string          `json:"name"`
-	JobID          string          `json:"job_id"`
-	Status         string          `json:"status"`
-	CurrentStep    string          `json:"current_step"`
-	CompletedSteps []string        `json:"completed_steps"`
-	FailedStep     string          `json:"failed_step"`
-	Error          string          `json:"error"`
-	VMCreated      bool            `json:"vm_created"`
-	UpdatedAt      time.Time       `json:"updated_at"`
-	Steps          []progress.Step `json:"steps"`
+	Name           string               `json:"name"`
+	JobID          string               `json:"job_id"`
+	Status         string               `json:"status"`
+	CurrentStep    string               `json:"current_step"`
+	CompletedSteps []string             `json:"completed_steps"`
+	FailedStep     string               `json:"failed_step"`
+	Error          string               `json:"error"`
+	VMCreated      bool                 `json:"vm_created"`
+	UpdatedAt      time.Time            `json:"updated_at"`
+	Steps          []progress.Step      `json:"steps"`
+	Logs           []daemonCreateJobLog `json:"logs"`
 	Request        struct {
 		Name      string `json:"name"`
 		Image     string `json:"image"`
@@ -128,6 +136,137 @@ func (r daemonCreateJobRecord) toCreateRequest() CreateRequest {
 	}
 }
 
+func sanitizeCreateJobSteps(steps []progress.Step, errText string, forResume bool) []progress.Step {
+	if len(steps) == 0 {
+		return nil
+	}
+	out := progress.CloneSteps(steps)
+	var walk func(list []progress.Step)
+	walk = func(list []progress.Step) {
+		for i := range list {
+			list[i].RateBPS = 0
+			list[i].ETASec = nil
+			if forResume && list[i].State == progress.StateFailed {
+				list[i].State = progress.StateRunning
+				if errText != "" && list[i].Detail == errText {
+					list[i].Detail = ""
+				}
+			}
+			if len(list[i].Steps) > 0 {
+				walk(list[i].Steps)
+			}
+		}
+	}
+	walk(out)
+	return out
+}
+
+func (r daemonCreateJobRecord) completedPhaseFlags() (createDone, routeDone, configDone, startDone, appsDone bool) {
+	has := func(id string) bool { return slices.Contains(r.CompletedSteps, id) }
+	createDone = has("image") && has("disk")
+	routeDone = has("route")
+	configDone = has("app_config")
+	startDone = has("ready") || (has("gateway") && has("boot") && has("agent"))
+	appsDone = has("apps")
+	return
+}
+
+func (r daemonCreateJobRecord) buildTaskSnapshot(status string, forResume bool) (Task, createPhasePlan, []TaskOutput) {
+	req := r.toCreateRequest()
+	plan := buildCreatePhasePlan(req)
+	t := Task{
+		Title:     "Create " + r.Name,
+		Steps:     plan.steps,
+		VMCreated: r.VMCreated,
+		Remaining: []string{},
+	}
+	applyCompleted := func() {
+		createDone, routeDone, configDone, startDone, appsDone := r.completedPhaseFlags()
+		if createDone && plan.createIdx >= 0 {
+			t.Steps[plan.createIdx].State = stepDone
+			t.VMCreated = true
+		}
+		if routeDone && plan.routeIdx >= 0 {
+			t.Steps[plan.routeIdx].State = stepDone
+		}
+		if configDone && plan.configIdx >= 0 {
+			t.Steps[plan.configIdx].State = stepDone
+		}
+		if startDone && plan.startIdx >= 0 {
+			t.Steps[plan.startIdx].State = stepDone
+		}
+		if appsDone && plan.installIdx >= 0 {
+			t.Steps[plan.installIdx].State = stepDone
+		}
+	}
+	applyCompleted()
+
+	if len(r.Steps) > 0 {
+		stepsCopy := progress.CloneSteps(r.Steps)
+		if status != "running" || forResume {
+			stepsCopy = sanitizeCreateJobSteps(stepsCopy, r.Error, forResume)
+		}
+		applyCreateEvent(&t, plan, progress.Event{
+			Type:   progress.EventProgress,
+			StepID: r.CurrentStep,
+			Steps:  stepsCopy,
+		})
+		applyCompleted()
+	}
+
+	firstUndone := func() int {
+		for i := range t.Steps {
+			if t.Steps[i].State != stepDone {
+				return i
+			}
+		}
+		return 0
+	}
+
+	stopStep := r.FailedStep
+	if stopStep == "" {
+		stopStep = r.CurrentStep
+	}
+	if forResume || status == "running" {
+		idx := firstUndone()
+		if r.CurrentStep != "" {
+			if cand := plan.stepIndexFor(r.CurrentStep); cand >= 0 && cand < len(t.Steps) && t.Steps[cand].State != stepDone {
+				idx = cand
+			}
+		}
+		if idx >= 0 && idx < len(t.Steps) {
+			t.Steps[idx].State = stepRunning
+			t.Steps[idx].FailedStep = ""
+		}
+	} else if status == "failed" || status == "interrupted" {
+		idx := firstUndone()
+		if stopStep != "" {
+			if cand := plan.stepIndexFor(stopStep); cand >= 0 && cand < len(t.Steps) {
+				idx = cand
+			}
+		}
+		if idx >= 0 && idx < len(t.Steps) {
+			t.Steps[idx].State = stepFailed
+			t.Steps[idx].FailedStep = stopStep
+		}
+		t.Done = true
+		t.OK = false
+		t.Error = r.Error
+		t.FailedStep = stopStep
+		t.CanRetryCreate = !t.VMCreated
+		t.Remaining = remainingFromTask(&t)
+	}
+
+	logs := make([]TaskOutput, 0, len(r.Logs))
+	for _, l := range r.Logs {
+		if l.Line == "" {
+			continue
+		}
+		logs = append(logs, TaskOutput{Step: plan.stepIndexFor(l.StepID), Line: l.Line})
+	}
+	return t, plan, logs
+}
+
 func (r daemonCreateJobRecord) toCreateJob(daemonHealthy bool) CreateJob {
 	status := r.Status
 	if !daemonHealthy && status == "running" {
@@ -141,6 +280,7 @@ func (r daemonCreateJobRecord) toCreateJob(daemonHealthy bool) CreateJob {
 	if !r.UpdatedAt.IsZero() {
 		updated = r.UpdatedAt.UTC().Format(time.RFC3339)
 	}
+	snapTask, _, logs := r.buildTaskSnapshot(status, false)
 	return CreateJob{
 		Name:           r.Name,
 		JobID:          r.JobID,
@@ -151,8 +291,27 @@ func (r daemonCreateJobRecord) toCreateJob(daemonHealthy bool) CreateJob {
 		Error:          r.Error,
 		VMCreated:      r.VMCreated,
 		UpdatedAt:      updated,
+		Steps:          snapTask.Steps,
+		Logs:           logs,
 		Request:        r.toCreateRequest(),
 	}
+}
+
+func (a *App) loadCreateJobRecord(name string) (daemonCreateJobRecord, bool) {
+	var rec daemonCreateJobRecord
+	if a.daemon != nil && a.daemon.Healthy() {
+		if err := a.daemon.Get("/v1/create-jobs/"+url.PathEscape(name), &rec); err == nil && rec.Name != "" {
+			return rec, true
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(a.p.CreateJobsDir(), name+".json"))
+	if err != nil {
+		return daemonCreateJobRecord{}, false
+	}
+	if json.Unmarshal(b, &rec) == nil && rec.Name != "" {
+		return rec, true
+	}
+	return daemonCreateJobRecord{}, false
 }
 
 type createWatcher struct {
@@ -484,7 +643,7 @@ func (a *App) CreateVM(r CreateRequest) (Task, error) {
 	a.createApps[r.Name] = slices.Clone(r.Apps)
 	a.createAppsMu.Unlock()
 
-	return a.startAndWatchCreate(r.Name, r, argv)
+	return a.startAndWatchCreate(r.Name, r, nil, argv)
 }
 
 // ResumeCreateVM resumes an interrupted or failed daemon creation pipeline for
@@ -497,11 +656,12 @@ func (a *App) ResumeCreateVM(name string) (Task, error) {
 		return Task{}, err
 	}
 	req := CreateRequest{Name: name}
-	var rec daemonCreateJobRecord
-	if err := a.daemon.Get("/v1/create-jobs/"+url.PathEscape(name), &rec); err == nil {
+	var prevRec *daemonCreateJobRecord
+	if rec, ok := a.loadCreateJobRecord(name); ok {
 		req = rec.toCreateRequest()
+		prevRec = &rec
 	}
-	return a.startAndWatchCreate(name, req, []string{"create", "--resume", name, "--detach"})
+	return a.startAndWatchCreate(name, req, prevRec, []string{"create", "--resume", name, "--detach"})
 }
 
 // WatchCreateVM attaches to an already-running daemon creation pipeline for
@@ -524,7 +684,7 @@ func (a *App) WatchCreateVM(name string) (Task, error) {
 	if rec.Status != "running" || rec.JobID == "" {
 		return Task{}, fmt.Errorf("create job %q is %s, not running", name, rec.Status)
 	}
-	return a.watchCreatePipeline(a.watcherContext(), name, rec.JobID, rec.toCreateRequest()), nil
+	return a.watchCreatePipeline(a.watcherContext(), rec), nil
 }
 
 // CancelCreateVM cancels a running daemon creation pipeline or discards an
@@ -544,22 +704,75 @@ func (a *App) CancelCreateVM(name string, deleteVM bool) (Task, error) {
 	return a.runTask("Cancel create "+name, one(argv...)), nil
 }
 
-func (a *App) startAndWatchCreate(name string, r CreateRequest, argv []string) (Task, error) {
-	plan := buildCreatePhasePlan(r)
-	t := Task{
-		ID:        a.taskID.Add(1),
-		Title:     "Create " + name,
-		Steps:     plan.steps,
-		Remaining: []string{},
+func (a *App) claimCreateWatcher(name string, t *Task) (*createWatcher, *createWatcher) {
+	a.runningMu.Lock()
+	if a.createWatchers == nil {
+		a.createWatchers = map[string]*createWatcher{}
 	}
-	t.Steps[0].State = stepRunning
+	if a.createTaskVM == nil {
+		a.createTaskVM = map[int64]string{}
+	}
+	if existing := a.createWatchers[name]; existing != nil {
+		a.runningMu.Unlock()
+		return nil, existing
+	}
+	t.ID = a.taskID.Add(1)
+	w := &createWatcher{id: t.ID, vm: name, done: make(chan struct{})}
+	a.createWatchers[name] = w
+	a.createTaskVM[t.ID] = name
+	a.runningMu.Unlock()
+	return w, nil
+}
+
+func (a *App) releaseCreateWatcher(name string, w *createWatcher, result Task) {
+	a.runningMu.Lock()
+	w.result = cloneTask(result)
+	if a.createWatchers[name] == w {
+		delete(a.createWatchers, name)
+	}
+	delete(a.createTaskVM, w.id)
+	a.runningMu.Unlock()
+	close(w.done)
+}
+
+func (a *App) startAndWatchCreate(name string, r CreateRequest, prevRec *daemonCreateJobRecord, argv []string) (Task, error) {
+	var (
+		t        Task
+		plan     createPhasePlan
+		prevLogs []TaskOutput
+	)
+	if prevRec != nil {
+		t, plan, prevLogs = prevRec.buildTaskSnapshot("running", true)
+	} else {
+		plan = buildCreatePhasePlan(r)
+		t = Task{
+			Title:     "Create " + name,
+			Steps:     plan.steps,
+			Remaining: []string{},
+		}
+		t.Steps[0].State = stepRunning
+	}
+
+	w, existing := a.claimCreateWatcher(name, &t)
+	if existing != nil {
+		<-existing.done
+		return cloneTask(existing.result), nil
+	}
+	var finalTask Task
+	defer func() {
+		a.releaseCreateWatcher(name, w, finalTask)
+	}()
+
 	a.send(eventTask, cloneTask(t))
+	for _, l := range prevLogs {
+		a.send(eventOutput, TaskOutput{ID: t.ID, Step: l.Step, Line: l.Line})
+	}
 
 	var (
-		mu         sync.Mutex
-		jobID      string
-		lastLine   string
-		jsonErr    *progress.ErrInfo
+		mu       sync.Mutex
+		jobID    string
+		lastLine string
+		jsonErr  *progress.ErrInfo
 	)
 	line := func(text string) {
 		if strings.HasPrefix(strings.TrimSpace(text), "{") {
@@ -634,10 +847,10 @@ func (a *App) startAndWatchCreate(name string, r CreateRequest, argv []string) (
 		}
 		t.CanRetryCreate = !t.VMCreated
 		t.Remaining = remainingFromTask(&t)
-		snap := cloneTask(t)
+		finalTask = cloneTask(t)
 		mu.Unlock()
-		a.send(eventTask, snap)
-		return snap, nil
+		a.send(eventTask, finalTask)
+		return finalTask, nil
 	}
 
 	mu.Lock()
@@ -658,12 +871,13 @@ func (a *App) startAndWatchCreate(name string, r CreateRequest, argv []string) (
 		for i := range t.Steps {
 			t.Steps[i].State = stepDone
 		}
-		snap := cloneTask(t)
-		a.send(eventTask, snap)
-		return snap, nil
+		finalTask = cloneTask(t)
+		a.send(eventTask, finalTask)
+		return finalTask, nil
 	}
 
-	return a.watchCreatePipelineWithTask(a.watcherContext(), t, plan, name, jid), nil
+	finalTask = a.streamCreateJobEvents(a.watcherContext(), t, plan, name, jid)
+	return finalTask, nil
 }
 
 func (a *App) watcherContext() context.Context {
@@ -682,45 +896,22 @@ func (a *App) findCreateWatcher(name string) *createWatcher {
 	return a.createWatchers[name]
 }
 
-func (a *App) watchCreatePipeline(ctx context.Context, name, jobID string, r CreateRequest) Task {
-	plan := buildCreatePhasePlan(r)
-	t := Task{
-		ID:        a.taskID.Add(1),
-		Title:     "Create " + name,
-		Steps:     plan.steps,
-		Remaining: []string{},
-	}
-	return a.watchCreatePipelineWithTask(ctx, t, plan, name, jobID)
-}
-
-func (a *App) watchCreatePipelineWithTask(ctx context.Context, t Task, plan createPhasePlan, name, jobID string) Task {
-	a.runningMu.Lock()
-	if a.createWatchers == nil {
-		a.createWatchers = map[string]*createWatcher{}
-	}
-	if a.createTaskVM == nil {
-		a.createTaskVM = map[int64]string{}
-	}
-	if existing := a.createWatchers[name]; existing != nil {
-		a.runningMu.Unlock()
+func (a *App) watchCreatePipeline(ctx context.Context, rec daemonCreateJobRecord) Task {
+	t, plan, _ := rec.buildTaskSnapshot("running", false)
+	w, existing := a.claimCreateWatcher(rec.Name, &t)
+	if existing != nil {
 		<-existing.done
 		return cloneTask(existing.result)
 	}
-	w := &createWatcher{id: t.ID, vm: name, done: make(chan struct{})}
-	a.createWatchers[name] = w
-	a.createTaskVM[t.ID] = name
-	a.runningMu.Unlock()
-
+	var finalTask Task
 	defer func() {
-		a.runningMu.Lock()
-		if a.createWatchers[name] == w {
-			delete(a.createWatchers, name)
-		}
-		delete(a.createTaskVM, t.ID)
-		a.runningMu.Unlock()
-		close(w.done)
+		a.releaseCreateWatcher(rec.Name, w, finalTask)
 	}()
+	finalTask = a.streamCreateJobEvents(ctx, t, plan, rec.Name, rec.JobID)
+	return finalTask
+}
 
+func (a *App) streamCreateJobEvents(ctx context.Context, t Task, plan createPhasePlan, name, jobID string) Task {
 	var taskMu sync.Mutex
 	publish := func() {
 		taskMu.Lock()
@@ -745,9 +936,9 @@ func (a *App) watchCreatePipelineWithTask(ctx context.Context, t Task, plan crea
 	if !t.Done {
 		if ctx.Err() != nil {
 			// PVM Desktop window is closing: detach cleanly without failing the daemon pipeline.
-			w.result = cloneTask(t)
+			res := cloneTask(t)
 			taskMu.Unlock()
-			return w.result
+			return res
 		}
 		// Stream ended before a terminal frame; inspect daemon state once.
 		var rec daemonCreateJobRecord
@@ -775,10 +966,10 @@ func (a *App) watchCreatePipelineWithTask(ctx context.Context, t Task, plan crea
 			}
 		}
 	}
-	w.result = cloneTask(t)
+	res := cloneTask(t)
 	taskMu.Unlock()
 	publish()
-	return w.result
+	return res
 }
 
 // autoAttachCreateJobs checks the daemon for any active "running" VM creation
@@ -800,6 +991,6 @@ func (a *App) autoAttachCreateJobs(ctx context.Context) {
 			continue
 		}
 		r := rec
-		go a.watchCreatePipeline(ctx, r.Name, r.JobID, r.toCreateRequest())
+		go a.watchCreatePipeline(ctx, r)
 	}
 }

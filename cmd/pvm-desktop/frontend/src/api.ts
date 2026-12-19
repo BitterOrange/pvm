@@ -434,6 +434,8 @@ export interface CreateJob {
   error: string;
   vm_created: boolean;
   updated_at: string; // RFC 3339
+  steps: Step[];
+  logs: TaskOutput[];
   request: CreateRequest;
 }
 
