@@ -897,7 +897,7 @@ func (a *App) findCreateWatcher(name string) *createWatcher {
 }
 
 func (a *App) watchCreatePipeline(ctx context.Context, rec daemonCreateJobRecord) Task {
-	t, plan, logs := rec.buildTaskSnapshot("running", false)
+	t, plan, _ := rec.buildTaskSnapshot("running", false)
 	w, existing := a.claimCreateWatcher(rec.Name, &t)
 	if existing != nil {
 		<-existing.done
@@ -907,10 +907,6 @@ func (a *App) watchCreatePipeline(ctx context.Context, rec daemonCreateJobRecord
 	defer func() {
 		a.releaseCreateWatcher(rec.Name, w, finalTask)
 	}()
-	a.send(eventTask, cloneTask(t))
-	for _, l := range logs {
-		a.send(eventOutput, TaskOutput{ID: t.ID, Step: l.Step, Line: l.Line})
-	}
 	finalTask = a.streamCreateJobEvents(ctx, t, plan, rec.Name, rec.JobID)
 	return finalTask
 }
