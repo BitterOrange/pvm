@@ -205,13 +205,19 @@ nav.go = (id, vm, tab) => {
   void refresh();
 };
 
+let stateFailures = 0;
+
 async function readState(): Promise<void> {
   try {
     data.state = await backend().State();
     data.stateError = "";
+    stateFailures = 0;
   } catch (e) {
-    data.state = null;
-    data.stateError = errorText(e);
+    stateFailures++;
+    if (data.state === null || stateFailures >= 3) {
+      data.state = null;
+      data.stateError = errorText(e);
+    }
   }
   applyShell(data.state);
 }
