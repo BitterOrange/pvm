@@ -1,8 +1,8 @@
-# pvm
+# Personal Virtual Machine
 
 English | [简体中文](README.zh-CN.md)
 
-pvm (Proxied Virtual Machine) runs isolated QEMU VMs whose traffic leaves only through the exit you choose, and that go offline when that exit is down. One binary creates a Linux development machine with one command and routes all of its traffic through your own VPS.
+pvm (Personal Virtual Machine) runs isolated QEMU VMs whose traffic leaves only through the exit you choose, and that go offline when that exit is down. One binary creates a Linux development machine with one command and routes all of its traffic through your own VPS.
 
 ## Highlights
 
