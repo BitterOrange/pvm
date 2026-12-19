@@ -352,22 +352,18 @@ func Create(p *paths.Paths, tc *qemu.Toolchain, spec *Spec) error {
 		return err
 	}
 	created := false
-	shareCreated := false
 	defer func() {
 		if !created {
 			_ = os.RemoveAll(stageDir)
-			if shareCreated {
-				_ = os.RemoveAll(p.VMShare(spec.Name))
-			}
 		}
 	}()
 
 	if spec.ShareMode == SharePrivate {
-		if err := os.Mkdir(p.VMShare(spec.Name), 0o755); err != nil {
+		stageShare := filepath.Join(stageDir, "share")
+		if err := os.Mkdir(stageShare, 0o755); err != nil {
 			return err
 		}
-		shareCreated = true
-		if err := preparePrivateShare(p.VMShare(spec.Name), spec.GuestUID); err != nil {
+		if err := preparePrivateShare(stageShare, spec.GuestUID); err != nil {
 			return err
 		}
 	}
