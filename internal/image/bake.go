@@ -302,6 +302,11 @@ func Bake(o *BakeOptions) (result *GoldenEntry, retErr error) {
 			}
 		}
 	}
+	if !resumingSealed {
+		if _, err := o.P.RefreshVMSockets(name); err != nil {
+			return nil, fmt.Errorf("refresh build vm sockets: %w", err)
+		}
+	}
 	cfg := spec.QEMUConfig(o.P, o.Accel, "")
 	if o.RestrictNetwork {
 		cfg.Network.Restrict = true
@@ -368,7 +373,7 @@ func Bake(o *BakeOptions) (result *GoldenEntry, retErr error) {
 			if o.Tracker != nil {
 				o.Tracker.Detail(stepID("boot"), "applying kernel arguments")
 			}
-			if err := applyKernelArgs(logOut, r, inst, cfg, spec.KernelArgs, sshTimeout); err != nil {
+			if err := applyKernelArgs(logOut, o.P, name, r, inst, cfg, spec.KernelArgs, sshTimeout); err != nil {
 				return nil, err
 			}
 		}
@@ -536,7 +541,7 @@ func firstBootConfig(cfg qemu.VMConfig) qemu.VMConfig {
 // grub, then cold-boots the build VM with the full config, the way the
 // daemon does for gateways. Provisioning, and with it the systemd upgrade,
 // must run on a kernel that has the args.
-func applyKernelArgs(out io.Writer, r *sshRunner, inst *qemu.Instance, cfg qemu.VMConfig, args string, sshTimeout time.Duration) error {
+func applyKernelArgs(out io.Writer, p *paths.Paths, vmName string, r *sshRunner, inst *qemu.Instance, cfg qemu.VMConfig, args string, sshTimeout time.Duration) error {
 	fmt.Fprintf(out, "waiting for cloud-init to install kernel args %q...\n", args)
 	if o, err := r.output("sudo", "cloud-init", "status", "--wait"); err != nil {
 		return fmt.Errorf("cloud-init wait: %v\n%s", err, o)
@@ -556,6 +561,15 @@ func applyKernelArgs(out io.Writer, r *sshRunner, inst *qemu.Instance, cfg qemu.
 	// the process is gone; restarting before then fails the hostfwd bind.
 	if err := waitTCPPortFree(r.port, 15*time.Second); err != nil {
 		return fmt.Errorf("restart build vm for kernel args: %w", err)
+	}
+	if p != nil && vmName != "" {
+		if _, err := p.RefreshVMSockets(vmName); err != nil {
+			return fmt.Errorf("refresh build vm sockets for kernel args: %w", err)
+		}
+		cfg.QMPSock = p.QMPSock(vmName)
+		cfg.SerialSock = p.SerialSock(vmName)
+		cfg.AgentSock = p.AgentSock(vmName)
+		cfg.StreamSock = p.StreamSock(vmName)
 	}
 	inst.Cfg = cfg
 	if err := inst.Start(); err != nil {
