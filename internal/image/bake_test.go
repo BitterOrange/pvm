@@ -126,7 +126,7 @@ func TestBakeProgressParserAndQemuImgPercent(t *testing.T) {
 	for _, s := range snap.Steps {
 		byID[s.ID] = s
 	}
-	if byID["prefetch"].State != progress.StateDone || byID["prefetch"].Done != 2097152 || byID["prefetch"].Total != 2097152 {
+	if byID["prefetch"].State != progress.StateDone || byID["prefetch"].Done != 2097152 || byID["prefetch"].Total != 2097152 || byID["prefetch"].Detail != "2 / 2 packages" {
 		t.Errorf("prefetch = %+v", byID["prefetch"])
 	}
 	if byID["firefox_snap"].State != progress.StateDone || byID["firefox_snap"].Total != 4096 {

@@ -442,6 +442,7 @@ func aggregateProgressState(substeps []ProgressStep) string {
 	}
 	allDone := true
 	anyRunning := false
+	anyDone := false
 	for _, s := range substeps {
 		switch s.State {
 		case progress.StateFailed:
@@ -449,6 +450,8 @@ func aggregateProgressState(substeps []ProgressStep) string {
 		case progress.StateRunning:
 			anyRunning = true
 			allDone = false
+		case progress.StateDone, progress.StateSkipped:
+			anyDone = true
 		case progress.StatePending:
 			allDone = false
 		}
@@ -459,7 +462,10 @@ func aggregateProgressState(substeps []ProgressStep) string {
 	if allDone {
 		return stepDone
 	}
-	return stepRunning
+	if anyDone {
+		return stepRunning
+	}
+	return stepPending
 }
 
 func applyCreateEvent(t *Task, plan createPhasePlan, ev progress.Event) {
@@ -502,11 +508,20 @@ func applyCreateEvent(t *Task, plan createPhasePlan, ev progress.Event) {
 			}
 		}
 		if plan.startIdx >= 0 && len(startSubs) > 0 {
-			t.Steps[plan.startIdx].Substeps = startSubs
-			t.Steps[plan.startIdx].State = aggregateProgressState(startSubs)
+			st := aggregateProgressState(startSubs)
+			t.Steps[plan.startIdx].State = st
+			if st == stepPending {
+				t.Steps[plan.startIdx].Substeps = []ProgressStep{}
+			} else {
+				t.Steps[plan.startIdx].Substeps = startSubs
+			}
 		}
 		if plan.installIdx >= 0 && len(installSubs) > 0 {
-			t.Steps[plan.installIdx].Substeps = installSubs
+			if t.Steps[plan.installIdx].State == stepPending {
+				t.Steps[plan.installIdx].Substeps = []ProgressStep{}
+			} else {
+				t.Steps[plan.installIdx].Substeps = installSubs
+			}
 		}
 	}
 	idx := plan.stepIndexFor(ev.StepID)

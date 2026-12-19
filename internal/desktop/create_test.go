@@ -218,3 +218,56 @@ func TestResumeCreateVMNoDuplicateTaskWhenAutoAttachRaces(t *testing.T) {
 		t.Fatal("expected single task to receive terminal Done/OK event")
 	}
 }
+
+func TestCreateStartPhaseStaysPendingUntilGatewayStarts(t *testing.T) {
+	req := CreateRequest{
+		Name: "dev3", Image: "ubuntu:24.04", User: "dev3", CPUs: 2, MemMB: 2048, DiskGB: 20,
+		Exit: "my-exit", AppConfig: AppConfig{Notifications: "on"},
+	}
+	plan := buildCreatePhasePlan(req)
+	task := Task{Title: "Create dev3", Steps: plan.steps}
+	applyCreateEvent(&task, plan, progress.Event{
+		Type:   progress.EventProgress,
+		StepID: "image",
+		Steps: []progress.Step{
+			{ID: "image", Label: "Image", State: progress.StateRunning},
+			{ID: "disk", Label: "Disk", State: progress.StatePending},
+			{ID: "route", Label: "Route", State: progress.StatePending},
+			{ID: "app_config", Label: "App settings", State: progress.StatePending},
+			{ID: "gateway", Label: "Gateway", State: progress.StatePending},
+			{ID: "boot", Label: "Boot", State: progress.StatePending},
+			{ID: "agent", Label: "Agent", State: progress.StatePending},
+			{ID: "ready", Label: "Ready", State: progress.StatePending},
+		},
+	})
+	if task.Steps[plan.createIdx].State != stepRunning {
+		t.Fatalf("create state = %q, want running", task.Steps[plan.createIdx].State)
+	}
+	if task.Steps[plan.routeIdx].State != stepPending {
+		t.Fatalf("route state = %q, want pending", task.Steps[plan.routeIdx].State)
+	}
+	if task.Steps[plan.configIdx].State != stepPending {
+		t.Fatalf("app_config state = %q, want pending", task.Steps[plan.configIdx].State)
+	}
+	if task.Steps[plan.startIdx].State != stepPending || len(task.Steps[plan.startIdx].Substeps) != 0 {
+		t.Fatalf("start step while image runs = %+v, want pending with empty substeps", task.Steps[plan.startIdx])
+	}
+
+	applyCreateEvent(&task, plan, progress.Event{
+		Type:   progress.EventProgress,
+		StepID: "gateway",
+		Steps: []progress.Step{
+			{ID: "image", Label: "Image", State: progress.StateDone},
+			{ID: "disk", Label: "Disk", State: progress.StateDone},
+			{ID: "route", Label: "Route", State: progress.StateDone},
+			{ID: "app_config", Label: "App settings", State: progress.StateDone},
+			{ID: "gateway", Label: "Gateway", State: progress.StateRunning},
+			{ID: "boot", Label: "Boot", State: progress.StatePending},
+			{ID: "agent", Label: "Agent", State: progress.StatePending},
+			{ID: "ready", Label: "Ready", State: progress.StatePending},
+		},
+	})
+	if task.Steps[plan.startIdx].State != stepRunning || len(task.Steps[plan.startIdx].Substeps) != 4 {
+		t.Fatalf("start step once gateway runs = %+v, want running with 4 substeps", task.Steps[plan.startIdx])
+	}
+}

@@ -1155,7 +1155,7 @@ async function bake(image: string, p: Progress, say: Say, report: Report, fails:
     await transfer(p, report, at("download"), 620 * MiB, [0, 0, 0, 14.2, 18.4, 21.7, 19.3, 16.8, 22.4, 20.6], () => file);
     p.done(at("download"), file);
     say("fetching 340 packages");
-    await transfer(p, report, at("prefetch"), 412 * MiB, [0, 7.2, 9.6, 8.1, 10.4, 6.9, 9.2], (done) => Math.round((done / (412 * MiB)) * 340) + " / 340 packages (" + (done >> 20) + " / 412 MiB)");
+    await transfer(p, report, at("prefetch"), 412 * MiB, [0, 7.2, 9.6, 8.1, 10.4, 6.9, 9.2], (done) => Math.round((done / (412 * MiB)) * 340) + " / 340 packages");
     p.done(at("prefetch"));
   }
   say("upgrading and installing 615 packages");
