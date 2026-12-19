@@ -318,10 +318,14 @@ function gate(): HTMLElement {
 // navBadges says which screens need the user, and why.
 function navBadges(): Record<string, string> {
   const out: Record<string, string> = {};
+  const stoppedJobs = (data.createJobs ?? []).some((j) => j.status !== "running");
   if ((data.vms ?? []).some((vm) => vm.state === "failed")) {
     out.vms = t.nav.badgeVMs;
-  } else if ((data.createJobs ?? []).some((j) => j.status !== "running")) {
+  } else if (stoppedJobs) {
     out.vms = t.nav.badgeJobs;
+  }
+  if (stoppedJobs) {
+    out.create = t.nav.badgeJobs;
   }
   const st = data.state;
   if (st && (st.qemu.problem !== "" || st.qemu.blocked.length > 0)) {

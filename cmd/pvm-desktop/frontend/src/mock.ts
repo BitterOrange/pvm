@@ -1249,6 +1249,7 @@ let createJobs: CreateJob[] = [];
 // the tasks that play a kept create, to cancel it, and the creates
 // cancelled while they ran, which the daemon forgets
 const jobTasks = new Map<string, number>();
+const jobPromises = new Map<string, Promise<Task>>();
 const cancelledJobs = new Set<string>();
 const phaseIds = (r: CreateRequest): string[][] => [
   ["image", "disk"],
@@ -1259,19 +1260,37 @@ const phaseIds = (r: CreateRequest): string[][] => [
 ];
 // from is the first phase a job has not done
 const firstUndone = (job: CreateJob): number => Math.max(0, phaseIds(job.request).findIndex((ids) => !ids.every((id) => job.completed_steps.includes(id))));
-const jobRecord = (r: CreateRequest, status: CreateJob["status"], more: Partial<CreateJob> = {}): CreateJob => ({
-  name: r.name,
-  job_id: status === "running" ? "job-" + r.name : "",
-  status,
-  current_step: "image",
-  completed_steps: [],
-  failed_step: "",
-  error: "",
-  vm_created: machines.some((m) => m.name === r.name),
-  updated_at: new Date().toISOString(),
-  request: structuredClone(r),
-  ...more,
-});
+const jobRecord = (r: CreateRequest, status: CreateJob["status"], more: Partial<CreateJob> = {}): CreateJob => {
+  const completed = more.completed_steps ?? [];
+  const phases = phaseIds(r);
+  const rawSteps = createSteps(r).map((s, i) => {
+    const done = phases[i].every((id) => completed.includes(id));
+    return {
+      command: s.command,
+      state: (done ? "done" : status === "running" && i === phases.findIndex((p) => !p.every((id) => completed.includes(id))) ? "running" : i === phases.findIndex((p) => !p.every((id) => completed.includes(id))) ? "failed" : "pending") as Task["steps"][number]["state"],
+      step_id: phases[i][0] ?? "",
+      failed_step: !done && status !== "running" ? (more.failed_step ?? more.current_step ?? "") : "",
+      eta_sec: null,
+      elapsed_ms: 0,
+      substeps: [] as ProgressStep[],
+    };
+  });
+  return {
+    name: r.name,
+    job_id: status === "running" ? "job-" + r.name : "",
+    status,
+    current_step: "image",
+    completed_steps: [],
+    failed_step: "",
+    error: "",
+    vm_created: machines.some((m) => m.name === r.name),
+    updated_at: new Date().toISOString(),
+    steps: rawSteps,
+    logs: [],
+    request: structuredClone(r),
+    ...more,
+  };
+};
 
 // playJob plays a create from its phase from on, as a running job. One
 // that fails stays to resume; one that ends or is cancelled is dropped.
@@ -1281,17 +1300,20 @@ function playJob(r: CreateRequest, from: number): Promise<Task> {
   createJobs = [...createJobs.filter((j) => j.name !== r.name), jobRecord(r, "running", { completed_steps: done, current_step: phases[from]?.[0] ?? "" })];
   // runTask numbers the task next
   jobTasks.set(r.name, ids + 1);
-  return runTask("Create " + r.name, createSteps(r).slice(from), r.name).then((task) => {
+  const promise = runTask("Create " + r.name, createSteps(r).slice(from), r.name).then((task) => {
     jobTasks.delete(r.name);
+    jobPromises.delete(r.name);
     createJobs = createJobs.filter((j) => j.name !== r.name);
     if (task.ok || cancelledJobs.delete(r.name)) {
       return task;
     }
     const at = from + Math.max(0, task.steps.findIndex((st) => st.state !== "done"));
     const failed = at === 0 ? (machines.some((m) => m.name === r.name) ? "disk" : "image") : phases[at][0] === "gateway" ? "boot" : phases[at][0];
-    createJobs.push(jobRecord(r, "failed", { completed_steps: phases.slice(0, at).flat(), current_step: failed, failed_step: failed, error: task.error }));
+    createJobs.push(jobRecord(r, "failed", { completed_steps: phases.slice(0, at).flat(), current_step: failed, failed_step: failed, error: task.error, steps: task.steps }));
     return task;
   });
+  jobPromises.set(r.name, promise);
+  return promise;
 }
 
 if (scene === "jobs" || scene === "cancelfail") {
@@ -1321,9 +1343,33 @@ if (scene === "jobs" || scene === "cancelfail") {
     }),
     jobRecord(request("lab", "ubuntu:24.04", "default", []), "failed", {
       current_step: "image",
-      failed_step: "image",
+      failed_step: "image/download",
       error: "bake: installing packages failed: temporary failure resolving the package mirror (exit status 100)",
       updated_at: hoursAgo(0.4),
+      logs: [{ id: 0, step: 0, line: "downloading ubuntu-24.04-server-cloudimg-amd64.img" }],
+      steps: [
+        {
+          command: "pvm create --name lab --image ubuntu:24.04 --user dev --cpus 2 --mem 4096 --disk 20 --no-start",
+          state: "failed",
+          step_id: "image/download",
+          failed_step: "image/download",
+          eta_sec: null,
+          elapsed_ms: 0,
+          substeps: [
+            sub("image", "Prepare golden image", "failed", {
+              steps: [
+                sub("download", "Base image download", "failed", {
+                  unit: "bytes",
+                  done: 316 * MiB,
+                  total: 620 * MiB,
+                }),
+              ],
+            }),
+            sub("disk", "Create disk", "pending"),
+          ],
+        },
+        { command: "pvm start lab", state: "pending", step_id: "boot", failed_step: "", eta_sec: null, elapsed_ms: 0, substeps: [] },
+      ],
     }),
     jobRecord(request("web1", "ubuntu:26.04", "my-exit", ["firefox"]), "running", { completed_steps: ["image", "disk", "route"], current_step: "boot" }),
   ];
@@ -1541,6 +1587,7 @@ const poweredSince = new Date(Date.now() - 95_000).toISOString();
 // nothing.
 function forget(name: string): void {
   machines = machines.filter((m) => m.name !== name);
+  createJobs = createJobs.filter((j) => j.name !== name || j.status === "running");
   [installed, appSettings, wanted, details].forEach((kept) => delete kept[name]);
 }
 
@@ -2202,7 +2249,11 @@ const backend: Backend = {
     if (!job || job.status !== "running") {
       return refuse("create job " + JSON.stringify(name) + " is " + (job?.status ?? "missing") + ", not running");
     }
-    return jobTasks.has(name) ? refuse("creation of " + JSON.stringify(name) + " is already followed") : playJob(job.request, firstUndone(job));
+    const existing = jobPromises.get(name);
+    if (existing) {
+      return existing;
+    }
+    return playJob(job.request, firstUndone(job));
   },
   ResumeCreateVM: (name) => {
     const job = createJobs.find((j) => j.name === name);

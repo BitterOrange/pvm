@@ -66,8 +66,11 @@ export const createName = (task: Task): string => /^Create (\S+)$/.exec(task.tit
 // first, and sets this.
 export const createJobs = { cancel: (_name: string): void => {} };
 
+// liveId returns the id of a running task with this title, if any.
+export const liveId = (title: string): number | undefined => [...entries.values()].find((e) => !e.task.done && e.task.title === title)?.task.id;
+
 // live is true while a task of this title runs.
-export const live = (title: string): boolean => [...entries.values()].some((e) => !e.task.done && e.task.title === title);
+export const live = (title: string): boolean => liveId(title) !== undefined;
 
 // stepState is a step's state in words, with the time pvm expects it to
 // take from now or the time it took.
@@ -490,6 +493,15 @@ export function record(task: Task): void {
   }
   let entry = entries.get(task.id);
   if (!entry) {
+    // Resuming or retrying a creation replaces its previous failed card
+    // instead of stacking duplicate "Create <vm>" entries in the drawer.
+    if (!task.done && createName(task) !== "") {
+      for (const [oldId, old] of [...entries]) {
+        if (old.task.done && !old.task.ok && old.task.title === task.title) {
+          drop(oldId);
+        }
+      }
+    }
     entry = { task, output: task.steps.map(() => []), started: Date.now(), ended: 0, observers: new Set() };
     entries.set(task.id, entry);
     const view = panelView(entry);

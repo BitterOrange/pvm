@@ -213,6 +213,13 @@ func fetch(ctx context.Context, client *http.Client, r *Ref, dir string, progres
 		cachedSize = fi.Size()
 	}
 
+	if !checkCached && (len(force) == 0 || !force[0]) && onBytes != nil {
+		if fi, err := os.Stat(part); err == nil && fi.Size() > 0 {
+			_, knownTotal := readPartSumMarker(part + ".sum")
+			onBytes(fi.Size(), knownTotal, false)
+		}
+	}
+
 	want, err := expectedSum(ctx, client, r, dir, checkCached)
 	if err != nil {
 		return "", err
@@ -266,16 +273,44 @@ func fetch(ctx context.Context, client *http.Client, r *Ref, dir string, progres
 	return "", fmt.Errorf("download %s failed after %d attempt(s); partial file kept, rerun to resume: %w", r.URL, attempts, lastErr)
 }
 
+func readPartSumMarker(path string) (string, int64) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", 0
+	}
+	fields := strings.Fields(string(data))
+	if len(fields) == 0 {
+		return "", 0
+	}
+	var total int64
+	if len(fields) > 1 {
+		if v, err := strconv.ParseInt(fields[1], 10, 64); err == nil && v > 0 {
+			total = v
+		}
+	}
+	return fields[0], total
+}
+
+func writePartSumMarker(path, want string, total int64) error {
+	content := want + "\n"
+	if total > 0 {
+		content = fmt.Sprintf("%s %d\n", want, total)
+	}
+	return fsutil.AtomicWrite(path, []byte(content), 0o644)
+}
+
 // downloadPart advances part toward want in one HTTP transfer. A false done
 // with nil error asks the caller to restart from offset zero immediately.
 func downloadPart(ctx context.Context, client *http.Client, r *Ref, part, want string, progress io.Writer, onBytes func(done, total int64, cached bool)) (bool, error) {
 	sumMarker := part + ".sum"
-	if data, err := os.ReadFile(sumMarker); err == nil && strings.TrimSpace(string(data)) != want {
+	prevSum, prevTotal := readPartSumMarker(sumMarker)
+	if prevSum != "" && prevSum != want {
 		// The upstream release moved on: splicing the new tail onto the old
 		// prefix would download the whole file just to fail the checksum.
 		os.Remove(part)
+		prevTotal = 0
 	}
-	if err := fsutil.AtomicWrite(sumMarker, []byte(want+"\n"), 0o644); err != nil {
+	if err := writePartSumMarker(sumMarker, want, prevTotal); err != nil {
 		return false, err
 	}
 
@@ -344,6 +379,10 @@ func downloadPart(ctx context.Context, client *http.Client, r *Ref, part, want s
 	}
 	if total < 0 && resp.ContentLength >= 0 {
 		total = resp.ContentLength + have
+	}
+	if total > 0 && total != prevTotal {
+		_ = writePartSumMarker(sumMarker, want, total)
+		prevTotal = total
 	}
 
 	f, err := os.OpenFile(part, os.O_CREATE|os.O_WRONLY, 0o644)

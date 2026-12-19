@@ -4,7 +4,7 @@
 // has to pass a test before the wizard goes on. A preset of App settings
 // goes straight to the review; Custom sets them in two steps of their own.
 
-import { backend, errorText, type AppConfig, type AppPlugin, type AppSource, type CreateRequest, type Image, type ImageRecord, type QEMUBuild, type QEMUPinned, type Task } from "./api";
+import { backend, errorText, type AppConfig, type AppPlugin, type AppSource, type CreateJob, type CreateRequest, type Image, type ImageRecord, type QEMUBuild, type QEMUPinned, type Task } from "./api";
 import { badge, banner, button, callout, command, field, focusKey, fold, h, input, mono, part, redraw, spinner, tag, type Child } from "./dom";
 import { addExitWizard } from "./exits";
 import * as groups from "./groups";
@@ -1384,7 +1384,9 @@ const stepper = h("nav", { class: "wiz-steps" });
 const stage = h("div", { class: "wiz-stage" });
 const foot = h("div", { class: "wiz-foot" });
 const wizard = h("div", { class: "page-body wiz" }, notes, stepper, stage, foot);
-const runBody = h("div", { class: "page-body", hidden: true });
+const runJobsSlot = h("div", { class: "slot" });
+const runPanelSlot = h("div", { class: "slot" });
+const runBody = h("div", { class: "page-body", hidden: true }, runJobsSlot, runPanelSlot);
 const page = h("div", { class: "page page--create" }, head, wizard, runBody);
 let view: { step: StepId; v: StepView } | null = null;
 
@@ -1568,7 +1570,9 @@ function failed(what: "imagesError" | "defaultsError"): (e: unknown) => void {
 // enter reads what the steps offer each time the screen opens: exits,
 // builds, images and plugins change while the app runs.
 export function enter(): void {
+  syncCreateJobs();
   if (current) {
+    drawPageHead();
     current.toEnd();
     return;
   }
@@ -1683,10 +1687,20 @@ function stepName(command: string): string {
   return verb === "create" ? c.stepCreate : verb === "route" ? c.stepRoute : verb === "start" ? c.stepStart : command;
 }
 
+type RunMode = "action" | "followed" | "stopped";
+type RunPhase = "starting" | "running" | "success" | "failed" | "interrupted";
+
 interface Run {
+  readonly name: string;
+  readonly mode: RunMode;
+  readonly jobSig: string;
+  taskId: number;
+  hadCheckpoint: boolean;
   observer: tasks.Observer;
   // unwatch ends the watch of the task, once there is one.
   unwatch: () => void;
+  phase(): RunPhase;
+  bindTask(id: number): void;
   // finish takes the task as the action returned it.
   finish(task: Task | undefined): void;
   // draw brings every part up to date; sync only what follows the VM list.
@@ -1703,28 +1717,67 @@ const listed = (vm: string): boolean => data.vms?.some((v) => v.name === vm) ?? 
 // resumable is true while the daemon keeps vm's create, stopped.
 const resumable = (vm: string): boolean => (data.createJobs ?? []).some((j) => j.name === vm && j.status !== "running");
 
+const jobOf = (vm: string): CreateJob | undefined => (data.createJobs ?? []).find((j) => j.name === vm);
+
+function jobToTask(job: CreateJob, ended: boolean): Task {
+  const steps = job.steps ?? [];
+  const failedAt = steps.findIndex((s) => s.state === "failed");
+  const remaining = failedAt >= 0 ? steps.slice(failedAt + 1).map((s) => s.command) : [];
+  return {
+    id: 0,
+    title: "Create " + job.name,
+    steps,
+    done: ended,
+    ok: false,
+    error: job.error,
+    failed_step: job.failed_step || job.current_step,
+    eta_sec: null,
+    vm_created: job.vm_created,
+    can_retry_create: !job.vm_created,
+    remaining,
+  };
+}
+
 // pvm bakes the prepared image in a build VM and keeps it when a step in
 // there fails, so the next create goes on from it. Its steps are under
 // the image step of `pvm create`; the desktop backend's tests name them
 // bake.<step>.
 const inBake = (failed: string): boolean => failed.startsWith("image/") || failed.startsWith("bake.");
 
+interface RunOptions {
+  firstUse?: boolean;
+  mode: RunMode;
+  stoppedJob?: CreateJob;
+  jobSig?: string;
+}
+
 // newRun is the view of one create: the steps, the output of the one in
 // view, and how it ended. It follows the task through its observer.
-function newRun(r: CreateRequest, firstUse: boolean): Run {
+function newRun(r: CreateRequest, opts: RunOptions): Run {
+  const firstUse = opts.firstUse === true;
   const started = Date.now();
-  let ended = 0;
-  let task: Task | null = null;
+  let ended = opts.mode === "stopped" ? started : 0;
+  let task: Task | null = opts.stoppedJob ? jobToTask(opts.stoppedJob, opts.mode === "stopped") : null;
   // the step whose output shows; null follows the one at work
   let selected: number | null = null;
   const outputs: string[][] = [];
+  if (opts.stoppedJob) {
+    (task?.steps ?? []).forEach((_, i) => (outputs[i] ??= []));
+    for (const o of opts.stoppedJob.logs ?? []) {
+      const bucket = (outputs[o.step] ??= []);
+      bucket.push(o.line);
+      if (bucket.length > tasks.keptLines) {
+        bucket.shift();
+      }
+    }
+  }
   let lines: HTMLElement | null = null;
   let scroller: HTMLElement | null = null;
   let placeholder: HTMLElement | null = null;
   let shownStep = -1;
 
   // the output of the steps shows on request, and when a step fails
-  let outputOpen = false;
+  let outputOpen = opts.mode === "stopped" && opts.stoppedJob?.status === "failed";
   const clock = h("span");
   // the time pvm expects is left; empty while it does not say
   const eta = h("span", { class: "run-eta", hidden: true });
@@ -1740,29 +1793,45 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
   const actions = h("div", { class: "slot" });
   const termHead = h("div", { class: "term-head" });
   const termBody = h("div", { class: "slot" });
-  const term = h("section", { class: "term", lang: "en", hidden: true }, termHead, termBody);
-  runBody.replaceChildren(h("section", { class: "panel panel--pad run" }, headSlot, bar, away, card, stageSlot, actions, term));
+  const term = h("section", { class: "term", lang: "en", hidden: !outputOpen }, termHead, termBody);
+  runPanelSlot.replaceChildren(h("section", { class: "panel panel--pad run" }, headSlot, bar, away, card, stageSlot, actions, term));
 
   const seconds = () => Math.floor(((ended || Date.now()) - started) / 1000);
   const tick = () => (clock.textContent = two(Math.floor(seconds() / 60)) + ":" + two(seconds() % 60));
-  const timer = window.setInterval(tick, 1000);
+  const timer = opts.mode === "stopped" ? 0 : window.setInterval(tick, 1000);
   tick();
 
   const steps = () => task?.steps ?? [];
   // the step at work, else the one that failed, else the last
-  function current(): number {
+  function currentStepIdx(): number {
     const all = steps();
     const working = all.findIndex((s) => s.state === "running");
     const failedAt = all.findIndex((s) => s.state === "failed");
     return working >= 0 ? working : failedAt >= 0 ? failedAt : all.length - 1;
   }
-  const viewed = () => Math.min(selected ?? current(), steps().length - 1);
-  const phase = () => (ended === 0 ? (task ? "running" : "starting") : task?.ok ? "success" : "failed");
-  // What a failed create can do: a create the daemon kept goes on from
-  // where it failed; otherwise one that made no VM runs again, and one
-  // that did leads to the VM.
-  const after = (): "resume" | "retry" | "exists" | "" =>
-    phase() !== "failed" ? "" : resumable(r.name) ? "resume" : task?.can_retry_create ? "retry" : task?.vm_created && listed(r.name) ? "exists" : "";
+  const viewed = () => Math.max(0, Math.min(selected ?? currentStepIdx(), steps().length - 1));
+  const phase = (): RunPhase => {
+    if (opts.mode === "stopped") {
+      return (jobOf(r.name)?.status ?? opts.stoppedJob?.status) === "interrupted" ? "interrupted" : "failed";
+    }
+    if (ended === 0) {
+      return task ? "running" : "starting";
+    }
+    if (task?.ok) {
+      return "success";
+    }
+    return jobOf(r.name)?.status === "interrupted" ? "interrupted" : "failed";
+  };
+  // What a failed or interrupted create can do: a create the daemon kept
+  // goes on from where it stopped; otherwise one that made no VM runs
+  // again, and one that did leads to the VM.
+  const after = (): "resume" | "retry" | "exists" | "" => {
+    const p = phase();
+    if (p !== "failed" && p !== "interrupted") {
+      return "";
+    }
+    return resumable(r.name) ? "resume" : task?.can_retry_create ? "retry" : task?.vm_created && listed(r.name) ? "exists" : "";
+  };
   const strong = () => h("strong", { lang: "en" }, r.name);
 
   const showOutput = (on: boolean) => {
@@ -1774,19 +1843,32 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
     const c = t.create;
     const all = steps();
     const p = phase();
-    redraw(headSlot, [p, current(), all.length], () => {
+    const updatedAt = jobOf(r.name)?.updated_at ?? opts.stoppedJob?.updated_at ?? "";
+    redraw(headSlot, [p, currentStepIdx(), all.length, opts.mode === "stopped" ? updatedAt : ""], () => {
       const route =
         r.exit === "direct" ? c.viaHost : r.exit === "noexit" ? c.viaNone : r.exit === "default" ? c.viaDefault(data.defaultExit ?? "") : c.viaExit(r.exit);
       const working = p === "running" || p === "starting";
+      const stopped = p === "failed" || p === "interrupted";
       return [
         h(
           "div",
-          { class: "block-head", role: p === "failed" ? "alert" : p === "success" ? "status" : undefined },
-          h("h2", { class: "block-title" }, ...(p === "success" ? c.ready(mono(r.name)) : p === "failed" ? c.failed(mono(r.name)) : c.creating(mono(r.name)))),
+          { class: "block-head", role: stopped ? "alert" : p === "success" ? "status" : undefined },
+          h(
+            "h2",
+            { class: "block-title" },
+            ...(p === "success"
+              ? c.ready(mono(r.name))
+              : p === "interrupted"
+                ? t.jobs.interrupted(mono(r.name))
+                : p === "failed"
+                  ? c.failed(mono(r.name))
+                  : c.creating(mono(r.name))),
+          ),
           h(
             "span",
             { class: "hint run-hint" },
             p === "success" ? c.took(Math.floor(seconds() / 60), seconds() % 60, route) : "",
+            opts.mode === "stopped" && updatedAt !== "" ? h("span", null, t.jobs.updated, when(updatedAt)) : "",
             working && h("span", { class: "run-clock", role: "timer" }, icon("clock", "sm"), h("span", { class: "sr-only" }, c.elapsed), clock),
             working && eta,
           ),
@@ -1794,18 +1876,36 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
         working && firstUse && all.length > 0 && h("p", { class: "hint" }, c.firstUse(r.image)),
       ];
     });
-    tasks.showTime(eta, task);
+    tasks.showTime(eta, p === "running" || p === "starting" ? task : null);
     const p2 = phase();
     // closing the app leaves the create to the daemon
     part(away, p2 === "running" || p2 === "starting", () => [(p2 === "running" || p2 === "starting") && callout("info", "note", c.leave)]);
-    const where = p === "failed" && task ? tasks.failedStep(task) : "";
+    const stopped = p === "failed" || p === "interrupted";
+    const where = stopped && task ? tasks.failedStep(task) : "";
     const then = after();
     const rest = task?.remaining ?? [];
     const working = p === "running" || p === "starting";
     const cancelling = busy.has("job:" + r.name);
     const made = task?.vm_created === true && listed(r.name);
     redraw(actions, [p, outputOpen, task?.error, where, then, task?.failed_step, rest, cancelling, made], () => [
-      // why it failed, what that leaves to do, and the commands that did not run
+      // why it stopped or failed, what that leaves to do, and the commands that did not run
+      p === "interrupted" &&
+        h(
+          "div",
+          { class: "run-note" },
+          callout(
+            "warn",
+            "alert",
+            h(
+              "div",
+              { class: "note-stack" },
+              where !== "" && h("p", null, ...c.interruptedIn(h("strong", { lang: "en" }, where))),
+              h("p", null, t.jobs.interruptedText),
+            ),
+          ),
+          rest.length > 0 && h("p", { class: "hint" }, t.jobs.resumeSteps),
+          rest.length > 0 && h("div", { class: "cmd-list" }, ...rest.map(command)),
+        ),
       p === "failed" &&
         h(
           "div",
@@ -1835,11 +1935,22 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
         p === "success" && button(c.openVM(r.name), () => nav.go("vm", r.name), { kind: "primary" }),
         p === "success" && button(c.toApps, () => nav.go("apps")),
         p === "success" && button(c.another, () => back(true), { kind: "ghost" }),
-        then === "resume" && button(t.jobs.resume, () => void create(r, false, true), { kind: "primary", icon: "play", label: t.jobs.resumeOf(r.name), key: "create:resume" }),
+        then === "resume" && button(t.jobs.resume, () => void create(r, false, true), { kind: "primary", icon: "play", disabled: cancelling, label: t.jobs.resumeOf(r.name), key: "create:resume" }),
         then === "resume" && made && button(c.openVM(r.name), () => nav.go("vm", r.name), { icon: "server", key: "create:open" }),
+        then === "resume" &&
+          button(
+            t.jobs.cancel,
+            () => {
+              const job = jobOf(r.name);
+              if (job) {
+                jobs.cancel(job);
+              }
+            },
+            { kind: "ghost", disabled: cancelling, label: t.jobs.cancelOf(r.name), key: "create:cancel" },
+          ),
         then === "retry" && button(t.common.retry, () => void create(r), { kind: "primary", icon: "refresh", label: c.retryOf(r.name), key: "create:retry" }),
         then === "exists" && button(c.openVM(r.name), () => nav.go("vm", r.name), { kind: "primary", icon: "server", key: "create:open" }),
-        p === "failed" && button(c.back, () => back(false), { kind: then === "" ? "primary" : undefined, key: "create:back" }),
+        p === "failed" && then !== "resume" && button(c.back, () => back(false), { kind: then === "" ? "primary" : undefined, key: "create:back" }),
         working && button(t.jobs.cancel, () => jobs.cancelRunning(r.name), { kind: "ghost", disabled: cancelling, label: t.jobs.cancelOf(r.name), key: "create:cancel" }),
         button(
           outputOpen ? c.hideOutput : c.showOutputs,
@@ -1888,7 +1999,7 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
                   "data-key": "create:step-output:" + i,
                   onclick: () => {
                     // the step at work is followed again when it is picked
-                    selected = i === current() && phase() === "running" ? null : i;
+                    selected = i === currentStepIdx() && phase() === "running" ? null : i;
                     showOutput(true);
                     draw();
                   },
@@ -1946,7 +2057,7 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
   function sync(): void {
     const vm = data.vms?.find((v) => v.name === r.name);
     // a start that reports its steps shows them in the list instead
-    const following = ended === 0 && task !== null && viewed() === current() && (steps()[current()]?.substeps.length ?? 0) === 0;
+    const following = ended === 0 && task !== null && viewed() === currentStepIdx() && (steps()[currentStepIdx()]?.substeps.length ?? 0) === 0;
     redraw(stageSlot, [following, vm?.state, vm?.stage], () => {
       const bars = following && vm?.state === "starting" ? stageBars(vm.stage, true) : null;
       return [bars && h("div", { class: "run-stages" }, bars)];
@@ -1976,8 +2087,18 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
   const observer: tasks.Observer = {
     update(next) {
       task = next;
+      if (next.done && ended === 0) {
+        ended = Date.now();
+        if (timer) {
+          window.clearInterval(timer);
+        }
+        if (!next.ok && jobOf(r.name)?.status !== "interrupted") {
+          showOutput(true);
+        }
+      }
       next.steps.forEach((_, i) => (outputs[i] ??= []));
       draw();
+      drawPageHead();
     },
     append(step, line) {
       const kept = (outputs[step] ??= []);
@@ -1995,24 +2116,43 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
 
   draw();
   const run: Run = {
+    name: r.name,
+    mode: opts.mode,
+    jobSig: opts.jobSig ?? "",
+    taskId: 0,
+    hadCheckpoint: opts.mode !== "action" || opts.stoppedJob !== undefined,
     observer,
     unwatch: () => {},
+    phase,
+    bindTask(id) {
+      if (run.taskId === id) {
+        return;
+      }
+      run.unwatch();
+      run.taskId = id;
+      run.unwatch = tasks.watch(id, observer);
+    },
     finish(result) {
       ended = Date.now();
-      window.clearInterval(timer);
+      if (timer) {
+        window.clearInterval(timer);
+      }
       if (result) {
         task = result;
       }
-      if (!task?.ok) {
+      if (!task?.ok && jobOf(r.name)?.status !== "interrupted") {
         showOutput(true);
       }
       draw();
+      drawPageHead();
     },
     draw,
     sync,
     toEnd,
     stop() {
-      window.clearInterval(timer);
+      if (timer) {
+        window.clearInterval(timer);
+      }
       run.unwatch();
     },
   };
@@ -2020,10 +2160,139 @@ function newRun(r: CreateRequest, firstUse: boolean): Run {
 }
 
 let current: Run | null = null;
+let pickedJob = "";
 
 function showRun(on: boolean): void {
   wizard.hidden = on;
   runBody.hidden = !on;
+  drawPageHead();
+}
+
+function drawPageHead(): void {
+  const lede = current && current.phase() !== "success" ? t.create.runLede : t.create.wizard.lede;
+  redraw(head, [lede], () => [h("div", null, h("h1", { class: "page-title" }, t.create.title), h("p", { class: "page-sub" }, lede))]);
+}
+
+function leaveRunToWizard(): void {
+  current?.stop();
+  current = null;
+  runJobsSlot.replaceChildren();
+  runPanelSlot.replaceChildren();
+  showRun(false);
+  if (nav.current === "create") {
+    enter();
+  }
+}
+
+function jobSignature(j: CreateJob): string {
+  return JSON.stringify([j.status, j.updated_at, j.failed_step, j.current_step, j.error, j.vm_created, j.completed_steps, j.steps?.length ?? 0, j.logs?.length ?? 0]);
+}
+
+function syncCreateJobs(): void {
+  const list = data.createJobs ?? [];
+  const showTabs = list.length > 1 && current?.phase() !== "success";
+  redraw(
+    runJobsSlot,
+    [showTabs, list.map((j) => [j.name, j.status]), pickedJob],
+    () =>
+      !showTabs
+        ? []
+        : [
+            h(
+              "div",
+              { class: "tabs", role: "tablist", "aria-label": t.jobs.title },
+              ...list.map((j) =>
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    class: "tab",
+                    role: "tab",
+                    "aria-selected": String(j.name === (current?.name || pickedJob)),
+                    "data-key": "create:job-tab:" + j.name,
+                    onclick: () => {
+                      pickedJob = j.name;
+                      syncCreateJobs();
+                    },
+                  },
+                  h("span", { lang: "en" }, j.name),
+                  " · ",
+                  j.status === "running" ? t.tasks.running : j.status === "interrupted" ? t.jobs.stoppedHere : t.tasks.failed,
+                ),
+              ),
+            ),
+          ],
+  );
+
+  if (current?.mode === "action") {
+    const p = current.phase();
+    if (p === "starting" || p === "running" || p === "success") {
+      if (current.taskId === 0) {
+        const live = tasks.liveId("Create " + current.name);
+        if (live !== undefined) {
+          current.bindTask(live);
+        }
+      }
+      return;
+    }
+  }
+
+  let job = list.find((j) => j.name === pickedJob) ?? list.find((j) => j.status === "running") ?? list[0];
+
+  if (!job) {
+    if (current?.mode === "stopped") {
+      leaveRunToWizard();
+    } else if (current?.mode === "followed" && current.phase() !== "success" && !tasks.live("Create " + current.name)) {
+      leaveRunToWizard();
+    } else if (current?.mode === "action" && (current.phase() === "failed" || current.phase() === "interrupted") && current.hadCheckpoint) {
+      leaveRunToWizard();
+    }
+    return;
+  }
+
+  pickedJob = job.name;
+  if (job.status === "running") {
+    if (current && current.name === job.name && (current.mode === "action" || current.mode === "followed") && (current.phase() === "starting" || current.phase() === "running")) {
+      if (current.taskId === 0) {
+        const live = tasks.liveId("Create " + job.name);
+        if (live !== undefined) {
+          current.bindTask(live);
+        }
+      }
+      return;
+    }
+    current?.stop();
+    const run = newRun(job.request, { mode: "followed", stoppedJob: job });
+    current = run;
+    showRun(true);
+    const live = tasks.liveId("Create " + job.name);
+    if (live !== undefined) {
+      run.bindTask(live);
+    } else {
+      run.unwatch = tasks.whenStarted("Create " + job.name, (id) => {
+        if (current === run) {
+          run.bindTask(id);
+        }
+      });
+    }
+    return;
+  }
+
+  const sig = jobSignature(job);
+  if (current?.mode === "stopped" && current.name === job.name && current.jobSig === sig) {
+    current.draw();
+    return;
+  }
+  if (current?.mode === "action" && current.name === job.name) {
+    current.hadCheckpoint = true;
+    if (job.status !== "interrupted") {
+      current.draw();
+      return;
+    }
+  }
+  current?.stop();
+  current = newRun(job.request, { mode: "stopped", stoppedJob: job, jobSig: sig });
+  showRun(true);
 }
 
 // back returns from the run to the wizard: to the review after a failure,
@@ -2031,7 +2300,8 @@ function showRun(on: boolean): void {
 function back(again: boolean): void {
   current?.stop();
   current = null;
-  runBody.replaceChildren();
+  runJobsSlot.replaceChildren();
+  runPanelSlot.replaceChildren();
   showRun(false);
   if (again) {
     reset();
@@ -2047,18 +2317,24 @@ function back(again: boolean): void {
 // create the daemon kept, from where it failed.
 async function create(r: CreateRequest, reveal = false, resuming = false): Promise<void> {
   current?.stop();
+  pickedJob = r.name;
   const mine = { request: r, task: 0 };
   kept.set(r.name, mine);
   // an earlier failure of this name cannot be run again beside this one
   tasks.offersChanged();
-  const run = newRun(r, !resuming && (images ?? []).some((i) => i.spec === r.image && !i.golden));
+  const prevJob = resuming ? jobOf(r.name) : undefined;
+  const run = newRun(r, {
+    firstUse: !resuming && (images ?? []).some((i) => i.spec === r.image && !i.golden),
+    mode: "action",
+    stoppedJob: prevJob,
+  });
   current = run;
   showRun(true);
   // An action learns its task only when it ends; the steps show while
   // they run, from the first snapshot on.
   const cancel = tasks.whenStarted("Create " + r.name, (id) => {
     mine.task = id;
-    run.unwatch = tasks.watch(id, run.observer);
+    run.bindTask(id);
     if (reveal) {
       tasks.reveal(id);
     }
@@ -2078,10 +2354,14 @@ async function create(r: CreateRequest, reveal = false, resuming = false): Promi
   const shown = current === run && nav.current === "create";
   if (error !== undefined) {
     if (current === run) {
-      // refused before anything ran: back to the review with the reason
-      back(false);
-      failure = { what: "", detail: error };
-      draw();
+      if (resuming && jobOf(r.name)) {
+        syncCreateJobs();
+      } else {
+        // refused before anything ran: back to the review with the reason
+        back(false);
+        failure = { what: "", detail: error };
+        draw();
+      }
     }
     if (!shown) {
       toast(t.common.notRun, error);
@@ -2089,6 +2369,9 @@ async function create(r: CreateRequest, reveal = false, resuming = false): Promi
     return;
   }
   if (current === run) {
+    if (jobOf(r.name)) {
+      run.hadCheckpoint = true;
+    }
     run.finish(task);
   }
   if (!task?.ok && !shown) {
@@ -2122,6 +2405,13 @@ function offer(task: Task): tasks.CreateOffer | null {
 }
 tasks.failedCreate.offer = offer;
 createForm.prefill = prefill;
+createForm.resume = (name: string) => {
+  const job = jobOf(name);
+  if (job) {
+    pickedJob = name;
+    void create(job.request, false, true);
+  }
+};
 
 // A failed create leads to its VM only while the VM is there, and goes
 // on only while the daemon keeps it. The steps follow the exits, builds
@@ -2134,11 +2424,12 @@ onChange(() => {
     tasks.offersChanged();
     current?.draw();
   }
+  syncCreateJobs();
   draw();
 });
 
 onLanguage(() => {
-  redraw(head, null, () => [h("div", null, h("h1", { class: "page-title" }, t.create.title), h("p", { class: "page-sub" }, t.create.wizard.lede))]);
+  drawPageHead();
   cpus.label();
   mem.label();
   disk.label();
@@ -2147,12 +2438,13 @@ onLanguage(() => {
   draw();
   current?.draw();
 });
-redraw(head, null, () => [h("div", null, h("h1", { class: "page-title" }, t.create.title), h("p", { class: "page-sub" }, t.create.wizard.lede))]);
+drawPageHead();
 cpus.label();
 mem.label();
 disk.label();
 
 export function render(): HTMLElement {
+  syncCreateJobs();
   current?.sync();
   if (!current) {
     draw();

@@ -570,7 +570,7 @@ export const en = {
       vmName: "VM name",
       guestUser: "Guest user name",
       guestUserHint: "The account in the VM. It follows the VM's name until you change it.",
-      nameUnfinished: (name: string) => "A creation of " + name + " is unfinished: resume or cancel it on the VMs page.",
+      nameUnfinished: (name: string) => "A creation of " + name + " is unfinished: resume or cancel it on the New VM or VMs page.",
       memMost: (gb: number, keep: number) => "Up to " + gb + " GB, so that this computer keeps " + keep + " GB for itself.",
       needFields: "Check the fields above.",
       appsText: "The apps picked are installed as the VM is created. A plugin that is not on this computer yet downloads now, through the route you picked.",
@@ -669,6 +669,8 @@ export const en = {
     stepStart: "Start and wait until it is ready",
     stepInstall: "Install the programs",
     failed: (name: Node): Part[] => ["Creating ", name, " failed"],
+    interruptedIn: (step: Node): Part[] => ["Stopped in step ", step],
+    runLede: "A creation is in progress or waiting to be resumed.",
     back: "Back to the review",
     notUndone: (name: Node): Part[] => ["Nothing was undone: if ", name, " was created, it is in the VM list."],
     // A failed create: the backend says whether the VM exists by then.

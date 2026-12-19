@@ -403,4 +403,58 @@ func TestCreatePipelineCancelWithDelete(t *testing.T) {
 			t.Fatalf("checkpoint still exists: %v", err)
 		}
 	})
+
+	t.Run("delete_vm_clears_stopped_checkpoint_and_rejects_active", func(t *testing.T) {
+		srv, p := newCreatePipelineTestServer(t)
+		cl, err := srv.Clusters.Ensure(cluster.DefaultClusterID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vnet, err := srv.Clusters.AddVM(cl.ID, "dev-rm")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(p.VMDir("dev-rm"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		spec := &vm.Spec{
+			Name: "dev-rm", Image: "ubuntu:24.04", Role: "user", User: "dev",
+			CPUs: 2, MemMB: 2048, DiskGB: 20, ClusterID: cl.ID, IP: vnet.IP, MAC: vnet.MAC, ShareMode: vm.SharePrivate,
+		}
+		if err := spec.Save(p); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(p.CreateJobsDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		rec := CreateJobRecord{Name: "dev-rm", Status: CreateJobFailed, VMCreated: true}
+		data, _ := json.Marshal(rec)
+		if err := fsutil.AtomicWrite(p.CreateJobFile("dev-rm"), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		// Simulate active pipeline: DELETE /v1/vms/{name} must reject with 409.
+		srv.initCreatePipelines()
+		srv.createMu.Lock()
+		srv.createActive["dev-rm"] = &activeCreatePipeline{cancel: func() {}, done: make(chan struct{})}
+		srv.createMu.Unlock()
+		rrActive := httptest.NewRecorder()
+		srv.handler().ServeHTTP(rrActive, httptest.NewRequest(http.MethodDelete, "/v1/vms/dev-rm", nil))
+		if rrActive.Code != 409 {
+			t.Fatalf("DELETE while active status=%d body=%s, want 409", rrActive.Code, rrActive.Body.String())
+		}
+
+		// Stop active pipeline, leaving the failed checkpoint: DELETE must remove both VM and checkpoint.
+		srv.createMu.Lock()
+		delete(srv.createActive, "dev-rm")
+		srv.createMu.Unlock()
+		rr := httptest.NewRecorder()
+		srv.handler().ServeHTTP(rr, httptest.NewRequest(http.MethodDelete, "/v1/vms/dev-rm", nil))
+		if rr.Code != 200 {
+			t.Fatalf("DELETE stopped checkpoint status=%d body=%s, want 200", rr.Code, rr.Body.String())
+		}
+		if _, err := os.Stat(p.CreateJobFile("dev-rm")); !os.IsNotExist(err) {
+			t.Fatalf("stopped checkpoint still exists after DELETE /v1/vms/dev-rm: %v", err)
+		}
+	})
 }

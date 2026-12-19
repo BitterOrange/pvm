@@ -499,6 +499,25 @@ func (s *Server) hasCreateJob(name string) bool {
 	return s.createRecords[name] != nil || s.createActive[name] != nil
 }
 
+func (s *Server) isCreatePipelineActive(name string) bool {
+	s.initCreatePipelines()
+	s.createMu.Lock()
+	defer s.createMu.Unlock()
+	return s.createActive[name] != nil
+}
+
+func (s *Server) discardStoppedCreateRecord(name string) {
+	s.initCreatePipelines()
+	s.createMu.Lock()
+	if s.createActive[name] != nil || s.createRecords[name] == nil {
+		s.createMu.Unlock()
+		return
+	}
+	s.removeCreateRecordLocked(name)
+	s.createMu.Unlock()
+	s.notifyState("create_job_cancelled:" + name)
+}
+
 func (s *Server) handleCreateJobCancel(w http.ResponseWriter, r *http.Request) {
 	s.initCreatePipelines()
 	name := r.PathValue("name")
@@ -916,17 +935,20 @@ func (s *Server) pipelineEnsureImage(ctx context.Context, req CreatePipelineRequ
 			return base, 0, argsPending, kernelArgs, tc, nil
 		}
 		tr.Start("image", ref.FileName())
-		baseSet := false
+		var baseTotal int64 = -1
+		var lastDone int64 = -1
 		onBytes := func(done, total int64, cached bool) {
 			if cached {
 				tr.Done("image", fmt.Sprintf("cached base (%d MiB)", total>>20), false)
 				return
 			}
-			if !baseSet {
-				baseSet = true
+			if baseTotal < 0 || (baseTotal == 0 && total > 0) || done < lastDone {
+				baseTotal = total
+				lastDone = done
 				tr.SetByteBase("image", done, total, ref.FileName())
 				return
 			}
+			lastDone = done
 			tr.UpdateBytes("image", done, total, ref.FileName())
 		}
 		var fetched string
