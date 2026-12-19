@@ -3,9 +3,9 @@ name: pvm
 description: Create and manage isolated Linux dev VMs with pvm, and route all of a VM's (or the whole cluster's) traffic through a VPS exit-node. Use when you need a clean/disposable dev machine, separate guest filesystems and controlled egress, an environment that exits only via a specific VPS, a browser desktop, port maps, snapshots, or clones.
 ---
 
-# pvm (Proxied Virtual Machine): isolated dev VMs and egress control
+# pvm (Personal Virtual Machine): isolated dev VMs and egress control
 
-pvm (Proxied Virtual Machine) is a QEMU virtual machine system for the local machine (single Go binary) whose VMs reach the network only through the exit you choose, and lose it when that exit is down. A daemon runs permanently; the CLI auto-spawns it when needed (exception: after an explicit `pvm daemon stop` it stays down until `pvm daemon start`). Everything goes through the `pvm` command — never run or touch QEMU directly; manage the QEMU pvm runs only with `pvm qemu` (see QEMU builds below).
+pvm (Personal Virtual Machine) is a QEMU virtual machine system for the local machine (single Go binary) whose VMs reach the network only through the exit you choose, and lose it when that exit is down. A daemon runs permanently; the CLI auto-spawns it when needed (exception: after an explicit `pvm daemon stop` it stays down until `pvm daemon start`). Everything goes through the `pvm` command — never run or touch QEMU directly; manage the QEMU pvm runs only with `pvm qemu` (see QEMU builds below).
 
 For security boundaries, credential handling, isolation risks, and verification, run `pvm security`.
 
