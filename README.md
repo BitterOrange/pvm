@@ -49,15 +49,15 @@ PVM (**Personal Virtual Machine**, hereafter PVM) is built around three principl
 2. **Native windows, isolated personas.** Individual Linux apps (Firefox, Claude Desktop, VS Code, terminals) appear as independent native windows on your desktop with host IME, HiDPI scaling, audio, notifications, and per-VM FIDO2 passkeys confirmed via Windows Hello or Touch ID - while disks, cookies, timezones, and keyrings stay strictly separated per VM.
 3. **Built for both humans and AI agents.** A native cross-platform **PVM Desktop** app guides every daily flow visually. Underneath, every action executes the deterministic `pvm` CLI with an argument array, `--json` output, `pvm capabilities`, and `pvm skill`.
 
-| Dimension | Host Proxy / Bare Metal | Traditional VM / Browser VNC | PVM (Personal Virtual Machine) |
+| What You Care About | Running on Host + System Proxy | Traditional VM / Browser VNC | PVM |
 | :--- | :--- | :--- | :--- |
-| **Tunnel drop protection** | Easy to leak host IP / DNS | Manual firewall inside each VM | **Kernel fail-closed at `pvm-gw1` + 90s check lease** |
-| **Multi-identity isolation** | Shared OS, files, cookies | Separate disks, manual setup | **Per-VM disk, exit, timezone, locale & keyring** |
-| **App window experience** | Native host window | Laggy full-desktop VNC tab | **Single guest apps as native host windows (Xpra 6.5)** |
-| **Passkeys / WebAuthn** | Host authenticator shared | Usually unavailable | **Per-VM virtual USB FIDO2 (`1209:F1D0`) + biometric gate** |
-| **Host folder safety** | Full filesystem exposure | Broad shared folders | **Controlled workspaces; blocks `.ssh`/`.aws`/`.env`** |
-| **Windows setup & power** | Lightweight | Heavy, often needs admin | **No admin rights; hybrid E-core `eco` / P-core `perf`** |
-| **AI agent automation** | Scripts touch host state | Hard to drive reliably | **`--json`, `pvm capabilities`, `pvm job`, `pvm skill`** |
+| **What if the tunnel drops?** | Easily falls back and leaks your host IP / DNS | Unless you hand-write firewall lock rules | Goes offline immediately - never falls back to your host network |
+| **Do multiple identities mix?** | Files, cookies, and timezones all share one OS | Separate disks, but network and timezone are manual | Separate disk, exit, timezone, locale, and login keyring per VM |
+| **Does daily use feel native?** | Native host windows | Stuck inside a browser tab or full remote desktop | Browsers and editors open as individual desktop windows with host IME |
+| **Can I sign in with Passkeys?** | Only by sharing your host's own credentials | Usually unavailable inside a VM | Each VM gets its own Passkeys, confirmed with Windows Hello / Touch ID |
+| **Is sharing code folders safe?** | Programs can touch your entire filesystem | Easy to expose sensitive folders by mistake | Shares only chosen folders; blocks your home dir and `.ssh` / `.env` |
+| **Is setup heavy or power-hungry?** | Lightest | Often needs admin rights and drains battery while idle | Double-click install without admin on Windows; parks on E-cores and returns RAM when idle |
+| **Can AI agents drive it safely?** | Too much access to mess up your host OS | Lacks a clean CLI contract | First-class `--json`, `pvm check`, and `pvm skill` an agent can follow |
 
 ## Preview
 
