@@ -1,23 +1,30 @@
 <div align="center">
 
-# 个人虚拟机（PVM）
-
-**应用像原生窗口一样顺手，网络与身份像物理隔绝一样干净。**
-
-<p>
-  <img src="docs/assets/hero-banner.jpg" alt="个人虚拟机（PVM）" width="840" />
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/header-zh-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/header-zh-light.svg" />
+    <img alt="个人虚拟机（PVM） - 应用像原生窗口一样顺手，网络与身份像物理隔绝一样干净。" src="docs/assets/header-zh-light.svg" width="560" />
+  </picture>
 </p>
 
-运行相互隔离的 Linux QEMU 虚拟机：流量只从你选定的出口出去，出口断开时立即断网。通过跨平台桌面应用或单个命令行统一管理，兼顾人类体验与 AI Agent 自动化。
+<p align="center">
+  <img src="docs/assets/hero-banner.jpg" alt="个人虚拟机（PVM）" width="780" />
+</p>
 
-<p>
+<p align="center">
+  运行相互隔离的 Linux QEMU 虚拟机：流量只从你选定的出口出去，出口断开时立即断网。<br />
+  通过跨平台桌面应用或单个命令行统一管理，兼顾人类体验与 AI Agent 自动化。
+</p>
+
+<p align="center">
   <a href="../../releases"><img alt="最新版本" src="https://img.shields.io/github/v/release/BitterOrange/pvm?style=flat-square&color=D97757" /></a>
   <a href="#双源-qemu镜像与宿主机"><img alt="支持平台" src="https://img.shields.io/badge/platforms-macOS%20arm64%20%7C%20Linux%20amd64%20%7C%20Windows%20amd64-5E5D59?style=flat-square" /></a>
   <a href="SECURITY.zh-CN.md"><img alt="SLSA 构建证明" src="https://img.shields.io/badge/SLSA-attested%20builds-4A7C3A?style=flat-square" /></a>
   <a href="LICENSE"><img alt="MIT 许可证" src="https://img.shields.io/github/license/BitterOrange/pvm?style=flat-square&color=141413" /></a>
 </p>
 
-<p>
+<p align="center">
   <a href="#为什么选-pvm">为什么选 PVM</a> &middot;
   <a href="#界面预览">界面预览</a> &middot;
   <a href="#快速开始">快速开始</a> &middot;
@@ -26,7 +33,7 @@
   <a href="#使用边界与文档导航">文档导航</a>
 </p>
 
-<p><a href="README.md">English</a> | <strong>简体中文</strong></p>
+<p align="center"><a href="README.md">English</a> | <strong>简体中文</strong></p>
 
 </div>
 
@@ -437,12 +444,14 @@ pvm 以 [MIT 许可证](LICENSE)发布。第三方许可证见 [THIRD_PARTY_LICE
 
 <div align="center">
 
-<a href="https://www.star-history.com/#BitterOrange/pvm&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=BitterOrange/pvm&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=BitterOrange/pvm&type=Date" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=BitterOrange/pvm&type=Date" width="680" />
-  </picture>
-</a>
+<p align="center">
+  <a href="https://www.star-history.com/#BitterOrange/pvm&Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=BitterOrange/pvm&type=Date&theme=dark" />
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=BitterOrange/pvm&type=Date" />
+      <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=BitterOrange/pvm&type=Date" width="680" />
+    </picture>
+  </a>
+</p>
 
 </div>

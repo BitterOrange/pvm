@@ -1,23 +1,30 @@
 <div align="center">
 
-# Personal Virtual Machine
-
-**Native windows on your desktop. Strict exit isolation underneath.**
-
-<p>
-  <img src="docs/assets/hero-banner.jpg" alt="Personal Virtual Machine" width="840" />
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/header-en-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/header-en-light.svg" />
+    <img alt="Personal Virtual Machine - Native windows on your desktop. Strict exit isolation underneath." src="docs/assets/header-en-light.svg" width="640" />
+  </picture>
 </p>
 
-Run isolated Linux QEMU VMs whose traffic leaves only through the exit you choose - and goes offline the instant that exit drops. Manage them from a native desktop app or a single CLI built for both people and AI agents.
+<p align="center">
+  <img src="docs/assets/hero-banner.jpg" alt="Personal Virtual Machine" width="780" />
+</p>
 
-<p>
+<p align="center">
+  Run isolated Linux QEMU VMs whose traffic leaves only through the exit you choose - and goes offline the instant that exit drops.<br />
+  Manage them from a native desktop app or a single CLI built for both people and AI agents.
+</p>
+
+<p align="center">
   <a href="../../releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/BitterOrange/pvm?style=flat-square&color=D97757" /></a>
   <a href="#dual-source-qemu-images-and-hosts"><img alt="Platforms" src="https://img.shields.io/badge/platforms-macOS%20arm64%20%7C%20Linux%20amd64%20%7C%20Windows%20amd64-5E5D59?style=flat-square" /></a>
   <a href="SECURITY.md"><img alt="SLSA build provenance" src="https://img.shields.io/badge/SLSA-attested%20builds-4A7C3A?style=flat-square" /></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/github/license/BitterOrange/pvm?style=flat-square&color=141413" /></a>
 </p>
 
-<p>
+<p align="center">
   <a href="#why-pvm">Why PVM</a> &middot;
   <a href="#preview">Preview</a> &middot;
   <a href="#quickstart">Quickstart</a> &middot;
@@ -26,7 +33,7 @@ Run isolated Linux QEMU VMs whose traffic leaves only through the exit you choos
   <a href="#boundaries--documentation">Docs</a>
 </p>
 
-<p><strong>English</strong> | <a href="README.zh-CN.md">简体中文</a></p>
+<p align="center"><strong>English</strong> | <a href="README.zh-CN.md">简体中文</a></p>
 
 </div>
 
@@ -437,12 +444,14 @@ pvm is released under the [MIT License](LICENSE). Third-party licenses are liste
 
 <div align="center">
 
-<a href="https://www.star-history.com/#BitterOrange/pvm&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=BitterOrange/pvm&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=BitterOrange/pvm&type=Date" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=BitterOrange/pvm&type=Date" width="680" />
-  </picture>
-</a>
+<p align="center">
+  <a href="https://www.star-history.com/#BitterOrange/pvm&Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=BitterOrange/pvm&type=Date&theme=dark" />
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=BitterOrange/pvm&type=Date" />
+      <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=BitterOrange/pvm&type=Date" width="680" />
+    </picture>
+  </a>
+</p>
 
 </div>
