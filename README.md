@@ -43,13 +43,13 @@
 
 Most workflows force an uncomfortable trade-off between **safety** and **ergonomics**: running tools directly on your host leaks your real IP and credentials when a proxy drops, while traditional VMs trap your daily apps inside a sluggish browser tab.
 
-PVM (**Personal Virtual Machine**, hereafter PVM) is built around three principles:
+<img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM (**Personal Virtual Machine**, used throughout below) is built around three principles:
 
 1. **Fail-closed by architecture.** Every VM routes through a dedicated managed gateway VM (`pvm-gw1`). TCP, UDP, ICMP, and Fake-IP DNS travel strictly through the exit you assign; if a tunnel drops or a check lease expires, packets are dropped at the gateway with zero fallback to your host NIC.
 2. **Native windows, isolated personas.** Individual Linux apps (Firefox, Claude Desktop, VS Code, terminals) appear as independent native windows on your desktop with host IME, HiDPI scaling, audio, notifications, and per-VM FIDO2 passkeys confirmed via Windows Hello or Touch ID - while disks, cookies, timezones, and keyrings stay strictly separated per VM.
-3. **Built for both humans and AI agents.** A native cross-platform **PVM Desktop** app guides every daily flow visually. Underneath, every action executes the deterministic `pvm` CLI with an argument array, `--json` output, `pvm capabilities`, and `pvm skill`.
+3. **Built for both humans and AI agents.** A native cross-platform <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> **PVM Desktop** app guides every daily flow visually. Underneath, every action executes the deterministic `pvm` CLI with an argument array, `--json` output, `pvm capabilities`, and `pvm skill`.
 
-| What You Care About | Running on Host + System Proxy | Traditional VM / Browser VNC | PVM |
+| What You Care About | Running on Host + System Proxy | Traditional VM / Browser VNC | <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM |
 | :--- | :--- | :--- | :--- |
 | **What if the tunnel drops?** | Easily falls back and leaks your host IP / DNS | Unless you hand-write firewall lock rules | Goes offline immediately - never falls back to your host network |
 | **Do multiple identities mix?** | Files, cookies, and timezones all share one OS | Separate disks, but network and timezone are manual | Separate disk, exit, timezone, locale, and login keyring per VM |
@@ -113,7 +113,7 @@ Install and verify PVM (Personal Virtual Machine) on this machine from https://g
 
 1. Download `pvm_windows_amd64_setup.exe` or `pvm_windows_amd64_setup.msi` from [Releases](../../releases). Verify first if you like: `gh attestation verify pvm_windows_amd64_setup.exe --repo BitterOrange/pvm`.
 2. Run the installer. No administrator rights are required.
-3. Open **PVM Desktop** from the Start menu to set up QEMU, or open a new terminal and run `pvm qemu install`.
+3. Open <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> **PVM Desktop** from the Start menu to set up QEMU, or open a new terminal and run `pvm qemu install`.
 
 Both installers place `pvm.exe` and `pvm-desktop.exe` in `%LOCALAPPDATA%\pvm`, add that folder to your user `PATH`, create a Start menu shortcut, and install the Xpra 6.5 client. They carry no QEMU (see [QEMU](#dual-source-qemu-images-and-hosts)). Your data folder is `%USERPROFILE%\.pvm` (or `PVM_HOME`).
 
@@ -121,13 +121,13 @@ Both installers place `pvm.exe` and `pvm-desktop.exe` in `%LOCALAPPDATA%\pvm`, a
 <summary>Windows installer details, backends, and known limitations</summary>
 
 - Stay with the installer type you started with; each refuses to run over the other. To switch, uninstall in Settings > Apps first.
-- `pvm upgrade` updates only `pvm.exe`. Run the new installer (or use Settings > Updates in PVM Desktop) to update PVM Desktop.
+- `pvm upgrade` updates only `pvm.exe`. Run the new installer (or use Settings > Updates in <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop) to update <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop.
 - Uninstalling keeps your VMs, keys, configuration, and QEMU builds under `~/.pvm`. The builds live in `~/.pvm\runtime\qemu\builds`; delete them yourself if you no longer need them.
-- PVM v1.5.0 and later no longer take over the QEMU placed by v1.4.0. If `pvm qemu ls` shows no build after upgrading, set QEMU up again in PVM Desktop or with `pvm qemu install`, and remove the old folder with `pvm qemu gc`.
-- Files in use cannot be replaced. Interactive runs offer to close PVM Desktop and stop the daemon (which stops running VMs); silent runs (`/S`, `msiexec /qn`) refuse, so close PVM Desktop and run `pvm daemon stop` first.
+- <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM v1.5.0 and later no longer take over the QEMU placed by v1.4.0. If `pvm qemu ls` shows no build after upgrading, set QEMU up again in <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop or with `pvm qemu install`, and remove the old folder with `pvm qemu gc`.
+- Files in use cannot be replaced. Interactive runs offer to close <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop and stop the daemon (which stops running VMs); silent runs (`/S`, `msiexec /qn`) refuse, so close <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop and run `pvm daemon stop` first.
 - Silent MSI install: `msiexec /i pvm_windows_amd64_setup.msi /qn`. Pass `PVMHOME=D:\pvm-home` to choose the data folder; upgrades and uninstalls reuse it.
-- The last page of the `.exe` installer offers "Open PVM Desktop". The MSI has no such page.
-- Uninstalling removes `pvm`, PVM Desktop with its shortcut and "open at login" entry, the Xpra client, and the `PATH` entry.
+- The last page of the `.exe` installer offers "Open <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop". The MSI has no such page.
+- Uninstalling removes `pvm`, <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop with its shortcut and "open at login" entry, the Xpra client, and the `PATH` entry.
 
 Known limitations:
 
@@ -141,7 +141,7 @@ Windows has two backends, set with `PVM_BACKEND` or `backend` in `~/.pvm/config.
 
 - `native`: Windows QEMU with WHPX. No Windows QEMU has virtio-9p, so `/share` is off; use [workspaces](#controlled-workspaces) for host folders.
 - `wsl`: commands go to `pvm` inside WSL2, with `/share`, extra mounts, and KVM.
-- `auto` (default): native when a native daemon runs or a native QEMU is set up, else WSL2 when PVM is installed there, else native.
+- `auto` (default): native when a native daemon runs or a native QEMU is set up, else WSL2 when <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM is installed there, else native.
 
 Acceleration, DNS, and WSL2 settings are in [SKILL.md](SKILL.md).
 
@@ -270,13 +270,13 @@ pvm ssh 'npm install && npm test'
 pvm workspace pull web
 ```
 
-Uploads skip `.gitignore` matches and `node_modules`; `.pvmignore` adds rules. PVM refuses to share your home folder, filesystem roots, its own data folder, or folders containing credentials such as `.ssh`, `.aws`, or `.env` (`pvm mount --allow-sensitive` overrides). `pvm workspace rm` never deletes host files. See [docs/design/workspace.md](docs/design/workspace.md).
+Uploads skip `.gitignore` matches and `node_modules`; `.pvmignore` adds rules. <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM refuses to share your home folder, filesystem roots, its own data folder, or folders containing credentials such as `.ssh`, `.aws`, or `.env` (`pvm mount --allow-sensitive` overrides). `pvm workspace rm` never deletes host files. See [docs/design/workspace.md](docs/design/workspace.md).
 
 **Leave out the VM name inside a workspace.** Inside a workspace folder, `pvm ssh`, `pvm exec`, `pvm app`, and `pvm map` target that workspace's VM and start inside the matching folder (outside Windows SFTP workspaces for `exec`; symlinks such as `/tmp` on macOS resolve properly). Elsewhere they use `pvm default dev1`, or the sole VM.
 
 ### PVM Desktop, hybrid CPU power & sign-in autostart
 
-**PVM Desktop** runs natively on **macOS** (WKWebView), **Linux** (WebKitGTK 4.1/4.0), and **Windows** (Edge WebView2) and covers Apps, VMs, Create (horizontal multi-step wizard with resumable background jobs), Exits, Workspaces, Images, Plugins, QEMU, Diagnostics, and Settings. Every change runs the `pvm` CLI with an argument array, recovering your login shell's `PATH` when launched from Finder, Dock, or desktop menus (`PVM_BINARY` overrides). See [docs/design/gui.md](docs/design/gui.md).
+<img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> **PVM Desktop** runs natively on **macOS** (WKWebView), **Linux** (WebKitGTK 4.1/4.0), and **Windows** (Edge WebView2) and covers Apps, VMs, Create (horizontal multi-step wizard with resumable background jobs), Exits, Workspaces, Images, Plugins, QEMU, Diagnostics, and Settings. Every change runs the `pvm` CLI with an argument array, recovering your login shell's `PATH` when launched from Finder, Dock, or desktop menus (`PVM_BINARY` overrides). See [docs/design/gui.md](docs/design/gui.md).
 
 - **Hybrid CPU scheduling (`eco` / `perf`) on Windows**: Idle VMs and gateways run in **eco** on efficiency cores with Windows power saving and ignored 1 ms timer requests (dropping idle QEMU usage from ~25% of a core to under 10%). Active VMs switch to **perf** on performance cores and return to eco after one idle minute. `pvm ls` shows the mode in `POWER`; only VMs outside `eco` keep the host awake. Disable with `pvm power off` (or `power: off` in `~/.pvm/config.yaml`).
 - **`~3 ms` SSH & memory return**: `pvm ssh` traverses `pvm.stream` instead of the gateway (echo in ~3 ms instead of ~23 ms). QEMU's I/O and stream threads stay prioritized ahead of vCPUs. On Windows with pvm-qemu `11.1.3-pvm3` and later, idle VMs return freed memory to Windows.
@@ -306,7 +306,7 @@ pvm exit client-config my-exit --output phone.conf      # plain IPv4 full tunnel
 - The system service runs as the `pvm-exit` user with `CAP_NET_ADMIN` and `CAP_NET_RAW` for kernel NAT, and no capabilities for userspace NAT. Settings live in `/etc/pvm-exit/config.yaml`.
 - Manual install options: release `.deb` (`sudo apt install ./pvm-exit_<version>_amd64.deb`) or `scripts/install-exit.sh` (verifies release attestation with `gh`, no login needed).
 - Invites expire after 15 minutes and issue a peer-registration-only token (`--ttl` up to 24h). List/revoke tokens with `pvm-exit token ls` and `pvm-exit token rm <id>`; `pvm exit rm` revokes the host's own token once no peers remain.
-- VPS deployed with `pvm exit-agent install` (PVM v1.4.x or earlier) migrates with `pvm-exit init --migrate` (or `pvm exit deploy ... --migrate`), preserving token, fingerprint, and peers. Migrate before upgrading PVM to v1.5.0+.
+- VPS deployed with `pvm exit-agent install` (<img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM v1.4.x or earlier) migrates with `pvm-exit init --migrate` (or `pvm exit deploy ... --migrate`), preserving token, fingerprint, and peers. Migrate before upgrading <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM to v1.5.0+.
 - Open TCP `18443` (control), UDP `18443` (WireGuard over UDP), and TCP `18444` (WireGuard over TCP), and allow forwarding from `pvmexit0` and `pvmexit1`. Replace `eth0` with your public interface:
 
 ```bash
@@ -322,9 +322,9 @@ Details: [SKILL.md](SKILL.md#standard-flow-deploy-an-exit-over-ssh).
 
 ### Dual-source QEMU, images, and hosts
 
-PVM runs QEMU strictly from the build you select with `pvm qemu`, by absolute path. It never searches `PATH` and never switches builds silently.
+<img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM runs QEMU strictly from the build you select with `pvm qemu`, by absolute path. It never searches `PATH` and never switches builds silently.
 
-- **Project build**: built from QEMU's signed source by [pvm-qemu](https://github.com/BitterOrange/pvm-qemu) with full corresponding source in each release; installed only when SHA-256 matches the digest pinned in this PVM release.
+- **Project build**: built from QEMU's signed source by [pvm-qemu](https://github.com/BitterOrange/pvm-qemu) with full corresponding source in each release; installed only when SHA-256 matches the digest pinned in this <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM release.
 - **Official build**: Homebrew on macOS, distro packages on Linux (8.2+), or MSYS2 UCRT64 on Windows.
 
 ```bash
@@ -362,13 +362,13 @@ On Windows, a VM can enable a **virgl GPU** (off by default) with `pvm create --
   </picture>
 </p>
 
-- **Control plane**: `pvm` CLI and PVM Desktop talk to `pvm daemon` over a local socket; the daemon manages `pvm-gw1` and dev VMs.
+- **Control plane**: `pvm` CLI and <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop talk to `pvm daemon` over a local socket; the daemon manages `pvm-gw1` and dev VMs.
 - **Host-initiated `pvm.stream`**: carries `~3 ms` SSH, Xpra native app windows, notifications, and virtual USB FIDO2 passkey requests (`1209:F1D0`) over `virtio-serial`.
 - **Fail-closed data plane**: dev VMs have no direct path to the host NIC. All traffic enters `pvm-gw1` for Fake-IP DNS, split-rule group matching, and `nftables` enforcement before leaving over WireGuard, WARP, or Mihomo.
 
 ## Boundaries & Documentation
 
-Before relying on PVM for sensitive workloads, keep these boundaries in mind:
+Before relying on <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM for sensitive workloads, keep these boundaries in mind:
 
 - **Hypervisor boundary, not magic anonymity**: VMs are isolated from the host and each other at the QEMU/kernel boundary. Browser behavior, account identifiers, and content you explicitly paste or upload remain your responsibility.
 - **Host-native architecture only**: no x86/ARM cross-architecture emulation on desktop hosts.
@@ -391,35 +391,35 @@ Before relying on PVM for sensitive workloads, keep these boundaries in mind:
 - WHPX cold-start speed on battery and balanced power plans (2-vCPU gateway with fewer pre-created PCIe root ports, minimal gateway userspace, leaner guest boot services)
 
 **Next:**
-- PVM Desktop: system tray icon
+- <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop: system tray icon
 - `pvm desktop --modern` as default host window
 - `pvm app` on WSL2
 - PerfVM on WHPX: long soak on an AMD host
 
 **Recent releases** (all versions in [docs/release-notes](docs/release-notes), with Simplified Chinese translations):
 
-- **v1.7.1**: fixes duplicate `Create <vm>` task cards, immediate `.part` byte progress on resumed downloads, and shows active/interrupted/failed creation jobs directly on PVM Desktop's Create screen; stages `vm.Create` atomically to eliminate transient status errors during golden-image baking and refreshes Windows bake VM TCP sockets so port collisions never downgrade WHPX to TCG; keeps pending `pvm start` and app-install creation phases idle until they begin and removes redundant MiB text from package prefetch details.
-- **v1.7.0**: signed `.pvmapp` app plugin ecosystem with OpenSSH ECDSA P-384 (`sshsig`) verification, remote sources, and per-VM upgrades; named failover exit groups (`pvm exit group`), named split-rule groups (`pvm route group`), and retired global rule editing (`pvm route legacy clear -y`); resumable background VM creation (`--detach`, `--resume`, `--attach`, `--cancel --delete`), end-to-end exit-routed creation, and PVM Desktop's horizontal multi-step Create wizard; parallel WHPX gateway + VM cold boot, `--at-login` `eco` gateway pre-warming, and undocked battery SLIRP uplink bridge race fix; guest-side HiDPI app scaling at default `--scale 1`, toast notices above the task drawer, and four-way parallel release packaging.
-- **v1.6.0**: per-VM Passkeys / WebAuthn (`--passkeys host`, virtual USB FIDO2 `1209:F1D0` over `/dev/uhid` + `pvm.stream` with host biometric/dialog verification and encrypted per-VM vault); app desktop notification forwarding (`--notifications on|off`); multi-file and folder copy/drop for `pvm app`; `pvm image list`/`rm`/`prune` and `pvm app uninstall`; parallel `pvm exit test` across WireGuard, TCP, UDP and ICMP (`--only`) separated from `--speed` throughput tests; PVM Desktop updates (interactive Create functional settings guide, Images screen, step-by-step progress/ETA/recovery views, Exit protocol/speed tests without polling jitter, reliable Desktop self-update download, and persistent Windows Explorer menu toggle across NSIS/MSI updates).
+- **v1.7.1**: fixes duplicate `Create <vm>` task cards, immediate `.part` byte progress on resumed downloads, and shows active/interrupted/failed creation jobs directly on <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop's Create screen; stages `vm.Create` atomically to eliminate transient status errors during golden-image baking and refreshes Windows bake VM TCP sockets so port collisions never downgrade WHPX to TCG; keeps pending `pvm start` and app-install creation phases idle until they begin and removes redundant MiB text from package prefetch details.
+- **v1.7.0**: signed `.pvmapp` app plugin ecosystem with OpenSSH ECDSA P-384 (`sshsig`) verification, remote sources, and per-VM upgrades; named failover exit groups (`pvm exit group`), named split-rule groups (`pvm route group`), and retired global rule editing (`pvm route legacy clear -y`); resumable background VM creation (`--detach`, `--resume`, `--attach`, `--cancel --delete`), end-to-end exit-routed creation, and <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop's horizontal multi-step Create wizard; parallel WHPX gateway + VM cold boot, `--at-login` `eco` gateway pre-warming, and undocked battery SLIRP uplink bridge race fix; guest-side HiDPI app scaling at default `--scale 1`, toast notices above the task drawer, and four-way parallel release packaging.
+- **v1.6.0**: per-VM Passkeys / WebAuthn (`--passkeys host`, virtual USB FIDO2 `1209:F1D0` over `/dev/uhid` + `pvm.stream` with host biometric/dialog verification and encrypted per-VM vault); app desktop notification forwarding (`--notifications on|off`); multi-file and folder copy/drop for `pvm app`; `pvm image list`/`rm`/`prune` and `pvm app uninstall`; parallel `pvm exit test` across WireGuard, TCP, UDP and ICMP (`--only`) separated from `--speed` throughput tests; <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop updates (interactive Create functional settings guide, Images screen, step-by-step progress/ETA/recovery views, Exit protocol/speed tests without polling jitter, reliable Desktop self-update download, and persistent Windows Explorer menu toggle across NSIS/MSI updates).
 
 <details>
 <summary>Earlier releases (v1.3.x - v1.5.11)</summary>
 
 - **v1.5.11**: Windows VMs on `11.1.3-pvm3` no longer freeze when apps allocate memory after idle (the daemon leaves the balloon target alone on Windows while keeping `free-page-reporting=on`); long operations (`image fetch`, `image build`, `create`, `start`, `app install`, `qemu install`, `job --follow`) show every step, its own progress and time left, stream NDJSON under `--json`, and print the exact retry or recovery command on a failed create; Ubuntu golden images bake Firefox's content snaps and `pvm app` checks snap plugs before launch.
-- **v1.5.10**: Chromium and Electron apps set to draw on the VM's GPU start in software when the VM has no virgl GPU, instead of refusing; `pvm qemu use --vm --virgl` gives a running VM the GPU from its next start, and PVM Desktop and `pvm app config --gpu gl` offer it when it is needed.
-- **v1.5.9**: `pvm app config --motion` sets whether programs in a VM animate (reduced by default on the compatible CPU of Windows), and PVM Desktop has its own Animations setting; PVM Desktop keeps its own taskbar icon when started from a program's shortcut; a running VM shows the qemu build it runs, not a default changed since; App settings stay in step between the VM list and the VM page.
+- **v1.5.10**: Chromium and Electron apps set to draw on the VM's GPU start in software when the VM has no virgl GPU, instead of refusing; `pvm qemu use --vm --virgl` gives a running VM the GPU from its next start, and <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop and `pvm app config --gpu gl` offer it when it is needed.
+- **v1.5.9**: `pvm app config --motion` sets whether programs in a VM animate (reduced by default on the compatible CPU of Windows), and <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop has its own Animations setting; <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop keeps its own taskbar icon when started from a program's shortcut; a running VM shows the qemu build it runs, not a default changed since; App settings stay in step between the VM list and the VM page.
 - **v1.5.8**: a VM or gateway no longer stays stuck at `login:` after Windows restarts, when Windows gave its old process ID to a protected process; VMs start again on Windows without Developer Mode (junction mount slots); pvm-qemu `11.1.3-pvm3` is the recommended build on Windows, and idle VMs on it give the memory they freed back to Windows.
 - **v1.5.7**: on Windows, VMs and gateways run on the efficiency cores with power saving while idle and on the performance cores while busy or in use (`pvm power`, POWER in `pvm ls`), and only busy VMs keep the host awake; `pvm autostart` starts VMs at sign-in; busy Windows VMs no longer freeze for seconds, as the balloon's free page reporting is off there; `pvm ssh` goes over `pvm.stream`, about 3 ms an echo instead of 23.
-- **v1.5.6**: `pvm exit invite` makes a one-time invite on the exit's VPS over SSH, and PVM Desktop's Create an invite works; `pvm app config --gpu gl` has Chromium and Electron apps draw on the virgl GPU; text scrolls in `pvm app` at about twice the frame rate, sent losslessly; snap apps such as Ubuntu's Firefox play sound, and in the PVM desktops say why they cannot start; QEMU on Windows is no longer throttled as background work.
+- **v1.5.6**: `pvm exit invite` makes a one-time invite on the exit's VPS over SSH, and <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop's Create an invite works; `pvm app config --gpu gl` has Chromium and Electron apps draw on the virgl GPU; text scrolls in `pvm app` at about twice the frame rate, sent losslessly; snap apps such as Ubuntu's Firefox play sound, and in the <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM desktops say why they cannot start; QEMU on Windows is no longer throttled as background work.
 - **v1.5.5**: under WHPX every VM on a validated pvm-qemu build is a PerfVM, with the host's CPU features and AVX, in place of the per-VM AVX switch (`perfvm: off` in `config.yaml` turns it off); `pvm exit test` on a Mihomo exit measures each node's reachability, latency and bandwidth, and the gateway checks them again every 30 minutes; `pvm exit nodes` shows the next subscription update; Go 1.27.5 and dependency updates for published vulnerabilities.
-- **v1.5.4**: with a virgl GPU, apps and the desktop run on Xtigervnc with the GPU's render node, so every X client, snaps such as Ubuntu's Firefox included, renders OpenGL on the GPU through DRI3, about three times faster than through VirtualGL, which is gone (needs TigerVNC 1.14 or newer in the VM); Debian images bake again, as PVM installs gpg first.
+- **v1.5.4**: with a virgl GPU, apps and the desktop run on Xtigervnc with the GPU's render node, so every X client, snaps such as Ubuntu's Firefox included, renders OpenGL on the GPU through DRI3, about three times faster than through VirtualGL, which is gone (needs TigerVNC 1.14 or newer in the VM); Debian images bake again, as <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM installs gpg first.
 - **v1.5.3**: on Windows (WHPX) new VMs get AVX by default on a build validated for it (`pvm create --no-avx` to leave it out); a virgl GPU per VM on Windows (`--virgl`, with pvm-qemu `11.1.3-pvm2`), whose OpenGL runs on the host's GPU; `pvm upgrade --no-backup` keeps no copy of the old binary to roll back to; scaled `pvm app` windows are smoothed (bilinear) instead of blocky.
-- **v1.5.2**: PVM Desktop rebuilt after its design, with desktop shortcuts for VM programs; Mihomo exits from a subscription link that PVM keeps up to date; `pvm app` sends small updates and the first one after a pause lossless, so a dragged selection follows the pointer without sharpening late; the Firefox snap on core26 starts again, and web apps share one Firefox; a fullscreen video in Firefox fills the screen instead of running off its bottom edge, and text in gedit and Firefox goes out lossless and faster: about 23 instead of 13 fps when scrolling a page of text; Claude Desktop keeps its sign-in tokens, as apps now see the VM's Xfce desktop and Chromium keeps its keys in the keyring; images get each distribution's own Firefox, the snap on Ubuntu, and `pvm app install firefox` moves older Ubuntu VMs to it, which unattended-upgrades swapped in and out of Mozilla's deb; apps see the host's monitors, so menus and fullscreen windows stay on the monitor they belong to.
+- **v1.5.2**: <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop rebuilt after its design, with desktop shortcuts for VM programs; Mihomo exits from a subscription link that <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM keeps up to date; `pvm app` sends small updates and the first one after a pause lossless, so a dragged selection follows the pointer without sharpening late; the Firefox snap on core26 starts again, and web apps share one Firefox; a fullscreen video in Firefox fills the screen instead of running off its bottom edge, and text in gedit and Firefox goes out lossless and faster: about 23 instead of 13 fps when scrolling a page of text; Claude Desktop keeps its sign-in tokens, as apps now see the VM's Xfce desktop and Chromium keeps its keys in the keyring; images get each distribution's own Firefox, the snap on Ubuntu, and `pvm app install firefox` moves older Ubuntu VMs to it, which unattended-upgrades swapped in and out of Mozilla's deb; apps see the host's monitors, so menus and fullscreen windows stay on the monitor they belong to.
 - **v1.5.1**: the macOS clipboard bridge for `pvm app` sends only to the VM in front, never back, and every file, at a fraction of its CPU cost.
 - **v1.5.0**: a QEMU build per VM and AVX on WHPX; `noexit` and `default` routes, and split rules that block; exit routing that never falls through to another exit; `pvm exit-agent` and the QEMU takeover of v1.4.x removed.
-- **v1.4.1**: upstream v1.3.0-1.3.1 merged, bringing Mihomo exits, `pvm check`, `pvm diag`, `pvm dashboard`, `--json`, `pvm job`, `pvm ssh-config`, `pvm-exit` with `pvm exit deploy` and invites, `pvm image default`, VMs restarted after a daemon restart, the memory balloon, DoH failover, and the clipboard bridge on macOS and Linux. A route switch sets the timezone of the exit's public IP. The installers and `install.sh` no longer carry QEMU: PVM Desktop, `pvm qemu install` or `PVM_QEMU` sets it up. The installers, `pvm upgrade` and `pvm exit deploy` verify release attestations with `gh` but need no GitHub login. Tested end to end on Windows (WHPX), Linux (KVM) and an M1 Mac, with the project QEMU build and the official ones.
+- **v1.4.1**: upstream v1.3.0-1.3.1 merged, bringing Mihomo exits, `pvm check`, `pvm diag`, `pvm dashboard`, `--json`, `pvm job`, `pvm ssh-config`, `pvm-exit` with `pvm exit deploy` and invites, `pvm image default`, VMs restarted after a daemon restart, the memory balloon, DoH failover, and the clipboard bridge on macOS and Linux. A route switch sets the timezone of the exit's public IP. The installers and `install.sh` no longer carry QEMU: <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop, `pvm qemu install` or `PVM_QEMU` sets it up. The installers, `pvm upgrade` and `pvm exit deploy` verify release attestations with `gh` but need no GitHub login. Tested end to end on Windows (WHPX), Linux (KVM) and an M1 Mac, with the project QEMU build and the official ones.
 - **v1.4.0**: `pvm qemu`, with pinned pvm-qemu builds or the platform's official QEMU; the gateway boots on M1 Macs.
-- **v1.3.x**: PVM Desktop, the app catalog, the keyring setting, window scale and input methods in `pvm app`.
+- **v1.3.x**: <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop, the app catalog, the keyring setting, window scale and input methods in `pvm app`.
 
 </details>
 
@@ -434,13 +434,13 @@ go test ./...
 ```
 
 - On Windows, install Git for Windows, Go, and garble, then run `.\script\build.ps1` from PowerShell to write `pvm.exe`.
-- `./script/build-desktop.sh` builds PVM Desktop for the host OS (or `PVM_DESKTOP_TARGET=darwin|linux|windows`) into `dist/desktop/` and needs Node.js 24 (plus GTK/WebKitGTK headers on Linux). `script/desktop/package-darwin.sh` and `script/desktop/package-linux.sh` assemble the DMG and `.deb`. `cmd/pvm-desktop` sits behind the `desktop` build tag, so plain `go build ./...` and `go test ./...` need neither Node.js nor GUI headers.
+- `./script/build-desktop.sh` builds <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop for the host OS (or `PVM_DESKTOP_TARGET=darwin|linux|windows`) into `dist/desktop/` and needs Node.js 24 (plus GTK/WebKitGTK headers on Linux). `script/desktop/package-darwin.sh` and `script/desktop/package-linux.sh` assemble the DMG and `.deb`. `cmd/pvm-desktop` sits behind the `desktop` build tag, so plain `go build ./...` and `go test ./...` need neither Node.js nor GUI headers.
 - Do not run the full `go test ./...` on Windows: the suite is written for Unix and many tests fail there for unrelated reasons. Run targeted tests such as `go test ./internal/qemu -run Accel`, and run the full suite on Linux, macOS, or WSL2.
 - No build includes QEMU. CI checks the pinned pvm-qemu builds against their releases and attestations.
 
 ## License
 
-PVM is released under the [MIT License](LICENSE). Third-party licenses are listed in [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).
+<img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM is released under the [MIT License](LICENSE). Third-party licenses are listed in [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).
 
 <div align="center">
 

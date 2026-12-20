@@ -43,13 +43,13 @@
 
 日常使用常常要在**安全性**和**顺手程度**之间妥协：在宿主机上直接挂代理，一旦代理断开就容易暴露真实 IP 和凭据；而传统虚拟机又把所有应用困在卡顿的浏览器远程桌面标签页里。
 
-PVM（**Personal Virtual Machine，个人虚拟机**，下同）围绕三条核心设计理念构建：
+<img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM（**Personal Virtual Machine，个人虚拟机**，下同）围绕三条核心设计理念构建：
 
 1. **架构级断网保护（Fail-Closed）。** 每台虚拟机都经过独立的托管网关虚拟机（`pvm-gw1`）出网。TCP、UDP、ICMP 与 Fake-IP DNS 严格走指定出口；隧道断开或校验租约失效时，封包直接在网关丢弃，绝不回退宿主机网卡。
 2. **原生桌面窗口，独立身份人格。** Firefox、Claude Desktop、VS Code 和终端等 Linux 程序直接作为宿主机独立窗口运行，支持宿主输入法、HiDPI 缩放、音频、系统通知与按虚拟机隔离的 FIDO2 通行密钥（经 Windows Hello / Touch ID 确认）；同时磁盘、cookie、时区和密钥环彻底隔离。
-3. **为人类与 AI Agent 双重设计。** 原生跨平台 **PVM Desktop** 覆盖日常全部向导与监控；底层每一步操作都以参数数组调用确定性的 `pvm` CLI，提供 `--json` 输出、`pvm capabilities` 与 `pvm skill`。
+3. **为人类与 AI Agent 双重设计。** 原生跨平台 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> **PVM Desktop** 覆盖日常全部向导与监控；底层每一步操作都以参数数组调用确定性的 `pvm` CLI，提供 `--json` 输出、`pvm capabilities` 与 `pvm skill`。
 
-| 你关心的问题 | 本机直跑 + 系统代理 | 传统虚拟机 / 网页远程桌面 | PVM |
+| 你关心的问题 | 本机直跑 + 系统代理 | 传统虚拟机 / 网页远程桌面 | <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM 个人虚拟机 |
 | :--- | :--- | :--- | :--- |
 | **线路掉了会漏 IP 吗？** | 很容易切回本机网络漏出去 | 除非自己手写防火墙死锁规则 | 线路一断立刻断网，不会走本机网卡偷跑 |
 | **开多个身份会串吗？** | 文件、Cookie、时区全混在一起 | 磁盘分开了，网络和时区还得手调 | 磁盘、出口、时区语言、登录密钥环按机器彻底分开 |
@@ -113,7 +113,7 @@ PVM（**Personal Virtual Machine，个人虚拟机**，下同）围绕三条核�
 
 1. 从 [Releases](../../releases) 下载 `pvm_windows_amd64_setup.exe` 或 `pvm_windows_amd64_setup.msi`。如需先校验：`gh attestation verify pvm_windows_amd64_setup.exe --repo BitterOrange/pvm`。
 2. 双击运行安装包，不需要管理员权限。
-3. 从开始菜单打开 **PVM Desktop** 并设置 QEMU；或打开新的终端运行 `pvm qemu install`。
+3. 从开始菜单打开 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> **PVM Desktop** 并设置 QEMU；或打开新的终端运行 `pvm qemu install`。
 
 两种安装包都会把 `pvm.exe` 和 `pvm-desktop.exe` 放到 `%LOCALAPPDATA%\pvm`，将该目录加入用户 `PATH`，添加开始菜单快捷方式，并安装 Xpra 6.5 客户端。安装包不自带 QEMU（两种来源见 [QEMU](#双源-qemu镜像与宿主机)）。数据目录为 `%USERPROFILE%\.pvm`（或 `PVM_HOME`）。
 
@@ -121,13 +121,13 @@ PVM（**Personal Virtual Machine，个人虚拟机**，下同）围绕三条核�
 <summary>Windows 安装包进阶说明、后端模式与已知限制</summary>
 
 - 一台机器只用一种安装包：两者都会拒绝覆盖另一种。要切换，先在"设置 > 应用"里卸载。
-- `pvm upgrade` 只更新 `pvm.exe`。更新 PVM Desktop 请运行新的安装包（或在 PVM Desktop"设置 > 更新"中操作）。
+- `pvm upgrade` 只更新 `pvm.exe`。更新 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop 请运行新的安装包（或在 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop"设置 > 更新"中操作）。
 - 卸载会保留 `~/.pvm` 下的虚拟机、密钥、配置和 QEMU 构建。构建位于 `~/.pvm\runtime\qemu\builds`，不再需要时自行删除。
-- PVM v1.5.0 起不再收编 v1.4.0 放置的 QEMU。如果升级后 `pvm qemu ls` 为空，请在 PVM Desktop 或用 `pvm qemu install` 重新设置 QEMU，并用 `pvm qemu gc` 删除旧目录。
-- 正在使用的文件无法替换。交互式安装会提示关闭 PVM Desktop 并停止 daemon（运行中的虚拟机也会停止）；静默安装（`/S`、`msiexec /qn`）会直接拒绝，请先关闭 PVM Desktop 并运行 `pvm daemon stop`。
+- <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM v1.5.0 起不再收编 v1.4.0 放置的 QEMU。如果升级后 `pvm qemu ls` 为空，请在 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop 或用 `pvm qemu install` 重新设置 QEMU，并用 `pvm qemu gc` 删除旧目录。
+- 正在使用的文件无法替换。交互式安装会提示关闭 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop 并停止 daemon（运行中的虚拟机也会停止）；静默安装（`/S`、`msiexec /qn`）会直接拒绝，请先关闭 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop 并运行 `pvm daemon stop`。
 - 静默安装 MSI：`msiexec /i pvm_windows_amd64_setup.msi /qn`。传入 `PVMHOME=D:\pvm-home` 可指定数据目录，升级和卸载会沿用它。
-- `.exe` 安装包最后一页提供"打开 PVM Desktop"；MSI 没有这一页。
-- 卸载会移除 `pvm`、PVM Desktop 及其快捷方式和"登录时打开"设置、Xpra 客户端和 `PATH` 条目。
+- `.exe` 安装包最后一页提供"打开 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop"；MSI 没有这一页。
+- 卸载会移除 `pvm`、<img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop 及其快捷方式和"登录时打开"设置、Xpra 客户端和 `PATH` 条目。
 
 已知限制：
 
@@ -141,7 +141,7 @@ Windows 有两种后端，通过 `PVM_BACKEND` 或 `~/.pvm/config.yaml` 的 `bac
 
 - `native`：Windows 版 QEMU 加 WHPX。Windows 版 QEMU 没有 virtio-9p，所以 `/share` 不可用；宿主机目录请用[受控工作区](#受控工作区)。
 - `wsl`：命令交给 WSL2 里的 `pvm`，支持 `/share`、额外挂载和 KVM。
-- `auto`（默认）：有原生 daemon 在运行或已配置原生 QEMU 时用 native，否则 WSL2 里装了 PVM 就用 wsl，再否则用 native。
+- `auto`（默认）：有原生 daemon 在运行或已配置原生 QEMU 时用 native，否则 WSL2 里装了 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM 就用 wsl，再否则用 native。
 
 加速、DNS 和 WSL2 的设置见 [SKILL.md](SKILL.md)。
 
@@ -270,13 +270,13 @@ pvm ssh 'npm install && npm test'
 pvm workspace pull web
 ```
 
-上传自动跳过 `.gitignore` 匹配的路径和 `node_modules`，`.pvmignore` 可追加规则。PVM 拒绝共享主目录、文件系统根目录、自身数据目录，以及含 `.ssh`、`.aws`、`.env` 等凭据的目录（`pvm mount --allow-sensitive` 可覆盖）。`pvm workspace rm` 从不删除宿主机文件。详见 [docs/design/workspace.md](docs/design/workspace.md)。
+上传自动跳过 `.gitignore` 匹配的路径和 `node_modules`，`.pvmignore` 可追加规则。<img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM 拒绝共享主目录、文件系统根目录、自身数据目录，以及含 `.ssh`、`.aws`、`.env` 等凭据的目录（`pvm mount --allow-sensitive` 可覆盖）。`pvm workspace rm` 从不删除宿主机文件。详见 [docs/design/workspace.md](docs/design/workspace.md)。
 
 **工作区内可省略虚拟机名。** 在工作区目录里，`pvm ssh`、`pvm exec`、`pvm app` 和 `pvm map` 自动使用该工作区的虚拟机，并从对应目录开始（`exec` 在 Windows SFTP 工作区外适用；macOS 的 `/tmp` 等符号链接也会正确解析）。在其他目录则使用 `pvm default dev1` 设置的虚拟机，否则使用唯一的那台。
 
 ### PVM Desktop、混合架构节能与登录自启
 
-**PVM Desktop** 在 **macOS**（WKWebView）、**Linux**（WebKitGTK 4.1/4.0）和 **Windows**（Edge WebView2）上原生运行，涵盖应用、虚拟机、新建（支持断点续建的横向多步向导）、出口、工作区、镜像、插件、QEMU、诊断与设置。每个操作都以参数数组调用 `pvm` CLI，从访达/程序坞/桌面菜单启动时自动恢复登录 shell 的 `PATH`（`PVM_BINARY` 可指定）。详见 [docs/design/gui.md](docs/design/gui.md)。
+<img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> **PVM Desktop** 在 **macOS**（WKWebView）、**Linux**（WebKitGTK 4.1/4.0）和 **Windows**（Edge WebView2）上原生运行，涵盖应用、虚拟机、新建（支持断点续建的横向多步向导）、出口、工作区、镜像、插件、QEMU、诊断与设置。每个操作都以参数数组调用 `pvm` CLI，从访达/程序坞/桌面菜单启动时自动恢复登录 shell 的 `PATH`（`PVM_BINARY` 可指定）。详见 [docs/design/gui.md](docs/design/gui.md)。
 
 - **Windows 混合大小核调度（`eco` / `perf`）**：空闲的虚拟机和网关运行在**能效**模式，vCPU 停靠在能效核上、启用 Windows 节能并忽略 1 ms 定时器请求（空闲 QEMU 占用从约四分之一个核降至十分之一以下）。繁忙或正在交互的虚拟机切到性能核全速运行，空闲一分钟后回到能效模式。`pvm ls` 的 `POWER` 列显示模式，仅非 `eco` 虚拟机阻止宿主机睡眠。可用 `pvm power off`（或 `config.yaml` 中 `power: off`）关闭。
 - **`~3 ms` SSH 与内存归还**：`pvm ssh` 改经 `pvm.stream` 连接（按键回显从约 23 ms 降至约 3 ms），QEMU I/O 与数据流线程优先于 vCPU。在 Windows 上配合 pvm-qemu `11.1.3-pvm3` 及更新版本，空闲虚拟机还会将释放的内存归还给 Windows。
@@ -306,7 +306,7 @@ pvm exit client-config my-exit --output phone.conf      # 普通 IPv4 全局隧�
 - 系统服务以 `pvm-exit` 用户运行：内核 NAT 仅授予 `CAP_NET_ADMIN` 和 `CAP_NET_RAW`，用户态 NAT 不授予任何 capability。配置位于 `/etc/pvm-exit/config.yaml`。
 - 手动安装可选发布页 `.deb`（`sudo apt install ./pvm-exit_<version>_amd64.deb`）或 `scripts/install-exit.sh`（用 `gh` 校验 attestation，无需登录）。
 - 邀请串 15 分钟过期（`--ttl` 最长 24 小时），发放仅能注册 peer 的独立 token；可用 `pvm-exit token ls` 与 `pvm-exit token rm <id>` 查看和吊销，`pvm exit rm` 在本机无剩余 peer 时也会吊销它。
-- 由 PVM v1.4.x 或更早版本 `pvm exit-agent install` 部署的 VPS，用 `pvm-exit init --migrate`（或 `pvm exit deploy ... --migrate`）迁移，保留 token、指纹与 peer；升级到 v1.5.0+ 前请先完成迁移。
+- 由 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM v1.4.x 或更早版本 `pvm exit-agent install` 部署的 VPS，用 `pvm-exit init --migrate`（或 `pvm exit deploy ... --migrate`）迁移，保留 token、指纹与 peer；升级到 v1.5.0+ 前请先完成迁移。
 - 防火墙需放行 TCP `18443`（控制面）、UDP `18443`（WireGuard over UDP）与 TCP `18444`（WireGuard over TCP），并允许转发 `pvmexit0` 与 `pvmexit1`（将 `eth0` 替换为公网网卡）：
 
 ```bash
@@ -322,7 +322,7 @@ ufw route allow in on pvmexit1 out on eth0
 
 ### 双源 QEMU、镜像与宿主机
 
-PVM 只按绝对路径运行你用 `pvm qemu` 选定的构建，从不在 `PATH` 中查找，也绝不静默切换构建。
+<img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM 只按绝对路径运行你用 `pvm qemu` 选定的构建，从不在 `PATH` 中查找，也绝不静默切换构建。
 
 - **项目构建**：由 [pvm-qemu](https://github.com/BitterOrange/pvm-qemu) 从 QEMU 签名源码构建并附完整对应源码；仅在 SHA-256 与本版本固定摘要一致时安装。
 - **官方构建**：macOS 的 Homebrew、Linux 发行版包（8.2+）或 Windows 上的 MSYS2 UCRT64。
@@ -362,15 +362,15 @@ pvm qemu use --vm dev1 --virgl     # Windows：开启 virgl GPU（或 --no-virgl
   </picture>
 </p>
 
-- **控制面**：`pvm` CLI 与 PVM Desktop 经本地 socket 连接 `pvm daemon`，统一编排 `pvm-gw1` 与各开发虚拟机。
+- **控制面**：`pvm` CLI 与 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop 经本地 socket 连接 `pvm daemon`，统一编排 `pvm-gw1` 与各开发虚拟机。
 - **仅宿主机发起的 `pvm.stream`**：在 `virtio-serial` 上复用 `~3 ms` SSH、Xpra 原生应用窗口、桌面通知及虚拟 USB FIDO2 通行密钥请求（`1209:F1D0`）。
 - **Fail-Closed 数据面**：开发虚拟机没有直连宿主机网卡的通路；所有流量必经 `pvm-gw1` 完成 Fake-IP DNS、分流规则组匹配与 `nftables` 强制隔离，再经 WireGuard、WARP 或 Mihomo 出网。
 
 ## 使用边界与文档导航
 
-在将 PVM 用于敏感场景前，请了解以下边界：
+在将 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM 用于敏感场景前，请了解以下边界：
 
-- **虚拟机隔离边界，而非绝对匿名**：PVM 在 QEMU 与内核边界隔离宿主机、虚拟机与网络路径；你在应用内主动粘贴、上传或登录的内容仍由你自行负责。
+- **虚拟机隔离边界，而非绝对匿名**：<img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM 在 QEMU 与内核边界隔离宿主机、虚拟机与网络路径；你在应用内主动粘贴、上传或登录的内容仍由你自行负责。
 - **仅支持宿主原生架构**：桌面端不做 x86/ARM 跨架构模拟。
 - **Windows 原生与 WSL2 差异**：原生 WHPX 后端没有 virtio-9p（`/share`），共享目录请使用[受控工作区](#受控工作区)。
 - **规则组默认拦截未命中流量**：与旧全局规则不同，规则组中未命中任何规则的连接将被直接丢弃。
@@ -391,35 +391,35 @@ pvm qemu use --vm dev1 --virgl     # Windows：开启 virgl GPU（或 --no-virgl
 - WHPX 在电池与非高性能电源计划下的冷启动提速（2 核网关并精简预建 PCIe 根端口、精简网关用户态、精简客户机启动服务）
 
 **接下来：**
-- PVM Desktop：托盘图标
+- <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop：托盘图标
 - `pvm desktop --modern`（桌面作为宿主机窗口）成为默认
 - WSL2 上的 `pvm app`
 - WHPX 上的 PerfVM：在 AMD 主机上做长时间测试
 
 **近期版本**（全部版本见 [docs/release-notes](docs/release-notes)，中文版为 `vX.Y.Z.zh-CN.md`）：
 
-- **v1.7.1**：修复 `Create <vm>` 重复任务卡片、断点续传基础镜像立即显示 `.part` 已有字节进度，并在 PVM Desktop"新建"页直接展示进行中/中断/失败的创建任务；`vm.Create` 改为点前缀目录原子暂存以消除镜像烘焙启动时的短暂状态报错，Windows 烘焙镜像前刷新 TCP 端口避免端口冲突误从 WHPX 降级到 TCG；创建进度树中尚未开始的启动与应用安装阶段保持静止，并去掉软件包预取说明中的冗余 MiB 显示。
-- **v1.7.0**：经 OpenSSH ECDSA P-384（`sshsig`）签名的 `.pvmapp` 应用插件生态、远程软件源与按虚拟机应用升级；命名故障转移出口组（`pvm exit group`）、命名分流规则组（`pvm route group`）与停用全局规则编辑（`pvm route legacy clear -y`）；可断点续建的后台虚拟机创建（`--detach`、`--resume`、`--attach`、`--cancel --delete`）、全程走选定出口的创建流程与 PVM Desktop 横向多步创建向导；WHPX 网关与虚拟机并行冷启动、`--at-login` 后台 `eco` 网关预热与离坞电池 SLIRP 上行竞态修复；默认 `--scale 1` 的 HiDPI 客户机侧应用缩放、任务面板之上的提示条层级修复，以及 4 路并行发布打包 CI。
-- **v1.6.0**：按虚拟机隔离的通行密钥 / WebAuthn（`--passkeys host`，经 `/dev/uhid` 与 `pvm.stream` 提供虚拟 USB FIDO2 设备 `1209:F1D0`，宿主机生物识别/弹窗验证与加密保险库）；应用桌面通知转发至宿主机（`--notifications on|off`）；`pvm app` 支持多文件与文件夹拖放/复制；`pvm image list`/`rm`/`prune` 与 `pvm app uninstall`；并行 `pvm exit test`（WireGuard/TCP/UDP/ICMP 可达性，`--only` 筛选）并与 `--speed` 带宽测速分离；PVM Desktop 界面升级（创建向导功能设置、镜像管理页、分步进度/剩余时间/失败恢复、无抖动出口分协议与测速、可靠的 Desktop 自更新下载，以及跨 NSIS/MSI 升级保留的 Windows 资源管理器右键开关）。
+- **v1.7.1**：修复 `Create <vm>` 重复任务卡片、断点续传基础镜像立即显示 `.part` 已有字节进度，并在 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop"新建"页直接展示进行中/中断/失败的创建任务；`vm.Create` 改为点前缀目录原子暂存以消除镜像烘焙启动时的短暂状态报错，Windows 烘焙镜像前刷新 TCP 端口避免端口冲突误从 WHPX 降级到 TCG；创建进度树中尚未开始的启动与应用安装阶段保持静止，并去掉软件包预取说明中的冗余 MiB 显示。
+- **v1.7.0**：经 OpenSSH ECDSA P-384（`sshsig`）签名的 `.pvmapp` 应用插件生态、远程软件源与按虚拟机应用升级；命名故障转移出口组（`pvm exit group`）、命名分流规则组（`pvm route group`）与停用全局规则编辑（`pvm route legacy clear -y`）；可断点续建的后台虚拟机创建（`--detach`、`--resume`、`--attach`、`--cancel --delete`）、全程走选定出口的创建流程与 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop 横向多步创建向导；WHPX 网关与虚拟机并行冷启动、`--at-login` 后台 `eco` 网关预热与离坞电池 SLIRP 上行竞态修复；默认 `--scale 1` 的 HiDPI 客户机侧应用缩放、任务面板之上的提示条层级修复，以及 4 路并行发布打包 CI。
+- **v1.6.0**：按虚拟机隔离的通行密钥 / WebAuthn（`--passkeys host`，经 `/dev/uhid` 与 `pvm.stream` 提供虚拟 USB FIDO2 设备 `1209:F1D0`，宿主机生物识别/弹窗验证与加密保险库）；应用桌面通知转发至宿主机（`--notifications on|off`）；`pvm app` 支持多文件与文件夹拖放/复制；`pvm image list`/`rm`/`prune` 与 `pvm app uninstall`；并行 `pvm exit test`（WireGuard/TCP/UDP/ICMP 可达性，`--only` 筛选）并与 `--speed` 带宽测速分离；<img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop 界面升级（创建向导功能设置、镜像管理页、分步进度/剩余时间/失败恢复、无抖动出口分协议与测速、可靠的 Desktop 自更新下载，以及跨 NSIS/MSI 升级保留的 Windows 资源管理器右键开关）。
 
 <details>
 <summary>更早版本（v1.3.x - v1.5.11）</summary>
 
 - **v1.5.11**：`11.1.3-pvm3` 上的 Windows 虚拟机在空闲后再次分配内存时不再卡死（daemon 在 Windows 上不再主动调整 balloon 目标，同时保持 `free-page-reporting=on`）；耗时操作（`image fetch`、`image build`、`create`、`start`、`app install`、`qemu install`、`job --follow`）显示每一步、步内进度与剩余时间，支持 `--json` 事件流，并在创建失败时给出对应的重试或恢复命令；Ubuntu golden 镜像烘焙 Firefox 所需的内容 snap，`pvm app` 在启动前检查 snap 插槽。
-- **v1.5.10**：设置为用虚拟机 GPU 绘制的 Chromium 和 Electron 应用，在虚拟机没有 virgl GPU 时改用软件绘制照常启动，不再拒绝；`pvm qemu use --vm --virgl` 让运行中的虚拟机从下次启动起获得 GPU，PVM Desktop 和 `pvm app config --gpu gl` 会在需要时询问。
-- **v1.5.9**：`pvm app config --motion` 设置虚拟机里的程序是否播放动画（在 Windows 的兼容 CPU 上默认减少），PVM Desktop 也有自己的"动画"设置；从程序快捷方式启动时 PVM Desktop 保持自己的任务栏图标；运行中的虚拟机显示它实际运行的 qemu 构建，而不是之后更改的默认构建；虚拟机列表和虚拟机页面的应用设置保持同步。
+- **v1.5.10**：设置为用虚拟机 GPU 绘制的 Chromium 和 Electron 应用，在虚拟机没有 virgl GPU 时改用软件绘制照常启动，不再拒绝；`pvm qemu use --vm --virgl` 让运行中的虚拟机从下次启动起获得 GPU，<img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop 和 `pvm app config --gpu gl` 会在需要时询问。
+- **v1.5.9**：`pvm app config --motion` 设置虚拟机里的程序是否播放动画（在 Windows 的兼容 CPU 上默认减少），<img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop 也有自己的"动画"设置；从程序快捷方式启动时 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop 保持自己的任务栏图标；运行中的虚拟机显示它实际运行的 qemu 构建，而不是之后更改的默认构建；虚拟机列表和虚拟机页面的应用设置保持同步。
 - **v1.5.8**：Windows 重启后，若旧进程 PID 被分配给受保护进程，虚拟机或网关不再卡在 `login:`；未开启开发者模式的 Windows 上虚拟机可以再次启动（目录联接形式的挂载槽位）；pvm-qemu `11.1.3-pvm3` 成为 Windows 上推荐的构建，在它上面空闲的虚拟机会把释放的内存还给 Windows。
 - **v1.5.7**：在 Windows 上，空闲的虚拟机和网关在能效核上节能运行，繁忙或正在使用时在性能核上运行（`pvm power`，`pvm ls` 的 POWER 列），只有繁忙的虚拟机阻止宿主机睡眠；`pvm autostart` 让虚拟机随登录启动；Windows 上繁忙的虚拟机不再卡住数秒，因为那里关闭了 balloon 的空闲页上报；`pvm ssh` 改经 `pvm.stream`，回显约 3 ms，原来约 23 ms。
-- **v1.5.6**：`pvm exit invite` 经 SSH 在出口的 VPS 上生成一次性邀请串，PVM Desktop 的"生成邀请"可以用了；`pvm app config --gpu gl` 让 Chromium 和 Electron 应用在 virgl GPU 上绘制；`pvm app` 里滚动文字改为无损发送，帧率约提高一倍；Ubuntu 的 Firefox 等 snap 应用有了声音，在 PVM 桌面里会说明为何无法启动；Windows 上的 QEMU 不再被当作后台任务限流。
+- **v1.5.6**：`pvm exit invite` 经 SSH 在出口的 VPS 上生成一次性邀请串，<img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop 的"生成邀请"可以用了；`pvm app config --gpu gl` 让 Chromium 和 Electron 应用在 virgl GPU 上绘制；`pvm app` 里滚动文字改为无损发送，帧率约提高一倍；Ubuntu 的 Firefox 等 snap 应用有了声音，在 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM 桌面里会说明为何无法启动；Windows 上的 QEMU 不再被当作后台任务限流。
 - **v1.5.5**：WHPX 下运行在已验证 pvm-qemu 构建上的虚拟机都是 PerfVM，获得宿主机的 CPU 特性和 AVX，取代按虚拟机的 AVX 开关（在 `config.yaml` 中设置 `perfvm: off` 可关闭）；Mihomo 出口的 `pvm exit test` 测量每个节点的连通性、延迟和带宽，网关每 30 分钟复查；`pvm exit nodes` 显示订阅的下次更新时间；升级到 Go 1.27.5 并更新有已公布漏洞的依赖。
-- **v1.5.4**：带 virgl GPU 时，应用和桌面运行在使用 GPU render 节点的 Xtigervnc 上，所有 X 客户端（包括 Ubuntu 的 Firefox 等 snap）都通过 DRI3 在 GPU 上渲染 OpenGL，比原先的 VirtualGL 快约三倍，VirtualGL 已移除（需要虚拟机里有 TigerVNC 1.14 或更新版本）；Debian 镜像可以重新烘焙，因为 PVM 会先安装 gpg。
+- **v1.5.4**：带 virgl GPU 时，应用和桌面运行在使用 GPU render 节点的 Xtigervnc 上，所有 X 客户端（包括 Ubuntu 的 Firefox 等 snap）都通过 DRI3 在 GPU 上渲染 OpenGL，比原先的 VirtualGL 快约三倍，VirtualGL 已移除（需要虚拟机里有 TigerVNC 1.14 或更新版本）；Debian 镜像可以重新烘焙，因为 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM 会先安装 gpg。
 - **v1.5.3**：Windows（WHPX）上新建的虚拟机在验证过的构建上默认启用 AVX（`pvm create --no-avx` 可不启用）；Windows 上可按虚拟机启用 virgl GPU（`--virgl`，需 pvm-qemu `11.1.3-pvm2`），客户机的 OpenGL 在宿主机 GPU 上运行；`pvm upgrade --no-backup` 不保留旧二进制，也就无法回退；缩放后的 `pvm app` 窗口改用双线性平滑，不再呈块状。
-- **v1.5.2**：PVM Desktop 按设计稿重做，可为虚拟机里的程序建桌面快捷方式；Mihomo 出口可以来自订阅链接，PVM 会保持更新；`pvm app` 的小块更新和停顿后的第一帧直接无损发送，拖选文字时高亮紧跟鼠标，不再先模糊后变清晰；基于 core26 的 Firefox snap 又能启动了，网页应用也能共用同一个 Firefox；Firefox 全屏播放视频时画面正好铺满屏幕，不再超出下边缘；gedit 和 Firefox 里的文字改为无损发送，速度也更快：滚动文字页面从约 13 fps 提高到约 23 fps；应用现在能识别出虚拟机的 Xfce 桌面，Chromium 会把密钥存进密钥环，Claude Desktop 因此能保存登录 token；镜像改用各发行版自带的 Firefox（Ubuntu 上是 snap 版），旧的 Ubuntu 虚拟机运行 `pvm app install firefox` 也会换过去，此前 unattended-upgrades 会让它在 Mozilla 的 deb 和 snap 之间来回切换；应用能看到宿主的多个显示器，菜单和全屏窗口都会落在所属的显示器上。
+- **v1.5.2**：<img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop 按设计稿重做，可为虚拟机里的程序建桌面快捷方式；Mihomo 出口可以来自订阅链接，<img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM 会保持更新；`pvm app` 的小块更新和停顿后的第一帧直接无损发送，拖选文字时高亮紧跟鼠标，不再先模糊后变清晰；基于 core26 的 Firefox snap 又能启动了，网页应用也能共用同一个 Firefox；Firefox 全屏播放视频时画面正好铺满屏幕，不再超出下边缘；gedit 和 Firefox 里的文字改为无损发送，速度也更快：滚动文字页面从约 13 fps 提高到约 23 fps；应用现在能识别出虚拟机的 Xfce 桌面，Chromium 会把密钥存进密钥环，Claude Desktop 因此能保存登录 token；镜像改用各发行版自带的 Firefox（Ubuntu 上是 snap 版），旧的 Ubuntu 虚拟机运行 `pvm app install firefox` 也会换过去，此前 unattended-upgrades 会让它在 Mozilla 的 deb 和 snap 之间来回切换；应用能看到宿主的多个显示器，菜单和全屏窗口都会落在所属的显示器上。
 - **v1.5.1**：macOS 上 `pvm app` 的剪贴板桥接只发给前台的虚拟机，不再回传，多个文件不再丢失，CPU 开销也大幅降低。
 - **v1.5.0**：按虚拟机选择 QEMU 构建，WHPX 上可用 AVX；`noexit` 和 `default` 路由，以及可屏蔽目标的分流规则；出口路由不再落到其他出口；删除 `pvm exit-agent` 和 v1.4.x 的 QEMU 收编。
-- **v1.4.1**：合并上游 v1.3.0-1.3.1，带来 Mihomo 出口、`pvm check`、`pvm diag`、`pvm dashboard`、`--json`、`pvm job`、`pvm ssh-config`、`pvm-exit` 及 `pvm exit deploy` 和邀请串、`pvm image default`、daemon 重启后恢复虚拟机、内存 balloon、DoH 主备切换，以及 macOS 和 Linux 上的剪贴板桥。切换路由时按出口公网 IP 的所在地设置时区。安装包和 `install.sh` 不再自带 QEMU，改由 PVM Desktop、`pvm qemu install` 或 `PVM_QEMU` 设置。安装脚本、`pvm upgrade` 和 `pvm exit deploy` 用 `gh` 校验发布签名，但不需要登录 GitHub。已在 Windows（WHPX）、Linux（KVM）和 M1 Mac 上端到端测试，包括项目构建和官方构建的 QEMU。
+- **v1.4.1**：合并上游 v1.3.0-1.3.1，带来 Mihomo 出口、`pvm check`、`pvm diag`、`pvm dashboard`、`--json`、`pvm job`、`pvm ssh-config`、`pvm-exit` 及 `pvm exit deploy` 和邀请串、`pvm image default`、daemon 重启后恢复虚拟机、内存 balloon、DoH 主备切换，以及 macOS 和 Linux 上的剪贴板桥。切换路由时按出口公网 IP 的所在地设置时区。安装包和 `install.sh` 不再自带 QEMU，改由 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop、`pvm qemu install` 或 `PVM_QEMU` 设置。安装脚本、`pvm upgrade` 和 `pvm exit deploy` 用 `gh` 校验发布签名，但不需要登录 GitHub。已在 Windows（WHPX）、Linux（KVM）和 M1 Mac 上端到端测试，包括项目构建和官方构建的 QEMU。
 - **v1.4.0**：`pvm qemu`，使用固定的 pvm-qemu 构建或本平台官方 QEMU；M1 Mac 上网关可以启动。
-- **v1.3.x**：PVM Desktop、应用目录、密钥环设置、`pvm app` 的窗口缩放和输入法。
+- **v1.3.x**：<img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop、应用目录、密钥环设置、`pvm app` 的窗口缩放和输入法。
 
 </details>
 
@@ -434,13 +434,13 @@ go test ./...
 ```
 
 - Windows 上先安装 Git for Windows、Go 和 garble，然后在 PowerShell 里运行 `.\script\build.ps1`，生成 `pvm.exe`。
-- `./script/build-desktop.sh` 为当前宿主系统（或 `PVM_DESKTOP_TARGET=darwin|linux|windows`）把 PVM Desktop 构建到 `dist/desktop/`，需要 Node.js 24（Linux 另需 GTK/WebKitGTK 开发包）；`script/desktop/package-darwin.sh` 和 `script/desktop/package-linux.sh` 分别组装 DMG 与 `.deb`。`cmd/pvm-desktop` 由 `desktop` build tag 隔离，普通 `go build ./...` 和 `go test ./...` 不需要 Node.js 或图形开发包。
+- `./script/build-desktop.sh` 为当前宿主系统（或 `PVM_DESKTOP_TARGET=darwin|linux|windows`）把 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop 构建到 `dist/desktop/`，需要 Node.js 24（Linux 另需 GTK/WebKitGTK 开发包）；`script/desktop/package-darwin.sh` 和 `script/desktop/package-linux.sh` 分别组装 DMG 与 `.deb`。`cmd/pvm-desktop` 由 `desktop` build tag 隔离，普通 `go build ./...` 和 `go test ./...` 不需要 Node.js 或图形开发包。
 - 不要在 Windows 上运行全量 `go test ./...`：测试套件按 Unix 编写，许多测试会因无关原因失败。请只运行相关的定向测试（如 `go test ./internal/qemu -run Accel`），全量测试放在 Linux、macOS 或 WSL2 上。
 - 任何构建都不包含 QEMU。CI 会对照 pvm-qemu 的发布和构建证明核对固定的构建。
 
 ## 许可证
 
-PVM 以 [MIT 许可证](LICENSE)发布。第三方许可证见 [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES)。
+<img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM 以 [MIT 许可证](LICENSE)发布。第三方许可证见 [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES)。
 
 <div align="center">
 
