@@ -1,10 +1,12 @@
 <div align="center">
 
-<img src="docs/assets/hero-banner.jpg" alt="Personal Virtual Machine" width="840" />
-
 # Personal Virtual Machine
 
 **Native windows on your desktop. Strict exit isolation underneath.**
+
+<p>
+  <img src="docs/assets/hero-banner.jpg" alt="Personal Virtual Machine" width="840" />
+</p>
 
 Run isolated Linux QEMU VMs whose traffic leaves only through the exit you choose - and goes offline the instant that exit drops. Manage them from a native desktop app or a single CLI built for both people and AI agents.
 

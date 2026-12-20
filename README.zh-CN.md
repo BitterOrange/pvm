@@ -1,10 +1,12 @@
 <div align="center">
 
-<img src="docs/assets/hero-banner.jpg" alt="个人虚拟机（PVM）" width="840" />
-
 # 个人虚拟机（PVM）
 
 **应用像原生窗口一样顺手，网络与身份像物理隔绝一样干净。**
+
+<p>
+  <img src="docs/assets/hero-banner.jpg" alt="个人虚拟机（PVM）" width="840" />
+</p>
 
 运行相互隔离的 Linux QEMU 虚拟机：流量只从你选定的出口出去，出口断开时立即断网。通过跨平台桌面应用或单个命令行统一管理，兼顾人类体验与 AI Agent 自动化。
 
