@@ -99,7 +99,7 @@ Most workflows force an uncomfortable trade-off between **safety** and **ergonom
 ### Option A: Paste this to your AI agent
 
 ```markdown
-Install and verify PVM (Personal Virtual Machine) on this machine from https://github.com/BitterOrange/pvm:
+Install and verify PVM (Personal Virtual Machine) from https://github.com/BitterOrange/pvm on this machine:
 1. Verify the release binary with `gh attestation verify --repo BitterOrange/pvm` (or use `scripts/install.sh` on macOS/Linux, which verifies SHA-256 and attestations automatically).
 2. Read `pvm skill` before running commands.
 3. Set up QEMU with `pvm qemu install -y` (ask me first if I prefer official Homebrew/distro/MSYS2 QEMU).

@@ -99,7 +99,7 @@
 ### 方式 A：把这段话发给你的 AI Agent
 
 ```markdown
-请在当前机器上安装并验证 https://github.com/BitterOrange/pvm（个人虚拟机 PVM）：
+请在当前机器上安装并验证 https://github.com/BitterOrange/pvm （个人虚拟机 PVM）：
 1. 用 `gh attestation verify --repo BitterOrange/pvm` 校验发布包构建证明（macOS/Linux 可直接运行 `scripts/install.sh`，它会自动校验 SHA-256 和构建证明）。
 2. 执行命令前先阅读 `pvm skill`。
 3. 运行 `pvm qemu install -y` 配置推荐 QEMU（如果我希望使用 Homebrew/发行版/MSYS2 官方 QEMU，请先确认）。
