@@ -68,4 +68,15 @@ func TestRollbackRefusesQEMUPins(t *testing.T) {
 	if err := checkRollbackQEMUPins("v1.5.7"); err != nil {
 		t.Fatalf("v1.5.7 knows power: %v", err)
 	}
+	if err := os.WriteFile(p.ConfigFile(), []byte("host_gpu: dgpu\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"v1.4.1", "v1.7.1"} {
+		if err := checkRollbackQEMUPins(v); err == nil || !strings.Contains(err.Error(), "host_gpu in config.yaml") {
+			t.Fatalf("host_gpu in config.yaml must refuse a rollback to %s: %v", v, err)
+		}
+	}
+	if err := checkRollbackQEMUPins("v1.7.2"); err != nil {
+		t.Fatalf("v1.7.2 knows host_gpu: %v", err)
+	}
 }

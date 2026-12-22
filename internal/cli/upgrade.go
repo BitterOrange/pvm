@@ -496,21 +496,22 @@ func rollbackUpgrade(exe string, noRestart, yes bool) int {
 	return 0
 }
 
-// perfVMSince and powerSince are the first releases that know perfvm and
-// power in config.yaml.
+// perfVMSince, powerSince and hostGPUSince are the first releases that
+// know perfvm, power and host_gpu in config.yaml.
 var (
-	perfVMSince = [3]int{1, 5, 5}
-	powerSince  = [3]int{1, 5, 7}
+	perfVMSince  = [3]int{1, 5, 5}
+	powerSince   = [3]int{1, 5, 7}
+	hostGPUSince = [3]int{1, 7, 2}
 )
 
 // checkRollbackQEMUPins refuses a rollback to a pvm that would misread the
-// QEMU or power settings: one before v1.5.7 rejects power in config.yaml,
-// one before v1.5.5 rejects perfvm in config.yaml, and one before v1.5 runs
-// every VM on the default build with its own CPU arguments, so it must not
-// find VMs pinned to a build or guests still booting with the PerfVM kernel
-// args.
+// QEMU, power or host GPU settings: one before v1.7.2 rejects host_gpu,
+// one before v1.5.7 rejects power, one before v1.5.5 rejects perfvm, and
+// one before v1.5 runs every VM on the default build with its own CPU
+// arguments, so it must not find VMs pinned to a build or guests still
+// booting with the PerfVM kernel args.
 func checkRollbackQEMUPins(version string) error {
-	if !releaseTagPattern.MatchString(version) || !tagBelow(version, powerSince) {
+	if !releaseTagPattern.MatchString(version) || !tagBelow(version, hostGPUSince) {
 		return nil
 	}
 	p, err := paths.Default()
@@ -546,8 +547,11 @@ func checkRollbackQEMUPins(version string) error {
 	if tagBelow(version, perfVMSince) && cfg.PerfVM != "" {
 		return fmt.Errorf("%s does not know perfvm in config.yaml; remove that line first", version)
 	}
-	if cfg.Power != "" {
+	if tagBelow(version, powerSince) && cfg.Power != "" {
 		return fmt.Errorf("%s does not know power in config.yaml; run `pvm power auto` (on Windows) or remove that line first", version)
+	}
+	if cfg.HostGPU != "" {
+		return fmt.Errorf("%s does not know host_gpu in config.yaml; run `pvm host-gpu igpu` (on Windows) or remove that line first", version)
 	}
 	return nil
 }
