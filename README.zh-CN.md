@@ -348,7 +348,7 @@ pvm qemu use --vm dev1 --virgl     # Windows：开启 virgl GPU（或 --no-virgl
 
 在 Windows（WHPX）上，运行于已验证 pvm-qemu 构建（见 `pvm qemu ls` 的 `PERFVM` 列）的虚拟机都是 **PerfVM**，享有宿主机 CPU 特性（含 AVX）。官方构建运行不带 AVX 的兼容 CPU。如遇问题，可在 `~/.pvm/config.yaml` 中设置 `perfvm: off`，下次启动起全部改用兼容 CPU（需先用 `pvm snapshot rm dev1` 删除已有快照）。
 
-在 Windows 上可按虚拟机开启 **virgl GPU**（默认关闭）：`pvm create --virgl` 或 `pvm qemu use --vm dev1 --virgl`（需 `pvm qemu ls` 的 `VIRGL` 列支持，Windows 为 `11.1.3-pvm2`+）。客户机 OpenGL 经 virglrenderer 与 ANGLE（Direct3D 11）在宿主机 GPU 上运行；`pvm app` 和 `pvm desktop` 会使用基于 DRI3 的 Xtigervnc（需客户机具备 TigerVNC 1.14+，Ubuntu 26.04 和 Debian 13 已内置）。带 virgl GPU 的虚拟机不支持 RAM 快照。Chromium/Electron 应用可用 `pvm app config dev1 --gpu gl` 绘制（更省 CPU，但帧回读比默认软件绘制略少）。客户机见 OpenGL 2.1，仅对 Chromium 报成 3.3（Firefox 支持 WebGL 1 和 2）。
+在 Windows 上可按虚拟机开启 **virgl GPU**（默认关闭）：`pvm create --virgl` 或 `pvm qemu use --vm dev1 --virgl`（需 `pvm qemu ls` 的 `VIRGL` 列支持，Windows 为 `11.1.3-pvm2`+，且镜像自带 TigerVNC 1.14+，如 Ubuntu 26.04 和 Debian 13）。`--virgl` 与 `--no-virgl` 均支持在虚拟机运行中预约，于下次冷启动生效；若旧镜像已开启 `virgl`，`pvm app` 和 `pvm desktop` 会自动回退到 `Xvfb` 软件绘制并提示 `--no-virgl`。客户机 OpenGL 经 virglrenderer 与 ANGLE（Direct3D 11）在宿主机 GPU 上运行；Windows 上默认将 QEMU 和 Xpra 绑定到核显（`pvm host-gpu [igpu|dgpu|system]`），避免双显卡笔记本因独显唤醒而卡顿。带 virgl GPU 的虚拟机不支持 RAM 快照。Chromium/Electron 应用可用 `pvm app config dev1 --gpu gl` 绘制（更省 CPU，但帧回读比默认软件绘制略少）。客户机见 OpenGL 2.1，仅对 Chromium 报成 3.3（Firefox 支持 WebGL 1 和 2）。
 
 </details>
 
