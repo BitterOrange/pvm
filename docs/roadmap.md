@@ -25,6 +25,8 @@ Next in line, each written to be picked up on its own.
 ## Planned
 
 - **`pvm app` beyond native Windows, and input method text in programs without ibus.** WSL2 support, and the clipboard bridge on Linux hosts, which carries text only, sends guest text back to the guest and ignores password managers' markers (the macOS bridge was run end to end and fixed in v1.5.1; see [docs/design/app.md](design/app.md#clipboard)). Input method text now goes in through an ibus engine in the Xpra server; the `xdotool` fallback for programs without ibus could still lose a character from the first word. See [docs/design/app.md](design/app.md#input-methods).
+- **`pvm app`: host touchscreen support.** Forward host touch input (tap, drag, two-finger scroll, and pinch-zoom gestures on 2-in-1 and touchscreen hosts) through the Xpra client and guest X11 XInput2 / virtual multitouch input so apps inside the VM respond naturally to direct touch instead of falling back to coarse mouse-click emulation.
+
 - **`pvm app`: input method candidates beyond Windows.** Since v1.3.4 the candidates of a host input method open at the app's text cursor on Windows hosts. Left: the macOS and Linux clients, and a Chromium app's cursor moved without a click or a key, as by scrolling. See [docs/design/app.md](design/app.md#input-methods).
 
 - **`pvm-exit`: after v1.5.0.**
@@ -33,7 +35,7 @@ Next in line, each written to be picked up on its own.
 
 - **WHPX: PerfVM, and the upstream CET fix.** Every VM on a build `pvmqemu.json` declares `whpx_avx_ok` is a PerfVM on WHPX (`perfvm: off` in `config.yaml` turns it off for all): `host,-cet-ss,-cet-ibt` with the guest kernel arg `clearcpuid=user_shstk,ibt` ([qemu-project/qemu#5031](https://gitlab.com/qemu-project/qemu/-/work_items/5031)). Left: a soak on an AMD host (phase 2c of [docs/design/qemu.md](design/qemu.md#phase-2c-v15x)); and once upstream fixes the bug, a build declaring `whpx_cpuid_cet`, on which the AVX profile needs no guest kernel args.
 
-- **Windows CI.** The `Windows · CLI and Desktop` job runs `go vet ./...`, builds `pvm.exe` and `pvm-desktop.exe` natively, and runs the tests of every package except the Unix-only parts of `internal/cli`. Left: the rest of `cli`, which spawns itself.
+- **Windows CI.** The `Windows · CLI and Desktop` job runs `go vet ./...`, builds `pvm.exe` and `pvm-desktop.exe` natively, and runs the tests of every package except the Unix-only parts of `internal/cli`. Left: the rest of `cli`, which spawns itself. In `.github/workflows/installers.yml`, when `Release · Resolve Tag` is skipped, GitHub Actions does not expand the downstream matrix and renders the literal `${{ matrix.label }} · Install Script` check name; split it into explicit `Linux · Install Script` and `macOS · Install Script` jobs.
 
 - **`pvm desktop` as a host window.** `pvm desktop --modern` opens the VM's XFCE desktop in one Xpra window on the host on `:101` next to the app display, with the VM's `pvm app config` settings and host input method text; `--public` and `--open` stay with the noVNC page, which stays the default as `--legacy` ([docs/design/app.md](design/app.md#desktop-window)). Left: `--modern` as the default, PVM Desktop's desktop button, and inside a workspace, the file manager opening on the workspace folder.
 

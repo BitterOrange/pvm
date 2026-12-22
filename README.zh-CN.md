@@ -392,12 +392,14 @@ pvm qemu use --vm dev1 --virgl     # Windows：开启 virgl GPU（或 --no-virgl
 
 **接下来：**
 - <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop：托盘图标
+- `pvm app`：宿主机触屏输入支持
 - `pvm desktop --modern`（桌面作为宿主机窗口）成为默认
 - WSL2 上的 `pvm app`
 - WHPX 上的 PerfVM：在 AMD 主机上做长时间测试
 
 **近期版本**（全部版本见 [docs/release-notes](docs/release-notes)，中文版为 `vX.Y.Z.zh-CN.md`）：
 
+- **v1.7.2**：新增 Windows 默认核显偏好（`pvm host-gpu [igpu|dgpu|system]`，默认 `igpu`，写入 `UserGpuPreferences` 并保留无关令牌），避免双显卡笔记本在无头 `virgl` 刷新时唤醒独显导致 `vblank wait timed out` 卡顿；支持运行中对称 `--virgl`/`--no-virgl` 预约与取消（`virgl_off_next`），并在 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop 新增对应开关与运行中应用重启提示；开启 `virgl` 强制校验 TigerVNC 1.14+ 镜像（Ubuntu 26.04、Debian 13），既有旧镜像虚拟机自动回退 `Xvfb` 软件渲染并提示 `--no-virgl`。
 - **v1.7.1**：修复 `Create <vm>` 重复任务卡片、断点续传基础镜像立即显示 `.part` 已有字节进度，并在 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop"新建"页直接展示进行中/中断/失败的创建任务；`vm.Create` 改为点前缀目录原子暂存以消除镜像烘焙启动时的短暂状态报错，Windows 烘焙镜像前刷新 TCP 端口避免端口冲突误从 WHPX 降级到 TCG；创建进度树中尚未开始的启动与应用安装阶段保持静止，并去掉软件包预取说明中的冗余 MiB 显示。
 - **v1.7.0**：经 OpenSSH ECDSA P-384（`sshsig`）签名的 `.pvmapp` 应用插件生态、远程软件源与按虚拟机应用升级；命名故障转移出口组（`pvm exit group`）、命名分流规则组（`pvm route group`）与停用全局规则编辑（`pvm route legacy clear -y`）；可断点续建的后台虚拟机创建（`--detach`、`--resume`、`--attach`、`--cancel --delete`）、全程走选定出口的创建流程与 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop 横向多步创建向导；WHPX 网关与虚拟机并行冷启动、`--at-login` 后台 `eco` 网关预热与离坞电池 SLIRP 上行竞态修复；默认 `--scale 1` 的 HiDPI 客户机侧应用缩放、任务面板之上的提示条层级修复，以及 4 路并行发布打包 CI。
 - **v1.6.0**：按虚拟机隔离的通行密钥 / WebAuthn（`--passkeys host`，经 `/dev/uhid` 与 `pvm.stream` 提供虚拟 USB FIDO2 设备 `1209:F1D0`，宿主机生物识别/弹窗验证与加密保险库）；应用桌面通知转发至宿主机（`--notifications on|off`）；`pvm app` 支持多文件与文件夹拖放/复制；`pvm image list`/`rm`/`prune` 与 `pvm app uninstall`；并行 `pvm exit test`（WireGuard/TCP/UDP/ICMP 可达性，`--only` 筛选）并与 `--speed` 带宽测速分离；<img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop 界面升级（创建向导功能设置、镜像管理页、分步进度/剩余时间/失败恢复、无抖动出口分协议与测速、可靠的 Desktop 自更新下载，以及跨 NSIS/MSI 升级保留的 Windows 资源管理器右键开关）。
