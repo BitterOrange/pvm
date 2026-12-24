@@ -9,12 +9,12 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/hero-banner.jpg" alt="Personal Virtual Machine" width="780" />
+  <img src="docs/assets/hero-banner.jpg" alt="Personal Virtual Machine (PVM): Run Linux apps and AI agents in isolated QEMU VMs as native desktop windows, with fail-closed WireGuard/WARP exit routing." width="780" />
 </p>
 
 <p align="center">
-  Run isolated Linux QEMU VMs whose traffic leaves only through the exit you choose - and goes offline the instant that exit drops.<br />
-  Manage them from a native desktop app or a single CLI built for both people and AI agents.
+  <strong>Personal Virtual Machine (PVM)</strong> runs Linux apps and AI agents in isolated QEMU VMs as native desktop windows - whose traffic leaves only through the exit you choose and goes offline the instant that exit drops.<br />
+  Manage them from a cross-platform desktop app or a single CLI built for both people and AI agents.
 </p>
 
 <p align="center">

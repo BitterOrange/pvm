@@ -9,11 +9,11 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/hero-banner.jpg" alt="个人虚拟机（PVM）" width="780" />
+  <img src="docs/assets/hero-banner.jpg" alt="个人虚拟机（Personal Virtual Machine，PVM）：在相互隔离的 QEMU 虚拟机中以原生桌面窗口运行 Linux 应用与 AI Agent，提供架构级断网保护的 WireGuard/WARP 出口路由。" width="780" />
 </p>
 
 <p align="center">
-  运行相互隔离的 Linux QEMU 虚拟机：流量只从你选定的出口出去，出口断开时立即断网。<br />
+  <strong>个人虚拟机（Personal Virtual Machine，PVM）</strong> 在相互隔离的 Linux QEMU 虚拟机中以原生桌面窗口运行应用与 AI Agent - 流量只从你选定的出口出去，出口断开时立即断网。<br />
   通过跨平台桌面应用或单个命令行统一管理，兼顾人类体验与 AI Agent 自动化。
 </p>
 
