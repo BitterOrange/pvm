@@ -421,6 +421,7 @@ func TestActionArgv(t *testing.T) {
 		{"app settings, scale", task(func() (Task, error) { return app.ConfigureApps("dev1", AppConfig{Scale: "1.25"}) }), []string{"app config dev1 --scale 1.25"}, ""},
 		{"app settings, keyring", task(func() (Task, error) { return app.ConfigureApps("dev1", AppConfig{Keyring: "host"}) }), []string{"app config dev1 --keyring host"}, ""},
 		{"app settings, gpu", task(func() (Task, error) { return app.ConfigureApps("dev1", AppConfig{GPU: "gl"}) }), []string{"app config dev1 --gpu gl"}, ""},
+		{"app settings, touch", task(func() (Task, error) { return app.ConfigureApps("dev1", AppConfig{Touch: "mouse"}) }), []string{"app config dev1 --touch mouse"}, ""},
 		{"install", task(func() (Task, error) { return app.InstallApps("dev1", []string{"codex", "claude-desktop"}) }), []string{"app install dev1 codex claude-desktop"}, ""},
 		{"default vm", task(func() (Task, error) { return app.SetDefaultVM("dev1") }), []string{"default dev1"}, ""},
 		{"clear default vm", task(app.ClearDefaultVM), []string{"default --clear"}, ""},
@@ -793,8 +794,8 @@ func TestCreateWorkspaceStartsAStoppedVM(t *testing.T) {
 func TestAppSettings(t *testing.T) {
 	f := newFixture(t)
 	for body, want := range map[string]AppConfig{
-		`{"clipboard":"off","drop":false,"notifications":false,"audio":"out","audio_silence":"skip","render_cpus":2,"scale":1,"keyring":"off","passkeys":"off","gpu":"off"}`:    {Clipboard: "off", Drop: "off", Notifications: "off", Audio: "out", AudioSilence: "skip", RenderCPUs: "2", Scale: "1", Keyring: "off", Passkeys: "off", GPU: "off"},
-		`{"clipboard":"both","drop":true,"notifications":true,"audio":"off","audio_silence":"send","render_cpus":0,"scale":1.25,"keyring":"host","passkeys":"host","gpu":"gl"}`: {Clipboard: "both", Drop: "on", Notifications: "on", Audio: "off", AudioSilence: "send", RenderCPUs: "0", Scale: "1.25", Keyring: "host", Passkeys: "host", GPU: "gl"},
+		`{"clipboard":"off","drop":false,"notifications":false,"audio":"out","audio_silence":"skip","render_cpus":2,"scale":1,"keyring":"off","passkeys":"off","gpu":"off","touch":"scroll"}`:    {Clipboard: "off", Drop: "off", Notifications: "off", Audio: "out", AudioSilence: "skip", RenderCPUs: "2", Scale: "1", Keyring: "off", Passkeys: "off", GPU: "off", Touch: "scroll"},
+		`{"clipboard":"both","drop":true,"notifications":true,"audio":"off","audio_silence":"send","render_cpus":0,"scale":1.25,"keyring":"host","passkeys":"host","gpu":"gl","touch":"mouse"}`: {Clipboard: "both", Drop: "on", Notifications: "on", Audio: "off", AudioSilence: "send", RenderCPUs: "0", Scale: "1.25", Keyring: "host", Passkeys: "host", GPU: "gl", Touch: "mouse"},
 	} {
 		f.daemon.set("/v1/vms/dev1/apps/config", body)
 		got, err := f.app.AppSettings("dev1")

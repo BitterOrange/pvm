@@ -257,6 +257,11 @@ export function appConfigChoices(): Record<ChoiceSetting, { value: string; label
       { value: "reduce", label: c.motionReduce },
       { value: "full", label: c.motionFull },
     ],
+    touch: [
+      { value: "scroll", label: c.touchScroll },
+      { value: "mouse", label: c.touchMouse },
+      { value: "off", label: c.off },
+    ],
   };
 }
 
@@ -274,6 +279,7 @@ export const newAppConfig: AppConfig = {
   passkeys: "off",
   gpu: "off",
   motion: "default",
+  touch: "scroll",
   motion_mode: "",
   virgl: false,
   virgl_next: false,
@@ -294,7 +300,7 @@ type When = "now" | "later" | "next";
 // en.ts and zh.ts.
 export type SettingGroup = "interaction" | "performance" | "security";
 const settingGroups: [SettingGroup, Setting[]][] = [
-  ["interaction", ["clipboard", "drop", "notifications", "audio"]],
+  ["interaction", ["clipboard", "drop", "notifications", "audio", "touch"]],
   ["performance", ["scale", "gpu", "motion", "render_cpus", "audio_silence"]],
   ["security", ["keyring", "passkeys"]],
 ];
@@ -323,6 +329,7 @@ const settingSpecs: Record<Setting, SettingSpec> = {
   passkeys: { name: () => t.appConfig.passkeys, hint: () => t.appConfig.passkeysHint, when: "now", effect: () => t.appConfig.effectNow },
   gpu: { name: () => t.appConfig.gpu, hint: () => t.appConfig.gpuHint, when: "later", effect: () => t.appConfig.effectLater },
   motion: { name: () => t.appConfig.motion, hint: () => t.appConfig.motionHint, when: "later", effect: () => t.appConfig.effectLater },
+  touch: { name: () => t.appConfig.touch, hint: () => t.appConfig.touchHint, when: "now", effect: () => t.appConfig.effectReconnect },
 };
 
 const whenText = (when: When): string => (when === "now" ? t.appConfig.whenNow : when === "later" ? t.appConfig.whenLater : t.appConfig.whenNext);
@@ -402,6 +409,7 @@ export function appSettingsForm(prefix: string, opts: { live: boolean; vm?: stri
     passkeys: choiceControl(prefix, "passkeys"),
     gpu: choiceControl(prefix, "gpu"),
     motion: choiceControl(prefix, "motion"),
+    touch: choiceControl(prefix, "touch"),
     render_cpus: {
       id: render.id,
       body: render.body,
@@ -569,6 +577,7 @@ export function configFlags(c: AppConfig): string[] {
     ["passkeys", "--passkeys"],
     ["gpu", "--gpu"],
     ["motion", "--motion"],
+    ["touch", "--touch"],
     ["render_cpus", "--render-cpus"],
   ];
   return order.filter(([key]) => c[key] !== "").map(([key, flag]) => flag + " " + c[key]);
@@ -638,7 +647,7 @@ export function recommendList(recs: Recommendation[]): HTMLElement {
 
 // settingRows lays the App settings out as the prototype does: the common
 // ones in rows, the rest folded under Advanced.
-const common: Setting[] = ["clipboard", "drop", "notifications", "audio", "scale"];
+const common: Setting[] = ["clipboard", "drop", "notifications", "audio", "touch", "scale"];
 const folded: Setting[] = ["gpu", "motion", "render_cpus", "audio_silence", "keyring", "passkeys"];
 export function settingRows(form: AppSettingsForm, key: string): HTMLElement {
   return h(

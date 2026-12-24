@@ -374,6 +374,7 @@ func (a *App) AppSettings(vm string) (AppConfig, error) {
 		Passkeys      string  `json:"passkeys"`
 		GPU           string  `json:"gpu"`
 		Motion        string  `json:"motion"`
+		Touch         string  `json:"touch"`
 		MotionMode    string  `json:"motion_mode"`
 		Virgl         bool    `json:"virgl"`
 		VirglNext     bool    `json:"virgl_next"`
@@ -384,7 +385,11 @@ func (a *App) AppSettings(vm string) (AppConfig, error) {
 	if err := a.daemon.Get("/v1/vms/"+url.PathEscape(vm)+"/apps/config", &resp); err != nil {
 		return AppConfig{}, err
 	}
-	c := AppConfig{Clipboard: resp.Clipboard, Drop: "off", Notifications: "off", Audio: resp.Audio, AudioSilence: resp.AudioSilence, RenderCPUs: strconv.Itoa(resp.RenderCPUs), Scale: strconv.FormatFloat(resp.Scale, 'f', -1, 64), Keyring: resp.Keyring, Passkeys: resp.Passkeys, GPU: resp.GPU, Motion: resp.Motion, MotionMode: resp.MotionMode,
+	touch := resp.Touch
+	if touch == "" {
+		touch = "scroll"
+	}
+	c := AppConfig{Clipboard: resp.Clipboard, Drop: "off", Notifications: "off", Audio: resp.Audio, AudioSilence: resp.AudioSilence, RenderCPUs: strconv.Itoa(resp.RenderCPUs), Scale: strconv.FormatFloat(resp.Scale, 'f', -1, 64), Keyring: resp.Keyring, Passkeys: resp.Passkeys, GPU: resp.GPU, Motion: resp.Motion, Touch: touch, MotionMode: resp.MotionMode,
 		Virgl: resp.Virgl, VirglNext: resp.VirglNext, VirglOffNext: resp.VirglOffNext, VirglOK: resp.VirglOK, RunningApps: resp.RunningApps}
 	if resp.Drop {
 		c.Drop = "on"

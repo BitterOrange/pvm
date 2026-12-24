@@ -1116,6 +1116,20 @@ function functionStep(): StepView {
             "off",
             (v) => setCustom("gpu", v),
           ),
+          feature(
+            "touch",
+            "window",
+            a.touch,
+            w.touchText,
+            c.touch,
+            [
+              { value: "scroll", name: a.touchScroll, text: w.touchScroll },
+              { value: "mouse", name: a.touchMouse, text: w.touchMouse },
+              { value: "off", name: a.off, text: w.touchOff },
+            ],
+            "scroll",
+            (v) => setCustom("touch", v),
+          ),
         ]),
       );
     },
@@ -1546,6 +1560,7 @@ function request(): CreateRequest {
       passkeys: changed("passkeys", c.passkeys),
       gpu: changed("gpu", gpu),
       motion: changed("motion", c.motion),
+      touch: changed("touch", c.touch),
       motion_mode: "",
       virgl: false,
       virgl_next: false,
@@ -1671,7 +1686,7 @@ function prefill(r: CreateRequest): void {
   picked = new Set(r.apps);
   // the VM's settings, with pvm's default where it has none
   const c: AppConfig = { ...newAppConfig };
-  for (const key of ["clipboard", "drop", "notifications", "audio", "audio_silence", "render_cpus", "scale", "keyring", "passkeys", "gpu", "motion"] as const) {
+  for (const key of ["clipboard", "drop", "notifications", "audio", "audio_silence", "render_cpus", "scale", "keyring", "passkeys", "gpu", "motion", "touch"] as const) {
     c[key] = r.app_config[key] || newAppConfig[key];
   }
   carried = { scale: c.scale, render_cpus: c.render_cpus, audio_silence: c.audio_silence };

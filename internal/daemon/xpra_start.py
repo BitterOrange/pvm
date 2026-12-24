@@ -16,8 +16,11 @@
 #
 # The engine also hears where the focused app's text cursor is, and sends
 # it to the client as the window metadata "pvm-caret": the client pvm
-# ships places the host input method's window there. Other clients keep
-# the key unused. Chromium, and so Electron apps such as Claude Desktop,
+# ships places the host input method's window there. It also sends
+# "pvm-ime" (focused, seq) so the Windows client can open the touch
+# keyboard after a finger tap lands in an editable text field. Other
+# clients keep those keys unused. Chromium, and so Electron apps such as
+# Claude Desktop,
 # tells ibus where its cursor is only while it handles a key, and the keys
 # of a host input method never reach it: after a left click, a text field
 # taking the focus and committed text, the server presses Control, which
@@ -209,6 +212,8 @@ _server = None
 _focused = None
 _caret = None
 _caret_sent = {}
+_ime_seq = 0
+_ime_sent = {}
 IBus = None
 # the first the keymap holds is pressed
 _NUDGE_KEYS = ("Control_R", "Control_L")
@@ -218,6 +223,36 @@ _NUDGE_DELAYS = (50, 300, 1000)
 # the keycode pressed and until when the engine eats it
 _nudge = None
 _nudge_gen = 0
+
+
+def _send_ime(bump=False):
+    """Tells the client whether an editable ibus input context currently has
+    focus on the focused window; bump increments the sequence after a tap so
+    tapping an already-focused text field can re-open a dismissed touch
+    keyboard."""
+    global _ime_seq
+    srv = _server
+    if srv is None:
+        return
+    wid = getattr(srv, "_has_focus", 0)
+    if not wid or wid not in srv._id_to_window:
+        return
+    if bump:
+        _ime_seq += 1
+    state = (bool(_focused is not None), _ime_seq)
+    if _ime_sent.get(wid) == state:
+        return
+    _ime_sent[wid] = state
+    for ss in list(srv._server_sources.values()):
+        try:
+            ss.send("window-metadata", wid, {"pvm-ime": state})
+        except Exception as e:
+            print("pvm: send ime focus: %s" % e, file=sys.stderr)
+
+
+def _confirm_ime_after_click():
+    _send_ime(bump=True)
+    return False
 
 
 def _send_caret():
@@ -318,6 +353,7 @@ def _start_engine(tries=[0]):
         def do_focus_in(self):
             global _focused, _caret
             _focused = self
+            _send_ime()
             # the cursor it reported while another context had the focus
             if getattr(self, "caret", None):
                 _caret = self.caret
@@ -331,6 +367,7 @@ def _start_engine(tries=[0]):
             global _focused
             if _focused is self:
                 _focused = None
+                _send_ime()
 
         def do_set_cursor_location(self, x, y, w, h):
             global _caret
@@ -340,6 +377,7 @@ def _start_engine(tries=[0]):
             if _focused is self:
                 _caret = self.caret
                 _send_caret()
+                _send_ime()
 
     try:
         factory = IBus.Factory.new(bus.get_connection())
@@ -367,6 +405,7 @@ def _start_engine(tries=[0]):
     def lost(_bus):
         global _focused
         _focused = None
+        _send_ime()
         tries[0] = 0
         GLib.timeout_add(1000, _start_engine)
 
@@ -400,10 +439,108 @@ def do_process_button_action(self, proto, device_id, wid, button, pressed, point
     # a click into text moves the cursor
     if button == 1 and not pressed:
         _schedule_nudge()
+        GLib.timeout_add(75, _confirm_ime_after_click)
     return r
 
 
 PointerServer.do_process_button_action = do_process_button_action
+
+_touch_sock = os.environ.pop("PVM_TOUCH_SOCK", "")
+_touch_dgram = None
+
+
+def _send_touch_dgram(op, touch_id, nx, ny):
+    global _touch_dgram
+    if not _touch_sock:
+        return
+    try:
+        if _touch_dgram is None:
+            _touch_dgram = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        _touch_dgram.sendto(
+            struct.pack("=BBHIdd", op & 0xFF, 0, 0, touch_id & 0xFFFFFFFF, float(nx), float(ny)),
+            _touch_sock,
+        )
+    except OSError:
+        pass
+
+
+def _process_pvm_touch(self, proto, packet):
+    if self.readonly or not _touch_sock:
+        return
+    ss = self.get_server_source(proto)
+    if ss is not None and hasattr(ss, "emit"):
+        try:
+            ss.emit("user-event", "pvm-touch")
+            self.set_ui_driver(ss)
+        except Exception:
+            pass
+    try:
+        op = int(packet[1])
+        touch_id = int(packet[2])
+        wid = int(packet[3])
+        sx_100 = int(packet[4])
+        sy_100 = int(packet[5])
+        is_tap = bool(packet[6]) if len(packet) > 6 else False
+    except (IndexError, TypeError, ValueError):
+        return
+    if op == 4:
+        _send_touch_dgram(4, 0, 0.0, 0.0)
+        return
+    rx = sx_100 / 100.0
+    ry = sy_100 / 100.0
+    try:
+        adj = self._adjust_pointer(proto, 0, wid, [rx, ry])
+        ax, ay = float(adj[0]), float(adj[1])
+    except Exception:
+        ax, ay = rx, ry
+    if op == 1 and wid:
+        win = getattr(self, "_id_to_window", {}).get(wid)
+        if win is not None and hasattr(win, "is_OR") and not win.is_OR():
+            if getattr(self, "_has_focus", 0) != wid:
+                try:
+                    self._focus(ss, wid, None)
+                except Exception:
+                    pass
+    try:
+        sw, sh = self.get_display_size()
+    except Exception:
+        return
+    nx = min(max(ax / max(1.0, float(sw)), 0.0), 0.99999)
+    ny = min(max(ay / max(1.0, float(sh)), 0.0), 0.99999)
+    _send_touch_dgram(op, touch_id, nx, ny)
+    if op == 3 and is_tap:
+        _schedule_nudge()
+        GLib.timeout_add(75, _confirm_ime_after_click)
+
+
+_init_pointer_handlers = PointerServer.init_packet_handlers
+
+
+def init_packet_handlers(self):
+    _init_pointer_handlers(self)
+    self.add_packet_handler("pvm-touch", _process_pvm_touch, True)
+
+
+PointerServer.init_packet_handlers = init_packet_handlers
+
+
+def _patch_server_base(mod):
+    ServerBase = mod.ServerBase
+    _make_hello = ServerBase.make_hello
+    _cleanup_protocol = ServerBase.cleanup_protocol
+
+    def make_hello(self, source):
+        caps = _make_hello(self, source)
+        caps["pvm.touch"] = bool(_touch_sock and os.path.exists(_touch_sock))
+        return caps
+
+    def cleanup_protocol(self, protocol):
+        if _touch_sock:
+            _send_touch_dgram(4, 0, 0.0, 0.0)
+        return _cleanup_protocol(self, protocol)
+
+    ServerBase.make_hello = make_hello
+    ServerBase.cleanup_protocol = cleanup_protocol
 _get_keycode = KeyboardServer.get_keycode
 
 
@@ -748,6 +885,7 @@ class _AfterImport(importlib.abc.MetaPathFinder):
     display, which the server opens only after this file has run."""
 
     hooks = {
+        "xpra.server.base": _patch_server_base,
         "xpra.x11.models.window": lambda m: (_patch_frames(m), _patch_placement(m)),
         "xpra.x11.server.seamless": _patch_monitors,
         "xpra.x11.bindings.randr": lambda m: setattr(
@@ -785,8 +923,15 @@ def _hold_rfb(path):
             b += c
         return b
 
+    missing = 0
     while True:
         try:
+            if not os.path.exists(path):
+                missing += 1
+                if missing > 150:
+                    return
+            else:
+                missing = 0
             with socket.socket(socket.AF_UNIX) as s:
                 s.connect(path)
                 read(s, 12)

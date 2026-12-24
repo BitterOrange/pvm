@@ -389,10 +389,10 @@ pvm qemu use --vm dev1 --virgl     # Windows：开启 virgl GPU（或 --no-virgl
 **高优先级：**
 - `pvm app`：更快的窗口编码（`scroll` 滚动矢量复用、移除 `webp`、原生 `rgb32` 直发、放宽 `lz4` 无损阈值、AVX2 视频子区域、合成滚动、`ivshmem` 共享内存）
 - WHPX 在电池与非高性能电源计划下的冷启动提速（2 核网关并精简预建 PCIe 根端口、精简网关用户态、精简客户机启动服务）
+- 跨虚拟机单向受控访问（通过单向授权提供 `browser` Playwright MCP/CDP、`desktop` VNC 桌面与受限 `exec` 命令执行，无需同机分流或暴露宿主机）
 
 **接下来：**
 - <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop：托盘图标
-- `pvm app`：宿主机触屏输入支持
 - `pvm desktop --modern`（桌面作为宿主机窗口）成为默认
 - WSL2 上的 `pvm app`
 - WHPX 上的 PerfVM：在 AMD 主机上做长时间测试
