@@ -480,20 +480,7 @@ func xpraXServer(display, size string, gpu bool) (script, env, opt string) {
 	tsock := "$d/touch-" + num + ".sock"
 	commonOpts := ` -rfbport -1 -rfbunixpath ` + rfb + ` -rfbunixmode 0600 -SecurityTypes None -AcceptKeyEvents=0 -AcceptPointerEvents=0 -AcceptCutText=0 -SendCutText=0 -AcceptSetDesktopSize=0 -nolisten tcp -noreset -auth \$XAUTHORITY -geometry ` + size + ` -depth 24 +extension GLX +extension Composite +extension RANDR +extension RENDER -extension DOUBLE-BUFFER`
 	compile := `  tpre=
-  if command -v Xtigervnc >/dev/null 2>&1 && command -v gcc >/dev/null 2>&1 && [ -s "$d/pvm-xinput.c" ]; then
-    cdir="${XDG_CACHE_HOME:-$HOME/.cache}/pvm"
-    tso="$cdir/pvm-xinput-$(uname -m).so"
-    if [ ! -s "$tso" ] || ! cmp -s "$d/pvm-xinput.c" "$cdir/pvm-xinput.c"; then
-      mkdir -p "$cdir"
-      if gcc -shared -fPIC -O2 "$d/pvm-xinput.c" -o "$tso.tmp" -ldl -lpthread 2>/dev/null; then
-        mv -f "$tso.tmp" "$tso"
-        cp -f "$d/pvm-xinput.c" "$cdir/pvm-xinput.c"
-      else
-        rm -f "$tso.tmp"
-      fi
-    fi
-    if [ -s "$tso" ]; then tpre="env LD_PRELOAD=$tso PVM_TOUCH_SOCK=` + tsock + ` "; fi
-  fi
+  if [ -n "${tso:-}" ] && [ -s "$tso" ]; then tpre="env LD_PRELOAD=$tso PVM_TOUCH_SOCK=` + tsock + ` "; fi
 `
 	env = ` -E "PVM_RFB_HOLD=` + rfb + `" -E "PVM_TOUCH_SOCK=` + tsock + `"`
 	opt = ` ${xvnc:+"$xvnc"}`
@@ -580,6 +567,15 @@ func xpraServerOpts() []string {
 // keyring is unlocked on every run, before any app starts, and a keyring
 // that cannot be unlocked fails the script. With gpu, the display runs on
 // Xtigervnc with the virgl GPU (xvncServer), after appGPUScript.
+// Services D-Bus starts for apps (such as xdg-desktop-portal-gtk) need
+// DISPLAY, or GTK apps block waiting for a timeout. Chromium selects its
+// key store from XDG_CURRENT_DESKTOP; XFCE uses Secret Service so
+// Electron safeStorage works. The Xpra server starts its own PulseAudio
+// with an isolated PULSE_RUNTIME_PATH (sharing /tmp's autospawn lock
+// with the desktop server stalled sound), and KillMode=mixed signals only
+// the server so clients see a clean shutdown instead of reconnecting.
+// Firefox touch-caret policies and pvm-xinput.c compilation run inside
+// `xpra-start.py --pvm-prep` to keep this SSH command script under 6 KB.
 func appServerScript(silence, keyring string, gpu bool) string {
 	opts := append(xpraServerOpts(), "--dbus-launch=no", "--exit-with-children=no")
 	xvnc, xvncEnv, xvncOpt := xpraXServer(appDisplay, "1920x1080", gpu)
@@ -595,32 +591,16 @@ while IFS= read -r line && [ "$line" != '` + appKeyringEnd + `' ]; do printf '%s
 while IFS= read -r line && [ "$line" != '` + appXInputEnd + `' ]; do printf '%s\n' "$line"; done > "$d/pvm-xinput.c"
 cat > "$d/xpra-start.py"
 printf %s ` + shellQuote(silence) + ` > "$d/audio-silence"
-# services D-Bus starts for apps, such as the desktop portal's GTK
-# backend, need the display; without it the portal hung until a timeout
-# and GTK apps waited a minute for it before showing a window. Apps play
-# sound into the PulseAudio of the Xpra server, not the session's.
-# Chromium picks its key store by the desktop: with none named it keeps
-# keys in plain text, and Electron's safeStorage, which Claude Desktop
-# needs to keep its sign-in, reports itself unavailable. The VM's desktop
-# is Xfce, for which Chromium uses the Secret Service.
 env="DISPLAY=` + appDisplay + ` XDG_CURRENT_DESKTOP=XFCE"
 command -v pulseaudio >/dev/null && env="$env PULSE_SERVER=unix:${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/xpra/` + strings.TrimPrefix(appDisplay, ":") + `/pulse/native"
 dbus-update-activation-environment --systemd $env 2>/dev/null || systemctl --user set-environment $env
 systemctl --user reset-failed xdg-desktop-portal.service xdg-desktop-portal-gtk.service >/dev/null 2>&1 || true
 keyring=` + shellQuote(keyring) + `
-` + appKeyringScript() + appFirefoxTouchPolicies + `if ! systemctl --user is-active --quiet ` + appServerUnit + `; then
+` + appKeyringScript() + `tso=$(python3 "$d/xpra-start.py" --pvm-prep "$d" 2>/dev/null || true)
+if ! systemctl --user is-active --quiet ` + appServerUnit + `; then
   systemctl --user reset-failed ` + appServerUnit + ` >/dev/null 2>&1 || true
   rm -f "$d/xpra.sock"
-` + xvnc + `  # the server starts that PulseAudio, which refuses to while PULSE_SERVER
-  # names a server; its audio processes start through xpra-start.py too.
-  # Without XDG_RUNTIME_DIR it took the autospawn lock in /tmp, which the
-  # desktop server's PulseAudio shares: the second one waited on it for
-  # good, without a socket, and its server forwarded no sound.
-  # A stop signals only the server: it tells its clients it shuts down and
-  # ends its X server itself. Signalled with it, the X server went first,
-  # the server died on the X error, and clients saw a lost connection and
-  # kept reconnecting.
-  systemd-run --user --quiet --collect --unit=` + appServerUnit + ` -p KillMode=mixed -E DISPLAY=` + appDisplay + ` -E "XPRA_AUDIO_COMMAND=python3 $d/xpra-start.py" -E "PULSE_RUNTIME_PATH=$(dirname "$d")/xpra/` + strings.TrimPrefix(appDisplay, ":") + `/pulse"` + xvncEnv + ` -- env -u PULSE_SERVER python3 "$d/xpra-start.py" start ` + appDisplay + ` --bind="$d/xpra.sock,auth=file:filename=$d/xpra.secret"` + xvncOpt + ` ` + strings.Join(opts, " ") + `
+` + xvnc + `  systemd-run --user --quiet --collect --unit=` + appServerUnit + ` -p KillMode=mixed -E DISPLAY=` + appDisplay + ` -E "XPRA_AUDIO_COMMAND=python3 $d/xpra-start.py" -E "PULSE_RUNTIME_PATH=$(dirname "$d")/xpra/` + strings.TrimPrefix(appDisplay, ":") + `/pulse"` + xvncEnv + ` -- env -u PULSE_SERVER python3 "$d/xpra-start.py" start ` + appDisplay + ` --bind="$d/xpra.sock,auth=file:filename=$d/xpra.secret"` + xvncOpt + ` ` + strings.Join(opts, " ") + `
 fi
 up=
 for i in $(seq 1 300); do
@@ -711,29 +691,6 @@ func webappProfile(reduced bool) string {
 	}
 	return strings.Replace(webappProfileScript, "@MOTION@", motion, 1)
 }
-
-// appFirefoxTouchPolicies sets default touch and AccessibleCaret
-// preferences for Firefox (including Ubuntu's confined snap via its
-// etc-firefox system-files plug and Debian's firefox-esr) without
-// overwriting user prefs.js or an existing policies.json.
-const appFirefoxTouchPolicies = `for pdir in /etc/firefox/policies /etc/firefox-esr/policies; do
-  if [ "$pdir" = /etc/firefox-esr/policies ] && [ ! -d /etc/firefox-esr ] && ! command -v firefox-esr >/dev/null 2>&1; then continue; fi
-  if [ ! -e "$pdir/policies.json" ]; then
-    sudo -n mkdir -p "$pdir" 2>/dev/null && sudo -n tee "$pdir/policies.json" >/dev/null 2>&1 <<'PVMPOL' || true
-{
-  "policies": {
-    "Preferences": {
-      "dom.w3c_touch_events.enabled": {"Value": 1, "Status": "default"},
-      "layout.accessiblecaret.enabled_on_touch": {"Value": true, "Status": "default"},
-      "layout.accessiblecaret.use_long_tap_injector": {"Value": true, "Status": "default"}
-    }
-  }
-}
-PVMPOL
-    sudo -n chmod a+rX "$pdir" "$pdir/policies.json" 2>/dev/null || true
-  fi
-done
-`
 
 // the snap's Firefox keeps its own GTK settings, so the profile says
 // whether to reduce motion itself

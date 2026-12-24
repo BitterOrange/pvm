@@ -96,6 +96,91 @@ import threading
 import time
 from time import monotonic
 
+
+def _pvm_prep(runtime_dir):
+    """Install Firefox touch-caret default policies if absent and compile
+    pvm-xinput.c into ~/.cache/pvm/pvm-xinput-<arch>.so when Xtigervnc and
+    gcc are available. Prints the compiled .so path on stdout."""
+    import json
+    import platform
+    import shutil
+
+    pol_body = json.dumps(
+        {
+            "policies": {
+                "Preferences": {
+                    "dom.w3c_touch_events.enabled": {"Value": 1, "Status": "default"},
+                    "layout.accessiblecaret.enabled_on_touch": {"Value": True, "Status": "default"},
+                    "layout.accessiblecaret.use_long_tap_injector": {"Value": True, "Status": "default"},
+                }
+            }
+        },
+        indent=2,
+    ) + "\n"
+    for pdir in ("/etc/firefox/policies", "/etc/firefox-esr/policies"):
+        if pdir == "/etc/firefox-esr/policies" and not os.path.isdir("/etc/firefox-esr") and not shutil.which("firefox-esr"):
+            continue
+        pfile = os.path.join(pdir, "policies.json")
+        if os.path.exists(pfile):
+            continue
+        try:
+            subprocess.run(["sudo", "-n", "mkdir", "-p", pdir], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            res = subprocess.run(
+                ["sudo", "-n", "tee", pfile],
+                input=pol_body.encode("utf-8"),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            if res.returncode == 0:
+                subprocess.run(["sudo", "-n", "chmod", "a+rX", pdir, pfile], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        except OSError:
+            pass
+
+    c_src = os.path.join(runtime_dir, "pvm-xinput.c")
+    if shutil.which("Xtigervnc") and shutil.which("gcc") and os.path.isfile(c_src) and os.path.getsize(c_src) > 0:
+        cache_root = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+        cdir = os.path.join(cache_root, "pvm")
+        tso = os.path.join(cdir, f"pvm-xinput-{platform.machine()}.so")
+        cached_src = os.path.join(cdir, "pvm-xinput.c")
+        try:
+            with open(c_src, "rb") as f:
+                want = f.read()
+        except OSError:
+            return
+        need_build = not (os.path.isfile(tso) and os.path.getsize(tso) > 0)
+        if not need_build:
+            try:
+                with open(cached_src, "rb") as f:
+                    need_build = f.read() != want
+            except OSError:
+                need_build = True
+        if need_build:
+            try:
+                os.makedirs(cdir, exist_ok=True)
+                tmp = tso + ".tmp"
+                res = subprocess.run(
+                    ["gcc", "-shared", "-fPIC", "-O2", c_src, "-o", tmp, "-ldl", "-lpthread"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                )
+                if res.returncode == 0:
+                    os.replace(tmp, tso)
+                    with open(cached_src, "wb") as f:
+                        f.write(want)
+                elif os.path.exists(tmp):
+                    os.unlink(tmp)
+            except OSError:
+                pass
+        if os.path.isfile(tso) and os.path.getsize(tso) > 0:
+            print(tso)
+
+
+if len(sys.argv) >= 2 and sys.argv[1] == "--pvm-prep":
+    _pvm_prep(sys.argv[2] if len(sys.argv) >= 3 else os.path.dirname(os.path.abspath(__file__)))
+    sys.exit(0)
+
 from xpra.platform import init, set_default_name
 
 set_default_name("Xpra")

@@ -642,12 +642,16 @@ func TestXpraXServer(t *testing.T) {
 			`rm -f "` + tc.sock + `" "` + tc.tsock + `"`,
 			`-E "PVM_RFB_HOLD=` + tc.sock + `" -E "PVM_TOUCH_SOCK=` + tc.tsock + `" -- env`,
 			`.sock,auth=file:filename=$d/xpra.secret" ${xvnc:+"$xvnc"} `,
-			`policies.json`,
-			`layout.accessiblecaret.use_long_tap_injector`,
+			`python3 "$d/xpra-start.py" --pvm-prep "$d"`,
 		} {
 			if !strings.Contains(tc.script, want) {
 				t.Errorf("%s script lacks %q", tc.name, want)
 			}
+		}
+	}
+	for _, want := range []string{"--pvm-prep", "policies.json", "layout.accessiblecaret.use_long_tap_injector", `"gcc"`} {
+		if !strings.Contains(xpraStartPy, want) {
+			t.Errorf("xpraStartPy lacks %q", want)
 		}
 	}
 	if !strings.Contains(appXEnv, "MOZ_USE_XINPUT2=1") || !strings.Contains(desktopXpraScript("1600x900", "skip", true), "MOZ_USE_XINPUT2=1") {

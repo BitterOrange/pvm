@@ -74,7 +74,8 @@ if [ -f "$f" ] && [ "$(cat "$f")" = ` + shellQuote(strings.TrimSuffix(image.Ibus
   printf %s ` + shellQuote(image.IbusAutostart) + ` > "$f.new"
   mv -f "$f.new" "$f"
 fi
-` + appFirefoxTouchPolicies + `if ! systemctl --user is-active --quiet ` + desktopXpraUnit + `; then
+tso=$(python3 "$d/xpra-start.py" --pvm-prep "$d" 2>/dev/null || true)
+if ! systemctl --user is-active --quiet ` + desktopXpraUnit + `; then
   systemctl --user reset-failed ` + desktopXpraUnit + ` >/dev/null 2>&1 || true
   rm -f "$d/xpra-desktop.sock"
 ` + xvnc + `  # the app server's D-Bus session and its display stay out of the
