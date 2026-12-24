@@ -389,10 +389,10 @@ Before relying on <img src="docs/assets/appicon.svg" alt="" width="14" height="1
 **High priority:**
 - `pvm app`: faster window encoding (`scroll` motion vectors, dropping `webp`, native `rgb32`, wider `lz4` lossless threshold, AVX2 video subregions, composited scrolling, `ivshmem` shared memory)
 - WHPX cold-start speed on battery and balanced power plans (2-vCPU gateway with fewer pre-created PCIe root ports, minimal gateway userspace, leaner guest boot services)
+- Cross-VM controlled access (`browser` Playwright MCP/CDP, `desktop` VNC, and scoped `exec` over one-way grants without split-tunneling or host exposure)
 
 **Next:**
 - <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop: system tray icon
-- `pvm app`: host touchscreen support
 - `pvm desktop --modern` as default host window
 - `pvm app` on WSL2
 - PerfVM on WHPX: long soak on an AMD host

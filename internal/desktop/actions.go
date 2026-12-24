@@ -387,7 +387,10 @@ type AppConfig struct {
 	GPU string `json:"gpu"`
 	// Motion is whether apps animate: default, system (follow Windows),
 	// reduce or full; MotionMode is what default is for the VM, read only.
-	Motion     string `json:"motion"`
+	Motion string `json:"motion"`
+	// Touch is how touchscreen input works on Windows hosts: scroll, mouse
+	// or off.
+	Touch      string `json:"touch"`
 	MotionMode string `json:"motion_mode"`
 	// Virgl, VirglNext, VirglOffNext, VirglOK and RunningApps are read only:
 	// whether the VM has the virgl GPU that gpu gl draws on, schedules it
@@ -419,6 +422,7 @@ func (c AppConfig) args() ([]string, error) {
 		{"--passkeys", c.Passkeys, []string{"off", "host"}},
 		{"--gpu", c.GPU, []string{"off", "gl"}},
 		{"--motion", c.Motion, []string{"default", "system", "reduce", "full"}},
+		{"--touch", c.Touch, []string{"scroll", "mouse", "off"}},
 	} {
 		if f.value == "" {
 			continue

@@ -116,6 +116,11 @@ export const en = {
     motionFull: "Full",
     motionHint:
       "Whether programs in the VM animate. Reduce stops sliding and zooming effects, which makes them feel quicker in a slower VM. Follow the host uses the system's animation setting (on Windows: Settings > Accessibility > Visual effects > Animation effects). Default reduces on the compatible CPU and follows the host on a PerfVM. Applies to programs started afterwards.",
+    touch: "Touchscreen",
+    touchScroll: "Native touch (1:1 scroll, pinch, selection handles, long-press menu)",
+    touchMouse: "Mouse emulation (finger drags as left button)",
+    touchHint:
+      "How direct finger touch works on Windows hosts. Native touch forwards XInput 2.2 multitouch directly into the VM so apps get 1:1 continuous scrolling, pinch-zoom, long-press text selection handles with a floating Copy/Select All bar, long-press context menus, and automatic Windows touch keyboard popup in tablet mode when you tap a text field (falling back to wheel gestures on Xvfb-only VMs). Mouse emulation treats a finger like a held left mouse button for drawing canvases. Off ignores finger touches on the window while keeping mouse, touchpad and stylus input. Open windows reconnect to apply it.",
     keyring: "Keyring",
     keyringOff: "Left to the VM",
     keyringHost: "Password kept on this computer",
@@ -622,6 +627,10 @@ export const en = {
       gpuGl: "Less CPU, but scrolling and animations are less smooth, and the VM has no RAM snapshots.",
       gpuNoVirgl: "Needs a QEMU build with the virgl GPU, which the build picked does not have.",
       gpuNoVirglImage: (img: string) => img + " ships TigerVNC older than 1.14 and lacks DRI3; use Ubuntu 26.04 or Debian 13 for virgl.",
+      touchText: "How finger touches on a Windows touchscreen interact with the VM's windows.",
+      touchScroll: "Finger drag scrolls with inertia; brief hold-drag selects text, long hold right-clicks, pinch zooms.",
+      touchMouse: "Finger acts directly like a left mouse button, for drawing or whiteboard apps.",
+      touchOff: "Ignore finger touches inside app windows; mouse, touchpad and stylus still work.",
       securityText: "What may pass between the VM and this computer.",
       mic: "Microphone",
       micText: "Whether programs in the VM can hear this computer's microphone.",

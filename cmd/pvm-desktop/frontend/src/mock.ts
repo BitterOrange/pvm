@@ -106,6 +106,7 @@ const bareConfig = (): AppConfig => ({
   passkeys: "off",
   gpu: "off",
   motion: "default",
+  touch: "scroll",
   motion_mode: "system",
   virgl: false,
   virgl_next: false,
@@ -1035,6 +1036,7 @@ function configFlags(c: AppConfig): string[] {
     ["passkeys", "--passkeys"],
     ["gpu", "--gpu"],
     ["motion", "--motion"],
+    ["touch", "--touch"],
     ["render_cpus", "--render-cpus"],
   ];
   return order.filter(([key]) => c[key] !== "").map(([key, flag]) => flag + " " + c[key]);
@@ -1055,6 +1057,7 @@ const configure = (name: string, c: AppConfig): Step =>
       passkeys: c.passkeys || now.passkeys,
       gpu: c.gpu || now.gpu,
       motion: c.motion || now.motion,
+      touch: c.touch || now.touch,
       motion_mode: now.motion_mode,
       virgl: now.virgl,
       virgl_next: now.virgl_next,

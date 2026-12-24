@@ -285,6 +285,7 @@ export interface AppConfig {
   passkeys: string; // off or host
   gpu: string; // off or gl: how Chromium and Electron apps draw
   motion: string; // default, system, reduce or full: whether apps animate
+  touch: string; // scroll, mouse or off: how touchscreen input works on Windows
   motion_mode: string; // what default is for this VM; read only
   // read only: whether the VM has the virgl GPU gpu gl draws on, schedules
   // it on/off at its next start, whether its build+image support one, and
