@@ -514,7 +514,7 @@ func xpraXServer(display, size string, gpu bool) (script, env, opt string) {
 // pvmXInputC is preloaded into Xtigervnc to expose a virtual XInput 2.2
 // XIDirectTouch touchscreen; see the file.
 //
-//go:embed pvm_xinput.c
+//go:embed xinput/pvm_xinput.c
 var pvmXInputC string
 
 // appXInputEnd ends pvm_xinput.c on the server script's stdin.
