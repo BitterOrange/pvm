@@ -308,6 +308,7 @@ _NUDGE_DELAYS = (50, 300, 1000)
 # the keycode pressed and until when the engine eats it
 _nudge = None
 _nudge_gen = 0
+_touch_suppress_nudge = False
 
 
 def _send_ime(bump=False):
@@ -378,7 +379,7 @@ def _schedule_nudge():
 def _press_nudge(gen):
     global _nudge
     srv = _server
-    if gen != _nudge_gen or srv is None or _focused is None:
+    if _touch_suppress_nudge or gen != _nudge_gen or srv is None or _focused is None:
         return False
     from xpra.x11.bindings.keyboard import X11KeyboardBindings
     from xpra.x11.error import xlog
@@ -444,8 +445,9 @@ def _start_engine(tries=[0]):
                 _caret = self.caret
                 _send_caret()
             # a text field an app focused itself, such as after switching
-            # views, is somewhere else; not for a focus the press gave
-            if not (_nudge and monotonic() < _nudge[1]):
+            # views, is somewhere else; not for a focus the press gave, and
+            # not while touch selection handles or menu dismissals are active
+            if not _touch_suppress_nudge and not (_nudge and monotonic() < _nudge[1]):
                 _schedule_nudge()
 
         def do_focus_out(self):
@@ -517,21 +519,124 @@ KeyboardServer.__init__ = __init__
 from xpra.server.subsystem.pointer import PointerServer  # noqa: E402
 
 _button_action = PointerServer.do_process_button_action
+_process_mouse_common = PointerServer.process_mouse_common
+
+_touch_sock = os.environ.pop("PVM_TOUCH_SOCK", "")
+_touch_dgram = None
+_active_touch_ids = set()
+_dismiss_touch_ids = set()
+_last_touch_at = 0.0
+_in_button_action = False
+_NON_MENU_OR_TYPES = frozenset(("TOOLTIP", "NOTIFICATION", "SPLASH", "DND"))
+
+
+class _XCrossingEvent(ctypes.Structure):
+    _fields_ = [
+        ("type", ctypes.c_int), ("serial", ctypes.c_ulong),
+        ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+        ("window", ctypes.c_ulong), ("root", ctypes.c_ulong),
+        ("subwindow", ctypes.c_ulong), ("time", ctypes.c_ulong),
+        ("x", ctypes.c_int), ("y", ctypes.c_int),
+        ("x_root", ctypes.c_int), ("y_root", ctypes.c_int),
+        ("mode", ctypes.c_int), ("detail", ctypes.c_int),
+        ("same_screen", ctypes.c_int), ("focus", ctypes.c_int),
+        ("state", ctypes.c_uint),
+    ]
+
+
+class _XEventPad(ctypes.Union):
+    _fields_ = [("xcrossing", _XCrossingEvent), ("pad", ctypes.c_long * 24)]
+
+
+def _try_dismiss_open_or_menus(srv, ax, ay):
+    """When an override_redirect popup menu (such as Electron's MenuHost
+    context menu) is open and a finger touches outside it, dismiss only that
+    menu via synthetic NotifyGrab/NotifyUngrab so any underlying touch
+    selection handles and floating quick menu remain intact."""
+    try:
+        from xpra.x11.bindings.window import X11WindowBindings
+        from xpra.x11.error import xswallow
+    except Exception:
+        return False
+    candidates = []
+    with xswallow:
+        x11w = X11WindowBindings()
+        for w in list(getattr(srv, "_id_to_window", {}).values()):
+            if w is None or not hasattr(w, "is_OR") or not w.is_OR():
+                continue
+            if getattr(w, "_pvm_pass_input", False) or _is_input_passthrough(w):
+                continue
+            wtypes = set(w.get_property("window-type") or ())
+            if wtypes & _NON_MENU_OR_TYPES:
+                continue
+            xid = int(getattr(w, "xid", 0) or 0)
+            if not xid or not x11w.is_mapped(xid):
+                continue
+            geom = w.get_property("geometry")
+            if not geom or len(geom) < 4:
+                continue
+            gx, gy, gw, gh = int(geom[0]), int(geom[1]), int(geom[2]), int(geom[3])
+            if gw <= 1 or gh <= 1:
+                continue
+            if gx <= ax < gx + gw and gy <= ay < gy + gh:
+                return False
+            candidates.append(xid)
+    if not candidates:
+        return False
+    try:
+        mons = _monitors()
+        for xid in candidates:
+            for ev_type, mode in ((7, 1), (8, 2)):
+                ev = _XEventPad()
+                ev.xcrossing.type = ev_type
+                ev.xcrossing.window = xid
+                ev.xcrossing.root = mons.root
+                ev.xcrossing.mode = mode
+                ev.xcrossing.detail = 0
+                ev.xcrossing.same_screen = 1
+                ev.xcrossing.focus = 1
+                mons.x11.XSendEvent(mons.display, xid, 0, 0, ctypes.byref(ev))
+        mons.x11.XFlush(mons.display)
+    except Exception:
+        return False
+    for _ in range(6):
+        time.sleep(0.005)
+        with xswallow:
+            x11w = X11WindowBindings()
+            if any(not x11w.is_mapped(xid) for xid in candidates):
+                return True
+    return False
 
 
 def do_process_button_action(self, proto, device_id, wid, button, pressed, pointer, props):
-    r = _button_action(self, proto, device_id, wid, button, pressed, pointer, props)
+    global _in_button_action, _last_touch_at, _touch_suppress_nudge
+    if pressed and button in (1, 2, 3):
+        _last_touch_at = 0.0
+        _touch_suppress_nudge = False
+    _in_button_action = True
+    try:
+        r = _button_action(self, proto, device_id, wid, button, pressed, pointer, props)
+    finally:
+        _in_button_action = False
     # a click into text moves the cursor
     if button == 1 and not pressed:
+        _touch_suppress_nudge = False
         _schedule_nudge()
         GLib.timeout_add(75, _confirm_ime_after_click)
     return r
 
 
-PointerServer.do_process_button_action = do_process_button_action
+def process_mouse_common(self, proto, device_id, wid, opointer, props=None):
+    # Suppress touch-induced XTestFakeMotionEvent during active touch or
+    # shortly afterward; Chromium hides touch selection handles on kMouseMoved.
+    if (not _in_button_action and _touch_sock
+            and (_active_touch_ids or (_last_touch_at and (monotonic() - _last_touch_at) < 0.45))):
+        return None
+    return _process_mouse_common(self, proto, device_id, wid, opointer, props)
 
-_touch_sock = os.environ.pop("PVM_TOUCH_SOCK", "")
-_touch_dgram = None
+
+PointerServer.do_process_button_action = do_process_button_action
+PointerServer.process_mouse_common = process_mouse_common
 
 
 def _send_touch_dgram(op, touch_id, nx, ny):
@@ -550,12 +655,15 @@ def _send_touch_dgram(op, touch_id, nx, ny):
 
 
 def _process_pvm_touch(self, proto, packet):
+    global _last_touch_at, _nudge_gen, _touch_suppress_nudge
     if self.readonly or not _touch_sock:
         return
     ss = self.get_server_source(proto)
     if ss is not None and hasattr(ss, "emit"):
         try:
             ss.emit("user-event", "pvm-touch")
+            if getattr(ss, "uuid", None):
+                self.last_mouse_user = ss.uuid
             self.set_ui_driver(ss)
         except Exception:
             pass
@@ -569,8 +677,21 @@ def _process_pvm_touch(self, proto, packet):
     except (IndexError, TypeError, ValueError):
         return
     if op == 4:
+        _active_touch_ids.clear()
+        _dismiss_touch_ids.clear()
+        _last_touch_at = monotonic()
         _send_touch_dgram(4, 0, 0.0, 0.0)
         return
+    _last_touch_at = monotonic()
+    if touch_id in _dismiss_touch_ids:
+        if op == 3:
+            _dismiss_touch_ids.discard(touch_id)
+            _active_touch_ids.discard(touch_id)
+        return
+    if op in (1, 2):
+        _active_touch_ids.add(touch_id)
+    elif op == 3:
+        _active_touch_ids.discard(touch_id)
     rx = sx_100 / 100.0
     ry = sy_100 / 100.0
     try:
@@ -578,14 +699,23 @@ def _process_pvm_touch(self, proto, packet):
         ax, ay = float(adj[0]), float(adj[1])
     except Exception:
         ax, ay = rx, ry
-    if op == 1 and wid:
-        win = getattr(self, "_id_to_window", {}).get(wid)
-        if win is not None and hasattr(win, "is_OR") and not win.is_OR():
-            if getattr(self, "_has_focus", 0) != wid:
-                try:
-                    self._focus(ss, wid, None)
-                except Exception:
-                    pass
+    if op == 1:
+        # Cancel pending Control_R nudge timers and suppress focus-in nudges
+        # while touch gestures or selection handles are active; Chromium hides
+        # touch selection handles on kKeyPressed.
+        _touch_suppress_nudge = True
+        _nudge_gen += 1
+        if _try_dismiss_open_or_menus(self, ax, ay):
+            _dismiss_touch_ids.add(touch_id)
+            return
+        if wid:
+            win = self.get_window(wid) if hasattr(self, "get_window") else getattr(self, "_id_to_window", {}).get(wid)
+            if win is not None and hasattr(win, "is_OR") and not win.is_OR():
+                if getattr(self, "_has_focus", 0) != wid:
+                    try:
+                        self._focus(ss, wid, None)
+                    except Exception:
+                        pass
     try:
         sw, sh = self.get_display_size()
     except Exception:
@@ -594,16 +724,19 @@ def _process_pvm_touch(self, proto, packet):
     ny = min(max(ay / max(1.0, float(sh)), 0.0), 0.99999)
     _send_touch_dgram(op, touch_id, nx, ny)
     if op == 3 and is_tap:
-        _schedule_nudge()
+        _touch_suppress_nudge = False
+        if _focused is not None:
+            _schedule_nudge()
         GLib.timeout_add(75, _confirm_ime_after_click)
 
 
+PointerServer._process_pvm_touch = _process_pvm_touch
 _init_pointer_handlers = PointerServer.init_packet_handlers
 
 
 def init_packet_handlers(self):
     _init_pointer_handlers(self)
-    self.add_packet_handler("pvm-touch", _process_pvm_touch, True)
+    self.add_packet_handler("pvm-touch", self._process_pvm_touch, True)
 
 
 PointerServer.init_packet_handlers = init_packet_handlers
@@ -621,6 +754,8 @@ def _patch_server_base(mod):
 
     def cleanup_protocol(self, protocol):
         if _touch_sock:
+            _active_touch_ids.clear()
+            _dismiss_touch_ids.clear()
             _send_touch_dgram(4, 0, 0.0, 0.0)
         return _cleanup_protocol(self, protocol)
 
@@ -630,8 +765,10 @@ _get_keycode = KeyboardServer.get_keycode
 
 
 def get_keycode(self, ss, client_keycode, keyname, pressed, modifiers, keyval, keystr, group):
-    global _server
+    global _server, _touch_suppress_nudge
     _server = self
+    if pressed:
+        _touch_suppress_nudge = False
     text = client_keycode == 0 and bool(keystr) and keystr.isprintable()
     if text and keyname.startswith("U+"):
         keycode, rgroup = -1, group
@@ -740,6 +877,40 @@ def make_data_packet(self, damage_time, process_damage_time, image, coding, sequ
 
 WindowSource.make_data_packet = make_data_packet
 
+def _is_input_passthrough(window):
+    """Return True when an X11 window has an empty ShapeInput region (0 rects),
+    meaning X11 routes pointer/touch events straight through it."""
+    xid = getattr(window, "xid", 0)
+    if not xid:
+        return False
+    try:
+        from xpra.x11.bindings.shape import XShapeBindings
+        from xpra.x11.error import xswallow
+        with xswallow:
+            rects = XShapeBindings().XShapeGetRectangles(xid, 2)
+            return rects is not None and len(rects) == 0
+    except Exception:
+        return False
+    return False
+
+
+def _patch_metadata(mod):
+    orig = mod.make_window_metadata
+
+    def make_window_metadata(window, propname, skip_defaults=False):
+        res = orig(window, propname, skip_defaults)
+        if propname == "xid" and _is_input_passthrough(window):
+            if res is None:
+                res = {}
+            else:
+                res = dict(res)
+            res["pvm-pass-input"] = True
+            window._pvm_pass_input = True
+        return res
+
+    mod.make_window_metadata = make_window_metadata
+
+
 def _patch_frames(window_module):
     from xpra.x11.error import xswallow
     from xpra.x11.models.base import BaseWindowModel
@@ -747,6 +918,7 @@ def _patch_frames(window_module):
 
     sync = CoreX11WindowModel._sync_frame
     update_state = BaseWindowModel.update_wm_state
+    shape_event = CoreX11WindowModel.do_x11_shape_event
 
     def sync_frame(self, *args):
         if isinstance(self, BaseWindowModel) and self.get_property("fullscreen"):
@@ -760,6 +932,21 @@ def _patch_frames(window_module):
         if prop == "fullscreen":
             self._sync_frame()
 
+    def do_x11_shape_event(self, event):
+        shape_event(self, event)
+        passthru = _is_input_passthrough(self)
+        if passthru != getattr(self, "_pvm_pass_input", False):
+            self._pvm_pass_input = passthru
+            srv = _server
+            if srv is not None:
+                wid = getattr(srv, "_window_to_id", {}).get(self, 0)
+                if wid:
+                    for ss in list(srv._server_sources.values()):
+                        try:
+                            ss.send("window-metadata", wid, {"pvm-pass-input": passthru})
+                        except Exception as e:
+                            print("pvm: send pass-input: %s" % e, file=sys.stderr)
+
     CoreX11WindowModel._sync_frame = sync_frame
     # the property handlers hold the function itself
     for cls in (CoreX11WindowModel, BaseWindowModel, window_module.WindowModel):
@@ -767,6 +954,91 @@ def _patch_frames(window_module):
         if handlers and handlers.get("frame") is sync:
             handlers["frame"] = sync_frame
     BaseWindowModel.update_wm_state = update_wm_state
+    CoreX11WindowModel.do_x11_shape_event = do_x11_shape_event
+
+
+def _is_model_resizable(window):
+    try:
+        if hasattr(window, "is_OR") and window.is_OR():
+            return False
+        if hasattr(window, "is_tray") and window.is_tray():
+            return False
+        if window.get_property("fullscreen") or window.get_property("maximized"):
+            return False
+    except Exception:
+        return False
+    sc = None
+    try:
+        sc = window.get_property("size-constraints")
+    except Exception:
+        pass
+    if sc:
+        if sc.get("resizable") is False:
+            return False
+        mins = sc.get("minimum-size")
+        maxs = sc.get("maximum-size")
+        if (mins and maxs and len(mins) >= 2 and len(maxs) >= 2
+                and int(mins[0]) > 0 and int(mins[1]) > 0
+                and int(maxs[0]) > 0 and int(maxs[1]) > 0
+                and int(mins[0]) >= int(maxs[0]) and int(mins[1]) >= int(maxs[1])):
+            return False
+    return True
+
+
+def _clamp_model_to_monitor(window, initial=False):
+    if not _is_model_resizable(window):
+        return
+    from xpra.x11.bindings.window import X11WindowBindings
+    from xpra.x11.error import xswallow
+    with xswallow:
+        screens = _monitors().geometries()
+        if not screens:
+            return
+        x11w = X11WindowBindings()
+        if initial:
+            geom = x11w.getGeometry(window.xid)
+            if not geom:
+                return
+            pos = window.get_property("requested-position") or geom[:2]
+            size = window.get_property("requested-size") or geom[2:4]
+            x, y = int(pos[0]), int(pos[1])
+            w, h = int(size[0]), int(size[1])
+            left = right = top = bottom = 0
+        else:
+            geom = window.get_property("geometry")
+            if not geom or len(geom) < 4:
+                return
+            x, y, w, h = int(geom[0]), int(geom[1]), int(geom[2]), int(geom[3])
+            frame = window.get_property("frame") or (0, 0, 0, 0)
+            left, right, top, bottom = (int(v) for v in ( tuple(frame) + (0, 0, 0, 0) )[:4])
+        if w <= 0 or h <= 0:
+            return
+        cx, cy = x + w // 2, y + h // 2
+        mx, my, mw, mh = next(
+            (m for m in screens if m[0] <= cx < m[0] + m[2] and m[1] <= cy < m[1] + m[3]),
+            screens[0],
+        )
+        avail_w = max(1, mw - left - right)
+        avail_h = max(1, mh - top - bottom)
+        sc = window.get_property("size-constraints") or {}
+        mins = sc.get("minimum-size") or (1, 1)
+        min_w = max(1, int(mins[0])) if len(mins) >= 2 else 1
+        min_h = max(1, int(mins[1])) if len(mins) >= 2 else 1
+        nw = max(min_w, min(w, avail_w)) if w > avail_w else w
+        nh = max(min_h, min(h, avail_h)) if h > avail_h else h
+        nx = max(mx + left, min(x, mx + mw - right - nw)) if (nw != w or x < mx or x + nw + right > mx + mw) else x
+        ny = max(my + top, min(y, my + mh - bottom - nh)) if (nh != h or y < my or y + nh + bottom > my + mh) else y
+        if nw == w and nh == h and nx == x and ny == y:
+            return
+        if initial:
+            if nw != w or nh != h:
+                x11w.ResizeWindow(window.xid, nw, nh)
+                window._internal_set_property("requested-size", (nw, nh))
+            if (nx != x or ny != y) and window.get_property("set-initial-position"):
+                x11w.MoveWindow(window.xid, nx, ny)
+                window._internal_set_property("requested-position", (nx, ny))
+        elif hasattr(window, "_do_update_client_geometry"):
+            window._do_update_client_geometry(nx, ny, nw, nh)
 
 
 def _patch_placement(window_module):
@@ -797,6 +1069,10 @@ def _patch_placement(window_module):
 
     def read_initial(self):
         read(self)
+        try:
+            _clamp_model_to_monitor(self, initial=True)
+        except Exception as e:
+            print(f"pvm: cannot clamp window {self.xid:#x}: {e}", file=sys.stderr)
         # the server takes a window's position from its size hints, where
         # it is obsolete and 0, 0: GTK dialogs came with 0, 0 to keep
         if self.get_property("set-initial-position") and tuple(self.get_property("requested-position") or ()) != (0, 0):
@@ -855,6 +1131,8 @@ class _Monitors:
         x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
         x11.XInternAtom.restype = ctypes.c_ulong
         x11.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+        x11.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_long, ctypes.c_void_p]
+        x11.XFlush.argtypes = [ctypes.c_void_p]
         x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
         for f in (x11.XDisplayWidth, x11.XDisplayHeight, x11.XDisplayWidthMM, x11.XDisplayHeightMM):
             f.argtypes = [ctypes.c_void_p, ctypes.c_int]
@@ -960,6 +1238,11 @@ def _patch_monitors(seamless):
         size = set_screen_size(self, desired_w, desired_h)
         if tuple(size) != (desired_w, desired_h):
             try_set_monitors(self, *size)
+        for win in list(getattr(self, "_id_to_window", {}).values()):
+            try:
+                _clamp_model_to_monitor(win, initial=False)
+            except Exception:
+                pass
         return size
 
     seamless.SeamlessServer.set_screen_size = set_screen_size_monitors
@@ -971,6 +1254,7 @@ class _AfterImport(importlib.abc.MetaPathFinder):
 
     hooks = {
         "xpra.server.base": _patch_server_base,
+        "xpra.server.window.metadata": _patch_metadata,
         "xpra.x11.models.window": lambda m: (_patch_frames(m), _patch_placement(m)),
         "xpra.x11.server.seamless": _patch_monitors,
         "xpra.x11.bindings.randr": lambda m: setattr(

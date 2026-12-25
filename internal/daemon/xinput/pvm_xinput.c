@@ -44,16 +44,40 @@ static struct {
     void (*mieqProcessInputEvents)(void);
     int (*SetNotifyFd)(int fd, void (*notify)(int fd, int ready, void *data), int mask, void *data);
     void *NoopDDA;
+    uint8_t *screenInfo;
+    int (*AddCallback)(void **list, void (*cb)(void **, void *, void *), void *data);
+    void **XaceHooks;
+    void **ClientStateCallback;
+    int *IReqCode;
 } fn;
 
 #define DEVICE_INIT 0
 #define Absolute 1
 #define XIDirectTouch 1
+#define MotionNotify_Ev 6
+#define EnterNotify_Ev 7
+#define LeaveNotify_Ev 8
+#define GenericEvent_Ev 35
+#define XI_Motion_Ev 6
+#define XI_Enter_Ev 7
+#define XI_Leave_Ev 8
 #define XI_TouchBegin 18
 #define XI_TouchUpdate 19
 #define XI_TouchEnd 20
+#define XIPointerEmulated_Flag (1U << 16)
+#define XACE_RECEIVE_ACCESS_HOOK 6
+#define BadAccess_Code 10
 #define X_NOTIFY_READ 1
 #define MAX_ACTIVE_TOUCHES 32
+#define MAX_TOUCH_CLIENTS 64
+
+struct XaceReceiveAccessRec {
+    void *client;
+    void *pWin;
+    const uint8_t *events;
+    int count;
+    int status;
+};
 
 struct TouchPacket {
     uint8_t op;      /* 1=begin, 2=update, 3=end, 4=reset all active */
@@ -72,10 +96,119 @@ struct ActiveTouch {
 static pthread_t g_main_tid;
 static int g_is_xserver = 0;
 static int g_init_done = 0;
+static int g_can_sync_dims = 0;
 static void *g_dev = NULL;
 static ValuatorMask *g_mask = NULL;
 static struct ActiveTouch g_active[MAX_ACTIVE_TOUCHES];
 static int g_active_count = 0;
+static uint16_t g_touch_dev_id = 0;
+static int g_in_touch_dispatch = 0;
+static void *g_touch_clients[MAX_TOUCH_CLIENTS];
+static int g_touch_client_count = 0;
+
+static int is_touch_client(void *client) {
+    for (int i = 0; i < g_touch_client_count; i++) {
+        if (g_touch_clients[i] == client) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void remember_touch_client(void *client) {
+    if (!client || is_touch_client(client)) {
+        return;
+    }
+    if (g_touch_client_count < MAX_TOUCH_CLIENTS) {
+        g_touch_clients[g_touch_client_count++] = client;
+    } else {
+        memmove(g_touch_clients, g_touch_clients + 1, (MAX_TOUCH_CLIENTS - 1) * sizeof(void *));
+        g_touch_clients[MAX_TOUCH_CLIENTS - 1] = client;
+    }
+}
+
+static void forget_touch_client(void *client) {
+    if (!client) {
+        return;
+    }
+    for (int i = 0; i < g_touch_client_count; i++) {
+        if (g_touch_clients[i] == client) {
+            g_touch_clients[i] = g_touch_clients[--g_touch_client_count];
+            return;
+        }
+    }
+}
+
+static void on_client_state(void **list, void *closure, void *calldata) {
+    (void)list;
+    (void)closure;
+    if (!calldata) {
+        return;
+    }
+    void *client = NULL;
+    memcpy(&client, calldata, sizeof(client));
+    forget_touch_client(client);
+}
+
+/*
+ * Chromium < M160 (including Electron 45) omits SlavePointer touchscreens
+ * from TouchFactory::touch_device_lookup_, causing Xorg's pointer-emulated
+ * XI_Motion and synchronous core MotionNotify/EnterNotify/LeaveNotify events
+ * during touch dispatch to be misclassified as hardware mouse events that
+ * immediately dismiss touch selection handles and floating quick menus.
+ * Suppress those redundant pointer-emulated motion/crossing events only for
+ * clients that already consume native XI 2.2 XI_TouchBegin events, keeping
+ * XITouchEmulatingPointer and legacy non-XI2 pointer emulation intact.
+ */
+static void on_xace_receive(void **list, void *closure, void *calldata) {
+    (void)list;
+    (void)closure;
+    struct XaceReceiveAccessRec *rec = (struct XaceReceiveAccessRec *)calldata;
+    if (!rec || rec->status != 0 || !rec->events || rec->count < 1) {
+        return;
+    }
+    const uint8_t *ev = rec->events;
+    uint8_t type = ev[0];
+    if (type == GenericEvent_Ev) {
+        if (fn.IReqCode && *fn.IReqCode > 0 && ev[1] != (uint8_t)(*fn.IReqCode)) {
+            return;
+        }
+        uint32_t ev_len = 0;
+        memcpy(&ev_len, ev + 4, sizeof(ev_len));
+        uint16_t evtype = 0;
+        memcpy(&evtype, ev + 8, sizeof(evtype));
+        if (evtype == XI_TouchBegin && ev_len >= 7) {
+            uint16_t sourceid = 0;
+            memcpy(&sourceid, ev + 52, sizeof(sourceid));
+            if (g_touch_dev_id == 0 && (g_in_touch_dispatch || g_active_count > 0)) {
+                g_touch_dev_id = sourceid;
+            }
+            if (g_touch_dev_id == 0 || sourceid == g_touch_dev_id) {
+                remember_touch_client(rec->client);
+            }
+            return;
+        }
+        if (evtype == XI_Motion_Ev && ev_len >= 7) {
+            uint16_t sourceid = 0;
+            uint32_t flags = 0;
+            memcpy(&sourceid, ev + 52, sizeof(sourceid));
+            memcpy(&flags, ev + 56, sizeof(flags));
+            if ((flags & XIPointerEmulated_Flag) && (g_touch_dev_id == 0 || sourceid == g_touch_dev_id) &&
+                (g_in_touch_dispatch || is_touch_client(rec->client))) {
+                rec->status = BadAccess_Code;
+            }
+            return;
+        }
+        if ((evtype == XI_Enter_Ev || evtype == XI_Leave_Ev) && g_in_touch_dispatch && is_touch_client(rec->client)) {
+            rec->status = BadAccess_Code;
+        }
+        return;
+    }
+    if ((type == MotionNotify_Ev || type == EnterNotify_Ev || type == LeaveNotify_Ev) &&
+        g_in_touch_dispatch && is_touch_client(rec->client)) {
+        rec->status = BadAccess_Code;
+    }
+}
 
 static int find_active(uint32_t id) {
     for (int i = 0; i < g_active_count; i++) {
@@ -102,6 +235,9 @@ static void queue_touch(int xi_type, uint32_t id, double vx, double vy) {
     fn.valuator_mask_zero(g_mask);
     fn.valuator_mask_set_double(g_mask, 0, vx);
     fn.valuator_mask_set_double(g_mask, 1, vy);
+    /* Expose a fingertip contact diameter so Chromium TouchHandle hit-tests
+     * around the teardrop instead of clamping to 0.5 DIP radius. */
+    fn.valuator_mask_set_double(g_mask, 2, 24.0);
     fn.QueueTouchEvents(g_dev, xi_type, id, 0, g_mask);
 }
 
@@ -113,20 +249,91 @@ static int touch_dev_proc(void *dev, int what) {
             fn.MakeAtom("Button Middle", 13, 1),
             fn.MakeAtom("Button Right", 12, 1),
         };
-        Atom axes_labels[2] = {
+        Atom axes_labels[3] = {
             fn.MakeAtom("Abs MT Position X", 17, 1),
             fn.MakeAtom("Abs MT Position Y", 17, 1),
+            fn.MakeAtom("Abs MT Touch Major", 18, 1),
         };
-        if (!fn.InitPointerDeviceStruct(dev, map, 3, btn_labels, fn.NoopDDA, 256, 2, axes_labels)) {
+        if (!fn.InitPointerDeviceStruct(dev, map, 3, btn_labels, fn.NoopDDA, 256, 3, axes_labels)) {
             return 1;
         }
         fn.InitValuatorAxisStruct(dev, 0, axes_labels[0], 0, 65535, 10000, 0, 10000, Absolute);
         fn.InitValuatorAxisStruct(dev, 1, axes_labels[1], 0, 65535, 10000, 0, 10000, Absolute);
-        if (!fn.InitTouchClassDeviceStruct(dev, 16, XIDirectTouch, 2)) {
+        fn.InitValuatorAxisStruct(dev, 2, axes_labels[2], 0, 255, 10000, 0, 10000, Absolute);
+        if (!fn.InitTouchClassDeviceStruct(dev, 16, XIDirectTouch, 3)) {
             return 1;
         }
     }
     return 0;
+}
+
+/*
+ * Xtigervnc does not call update_desktop_dimensions() on RandR screen resize,
+ * leaving screenInfo.{x, y, width, height} at the initial -geometry size.
+ * Position/touch scaling reads those fields, so sync them from ScreenRec
+ * bounds whenever the LP64 layout passes startup self-validation.
+ */
+static int compute_desktop_bounds(const uint8_t *si, int32_t *ox, int32_t *oy, int32_t *ow, int32_t *oh) {
+    int32_t n = 0;
+    memcpy(&n, si + 0x2c, sizeof(n));
+    if (n < 1 || n > 16) {
+        return 0;
+    }
+    int32_t min_x = INT32_MAX;
+    int32_t min_y = INT32_MAX;
+    int32_t max_x = INT32_MIN;
+    int32_t max_y = INT32_MIN;
+    for (int32_t i = 0; i < n; i++) {
+        const uint8_t *scr = NULL;
+        memcpy(&scr, si + 0x30 + (size_t)i * sizeof(void *), sizeof(scr));
+        if (!scr) {
+            return 0;
+        }
+        int16_t sx = 0, sy = 0, sw = 0, sh = 0;
+        memcpy(&sx, scr + 0x08, sizeof(sx));
+        memcpy(&sy, scr + 0x0a, sizeof(sy));
+        memcpy(&sw, scr + 0x0c, sizeof(sw));
+        memcpy(&sh, scr + 0x0e, sizeof(sh));
+        if (sw <= 0 || sh <= 0) {
+            return 0;
+        }
+        if (sx < min_x) {
+            min_x = sx;
+        }
+        if (sy < min_y) {
+            min_y = sy;
+        }
+        if (sx + sw > max_x) {
+            max_x = sx + sw;
+        }
+        if (sy + sh > max_y) {
+            max_y = sy + sh;
+        }
+    }
+    if (max_x <= min_x || max_y <= min_y) {
+        return 0;
+    }
+    *ox = min_x;
+    *oy = min_y;
+    *ow = max_x - min_x;
+    *oh = max_y - min_y;
+    return 1;
+}
+
+static void sync_desktop_dimensions(void) {
+    if (!g_can_sync_dims || !fn.screenInfo) {
+        return;
+    }
+    int32_t bx = 0, by = 0, bw = 0, bh = 0;
+    if (!compute_desktop_bounds(fn.screenInfo, &bx, &by, &bw, &bh)) {
+        return;
+    }
+    int32_t cur[4] = {0, 0, 0, 0};
+    memcpy(cur, fn.screenInfo + 0x138, sizeof(cur));
+    int32_t next[4] = {bx, by, bw, bh};
+    if (memcmp(cur, next, sizeof(cur)) != 0) {
+        memcpy(fn.screenInfo + 0x138, next, sizeof(next));
+    }
 }
 
 static void on_sock_ready(int fd, int ready, void *data) {
@@ -135,6 +342,7 @@ static void on_sock_ready(int fd, int ready, void *data) {
     if (!g_dev || !g_mask) {
         return;
     }
+    sync_desktop_dimensions();
     struct TouchPacket pkt;
     int processed = 0;
     while (recv(fd, &pkt, sizeof(pkt), MSG_DONTWAIT) == (ssize_t)sizeof(pkt)) {
@@ -179,7 +387,9 @@ static void on_sock_ready(int fd, int ready, void *data) {
         }
     }
     if (processed) {
+        g_in_touch_dispatch = 1;
         fn.mieqProcessInputEvents();
+        g_in_touch_dispatch = 0;
     }
 }
 
@@ -209,6 +419,12 @@ __attribute__((constructor)) static void pvm_xinput_ctor(void) {
     LOAD_SYM(mieqProcessInputEvents);
     LOAD_SYM(SetNotifyFd);
     LOAD_SYM(NoopDDA);
+    /* Optional: absent in non-Xorg binaries or unexpected builds. */
+    fn.screenInfo = (uint8_t *)dlsym(RTLD_DEFAULT, "screenInfo");
+    fn.AddCallback = dlsym(RTLD_DEFAULT, "AddCallback");
+    fn.XaceHooks = (void **)dlsym(RTLD_DEFAULT, "XaceHooks");
+    fn.ClientStateCallback = (void **)dlsym(RTLD_DEFAULT, "ClientStateCallback");
+    fn.IReqCode = (int *)dlsym(RTLD_DEFAULT, "IReqCode");
     /* Keep child helpers spawned by Xtigervnc (such as sh/xkbcomp) clean. */
     unsetenv("LD_PRELOAD");
     g_is_xserver = 1;
@@ -254,7 +470,7 @@ static void pvm_xinput_setup(void) {
         unlink(sock_path);
         return;
     }
-    ValuatorMask *mask = fn.valuator_mask_new(2);
+    ValuatorMask *mask = fn.valuator_mask_new(3);
     if (!mask) {
         close(fd);
         unlink(sock_path);
@@ -262,6 +478,22 @@ static void pvm_xinput_setup(void) {
     }
     g_mask = mask;
     g_dev = dev;
+    if (fn.screenInfo) {
+        int32_t bx = 0, by = 0, bw = 0, bh = 0;
+        if (compute_desktop_bounds(fn.screenInfo, &bx, &by, &bw, &bh)) {
+            int32_t cur[4] = {0, 0, 0, 0};
+            memcpy(cur, fn.screenInfo + 0x138, sizeof(cur));
+            if (cur[0] == bx && cur[1] == by && cur[2] == bw && cur[3] == bh) {
+                g_can_sync_dims = 1;
+            }
+        }
+    }
+    if (fn.AddCallback && fn.XaceHooks) {
+        fn.AddCallback(&fn.XaceHooks[XACE_RECEIVE_ACCESS_HOOK], on_xace_receive, NULL);
+    }
+    if (fn.AddCallback && fn.ClientStateCallback) {
+        fn.AddCallback(fn.ClientStateCallback, on_client_state, NULL);
+    }
     fn.SetNotifyFd(fd, on_sock_ready, X_NOTIFY_READ, NULL);
 }
 

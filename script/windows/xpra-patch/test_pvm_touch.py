@@ -1,5 +1,6 @@
 import unittest
 
+import pvm_touch
 from pvm_touch import NativeTouchForwarder, TouchController
 
 
@@ -297,6 +298,26 @@ class TestNativeTouchForwarder(unittest.TestCase):
         self.assertTrue(all(item[4] is False for item in sent))
         self.assertEqual(taps, [])
 
+    def test_release_active_emits_touch_end_without_global_reset(self):
+        clock, sent, _taps, fwd = self._make()
+        fwd.on_pointer_down(1, 10, 20, clock.now)
+        fwd.on_pointer_update(1, 30, 40, clock.now)
+        fwd.on_pointer_down(2, 50, 60, clock.now)
+        sent.clear()
+        fwd.release_active()
+        self.assertEqual(
+            sent,
+            [
+                (3, 1, 30, 40, False),
+                (3, 2, 50, 60, False),
+            ],
+        )
+        # No global reset (op=4) and second call is a no-op
+        self.assertTrue(all(item[0] != 4 for item in sent))
+        sent.clear()
+        fwd.release_active()
+        self.assertEqual(sent, [])
+
     def test_capture_changed_emits_reset_and_modes_mouse_off(self):
         clock, sent, _taps, fwd = self._make()
         fwd.on_pointer_down(1, 50, 50, clock.now)
@@ -317,6 +338,220 @@ class TestNativeTouchForwarder(unittest.TestCase):
         self.assertEqual(fo.on_pointer_update(1, 20, 20), 0)
         self.assertEqual(fo.on_pointer_up(1, 20, 20), 0)
         self.assertEqual(sent_o, [])
+
+
+class CapabilityAndPacketTests(unittest.TestCase):
+    def test_capability_hook_records_pvm_touch_without_server_capabilities(self):
+        class FakeTypeDict:
+            def __init__(self, data):
+                self._data = data
+
+            def boolget(self, key, default=False):
+                return bool(self._data.get(key, default))
+
+        class FakeClient:
+            def parse_server_capabilities(self, _c):
+                # Xpra 6.5.5 discards c without storing self.server_capabilities
+                return True
+
+        self.assertTrue(pvm_touch.install_client_capability_hook(FakeClient))
+        # Idempotent double-hook
+        self.assertFalse(pvm_touch.install_client_capability_hook(FakeClient))
+
+        c_true = FakeClient()
+        self.assertTrue(c_true.parse_server_capabilities(FakeTypeDict({"pvm.touch": True})))
+        self.assertFalse(hasattr(c_true, "server_capabilities"))
+        self.assertTrue(pvm_touch.client_has_native_touch(c_true))
+
+        c_false = FakeClient()
+        self.assertTrue(c_false.parse_server_capabilities(FakeTypeDict({"pvm.touch": False})))
+        self.assertFalse(pvm_touch.client_has_native_touch(c_false))
+
+        c_fallback = type("OldClient", (), {"server_capabilities": FakeTypeDict({"pvm.touch": True})})()
+        self.assertTrue(pvm_touch.client_has_native_touch(c_fallback))
+        self.assertFalse(pvm_touch.client_has_native_touch(None))
+
+    def test_send_touch_packet_unpacks_positional_args(self):
+        received = []
+
+        class FakePointerClient:
+            def send_positional(self, packet_type, *parts):
+                if not isinstance(packet_type, str):
+                    raise TypeError("packet type is not a string: %s" % type(packet_type))
+                received.append((packet_type, parts))
+
+        pkt = ["pvm-touch", 1, 7, 100, 12345, 67890, 0]
+        pvm_touch.send_touch_packet(FakePointerClient(), pkt)
+        self.assertEqual(received, [("pvm-touch", (1, 7, 100, 12345, 67890, 0))])
+
+    def test_is_touch_synthesized_mouse(self):
+        fn = pvm_touch.is_touch_synthesized_mouse
+        # MI_WP_SIGNATURE | 0x80 (PT_TOUCH) matches mouse move and button messages
+        self.assertTrue(fn(pvm_touch.WM_MOUSEMOVE, 0xFF515780, 0, 10.0, 0.0))
+        self.assertTrue(fn(pvm_touch.WM_LBUTTONDOWN, 0xFF515785, 0, 10.0, 0.0))
+        # PT_PEN signature (0xFF515700..0xFF51577F) does not match touch signature
+        self.assertFalse(fn(pvm_touch.WM_MOUSEMOVE, 0xFF515701, 0, 10.0, 0.0))
+        self.assertFalse(fn(pvm_touch.WM_LBUTTONDOWN, 0xFF515701, 0, 10.0, 0.0))
+        # Untagged WM_MOUSEMOVE suppressed during active touch or within 0.40s cooldown
+        self.assertTrue(fn(pvm_touch.WM_MOUSEMOVE, 0, 1, 10.0, 0.0))
+        self.assertTrue(fn(pvm_touch.WM_MOUSEMOVE, 0, 0, 10.2, 10.0))
+        self.assertFalse(fn(pvm_touch.WM_MOUSEMOVE, 0, 0, 10.45, 10.0))
+        # Untagged mouse clicks are never suppressed, even inside cooldown
+        self.assertFalse(fn(pvm_touch.WM_LBUTTONDOWN, 0, 0, 10.1, 10.0))
+        self.assertFalse(fn(pvm_touch.WM_RBUTTONDOWN, 0, 0, 10.1, 10.0))
+
+
+class PopupZOrderAndWorkareaClampTests(unittest.TestCase):
+    def test_popup_zorder_foreground_owner_demotes_topmost(self):
+        # Invisible helper windows and topmost OS windows above a foreground PVM window
+        chain = [
+            (0x1100, False, False, False),  # invisible IME helper
+            (0x1200, True, True, False),    # OS topmost overlay
+        ]
+        ins, demote = pvm_touch.compute_popup_insert_after(
+            popup_hwnd=0x9001,
+            anchor_hwnd=0x1000,
+            z_above_chain=chain,
+            popup_is_topmost=True,
+            owner_keep_above=False,
+        )
+        self.assertEqual((ins, demote), (pvm_touch.HWND_NOTOPMOST, False))
+
+        ins2, demote2 = pvm_touch.compute_popup_insert_after(
+            popup_hwnd=0x9001,
+            anchor_hwnd=0x1000,
+            z_above_chain=chain,
+            popup_is_topmost=False,
+            owner_keep_above=False,
+        )
+        self.assertEqual((ins2, demote2), (pvm_touch.HWND_TOP, False))
+
+    def test_popup_zorder_covered_owner_stays_below_covering_host_window(self):
+        # Parent OR menu (belongs_to_owner=True) and invisible window below covering host app 0x2200
+        chain = [
+            (0x9000, True, False, True),    # parent OR menu of same PVM window
+            (0x2100, False, False, False),  # invisible helper
+            (0x2200, True, False, False),   # covering host app window (e.g. Notepad)
+            (0x2300, True, False, False),   # even higher host window
+        ]
+        ins, demote = pvm_touch.compute_popup_insert_after(
+            popup_hwnd=0x9001,
+            anchor_hwnd=0x1000,
+            z_above_chain=chain,
+            popup_is_topmost=True,
+            owner_keep_above=False,
+        )
+        self.assertEqual((ins, demote), (0x2200, True))
+
+        # rewrite_popup_windowpos blocks GDK-Win32 HWND_TOPMOST (64-bit unsigned) and HWND_TOP
+        new_ins, new_flags = pvm_touch.rewrite_popup_windowpos(
+            0xFFFFFFFFFFFFFFFF,
+            pvm_touch.SWP_NOMOVE | pvm_touch.SWP_NOSIZE,
+            target_insert_after=0x2200,
+            popup_is_topmost=False,
+            owner_keep_above=False,
+        )
+        self.assertEqual(new_ins, 0x2200)
+        self.assertTrue(bool(new_flags & pvm_touch.SWP_NOACTIVATE))
+        self.assertTrue(bool(new_flags & pvm_touch.SWP_NOOWNERZORDER))
+
+        new_ins_top, _ = pvm_touch.rewrite_popup_windowpos(
+            pvm_touch.HWND_TOP,
+            0,
+            target_insert_after=0x2200,
+            popup_is_topmost=False,
+            owner_keep_above=False,
+        )
+        self.assertEqual(new_ins_top, 0x2200)
+
+        # SWP_NOZORDER leaves hwndInsertAfter untouched while adding SWP_NOACTIVATE
+        noz_ins, noz_flags = pvm_touch.rewrite_popup_windowpos(
+            0,
+            pvm_touch.SWP_NOZORDER,
+            target_insert_after=0x2200,
+            popup_is_topmost=False,
+            owner_keep_above=False,
+        )
+        self.assertEqual(noz_ins, 0)
+        self.assertTrue(bool(noz_flags & pvm_touch.SWP_NOACTIVATE))
+
+    def test_popup_zorder_preserves_topmost_when_owner_keep_above(self):
+        ins, demote = pvm_touch.compute_popup_insert_after(
+            popup_hwnd=0x9001,
+            anchor_hwnd=0x1000,
+            z_above_chain=[(0x2200, True, False, False)],
+            popup_is_topmost=True,
+            owner_keep_above=True,
+        )
+        self.assertEqual((ins, demote), (pvm_touch.HWND_TOPMOST, False))
+
+    def test_is_window_auto_clampable(self):
+        fn = pvm_touch.is_window_auto_clampable
+        self.assertTrue(fn())
+        self.assertTrue(fn(size_constraints={"minimum-size": (400, 300), "maximum-size": (4096, 4096)}))
+        self.assertFalse(fn(is_or=True))
+        self.assertFalse(fn(is_tray=True))
+        self.assertFalse(fn(fullscreen=True))
+        self.assertFalse(fn(maximized=True))
+        self.assertFalse(fn(iconified=True))
+        self.assertFalse(fn(gtk_resizable=False))
+        self.assertFalse(fn(metadata={"resizable": False}))
+        self.assertFalse(fn(size_constraints={"resizable": False}))
+        self.assertFalse(fn(size_constraints={"minimum-size": (500, 360), "maximum-size": (500, 360)}))
+
+    def test_clamp_window_geometry_to_workarea(self):
+        clamp = pvm_touch.clamp_window_geometry_to_workarea
+        # Fits completely inside workarea -> untouched
+        pos, sz, sz_chg, pos_chg = clamp(
+            pos=(100, 80),
+            client_size=(900, 650),
+            workarea=(0, 0, 1920, 1128),
+            frame_extents=(1, 45, 1, 1),
+            min_client_size=(400, 300),
+            scale=1,
+        )
+        self.assertEqual((pos, sz, sz_chg, pos_chg), ((100, 80), (900, 650), False, False))
+
+        # Oversized on both axes -> shrinks to workarea minus visible chrome and pulls into workarea
+        pos2, sz2, sz_chg2, pos_chg2 = clamp(
+            pos=(200, 120),
+            client_size=(2200, 1400),
+            workarea=(0, 0, 1920, 1128),
+            frame_extents=(1, 45, 1, 1),
+            min_client_size=(400, 300),
+            scale=1,
+        )
+        self.assertEqual(sz2, (1918, 1082))
+        self.assertEqual(pos2, (0, 0))
+        self.assertTrue(sz_chg2)
+        self.assertTrue(pos_chg2)
+
+        # Respects minimum-size floor and top-left titlebar priority
+        pos3, sz3, sz_chg3, _ = clamp(
+            pos=(-40, -20),
+            client_size=(1400, 900),
+            workarea=(0, 0, 800, 1200),
+            frame_extents=(1, 40, 1, 1),
+            min_client_size=(860, 300),
+            scale=1,
+        )
+        self.assertEqual(sz3, (860, 900))
+        self.assertEqual(pos3[0], 0)
+        self.assertEqual(pos3[1], 0)
+        self.assertTrue(sz_chg3)
+
+        # GDK scale=2 conversion
+        pos4, sz4, sz_chg4, _ = clamp(
+            pos=(50, 40),
+            client_size=(1400, 900),
+            workarea=(0, 0, 1920, 1128),
+            frame_extents=(2, 46, 2, 2),
+            min_client_size=(300, 200),
+            scale=2,
+        )
+        self.assertEqual(sz4, (958, 540))
+        self.assertEqual(pos4, (0, 0))
+        self.assertTrue(sz_chg4)
 
 
 if __name__ == "__main__":

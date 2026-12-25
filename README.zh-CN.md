@@ -237,6 +237,7 @@ pvm app stop dev1 --all
 
 - **剪贴板与多文件/文件夹拖放**：默认关闭，按虚拟机开启。宿主机内容仅在该虚拟机窗口位于前台时传入，密码管理器标记为排除的内容永不发送。
 - **输入法与声音**：宿主机输入法（如微软拼音、表情面板）输入的文字直达应用；声音在宿主机播放，`--audio both` 同时借出麦克风。
+- **Windows 触屏与宿主窗口融合**：`--touch scroll`（Windows 默认；可选 `mouse` 或 `off`）转发原生 XInput 2.2 多点触控，支持 1:1 连续滚屏、双指缩放、水滴文本选择手柄与平板模式自动唤起触摸键盘；右键菜单等悬浮弹窗与宿主窗口 Z 轴层级一致，超出宿主屏幕工作区的可缩放窗口会自动适配大小。
 - **系统通知转发**：`--notifications on` 将客户机桌面通知转发到宿主机系统通知中心，自动加上 `[<vm>]` 前缀（默认 `off`）。
 - **密钥环**：`--keyring host` 用宿主机保存的密码加密虚拟机 login 密钥环，让 Claude Desktop 等应用保持登录（默认 `off`）。
 - **按虚拟机隔离的通行密钥 / WebAuthn**：`--passkeys host` 为虚拟机提供由宿主机加密凭据库驱动的虚拟 USB FIDO2 认证器（`1209:F1D0`），每次创建与登录均需宿主机系统验证（Windows Hello、Touch ID 或确认弹窗），与其他虚拟机及宿主机凭据完全隔离（默认 `off`）。
@@ -399,6 +400,7 @@ pvm qemu use --vm dev1 --virgl     # Windows：开启 virgl GPU（或 --no-virgl
 
 **近期版本**（全部版本见 [docs/release-notes](docs/release-notes)，中文版为 `vX.Y.Z.zh-CN.md`）：
 
+- **v1.7.3**：新增原生 Windows 触屏支持（CLI 与 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop 的 `--touch scroll|mouse|off`，默认 `scroll`），经客户机 `Xtigervnc` XInput 2.2 `XIDirectTouch` 虚拟触屏（`pvm-xinput`，带动态 RandR 桌面边界同步与 `XACE_RECEIVE_ACCESS` 指针模拟过滤）实现 1:1 连续滚屏、双指缩放、水滴文本选择手柄与悬浮快捷菜单、首次点外部仅关闭重叠原生右键菜单、`ShapeInput` 空区域点击穿透及平板模式触摸键盘自动唤起；非置顶窗口的悬浮弹窗绑定 `GWLP_HWNDPARENT` 并移除全局 `WS_EX_TOPMOST` 以对齐宿主机窗口 Z 轴层级，超出显示器工作区的可缩放窗口自动收敛尺寸；统一文档、CLI 与安装包中的 Personal Virtual Machine（个人虚拟机 PVM）标题与描述。
 - **v1.7.2**：新增 Windows 默认核显偏好（`pvm host-gpu [igpu|dgpu|system]`，默认 `igpu`，写入 `UserGpuPreferences` 并保留无关令牌），避免双显卡笔记本在无头 `virgl` 刷新时唤醒独显导致 `vblank wait timed out` 卡顿；支持运行中对称 `--virgl`/`--no-virgl` 预约与取消（`virgl_off_next`），并在 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop 新增对应开关与运行中应用重启提示；开启 `virgl` 强制校验 TigerVNC 1.14+ 镜像（Ubuntu 26.04、Debian 13），既有旧镜像虚拟机自动回退 `Xvfb` 软件渲染并提示 `--no-virgl`。
 - **v1.7.1**：修复 `Create <vm>` 重复任务卡片、断点续传基础镜像立即显示 `.part` 已有字节进度，并在 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop"新建"页直接展示进行中/中断/失败的创建任务；`vm.Create` 改为点前缀目录原子暂存以消除镜像烘焙启动时的短暂状态报错，Windows 烘焙镜像前刷新 TCP 端口避免端口冲突误从 WHPX 降级到 TCG；创建进度树中尚未开始的启动与应用安装阶段保持静止，并去掉软件包预取说明中的冗余 MiB 显示。
 - **v1.7.0**：经 OpenSSH ECDSA P-384（`sshsig`）签名的 `.pvmapp` 应用插件生态、远程软件源与按虚拟机应用升级；命名故障转移出口组（`pvm exit group`）、命名分流规则组（`pvm route group`）与停用全局规则编辑（`pvm route legacy clear -y`）；可断点续建的后台虚拟机创建（`--detach`、`--resume`、`--attach`、`--cancel --delete`）、全程走选定出口的创建流程与 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM Desktop 横向多步创建向导；WHPX 网关与虚拟机并行冷启动、`--at-login` 后台 `eco` 网关预热与离坞电池 SLIRP 上行竞态修复；默认 `--scale 1` 的 HiDPI 客户机侧应用缩放、任务面板之上的提示条层级修复，以及 4 路并行发布打包 CI。
