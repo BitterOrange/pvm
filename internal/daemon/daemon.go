@@ -2014,7 +2014,8 @@ func (s *Server) recoverClustersOnce() bool {
 	healthy := true
 	for _, cl := range s.Clusters.List() {
 		s.updateClusterStatus(cl.ID, func(cs *ClusterStatus) { cs.GatewayRunning = false; cs.GatewayAgentReady = false })
-		if _, _, err := s.ensureClusterWithMode(cl.ID, !s.clusterHasActiveUserVM(cl)); err != nil {
+		_, started, err := s.ensureClusterWithMode(cl.ID, !s.clusterHasActiveUserVM(cl))
+		if err != nil {
 			// Without a usable QEMU the gateway cannot start. The cluster
 			// waits (nothing forwards its traffic, so its VMs stay cut
 			// off) without making the daemon unready: pvm ls, rm and
@@ -2088,7 +2089,9 @@ func (s *Server) recoverClustersOnce() bool {
 				s.ensureAgentAsync(spec)
 			}
 		}
-		go s.deployClusterAgent(cl)
+		if !started {
+			go s.deployClusterAgent(cl)
+		}
 	}
 	s.updateKeepAwake()
 	s.ready.Store(healthy)
