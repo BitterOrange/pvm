@@ -11,8 +11,10 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/epoll.h>
@@ -51,6 +53,8 @@ static struct {
     void **XaceHooks;
     void **ClientStateCallback;
     int *IReqCode;
+    pid_t (*GetClientPid)(void *client);
+    const char *(*GetClientCmdName)(void *client);
 } fn;
 
 #define DEVICE_INIT 0
@@ -99,6 +103,11 @@ struct ActiveTouch {
     double vy;
 };
 
+struct TouchClientEntry {
+    void *client;
+    uint8_t filter_emulated_motion;
+};
+
 static pthread_t g_main_tid;
 static int g_is_xserver = 0;
 static int g_init_done = 0;
@@ -111,28 +120,82 @@ static struct ActiveTouch g_active[MAX_ACTIVE_TOUCHES];
 static int g_active_count = 0;
 static uint16_t g_touch_dev_id = 0;
 static int g_in_touch_dispatch = 0;
-static void *g_touch_clients[MAX_TOUCH_CLIENTS];
+static struct TouchClientEntry g_touch_clients[MAX_TOUCH_CLIENTS];
 static int g_touch_client_count = 0;
 
-static int is_touch_client(void *client) {
-    for (int i = 0; i < g_touch_client_count; i++) {
-        if (g_touch_clients[i] == client) {
+static int is_chromium_name(const char *s) {
+    if (!s || !*s) {
+        return 0;
+    }
+    return strcasestr(s, "chromium") != NULL || strcasestr(s, "chrome") != NULL ||
+           strcasestr(s, "electron") != NULL || strcasestr(s, "msedge") != NULL ||
+           strcasestr(s, "brave") != NULL;
+}
+
+static uint8_t detect_chromium_client(void *client) {
+    if (fn.GetClientPid) {
+        pid_t pid = fn.GetClientPid(client);
+        if (pid > 0) {
+            char link_path[64];
+            char exe_path[PATH_MAX];
+            snprintf(link_path, sizeof(link_path), "/proc/%ld/exe", (long)pid);
+            ssize_t n = readlink(link_path, exe_path, sizeof(exe_path) - 1);
+            if (n > 0) {
+                exe_path[n] = '\0';
+                if (is_chromium_name(exe_path)) {
+                    return 1;
+                }
+                char *slash = strrchr(exe_path, '/');
+                if (slash && slash > exe_path) {
+                    size_t dir_len = (size_t)(slash - exe_path);
+                    char probe_path[PATH_MAX];
+                    static const char *const kMarkers[] = {
+                        "/v8_context_snapshot.bin",
+                        "/chrome_100_percent.pak",
+                    };
+                    for (size_t i = 0; i < sizeof(kMarkers) / sizeof(kMarkers[0]); i++) {
+                        size_t mlen = strlen(kMarkers[i]);
+                        if (dir_len + mlen < sizeof(probe_path)) {
+                            memcpy(probe_path, exe_path, dir_len);
+                            memcpy(probe_path + dir_len, kMarkers[i], mlen + 1);
+                            if (access(probe_path, F_OK) == 0) {
+                                return 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (fn.GetClientCmdName) {
+        const char *cmd = fn.GetClientCmdName(client);
+        if (cmd && is_chromium_name(cmd)) {
             return 1;
         }
     }
     return 0;
 }
 
-static void remember_touch_client(void *client) {
-    if (!client || is_touch_client(client)) {
-        return;
+static int client_needs_touch_motion_filter(void *client) {
+    if (!client) {
+        return 0;
     }
+    for (int i = 0; i < g_touch_client_count; i++) {
+        if (g_touch_clients[i].client == client) {
+            return g_touch_clients[i].filter_emulated_motion;
+        }
+    }
+    uint8_t filter = detect_chromium_client(client);
     if (g_touch_client_count < MAX_TOUCH_CLIENTS) {
-        g_touch_clients[g_touch_client_count++] = client;
+        g_touch_clients[g_touch_client_count].client = client;
+        g_touch_clients[g_touch_client_count].filter_emulated_motion = filter;
+        g_touch_client_count++;
     } else {
-        memmove(g_touch_clients, g_touch_clients + 1, (MAX_TOUCH_CLIENTS - 1) * sizeof(void *));
-        g_touch_clients[MAX_TOUCH_CLIENTS - 1] = client;
+        memmove(g_touch_clients, g_touch_clients + 1, (MAX_TOUCH_CLIENTS - 1) * sizeof(g_touch_clients[0]));
+        g_touch_clients[MAX_TOUCH_CLIENTS - 1].client = client;
+        g_touch_clients[MAX_TOUCH_CLIENTS - 1].filter_emulated_motion = filter;
     }
+    return filter;
 }
 
 static void forget_touch_client(void *client) {
@@ -140,7 +203,7 @@ static void forget_touch_client(void *client) {
         return;
     }
     for (int i = 0; i < g_touch_client_count; i++) {
-        if (g_touch_clients[i] == client) {
+        if (g_touch_clients[i].client == client) {
             g_touch_clients[i] = g_touch_clients[--g_touch_client_count];
             return;
         }
@@ -164,9 +227,10 @@ static void on_client_state(void **list, void *closure, void *calldata) {
  * XI_Motion and synchronous core MotionNotify/EnterNotify/LeaveNotify events
  * during touch dispatch to be misclassified as hardware mouse events that
  * immediately dismiss touch selection handles and floating quick menus.
- * Suppress those redundant pointer-emulated motion/crossing events only for
- * clients that already consume native XI 2.2 XI_TouchBegin events, keeping
- * XITouchEmulatingPointer and legacy non-XI2 pointer emulation intact.
+ * Suppress those redundant pointer-emulated motion/crossing events ONLY for
+ * Chromium/Electron clients: GTK3 clients (such as Thunar's ExoIconView) rely
+ * on pointer-emulated XI_Motion to keep GDK's pointer coordinates in sync, and
+ * dropping it causes stale-coordinate drag-and-drop grabs on TouchBegin.
  */
 static void on_xace_receive(void **list, void *closure, void *calldata) {
     (void)list;
@@ -192,7 +256,7 @@ static void on_xace_receive(void **list, void *closure, void *calldata) {
                 g_touch_dev_id = sourceid;
             }
             if (g_touch_dev_id == 0 || sourceid == g_touch_dev_id) {
-                remember_touch_client(rec->client);
+                (void)client_needs_touch_motion_filter(rec->client);
             }
             return;
         }
@@ -202,18 +266,19 @@ static void on_xace_receive(void **list, void *closure, void *calldata) {
             memcpy(&sourceid, ev + 52, sizeof(sourceid));
             memcpy(&flags, ev + 56, sizeof(flags));
             if ((flags & XIPointerEmulated_Flag) && (g_touch_dev_id == 0 || sourceid == g_touch_dev_id) &&
-                (g_in_touch_dispatch || is_touch_client(rec->client))) {
+                client_needs_touch_motion_filter(rec->client)) {
                 rec->status = BadAccess_Code;
             }
             return;
         }
-        if ((evtype == XI_Enter_Ev || evtype == XI_Leave_Ev) && g_in_touch_dispatch && is_touch_client(rec->client)) {
+        if ((evtype == XI_Enter_Ev || evtype == XI_Leave_Ev) && g_in_touch_dispatch &&
+            client_needs_touch_motion_filter(rec->client)) {
             rec->status = BadAccess_Code;
         }
         return;
     }
     if ((type == MotionNotify_Ev || type == EnterNotify_Ev || type == LeaveNotify_Ev) &&
-        g_in_touch_dispatch && is_touch_client(rec->client)) {
+        g_in_touch_dispatch && client_needs_touch_motion_filter(rec->client)) {
         rec->status = BadAccess_Code;
     }
 }
@@ -489,6 +554,8 @@ __attribute__((constructor)) static void pvm_xinput_ctor(void) {
     fn.XaceHooks = (void **)dlsym(RTLD_DEFAULT, "XaceHooks");
     fn.ClientStateCallback = (void **)dlsym(RTLD_DEFAULT, "ClientStateCallback");
     fn.IReqCode = (int *)dlsym(RTLD_DEFAULT, "IReqCode");
+    fn.GetClientPid = dlsym(RTLD_DEFAULT, "GetClientPid");
+    fn.GetClientCmdName = dlsym(RTLD_DEFAULT, "GetClientCmdName");
     /* Keep child helpers spawned by Xtigervnc (such as sh/xkbcomp) clean. */
     unsetenv("LD_PRELOAD");
     g_is_xserver = 1;
