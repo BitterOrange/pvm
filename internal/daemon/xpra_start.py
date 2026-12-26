@@ -553,6 +553,8 @@ _active_touch_ids = set()
 _dismiss_touch_ids = set()
 _longpress_touch_ids = set()
 _hold_timers = {}
+_touch_reset_gen = 0
+_longpress_pending_end = {}
 _menu_touches = {}
 _menu_coast_timer = 0
 _menu_coast_state = None
@@ -740,14 +742,78 @@ def _find_open_or_menu_at(srv, ax, ay):
     return found
 
 
-def _on_touch_longpress(touch_id, ax, ay, nx, ny):
+def _mapped_or_menu_xids(srv):
+    try:
+        from xpra.x11.bindings.window import X11WindowBindings
+        from xpra.x11.error import xswallow
+    except Exception:
+        return frozenset()
+    res = set()
+    with xswallow:
+        x11w = X11WindowBindings()
+        for w in list(getattr(srv, "_id_to_window", {}).values()):
+            if w is None or not hasattr(w, "is_OR") or not w.is_OR():
+                continue
+            if getattr(w, "_pvm_pass_input", False) or _is_input_passthrough(w):
+                continue
+            wtypes = set(w.get_property("window-type") or ())
+            if wtypes & _NON_MENU_OR_TYPES:
+                continue
+            xid = int(getattr(w, "xid", 0) or 0)
+            if not xid or not x11w.is_mapped(xid):
+                continue
+            geom = w.get_property("geometry")
+            if not geom or len(geom) < 4 or int(geom[2]) <= 1 or int(geom[3]) <= 1:
+                continue
+            res.add(xid)
+    return frozenset(res)
+
+
+def _flush_longpress_pending_end():
+    if not _longpress_pending_end:
+        return
+    items = list(_longpress_pending_end.items())
+    _longpress_pending_end.clear()
+    for tid, (nx, ny) in items:
+        if tid not in _active_touch_ids:
+            _send_touch_dgram(3, tid, nx, ny)
+
+
+def _on_touch_longpress(srv, touch_id, ax, ay, nx, ny):
     _hold_timers.pop(touch_id, None)
     if touch_id not in _active_touch_ids or len(_active_touch_ids) != 1:
         return False
     _active_touch_ids.discard(touch_id)
     _longpress_touch_ids.add(touch_id)
-    _send_touch_dgram(3, touch_id, nx, ny)
+    gen = _touch_reset_gen
+    before_menus = _mapped_or_menu_xids(srv)
+    _longpress_pending_end[touch_id] = (nx, ny)
+    # Emit right-click before ending the touch so multi-selection widgets
+    # (e.g. Thunar's ExoIconView) open the context menu for the full selection
+    # instead of collapsing it on emulated ButtonRelease(1). If no menu opens
+    # while the touch is active (e.g. GtkTextView in gedit), end the touch and
+    # retry the right-click once (re-checking before retrying so a slow menu
+    # is never dismissed).
     _xtest_right_click(ax, ay)
+
+    def _retry():
+        if _touch_reset_gen != gen:
+            return False
+        if not (_mapped_or_menu_xids(srv) - before_menus):
+            _xtest_right_click(ax, ay)
+        return False
+
+    def _finish():
+        pending = _longpress_pending_end.pop(touch_id, None)
+        if _touch_reset_gen != gen:
+            return False
+        if pending is not None and touch_id not in _active_touch_ids:
+            _send_touch_dgram(3, touch_id, pending[0], pending[1])
+        if not (_mapped_or_menu_xids(srv) - before_menus):
+            GLib.timeout_add(40, _retry)
+        return False
+
+    GLib.timeout_add(50, _finish)
     return False
 
 
@@ -876,7 +942,7 @@ def _send_touch_dgram(op, touch_id, nx, ny):
 
 
 def _process_pvm_touch(self, proto, packet):
-    global _last_touch_at, _nudge_gen, _touch_suppress_nudge, _menu_coast_timer, _menu_coast_state
+    global _last_touch_at, _nudge_gen, _touch_suppress_nudge, _menu_coast_timer, _menu_coast_state, _touch_reset_gen
     if self.readonly or not _touch_sock:
         return
     ss = self.get_server_source(proto)
@@ -898,11 +964,13 @@ def _process_pvm_touch(self, proto, packet):
     except (IndexError, TypeError, ValueError):
         return
     if op == 4:
+        _touch_reset_gen += 1
         _cancel_all_hold_timers()
         _cancel_menu_coast()
         _active_touch_ids.clear()
         _dismiss_touch_ids.clear()
         _longpress_touch_ids.clear()
+        _longpress_pending_end.clear()
         _menu_touches.clear()
         _last_touch_at = monotonic()
         _send_touch_dgram(4, 0, 0.0, 0.0)
@@ -969,6 +1037,8 @@ def _process_pvm_touch(self, proto, packet):
             return
 
     if op == 1:
+        _touch_reset_gen += 1
+        _flush_longpress_pending_end()
         _active_touch_ids.add(touch_id)
         if len(_active_touch_ids) > 1:
             _cancel_all_hold_timers()
@@ -1000,7 +1070,7 @@ def _process_pvm_touch(self, proto, packet):
                 and not _window_has_native_touch_longpress(win)):
             _cancel_hold_timer(touch_id)
             _hold_timers[touch_id] = GLib.timeout_add(
-                _LONGPRESS_HOLD_MS, _on_touch_longpress, touch_id, ax, ay, nx, ny
+                _LONGPRESS_HOLD_MS, _on_touch_longpress, self, touch_id, ax, ay, nx, ny
             )
     elif op == 2:
         _cancel_hold_timer(touch_id)
@@ -1040,12 +1110,15 @@ def _patch_server_base(mod):
         return caps
 
     def cleanup_protocol(self, protocol):
+        global _touch_reset_gen
         if _touch_sock:
+            _touch_reset_gen += 1
             _cancel_all_hold_timers()
             _cancel_menu_coast()
             _active_touch_ids.clear()
             _dismiss_touch_ids.clear()
             _longpress_touch_ids.clear()
+            _longpress_pending_end.clear()
             _menu_touches.clear()
             _send_touch_dgram(4, 0, 0.0, 0.0)
         return _cleanup_protocol(self, protocol)
