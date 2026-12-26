@@ -239,35 +239,108 @@ class TestTouchController(unittest.TestCase):
 
 
 class TestNativeTouchForwarder(unittest.TestCase):
-    def _make(self, mode="scroll", dpi_scale=1.0):
+    def _make(self, mode="scroll", dpi_scale=1.0, double_click_time=0.5, double_click_dist=16.0):
         clock = FakeClock()
         sent = []
         taps = []
         fwd = NativeTouchForwarder(
             mode=mode,
             dpi_scale=dpi_scale,
+            double_click_time=double_click_time,
+            double_click_dist=double_click_dist,
             send_touch=lambda op, pid, x, y, tap: sent.append((op, pid, x, y, tap)),
             on_touch_tap=lambda t: taps.append(t),
             clock=clock,
         )
         return clock, sent, taps, fwd
 
-    def test_forwards_begin_update_end_realtime_and_marks_tap(self):
+    def test_forwards_tap_suppressing_subslop_updates_and_snaps_end(self):
         clock, sent, taps, fwd = self._make()
         self.assertEqual(fwd.on_pointer_down(7, 100, 200, clock.now), 0)
         clock.advance(0.08)
         self.assertEqual(fwd.on_pointer_update(7, 103, 202, clock.now), 0)
         clock.advance(0.05)
         self.assertEqual(fwd.on_pointer_up(7, 104, 203, clock.now), 0)
+        # Sub-slop op=2 jitter is suppressed and op=3 snaps to initial (100, 200)
         self.assertEqual(
             sent,
             [
                 (1, 7, 100, 200, False),
-                (2, 7, 103, 202, False),
-                (3, 7, 104, 203, True),
+                (3, 7, 100, 200, True),
             ],
         )
         self.assertEqual(len(taps), 1)
+
+    def test_vertical_breakout_zeroes_horizontal_offset_first(self):
+        clock, sent, taps, fwd = self._make(dpi_scale=1.0)
+        fwd.on_pointer_down(1, 200, 400, clock.now)
+        # Sub-slop roll (dx=6, dy=-4) suppressed
+        fwd.on_pointer_update(1, 206, 396, clock.now)
+        # Diagonal-vertical breakout (dx=9, dy=-12 -> |dy| >= 0.75 * |dx|)
+        fwd.on_pointer_update(1, 209, 388, clock.now)
+        # Subsequent update streams exact 1:1 coords
+        fwd.on_pointer_update(1, 212, 360, clock.now)
+        fwd.on_pointer_up(1, 212, 360, clock.now)
+        self.assertEqual(
+            sent,
+            [
+                (1, 1, 200, 400, False),
+                (2, 1, 200, 388, False),
+                (2, 1, 212, 360, False),
+                (3, 1, 212, 360, False),
+            ],
+        )
+        self.assertEqual(taps, [])
+
+        # Horizontal drag streams real (x, y) immediately on breakout
+        clock2, sent2, _taps2, fwd2 = self._make(dpi_scale=1.0)
+        fwd2.on_pointer_down(2, 200, 400, clock2.now)
+        fwd2.on_pointer_update(2, 220, 404, clock2.now)
+        fwd2.on_pointer_up(2, 220, 404, clock2.now)
+        self.assertEqual(
+            sent2,
+            [
+                (1, 2, 200, 400, False),
+                (2, 2, 220, 404, False),
+                (3, 2, 220, 404, False),
+            ],
+        )
+
+    def test_double_tap_snaps_within_window_and_unsnaps_on_drag(self):
+        clock, sent, _taps, fwd = self._make(dpi_scale=1.5, double_click_time=0.5, double_click_dist=16.0)
+        fwd.on_pointer_down(1, 100, 200, clock.now)
+        clock.advance(0.05)
+        fwd.on_pointer_up(1, 102, 201, clock.now)
+        sent.clear()
+
+        # Second tap 20px away (< 24*1.5=36px) snaps to (100, 200)
+        clock.advance(0.20)
+        fwd.on_pointer_down(2, 116, 212, clock.now)
+        clock.advance(0.05)
+        fwd.on_pointer_up(2, 118, 213, clock.now)
+        self.assertEqual(
+            sent,
+            [
+                (1, 2, 100, 200, False),
+                (3, 2, 100, 200, True),
+            ],
+        )
+        sent.clear()
+
+        # Drag starting near previous tap unsnaps to real coords on lift
+        clock.advance(0.15)
+        fwd.on_pointer_down(3, 108, 205, clock.now)
+        clock.advance(0.04)
+        fwd.on_pointer_update(3, 150, 205, clock.now)
+        fwd.on_pointer_up(3, 160, 205, clock.now)
+        self.assertEqual(
+            sent,
+            [
+                (1, 3, 100, 200, False),
+                (2, 3, 150, 205, False),
+                (3, 3, 160, 205, False),
+            ],
+        )
 
     def test_drag_and_long_press_and_multitouch_are_not_taps(self):
         # Drag past slop
@@ -552,6 +625,34 @@ class PopupZOrderAndWorkareaClampTests(unittest.TestCase):
         self.assertEqual(sz4, (958, 540))
         self.assertEqual(pos4, (0, 0))
         self.assertTrue(sz_chg4)
+
+
+class CornerNcHitTestTests(unittest.TestCase):
+    def test_outer_border_widens_bottom_corners(self):
+        fn = pvm_touch.remap_corner_nchittest
+        ext = (100, 80, 1700, 1128)
+        cli = (108, 125, 1692, 1120)
+        # 150% DPI -> border_span = 48px
+        self.assertEqual(fn(pvm_touch.HTRIGHT, 1695, 1100, ext, cli, dpi_scale=1.5, is_touch_context=False), pvm_touch.HTBOTTOMRIGHT)
+        self.assertEqual(fn(pvm_touch.HTBOTTOM, 1665, 1124, ext, cli, dpi_scale=1.5, is_touch_context=False), pvm_touch.HTBOTTOMRIGHT)
+        self.assertEqual(fn(pvm_touch.HTLEFT, 104, 1100, ext, cli, dpi_scale=1.5, is_touch_context=False), pvm_touch.HTBOTTOMLEFT)
+        self.assertEqual(fn(pvm_touch.HTBOTTOM, 130, 1124, ext, cli, dpi_scale=1.5, is_touch_context=False), pvm_touch.HTBOTTOMLEFT)
+        # Higher along right edge stays single-axis HTRIGHT
+        self.assertEqual(fn(pvm_touch.HTRIGHT, 1695, 900, ext, cli, dpi_scale=1.5, is_touch_context=False), pvm_touch.HTRIGHT)
+
+    def test_inner_client_triangle_only_in_touch_context(self):
+        fn = pvm_touch.remap_corner_nchittest
+        ext = (100, 80, 1700, 1128)
+        cli = (108, 125, 1692, 1120)
+        # At 150% DPI: grip = 30px, diag = 39px
+        # Near bottom-right inside client area: dx=10, dy=10 (sum=20 <= 39)
+        self.assertEqual(fn(pvm_touch.HTCLIENT, 1682, 1110, ext, cli, dpi_scale=1.5, is_touch_context=True), pvm_touch.HTBOTTOMRIGHT)
+        self.assertEqual(fn(pvm_touch.HTCLIENT, 1682, 1110, ext, cli, dpi_scale=1.5, is_touch_context=False), pvm_touch.HTCLIENT)
+        # Near bottom-left inside client area: dx=8, dy=12 (sum=20 <= 39)
+        self.assertEqual(fn(pvm_touch.HTCLIENT, 116, 1108, ext, cli, dpi_scale=1.5, is_touch_context=True), pvm_touch.HTBOTTOMLEFT)
+        # Outside triangle stays HTCLIENT even in touch context
+        self.assertEqual(fn(pvm_touch.HTCLIENT, 1665, 1095, ext, cli, dpi_scale=1.5, is_touch_context=True), pvm_touch.HTCLIENT)
+        self.assertEqual(fn(pvm_touch.HTCLIENT, 900, 600, ext, cli, dpi_scale=1.5, is_touch_context=True), pvm_touch.HTCLIENT)
 
 
 if __name__ == "__main__":

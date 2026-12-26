@@ -37,6 +37,8 @@ static struct {
     void (*InitValuatorAxisStruct)(void *dev, int axnum, Atom label, int minval, int maxval,
                                    int resolution, int min_res, int max_res, int mode);
     int (*InitTouchClassDeviceStruct)(void *dev, unsigned int max_touches, unsigned int mode, unsigned int num_axes);
+    int (*SetScrollValuator)(void *dev, int axnum, int type, double increment, int flags);
+    void (*QueuePointerEvents)(void *dev, int type, int buttons, int flags, const ValuatorMask *mask);
     ValuatorMask *(*valuator_mask_new)(int num_valuators);
     void (*valuator_mask_zero)(ValuatorMask *mask);
     void (*valuator_mask_set_double)(ValuatorMask *mask, int valuator, double data);
@@ -52,7 +54,11 @@ static struct {
 } fn;
 
 #define DEVICE_INIT 0
+#define Relative 0
 #define Absolute 1
+#define POINTER_RELATIVE (1 << 1)
+#define SCROLL_TYPE_VERTICAL 8
+#define SCROLL_TYPE_HORIZONTAL 9
 #define XIDirectTouch 1
 #define MotionNotify_Ev 6
 #define EnterNotify_Ev 7
@@ -80,11 +86,11 @@ struct XaceReceiveAccessRec {
 };
 
 struct TouchPacket {
-    uint8_t op;      /* 1=begin, 2=update, 3=end, 4=reset all active */
+    uint8_t op;      /* 1=begin, 2=update, 3=end, 4=reset all active, 5=smooth scroll delta (nx, ny) */
     uint8_t pad[3];
     uint32_t touch_id;
-    double nx;       /* normalized [0.0, 1.0) across live X screen width */
-    double ny;       /* normalized [0.0, 1.0) across live X screen height */
+    double nx;       /* normalized [0.0, 1.0) across live X screen width, or horiz scroll delta for op=5 */
+    double ny;       /* normalized [0.0, 1.0) across live X screen height, or vert scroll delta for op=5 */
 };
 
 struct ActiveTouch {
@@ -99,6 +105,8 @@ static int g_init_done = 0;
 static int g_can_sync_dims = 0;
 static void *g_dev = NULL;
 static ValuatorMask *g_mask = NULL;
+static void *g_scroll_dev = NULL;
+static ValuatorMask *g_scroll_mask = NULL;
 static struct ActiveTouch g_active[MAX_ACTIVE_TOUCHES];
 static int g_active_count = 0;
 static uint16_t g_touch_dev_id = 0;
@@ -241,6 +249,41 @@ static void queue_touch(int xi_type, uint32_t id, double vx, double vy) {
     fn.QueueTouchEvents(g_dev, xi_type, id, 0, g_mask);
 }
 
+static int scroll_dev_proc(void *dev, int what) {
+    if (what == DEVICE_INIT) {
+        uint8_t map[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+        Atom btn_labels[7] = {
+            fn.MakeAtom("Button Left", 11, 1),
+            fn.MakeAtom("Button Middle", 13, 1),
+            fn.MakeAtom("Button Right", 12, 1),
+            fn.MakeAtom("Button Wheel Up", 15, 1),
+            fn.MakeAtom("Button Wheel Down", 17, 1),
+            fn.MakeAtom("Button Horiz Wheel Left", 23, 1),
+            fn.MakeAtom("Button Horiz Wheel Right", 24, 1),
+        };
+        Atom axes_labels[4] = {
+            fn.MakeAtom("Rel X", 5, 1),
+            fn.MakeAtom("Rel Y", 5, 1),
+            fn.MakeAtom("Rel Horiz Scroll", 16, 1),
+            fn.MakeAtom("Rel Vert Scroll", 15, 1),
+        };
+        if (!fn.InitPointerDeviceStruct(dev, map, 7, btn_labels, fn.NoopDDA, 256, 4, axes_labels)) {
+            return 1;
+        }
+        fn.InitValuatorAxisStruct(dev, 0, axes_labels[0], -1, -1, 0, 0, 0, Relative);
+        fn.InitValuatorAxisStruct(dev, 1, axes_labels[1], -1, -1, 0, 0, 0, Relative);
+        fn.InitValuatorAxisStruct(dev, 2, axes_labels[2], -1, -1, 0, 0, 0, Relative);
+        fn.InitValuatorAxisStruct(dev, 3, axes_labels[3], -1, -1, 0, 0, 0, Relative);
+        if (!fn.SetScrollValuator(dev, 2, SCROLL_TYPE_HORIZONTAL, 120.0, 0)) {
+            return 1;
+        }
+        if (!fn.SetScrollValuator(dev, 3, SCROLL_TYPE_VERTICAL, 120.0, 0)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int touch_dev_proc(void *dev, int what) {
     if (what == DEVICE_INIT) {
         uint8_t map[4] = {0, 1, 2, 3};
@@ -344,12 +387,27 @@ static void on_sock_ready(int fd, int ready, void *data) {
     }
     sync_desktop_dimensions();
     struct TouchPacket pkt;
-    int processed = 0;
+    int touch_processed = 0;
+    int scroll_processed = 0;
     while (recv(fd, &pkt, sizeof(pkt), MSG_DONTWAIT) == (ssize_t)sizeof(pkt)) {
+        if (pkt.op == 5) {
+            if (g_scroll_dev && g_scroll_mask && fn.QueuePointerEvents) {
+                fn.valuator_mask_zero(g_scroll_mask);
+                if (pkt.nx != 0.0) {
+                    fn.valuator_mask_set_double(g_scroll_mask, 2, pkt.nx);
+                }
+                if (pkt.ny != 0.0) {
+                    fn.valuator_mask_set_double(g_scroll_mask, 3, pkt.ny);
+                }
+                fn.QueuePointerEvents(g_scroll_dev, MotionNotify_Ev, 0, POINTER_RELATIVE, g_scroll_mask);
+                scroll_processed = 1;
+            }
+            continue;
+        }
         if (pkt.op == 4) {
             for (int i = 0; i < g_active_count; i++) {
                 queue_touch(XI_TouchEnd, g_active[i].id, g_active[i].vx, g_active[i].vy);
-                processed = 1;
+                touch_processed = 1;
             }
             g_active_count = 0;
             continue;
@@ -362,34 +420,38 @@ static void on_sock_ready(int fd, int ready, void *data) {
                 g_active[idx].vx = vx;
                 g_active[idx].vy = vy;
                 queue_touch(XI_TouchUpdate, pkt.touch_id, vx, vy);
-                processed = 1;
+                touch_processed = 1;
             } else if (g_active_count < MAX_ACTIVE_TOUCHES) {
                 g_active[g_active_count].id = pkt.touch_id;
                 g_active[g_active_count].vx = vx;
                 g_active[g_active_count].vy = vy;
                 g_active_count++;
                 queue_touch(XI_TouchBegin, pkt.touch_id, vx, vy);
-                processed = 1;
+                touch_processed = 1;
             }
         } else if (pkt.op == 2) {
             if (idx >= 0) {
                 g_active[idx].vx = vx;
                 g_active[idx].vy = vy;
                 queue_touch(XI_TouchUpdate, pkt.touch_id, vx, vy);
-                processed = 1;
+                touch_processed = 1;
             }
         } else if (pkt.op == 3) {
             if (idx >= 0) {
                 g_active[idx] = g_active[--g_active_count];
                 queue_touch(XI_TouchEnd, pkt.touch_id, vx, vy);
-                processed = 1;
+                touch_processed = 1;
             }
         }
     }
-    if (processed) {
+    if (touch_processed) {
         g_in_touch_dispatch = 1;
         fn.mieqProcessInputEvents();
         g_in_touch_dispatch = 0;
+    } else if (scroll_processed) {
+        /* Flush smooth-scroll events outside g_in_touch_dispatch so core/legacy
+         * scroll delivery is never suppressed by on_xace_receive. */
+        fn.mieqProcessInputEvents();
     }
 }
 
@@ -420,6 +482,8 @@ __attribute__((constructor)) static void pvm_xinput_ctor(void) {
     LOAD_SYM(SetNotifyFd);
     LOAD_SYM(NoopDDA);
     /* Optional: absent in non-Xorg binaries or unexpected builds. */
+    fn.SetScrollValuator = dlsym(RTLD_DEFAULT, "SetScrollValuator");
+    fn.QueuePointerEvents = dlsym(RTLD_DEFAULT, "QueuePointerEvents");
     fn.screenInfo = (uint8_t *)dlsym(RTLD_DEFAULT, "screenInfo");
     fn.AddCallback = dlsym(RTLD_DEFAULT, "AddCallback");
     fn.XaceHooks = (void **)dlsym(RTLD_DEFAULT, "XaceHooks");
@@ -478,6 +542,19 @@ static void pvm_xinput_setup(void) {
     }
     g_mask = mask;
     g_dev = dev;
+    if (fn.SetScrollValuator && fn.QueuePointerEvents) {
+        void *sdev = fn.AddInputDevice(*fn.serverClient, scroll_dev_proc, 1);
+        if (sdev) {
+            fn.AssignTypeAndName(sdev, fn.MakeAtom("MOUSE", 5, 1), "PVM Smooth Scroll");
+            if (fn.ActivateDevice(sdev, 1) == 0 && fn.EnableDevice(sdev, 1)) {
+                ValuatorMask *smask = fn.valuator_mask_new(4);
+                if (smask) {
+                    g_scroll_mask = smask;
+                    g_scroll_dev = sdev;
+                }
+            }
+        }
+    }
     if (fn.screenInfo) {
         int32_t bx = 0, by = 0, bw = 0, bh = 0;
         if (compute_desktop_bounds(fn.screenInfo, &bx, &by, &bw, &bh)) {

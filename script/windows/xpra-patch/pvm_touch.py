@@ -35,6 +35,45 @@ SWP_NOZORDER = 0x0004
 SWP_NOACTIVATE = 0x0010
 SWP_NOOWNERZORDER = 0x0200
 
+HTCLIENT = 1
+HTLEFT = 10
+HTRIGHT = 11
+HTBOTTOM = 15
+HTBOTTOMLEFT = 16
+HTBOTTOMRIGHT = 17
+
+
+def remap_corner_nchittest(orig_ht, sx, sy, ext_rect, client_rect, dpi_scale=1.0, is_touch_context=False):
+    """Widen bottom-right and bottom-left 2D resize hit zones for touch input.
+
+    Along outer non-client borders, widen the diagonal corner span so finger
+    drags near a corner trigger HTBOTTOMRIGHT/HTBOTTOMLEFT instead of single-axis
+    HTRIGHT/HTLEFT/HTBOTTOM. When in touch/tablet context and a window sits flush
+    against the taskbar, also map a small diagonal triangle inside the bottom
+    client corners so 2D touch resize stays reachable.
+    """
+    sc = max(0.5, float(dpi_scale or 1.0))
+    border_span = max(16, int(round(32.0 * sc)))
+    if ext_rect and len(ext_rect) >= 4:
+        el, _et, er, eb = (int(v) for v in ext_rect[:4])
+        if orig_ht in (HTRIGHT, HTBOTTOM) and sx >= (er - border_span) and sy >= (eb - border_span):
+            return HTBOTTOMRIGHT
+        if orig_ht in (HTLEFT, HTBOTTOM) and sx <= (el + border_span) and sy >= (eb - border_span):
+            return HTBOTTOMLEFT
+    if is_touch_context and orig_ht == HTCLIENT and client_rect and len(client_rect) >= 4:
+        cl, ct, cr, cb = (int(v) for v in client_rect[:4])
+        if cr > cl and cb > ct:
+            grip = max(12, int(round(20.0 * sc)))
+            diag = max(16, int(round(26.0 * sc)))
+            dx_r = cr - sx
+            dy_b = cb - sy
+            if 0 <= dx_r <= grip and 0 <= dy_b <= grip and (dx_r + dy_b) <= diag:
+                return HTBOTTOMRIGHT
+            dx_l = sx - cl
+            if 0 <= dx_l <= grip and 0 <= dy_b <= grip and (dx_l + dy_b) <= diag:
+                return HTBOTTOMLEFT
+    return orig_ht
+
 
 def _normalize_insert_after(val):
     if val is None:
@@ -284,21 +323,27 @@ class NativeTouchForwarder:
         self,
         mode="scroll",
         dpi_scale=1.0,
+        double_click_time=0.5,
+        double_click_dist=16.0,
         send_touch=None,
         on_touch_tap=None,
         clock=monotonic,
     ):
         self.mode = _normalize_mode(mode)
         self.dpi_scale = max(0.5, float(dpi_scale or 1.0))
+        self.double_click_time = max(0.1, float(double_click_time or 0.5))
+        self.double_click_dist = max(8.0, float(double_click_dist or 16.0))
         self._send_touch = send_touch or (lambda _op, _pid, _x, _y, _tap: None)
         self._on_touch_tap = on_touch_tap or (lambda _t: None)
         self._clock = clock
-        self._active = {}  # pid -> [x0, y0, t0, moved, last_x, last_y]
+        self._active = {}  # pid -> [x0, y0, t0, moved, last_x, last_y, tap_x, tap_y]
+        self._last_tap = None  # (time_s, x, y)
 
     def _slop(self):
         return 10.0 * self.dpi_scale
 
     def reset(self):
+        self._last_tap = None
         if self._active:
             self._active.clear()
             self._send_touch(4, 0, 0.0, 0.0, False)
@@ -322,11 +367,18 @@ class NativeTouchForwarder:
             return 0
         if now_s is None:
             now_s = self._clock()
+        tap_x, tap_y = x, y
         if self._active:
+            self._last_tap = None
             for st in self._active.values():
                 st[3] = True
-        self._active[pid] = [x, y, now_s, len(self._active) > 0, x, y]
-        self._send_touch(1, pid, x, y, False)
+        elif self._last_tap is not None:
+            lt, lx, ly = self._last_tap
+            snap_dist = max(24.0 * self.dpi_scale, self.double_click_dist)
+            if (now_s - lt) <= self.double_click_time and math.hypot(x - lx, y - ly) <= snap_dist:
+                tap_x, tap_y = lx, ly
+        self._active[pid] = [x, y, now_s, len(self._active) > 0, x, y, tap_x, tap_y]
+        self._send_touch(1, pid, tap_x, tap_y, False)
         return 0
 
     def on_pointer_update(self, pid, x, y, now_s=None):
@@ -339,8 +391,19 @@ class NativeTouchForwarder:
             return 0
         st[4] = x
         st[5] = y
-        if not st[3] and math.hypot(x - st[0], y - st[1]) > self._slop():
+        if not st[3]:
+            # Suppress sub-slop XI_TouchUpdate jitter so GTK3 tabs (e.g. gedit)
+            # do not cancel clicks or start drag-and-drop on finger roll.
+            if math.hypot(x - st[0], y - st[1]) <= self._slop():
+                return 0
             st[3] = True
+            self._last_tap = None
+            # For vertical/diagonal-vertical drags, zero the horizontal offset
+            # on the breakout update so GTKScrolledWindow claims vertical
+            # scrolling before GTKTextView claims horizontal drag-selection.
+            if abs(y - st[1]) >= abs(x - st[0]) * 0.75:
+                self._send_touch(2, pid, st[6], y, False)
+                return 0
         self._send_touch(2, pid, x, y, False)
         return 0
 
@@ -358,9 +421,13 @@ class NativeTouchForwarder:
         if not st[3] and math.hypot(x - st[0], y - st[1]) > self._slop():
             st[3] = True
         is_tap = (not st[3]) and ((now_s - st[2]) <= self.TAP_MAX_S)
+        end_x, end_y = (x, y) if st[3] else (st[6], st[7])
         if is_tap:
+            self._last_tap = (now_s, st[6], st[7])
             self._on_touch_tap(now_s)
-        self._send_touch(3, pid, x, y, is_tap)
+        else:
+            self._last_tap = None
+        self._send_touch(3, pid, end_x, end_y, is_tap)
         return 0
 
     def on_capture_changed(self, pid=None, now_s=None):
@@ -834,6 +901,7 @@ if sys.platform == "win32":
     _WM_SETFOCUS = 0x0007
     _WM_SETTINGCHANGE = 0x001A
     _WM_WINDOWPOSCHANGING = 0x0046
+    _WM_NCHITTEST = 0x0084
     _WM_DISPLAYCHANGE = 0x007E
     _WM_DPICHANGED = 0x02E0
     _PT_TOUCH = 2
@@ -990,6 +1058,14 @@ if sys.platform == "win32":
     _user32.EnumWindows.restype = wintypes.BOOL
     _user32.GetMessageExtraInfo.argtypes = []
     _user32.GetMessageExtraInfo.restype = ctypes.c_size_t
+    _user32.CallWindowProcW.argtypes = [
+        ctypes.c_void_p,
+        wintypes.HWND,
+        wintypes.UINT,
+        wintypes.WPARAM,
+        wintypes.LPARAM,
+    ]
+    _user32.CallWindowProcW.restype = ctypes.c_ssize_t
     if hasattr(_user32, "GetWindowLongPtrW"):
         _get_window_long_ptr = _user32.GetWindowLongPtrW
         _set_window_long_ptr = _user32.SetWindowLongPtrW
@@ -1861,16 +1937,18 @@ if sys.platform == "win32":
             pkt = ["pvm-touch", int(op), int(pid), int(_wid()), sx100, sy100, 1 if is_tap else 0]
             send_touch_packet(c, pkt)
 
+        dbl_s = (_user32.GetDoubleClickTime() or 500) / 1000.0
+        dbl_px = max(_user32.GetSystemMetrics(_SM_CXDOUBLECLK), _user32.GetSystemMetrics(_SM_CYDOUBLECLK), 16)
         native = NativeTouchForwarder(
             mode=mode,
             dpi_scale=_window_dpi_scale(hwnd),
+            double_click_time=dbl_s,
+            double_click_dist=dbl_px,
             send_touch=_send_touch,
             on_touch_tap=_on_touch_tap,
         )
         window._pvm_touch_native = native
 
-        dbl_s = (_user32.GetDoubleClickTime() or 500) / 1000.0
-        dbl_px = max(_user32.GetSystemMetrics(_SM_CXDOUBLECLK), _user32.GetSystemMetrics(_SM_CYDOUBLECLK), 16)
         ctl = TouchController(
             mode=mode,
             dpi_scale=_window_dpi_scale(hwnd),
@@ -1952,6 +2030,44 @@ if sys.platform == "win32":
                     c._pvm_last_normal_win = window
             return None
 
+        def _on_wm_nchittest(h, msg, wparam, lparam):
+            if mode == "off" or _is_or_window(window) or not _is_client_window_clampable(window):
+                return None
+            if hasattr(window, "get_decorated"):
+                try:
+                    if not window.get_decorated():
+                        return None
+                except Exception:
+                    return None
+            oldwp = getattr(hooks, "_oldwndproc", None)
+            if not oldwp:
+                return None
+            orig_ht = int(_user32.CallWindowProcW(oldwp, h, msg, wparam, lparam))
+            if orig_ht not in (HTCLIENT, HTLEFT, HTRIGHT, HTBOTTOM):
+                return orig_ht
+            sx = ctypes.c_int16(lparam & 0xFFFF).value
+            sy = ctypes.c_int16((lparam >> 16) & 0xFFFF).value
+            ext = wintypes.RECT()
+            if _dwmapi.DwmGetWindowAttribute(h, _DWMWA_EXTENDED_FRAME_BOUNDS, ctypes.byref(ext), ctypes.sizeof(ext)) != 0:
+                if not _user32.GetWindowRect(h, ctypes.byref(ext)):
+                    return orig_ht
+            ext_rect = (ext.left, ext.top, ext.right, ext.bottom)
+            cli = wintypes.RECT()
+            pt = wintypes.POINT(0, 0)
+            client_rect = None
+            if _user32.GetClientRect(h, ctypes.byref(cli)) and _user32.ClientToScreen(h, ctypes.byref(pt)):
+                client_rect = (pt.x, pt.y, pt.x + cli.right, pt.y + cli.bottom)
+            extra = int(_user32.GetMessageExtraInfo()) & 0xFFFFFFFF
+            is_touch_ctx = (
+                (extra & TOUCH_EXTRA_MASK) == TOUCH_EXTRA_SIG
+                or _user32.GetSystemMetrics(_SM_CONVERTIBLESLATEMODE) == 0
+                or bool(_active_native_touches)
+                or (_last_native_touch_time > 0.0 and (monotonic() - _last_native_touch_time) < 1.0)
+            )
+            return remap_corner_nchittest(
+                orig_ht, sx, sy, ext_rect, client_rect, _window_dpi_scale(h), is_touch_ctx
+            )
+
         for msg in (_WM_POINTERDOWN, _WM_POINTERUPDATE, _WM_POINTERUP, _WM_POINTERCAPTURECHANGED):
             _chain_window_hook(hooks, msg, _on_wm_pointer)
         for msg in (WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP):
@@ -1959,6 +2075,8 @@ if sys.platform == "win32":
         for msg in (_WM_DISPLAYCHANGE, _WM_DPICHANGED, _WM_SETTINGCHANGE):
             _chain_window_hook(hooks, msg, _on_wm_display_or_dpi)
         _chain_window_hook(hooks, _WM_SETFOCUS, _on_wm_setfocus)
+        if not _is_or_window(window):
+            _chain_window_hook(hooks, _WM_NCHITTEST, _on_wm_nchittest)
 
         if _is_or_window(window):
             ex = int(_get_window_long_ptr(hwnd, _GWL_EXSTYLE))

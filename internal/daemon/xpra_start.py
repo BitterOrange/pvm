@@ -308,6 +308,8 @@ _NUDGE_DELAYS = (50, 300, 1000)
 # the keycode pressed and until when the engine eats it
 _nudge = None
 _nudge_gen = 0
+_nudge_eaten = False
+_nudge_pending_check = False
 _touch_suppress_nudge = False
 
 
@@ -325,7 +327,8 @@ def _send_ime(bump=False):
         return
     if bump:
         _ime_seq += 1
-    state = (bool(_focused is not None), _ime_seq)
+    editable = bool(_focused is not None and getattr(_focused, "has_caret", False))
+    state = (editable, _ime_seq)
     if _ime_sent.get(wid) == state:
         return
     _ime_sent[wid] = state
@@ -337,6 +340,10 @@ def _send_ime(bump=False):
 
 
 def _confirm_ime_after_click():
+    global _nudge_pending_check
+    if _nudge_pending_check and not _nudge_eaten and _focused is not None:
+        _focused.has_caret = False
+    _nudge_pending_check = False
     _send_ime(bump=True)
     return False
 
@@ -377,7 +384,7 @@ def _schedule_nudge():
 
 
 def _press_nudge(gen):
-    global _nudge
+    global _nudge, _nudge_eaten, _nudge_pending_check
     srv = _server
     if _touch_suppress_nudge or gen != _nudge_gen or srv is None or _focused is None:
         return False
@@ -393,6 +400,8 @@ def _press_nudge(gen):
                 break
     if keycode:
         _nudge = (keycode, monotonic() + 0.5)
+        _nudge_eaten = False
+        _nudge_pending_check = True
         srv.fake_key(keycode, True)
         srv.fake_key(keycode, False)
     return False
@@ -433,12 +442,17 @@ def _start_engine(tries=[0]):
         __gtype_name__ = "PvmEngine"
 
         def do_process_key_event(self, keyval, keycode, state):
+            global _nudge_eaten
             # ibus counts keycodes from 8 lower than X
-            return bool(_nudge) and keycode + 8 == _nudge[0] and monotonic() < _nudge[1]
+            if bool(_nudge) and keycode + 8 == _nudge[0] and monotonic() < _nudge[1]:
+                _nudge_eaten = True
+                return True
+            return False
 
         def do_focus_in(self):
             global _focused, _caret
             _focused = self
+            self.has_caret = False
             _send_ime()
             # the cursor it reported while another context had the focus
             if getattr(self, "caret", None):
@@ -452,14 +466,29 @@ def _start_engine(tries=[0]):
 
         def do_focus_out(self):
             global _focused
+            self.has_caret = False
             if _focused is self:
                 _focused = None
+                _send_ime()
+
+        def do_disable(self):
+            self.has_caret = False
+            if _focused is self:
+                _send_ime()
+
+        def do_reset(self):
+            self.has_caret = False
+            if _focused is self:
                 _send_ime()
 
         def do_set_cursor_location(self, x, y, w, h):
             global _caret
             if w < 0 or h <= 0:
+                self.has_caret = False
+                if _focused is self:
+                    _send_ime()
                 return
+            self.has_caret = True
             self.caret = (x, y, w, h)
             if _focused is self:
                 _caret = self.caret
@@ -521,13 +550,208 @@ from xpra.server.subsystem.pointer import PointerServer  # noqa: E402
 _button_action = PointerServer.do_process_button_action
 _process_mouse_common = PointerServer.process_mouse_common
 
+import math  # noqa: E402
+
 _touch_sock = os.environ.pop("PVM_TOUCH_SOCK", "")
 _touch_dgram = None
 _active_touch_ids = set()
 _dismiss_touch_ids = set()
+_longpress_touch_ids = set()
+_hold_timers = {}
+_menu_touches = {}
+_menu_coast_timer = 0
+_menu_coast_state = None
 _last_touch_at = 0.0
 _in_button_action = False
 _NON_MENU_OR_TYPES = frozenset(("TOOLTIP", "NOTIFICATION", "SPLASH", "DND"))
+_NATIVE_TOUCH_LONGPRESS_CLASSES = ("firefox", "chromium", "google-chrome", "microsoft-edge")
+_SCROLL_UNITS_PER_PX = 120.0 / 56.0
+_LONGPRESS_HOLD_MS = 550
+_MENU_COAST_INTERVAL_MS = 16
+_MENU_COAST_TAU_S = 0.30
+_MENU_FLICK_MIN_VEL = 220.0
+_MENU_FLICK_STOP_VEL = 35.0
+_MENU_FLICK_PAUSE_RESET_S = 0.065
+_xtest_lib = []
+
+
+def _xtest():
+    if not _xtest_lib:
+        try:
+            lib = ctypes.CDLL(ctypes.util.find_library("Xtst") or "libXtst.so.6")
+            lib.XTestFakeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ulong]
+            lib.XTestFakeButtonEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
+            _xtest_lib.append(lib)
+        except Exception:
+            _xtest_lib.append(None)
+    return _xtest_lib[0]
+
+
+def _xtest_warp(ax, ay):
+    lib = _xtest()
+    if lib is None:
+        return False
+    try:
+        mons = _monitors()
+        lib.XTestFakeMotionEvent(mons.display, -1, int(round(ax)), int(round(ay)), 0)
+        mons.x11.XFlush(mons.display)
+        return True
+    except Exception:
+        return False
+
+
+def _xtest_right_click(ax, ay):
+    lib = _xtest()
+    if lib is None:
+        return False
+    try:
+        mons = _monitors()
+        lib.XTestFakeMotionEvent(mons.display, -1, int(round(ax)), int(round(ay)), 0)
+        lib.XTestFakeButtonEvent(mons.display, 3, 1, 0)
+        lib.XTestFakeButtonEvent(mons.display, 3, 0, 0)
+        mons.x11.XFlush(mons.display)
+        return True
+    except Exception:
+        return False
+
+
+def _window_has_native_touch_longpress(win):
+    if win is None:
+        return False
+    cached = getattr(win, "_pvm_native_lp", None)
+    if cached is not None:
+        return cached
+    native_lp = False
+    try:
+        cinst = win.get_property("class-instance") or ()
+        joined = " ".join(str(x).lower() for x in cinst)
+        if any(tok in joined for tok in _NATIVE_TOUCH_LONGPRESS_CLASSES):
+            native_lp = True
+    except Exception:
+        pass
+    if not native_lp:
+        try:
+            pid = int(win.get_property("pid") or 0)
+            if pid > 0:
+                exe = os.readlink(f"/proc/{pid}/exe")
+                if os.path.exists(os.path.join(os.path.dirname(exe), "v8_context_snapshot.bin")):
+                    native_lp = True
+        except Exception:
+            pass
+    try:
+        win._pvm_native_lp = native_lp
+    except Exception:
+        pass
+    return native_lp
+
+
+def _cancel_hold_timer(touch_id):
+    tid = _hold_timers.pop(touch_id, 0)
+    if tid:
+        try:
+            GLib.source_remove(tid)
+        except Exception:
+            pass
+
+
+def _cancel_all_hold_timers():
+    for touch_id in list(_hold_timers.keys()):
+        _cancel_hold_timer(touch_id)
+
+
+def _cancel_menu_coast():
+    global _menu_coast_timer, _menu_coast_state
+    was = bool(_menu_coast_timer)
+    if _menu_coast_timer:
+        tid, _menu_coast_timer = _menu_coast_timer, 0
+        try:
+            GLib.source_remove(tid)
+        except Exception:
+            pass
+    _menu_coast_state = None
+    return was
+
+
+def _tick_menu_coast():
+    global _menu_coast_timer, _menu_coast_state
+    st = _menu_coast_state
+    if not _menu_coast_timer or st is None:
+        _menu_coast_timer = 0
+        _menu_coast_state = None
+        return False
+    menu_xid, vx, vy, last_t = st
+    try:
+        from xpra.x11.bindings.window import X11WindowBindings
+        from xpra.x11.error import xswallow
+        mapped = False
+        with xswallow:
+            mapped = bool(X11WindowBindings().is_mapped(menu_xid))
+        if not mapped:
+            _menu_coast_timer = 0
+            _menu_coast_state = None
+            return False
+    except Exception:
+        _menu_coast_timer = 0
+        _menu_coast_state = None
+        return False
+    now = monotonic()
+    dt = max(0.0, min(0.05, now - last_t))
+    if dt <= 0.0:
+        return True
+    decay = math.exp(-dt / _MENU_COAST_TAU_S)
+    vx *= decay
+    vy *= decay
+    if math.hypot(vx, vy) < _MENU_FLICK_STOP_VEL:
+        _menu_coast_timer = 0
+        _menu_coast_state = None
+        return False
+    _send_touch_dgram(5, 0, -vx * dt * _SCROLL_UNITS_PER_PX, -vy * dt * _SCROLL_UNITS_PER_PX)
+    st[1] = vx
+    st[2] = vy
+    st[3] = now
+    return True
+
+
+def _find_open_or_menu_at(srv, ax, ay):
+    try:
+        from xpra.x11.bindings.window import X11WindowBindings
+        from xpra.x11.error import xswallow
+    except Exception:
+        return 0
+    found = 0
+    with xswallow:
+        x11w = X11WindowBindings()
+        for w in list(getattr(srv, "_id_to_window", {}).values()):
+            if w is None or not hasattr(w, "is_OR") or not w.is_OR():
+                continue
+            if getattr(w, "_pvm_pass_input", False) or _is_input_passthrough(w):
+                continue
+            wtypes = set(w.get_property("window-type") or ())
+            if wtypes & _NON_MENU_OR_TYPES:
+                continue
+            xid = int(getattr(w, "xid", 0) or 0)
+            if not xid or not x11w.is_mapped(xid):
+                continue
+            geom = w.get_property("geometry")
+            if not geom or len(geom) < 4:
+                continue
+            gx, gy, gw, gh = int(geom[0]), int(geom[1]), int(geom[2]), int(geom[3])
+            if gw <= 1 or gh <= 1:
+                continue
+            if gx <= ax < gx + gw and gy <= ay < gy + gh:
+                found = xid
+    return found
+
+
+def _on_touch_longpress(touch_id, ax, ay, nx, ny):
+    _hold_timers.pop(touch_id, None)
+    if touch_id not in _active_touch_ids or len(_active_touch_ids) != 1:
+        return False
+    _active_touch_ids.discard(touch_id)
+    _longpress_touch_ids.add(touch_id)
+    _send_touch_dgram(3, touch_id, nx, ny)
+    _xtest_right_click(ax, ay)
+    return False
 
 
 class _XCrossingEvent(ctypes.Structure):
@@ -622,7 +846,7 @@ def do_process_button_action(self, proto, device_id, wid, button, pressed, point
     if button == 1 and not pressed:
         _touch_suppress_nudge = False
         _schedule_nudge()
-        GLib.timeout_add(75, _confirm_ime_after_click)
+        GLib.timeout_add(110, _confirm_ime_after_click)
     return r
 
 
@@ -655,7 +879,7 @@ def _send_touch_dgram(op, touch_id, nx, ny):
 
 
 def _process_pvm_touch(self, proto, packet):
-    global _last_touch_at, _nudge_gen, _touch_suppress_nudge
+    global _last_touch_at, _nudge_gen, _touch_suppress_nudge, _menu_coast_timer, _menu_coast_state
     if self.readonly or not _touch_sock:
         return
     ss = self.get_server_source(proto)
@@ -677,8 +901,12 @@ def _process_pvm_touch(self, proto, packet):
     except (IndexError, TypeError, ValueError):
         return
     if op == 4:
+        _cancel_all_hold_timers()
+        _cancel_menu_coast()
         _active_touch_ids.clear()
         _dismiss_touch_ids.clear()
+        _longpress_touch_ids.clear()
+        _menu_touches.clear()
         _last_touch_at = monotonic()
         _send_touch_dgram(4, 0, 0.0, 0.0)
         return
@@ -688,10 +916,11 @@ def _process_pvm_touch(self, proto, packet):
             _dismiss_touch_ids.discard(touch_id)
             _active_touch_ids.discard(touch_id)
         return
-    if op in (1, 2):
-        _active_touch_ids.add(touch_id)
-    elif op == 3:
-        _active_touch_ids.discard(touch_id)
+    if touch_id in _longpress_touch_ids:
+        if op == 3:
+            _longpress_touch_ids.discard(touch_id)
+            _active_touch_ids.discard(touch_id)
+        return
     rx = sx_100 / 100.0
     ry = sy_100 / 100.0
     try:
@@ -699,15 +928,68 @@ def _process_pvm_touch(self, proto, packet):
         ax, ay = float(adj[0]), float(adj[1])
     except Exception:
         ax, ay = rx, ry
+    try:
+        sw, sh = self.get_display_size()
+    except Exception:
+        return
+    nx = min(max(ax / max(1.0, float(sw)), 0.0), 0.99999)
+    ny = min(max(ay / max(1.0, float(sh)), 0.0), 0.99999)
+
+    if touch_id in _menu_touches:
+        st = _menu_touches[touch_id]
+        if op == 2:
+            now = monotonic()
+            if not st[6]:
+                st[6] = True
+                _xtest_warp(st[1], st[2])
+            dx = ax - st[3]
+            dy = ay - st[4]
+            dt = max(0.001, min(0.1, now - st[5]))
+            inst_vx = dx / dt
+            inst_vy = dy / dt
+            if st[7] == 0.0 and st[8] == 0.0:
+                st[7], st[8] = inst_vx, inst_vy
+            else:
+                st[7] = 0.6 * st[7] + 0.4 * inst_vx
+                st[8] = 0.6 * st[8] + 0.4 * inst_vy
+            st[3], st[4], st[5] = ax, ay, now
+            _send_touch_dgram(5, 0, -dx * _SCROLL_UNITS_PER_PX, -dy * _SCROLL_UNITS_PER_PX)
+            return
+        if op == 3:
+            _menu_touches.pop(touch_id, None)
+            _active_touch_ids.discard(touch_id)
+            if st[6]:
+                now = monotonic()
+                if (now - st[5]) <= _MENU_FLICK_PAUSE_RESET_S and math.hypot(st[7], st[8]) >= _MENU_FLICK_MIN_VEL:
+                    _cancel_menu_coast()
+                    _menu_coast_state = [st[0], st[7], st[8], now]
+                    _menu_coast_timer = GLib.timeout_add(_MENU_COAST_INTERVAL_MS, _tick_menu_coast)
+            elif not st[9]:
+                nx0 = min(max(st[1] / max(1.0, float(sw)), 0.0), 0.99999)
+                ny0 = min(max(st[2] / max(1.0, float(sh)), 0.0), 0.99999)
+                _send_touch_dgram(1, touch_id, nx0, ny0)
+                GLib.timeout_add(18, lambda: (_send_touch_dgram(3, touch_id, nx0, ny0), False)[1])
+            return
+
     if op == 1:
+        _active_touch_ids.add(touch_id)
+        if len(_active_touch_ids) > 1:
+            _cancel_all_hold_timers()
         # Cancel pending Control_R nudge timers and suppress focus-in nudges
         # while touch gestures or selection handles are active; Chromium hides
         # touch selection handles on kKeyPressed.
         _touch_suppress_nudge = True
         _nudge_gen += 1
+        menu_xid = _find_open_or_menu_at(self, ax, ay)
+        if menu_xid:
+            _cancel_all_hold_timers()
+            was_coasting = _cancel_menu_coast()
+            _menu_touches[touch_id] = [menu_xid, ax, ay, ax, ay, monotonic(), False, 0.0, 0.0, was_coasting]
+            return
         if _try_dismiss_open_or_menus(self, ax, ay):
             _dismiss_touch_ids.add(touch_id)
             return
+        win = None
         if wid:
             win = self.get_window(wid) if hasattr(self, "get_window") else getattr(self, "_id_to_window", {}).get(wid)
             if win is not None and hasattr(win, "is_OR") and not win.is_OR():
@@ -716,18 +998,26 @@ def _process_pvm_touch(self, proto, packet):
                         self._focus(ss, wid, None)
                     except Exception:
                         pass
-    try:
-        sw, sh = self.get_display_size()
-    except Exception:
-        return
-    nx = min(max(ax / max(1.0, float(sw)), 0.0), 0.99999)
-    ny = min(max(ay / max(1.0, float(sh)), 0.0), 0.99999)
+        if (len(_active_touch_ids) == 1 and win is not None
+                and hasattr(win, "is_OR") and not win.is_OR()
+                and not _window_has_native_touch_longpress(win)):
+            _cancel_hold_timer(touch_id)
+            _hold_timers[touch_id] = GLib.timeout_add(
+                _LONGPRESS_HOLD_MS, _on_touch_longpress, touch_id, ax, ay, nx, ny
+            )
+    elif op == 2:
+        _cancel_hold_timer(touch_id)
+        _active_touch_ids.add(touch_id)
+    elif op == 3:
+        _cancel_hold_timer(touch_id)
+        _active_touch_ids.discard(touch_id)
+
     _send_touch_dgram(op, touch_id, nx, ny)
     if op == 3 and is_tap:
         _touch_suppress_nudge = False
         if _focused is not None:
             _schedule_nudge()
-        GLib.timeout_add(75, _confirm_ime_after_click)
+        GLib.timeout_add(110, _confirm_ime_after_click)
 
 
 PointerServer._process_pvm_touch = _process_pvm_touch
@@ -754,8 +1044,12 @@ def _patch_server_base(mod):
 
     def cleanup_protocol(self, protocol):
         if _touch_sock:
+            _cancel_all_hold_timers()
+            _cancel_menu_coast()
             _active_touch_ids.clear()
             _dismiss_touch_ids.clear()
+            _longpress_touch_ids.clear()
+            _menu_touches.clear()
             _send_touch_dgram(4, 0, 0.0, 0.0)
         return _cleanup_protocol(self, protocol)
 
@@ -1248,6 +1542,35 @@ def _patch_monitors(seamless):
     seamless.SeamlessServer.set_screen_size = set_screen_size_monitors
 
 
+def _patch_xsettings(mod):
+    try:
+        XSettingsServer = mod.XSettingsServer
+        XSettingsType = mod.XSettingsType
+    except AttributeError:
+        return
+    _set_xsettings = XSettingsServer.set_xsettings
+
+    def set_xsettings(self, v):
+        try:
+            serial, values = v
+            bn = b"Net/DoubleClickDistance"
+            new_values = []
+            found = False
+            for t, n, val, s in values:
+                if n == bn:
+                    found = True
+                    val = max(24, int(val))
+                new_values.append((t, n, val, s))
+            if not found:
+                new_values.append((XSettingsType.Integer, bn, 24, 0))
+            v = (serial, new_values)
+        except Exception:
+            pass
+        return _set_xsettings(self, v)
+
+    XSettingsServer.set_xsettings = set_xsettings
+
+
 class _AfterImport(importlib.abc.MetaPathFinder):
     """Patches a module as it is imported: the window models need the X
     display, which the server opens only after this file has run."""
@@ -1257,6 +1580,7 @@ class _AfterImport(importlib.abc.MetaPathFinder):
         "xpra.server.window.metadata": _patch_metadata,
         "xpra.x11.models.window": lambda m: (_patch_frames(m), _patch_placement(m)),
         "xpra.x11.server.seamless": _patch_monitors,
+        "xpra.x11.subsystem.xsettings": _patch_xsettings,
         "xpra.x11.bindings.randr": lambda m: setattr(
             m, "VFB_OUTPUT_NAME", re.compile(m.VFB_OUTPUT_NAME.pattern + r"|VNC-\d+")),
     }
