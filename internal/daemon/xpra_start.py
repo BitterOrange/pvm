@@ -476,11 +476,6 @@ def _start_engine(tries=[0]):
             if _focused is self:
                 _send_ime()
 
-        def do_reset(self):
-            self.has_caret = False
-            if _focused is self:
-                _send_ime()
-
         def do_set_cursor_location(self, x, y, w, h):
             global _caret
             if w < 0 or h <= 0:
@@ -564,6 +559,8 @@ _menu_coast_state = None
 _last_touch_at = 0.0
 _in_button_action = False
 _NON_MENU_OR_TYPES = frozenset(("TOOLTIP", "NOTIFICATION", "SPLASH", "DND"))
+_SCROLLABLE_OR_MENU_MIN_W = 80
+_SCROLLABLE_OR_MENU_MIN_H = 180
 _NATIVE_TOUCH_LONGPRESS_CLASSES = ("firefox", "chromium", "google-chrome", "microsoft-edge")
 _SCROLL_UNITS_PER_PX = 120.0 / 56.0
 _LONGPRESS_HOLD_MS = 550
@@ -736,7 +733,7 @@ def _find_open_or_menu_at(srv, ax, ay):
             if not geom or len(geom) < 4:
                 continue
             gx, gy, gw, gh = int(geom[0]), int(geom[1]), int(geom[2]), int(geom[3])
-            if gw <= 1 or gh <= 1:
+            if gw < _SCROLLABLE_OR_MENU_MIN_W or gh < _SCROLLABLE_OR_MENU_MIN_H:
                 continue
             if gx <= ax < gx + gw and gy <= ay < gy + gh:
                 found = xid
