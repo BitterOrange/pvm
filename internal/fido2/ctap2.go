@@ -46,7 +46,7 @@ const (
 	authFlagED = 0x80
 
 	coseAlgES256 = -7
-	maxCTAPMsg   = 2048
+	maxCTAPMsg   = 4096
 )
 
 // AAGUID identifies PVM's virtual per-VM passkey authenticator.
@@ -227,7 +227,9 @@ func (a *Authenticator) handleMakeCredential(ctx context.Context, params []byte)
 				// CTAP2 forbids "up" in MakeCredential options.
 				return []byte{ctapErrInvalidOption}
 			default:
-				return []byte{ctapErrUnsupportedOption}
+				if vb {
+					return []byte{ctapErrUnsupportedOption}
+				}
 			}
 		}
 	}
@@ -253,6 +255,9 @@ func (a *Authenticator) handleMakeCredential(ctx context.Context, params []byte)
 		for _, item := range exList {
 			em, ok := asCBORMap(item)
 			if !ok {
+				continue
+			}
+			if typ, ok := asCBORString(em["type"]); !ok || typ != "public-key" {
 				continue
 			}
 			if id, ok := asCBORBytes(em["id"]); ok && len(id) > 0 {
@@ -419,7 +424,9 @@ func (a *Authenticator) handleGetAssertion(ctx context.Context, params []byte) [
 			case "rk":
 				return []byte{ctapErrInvalidOption}
 			default:
-				return []byte{ctapErrUnsupportedOption}
+				if vb {
+					return []byte{ctapErrUnsupportedOption}
+				}
 			}
 		}
 	}
@@ -433,6 +440,9 @@ func (a *Authenticator) handleGetAssertion(ctx context.Context, params []byte) [
 		for _, item := range al {
 			am, ok := asCBORMap(item)
 			if !ok {
+				continue
+			}
+			if typ, ok := asCBORString(am["type"]); !ok || typ != "public-key" {
 				continue
 			}
 			if id, ok := asCBORBytes(am["id"]); ok && len(id) > 0 {
@@ -452,8 +462,10 @@ func (a *Authenticator) handleGetAssertion(ctx context.Context, params []byte) [
 		matches = a.Vault.DiscoverableByRPID(rpID)
 	}
 
-	// Never produce a signature or leak discoverable RP IDs on silent (up=false)
-	// pre-flight requests.
+	// Handle silent (up=false) pre-flight probes per CTAP2: return
+	// CTAP2_ERR_NO_CREDENTIALS when empty/unmatched, or sign with flags=0
+	// (UP=0, UV=0, no user map, no SignCount increment) when an allowList
+	// entry matches so browsers proceed to the interactive up=true request.
 	if !up {
 		if uv {
 			return []byte{ctapErrUnsupportedOption}
@@ -461,7 +473,36 @@ func (a *Authenticator) handleGetAssertion(ctx context.Context, params []byte) [
 		if len(allowList) == 0 || len(matches) == 0 {
 			return []byte{ctapErrNoCredentials}
 		}
-		return []byte{ctapErrOperationDenied}
+		cred := matches[0]
+		priv, err := cred.PrivateKey()
+		if err != nil {
+			return []byte{ctapErrOperationDenied}
+		}
+		rpHash := sha256.Sum256([]byte(rpID))
+		authData := make([]byte, 0, 37)
+		authData = append(authData, rpHash[:]...)
+		authData = append(authData, 0x00)
+		authData = binary.BigEndian.AppendUint32(authData, cred.SignCount)
+		sig, err := signAuthData(priv, authData, clientDataHash)
+		if err != nil {
+			return []byte{ctapErrOperationDenied}
+		}
+		body, err := encodeCBOR([]cborMapEntry{
+			{key: int64(1), val: []cborMapEntry{
+				{key: "id", val: cred.ID},
+				{key: "type", val: "public-key"},
+			}},
+			{key: int64(2), val: authData},
+			{key: int64(3), val: sig},
+		})
+		if err != nil {
+			return []byte{ctapErrOperationDenied}
+		}
+		return append([]byte{ctapOK}, body...)
+	}
+
+	if len(matches) == 0 {
+		return []byte{ctapErrNoCredentials}
 	}
 
 	account := ""
@@ -476,8 +517,6 @@ func (a *Authenticator) handleGetAssertion(ctx context.Context, params []byte) [
 		}
 	}
 
-	// Prompt host user even when no credentials match so a guest cannot
-	// silently enumerate which relying parties exist in the VM's vault.
 	if status := a.verifyUser(ctx, VerifyRequest{
 		VM:      a.VM,
 		Action:  "sign",
@@ -487,14 +526,10 @@ func (a *Authenticator) handleGetAssertion(ctx context.Context, params []byte) [
 		return []byte{status}
 	}
 
-	if len(matches) == 0 {
-		return []byte{ctapErrNoCredentials}
-	}
-
-	includeUser := len(allowList) == 0 || len(matches) > 1
 	rpHash := sha256.Sum256([]byte(rpID))
 	encoded := make([][]byte, 0, len(matches))
 	for i, cred := range matches {
+		includeUser := cred.Discoverable || len(allowList) == 0 || len(matches) > 1
 		priv, err := cred.PrivateKey()
 		if err != nil {
 			return []byte{ctapErrOperationDenied}

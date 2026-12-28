@@ -11,9 +11,9 @@ import (
 )
 
 const (
-	cborMaxBytes = 4096
+	cborMaxBytes = 8192
 	cborMaxDepth = 8
-	cborMaxItems = 64
+	cborMaxItems = 256
 )
 
 var (

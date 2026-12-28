@@ -266,6 +266,185 @@ func TestAuthenticatorLifecycle(t *testing.T) {
 	}
 }
 
+func TestSilentPreflightNoMatchAndOptions(t *testing.T) {
+	v, err := LoadOrCreateVault(t.TempDir(), "dev1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifyCalls := 0
+	auth := &Authenticator{
+		VM:    "dev1",
+		Vault: v,
+		Verify: func(_ context.Context, _ VerifyRequest) (bool, error) {
+			verifyCalls++
+			return true, nil
+		},
+	}
+
+	// Register one discoverable credential.
+	resp := auth.HandleCBOR(context.Background(), makeCredRequest(t, "accounts.google.com", "alice@example.com", []byte("uid-alice"), true, nil))
+	if len(resp) < 2 || resp[0] != ctapOK {
+		t.Fatalf("MakeCredential failed: %x", resp)
+	}
+	m, err := decodeCBOR(resp[1:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	authData, _ := asCBORBytes(m.(map[any]any)[int64(2)])
+	credIDLen := int(binary.BigEndian.Uint16(authData[53:55]))
+	credID := authData[55 : 55+credIDLen]
+	verifyCalls = 0
+
+	// Helper to build GetAssertion with arbitrary options and allowList.
+	buildGet := func(rpID string, allow [][]byte, up, uv bool, extraOpts []cborMapEntry) ([]byte, [32]byte) {
+		cdh := sha256.Sum256([]byte("cdh-" + rpID))
+		opts := []cborMapEntry{{key: "up", val: up}, {key: "uv", val: uv}}
+		opts = append(opts, extraOpts...)
+		entries := []cborMapEntry{
+			{key: int64(1), val: rpID},
+			{key: int64(2), val: cdh[:]},
+			{key: int64(5), val: opts},
+		}
+		if len(allow) > 0 {
+			al := make([]any, 0, len(allow))
+			for _, id := range allow {
+				al = append(al, []cborMapEntry{{key: "id", val: id}, {key: "type", val: "public-key"}})
+			}
+			entries = append(entries, cborMapEntry{key: int64(3), val: al})
+		}
+		b, err := encodeCBOR(entries)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return append([]byte{ctapCmdGetAssertion}, b...), cdh
+	}
+
+	// 1. Silent up=false with empty allowList returns CTAP2_ERR_NO_CREDENTIALS.
+	req, _ := buildGet("accounts.google.com", nil, false, false, nil)
+	if r := auth.HandleCBOR(context.Background(), req); len(r) != 1 || r[0] != ctapErrNoCredentials {
+		t.Fatalf("silent empty allowList = %x, want 0x2e", r)
+	}
+
+	// 2. Silent up=false with non-matching allowList returns CTAP2_ERR_NO_CREDENTIALS.
+	req, _ = buildGet("accounts.google.com", [][]byte{bytes.Repeat([]byte{0x99}, 32)}, false, false, nil)
+	if r := auth.HandleCBOR(context.Background(), req); len(r) != 1 || r[0] != ctapErrNoCredentials {
+		t.Fatalf("silent non-match allowList = %x, want 0x2e", r)
+	}
+
+	// 3. Silent up=false with matching allowList returns 0x00, flags=0, no user map,
+	// valid ECDSA signature, no verifier call, and no SignCount increment.
+	req, cdh := buildGet("accounts.google.com", [][]byte{credID}, false, false, nil)
+	r := auth.HandleCBOR(context.Background(), req)
+	if len(r) < 2 || r[0] != ctapOK {
+		t.Fatalf("silent match allowList = %x, want 0x00", r)
+	}
+	dm, err := decodeCBOR(r[1:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	rmap := dm.(map[any]any)
+	if _, hasUser := rmap[int64(4)]; hasUser {
+		t.Fatal("silent pre-flight must not include user map")
+	}
+	pData, _ := asCBORBytes(rmap[int64(2)])
+	pSig, _ := asCBORBytes(rmap[int64(3)])
+	if pData[32] != 0x00 {
+		t.Fatalf("silent flags = 0x%02x, want 0x00", pData[32])
+	}
+	if sc := binary.BigEndian.Uint32(pData[33:37]); sc != 0 {
+		t.Fatalf("silent signCount = %d, want 0", sc)
+	}
+	stored, ok := v.FindByID("accounts.google.com", credID)
+	if !ok || stored.SignCount != 0 {
+		t.Fatalf("stored signCount = %d (ok=%v), want 0", stored.SignCount, ok)
+	}
+	priv, err := stored.PrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := sha256.New()
+	h.Write(pData)
+	h.Write(cdh[:])
+	if !ecdsa.VerifyASN1(&priv.PublicKey, h.Sum(nil), pSig) {
+		t.Fatal("silent pre-flight signature failed verification")
+	}
+	if verifyCalls != 0 {
+		t.Fatalf("silent pre-flight called verifier %d times, want 0", verifyCalls)
+	}
+
+	// 4. Interactive up=true with no matching credential returns 0x2e without calling Verify.
+	req, _ = buildGet("unknown.example.com", [][]byte{credID}, true, true, nil)
+	if r := auth.HandleCBOR(context.Background(), req); len(r) != 1 || r[0] != ctapErrNoCredentials {
+		t.Fatalf("up=true no match = %x, want 0x2e", r)
+	}
+	if verifyCalls != 0 {
+		t.Fatalf("no-match GetAssertion called verifier %d times, want 0", verifyCalls)
+	}
+
+	// 5. Interactive up=true with matching allowList verifies once, increments SignCount,
+	// sets UP|UV flags, and includes user map (userHandle) for discoverable credentials.
+	req, _ = buildGet("accounts.google.com", [][]byte{credID}, true, true, nil)
+	r = auth.HandleCBOR(context.Background(), req)
+	if len(r) < 2 || r[0] != ctapOK {
+		t.Fatalf("up=true match = %x, want 0x00", r)
+	}
+	if verifyCalls != 1 {
+		t.Fatalf("verifyCalls = %d, want 1", verifyCalls)
+	}
+	dm, err = decodeCBOR(r[1:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	rmap = dm.(map[any]any)
+	aData, _ := asCBORBytes(rmap[int64(2)])
+	if aData[32] != (authFlagUP | authFlagUV) {
+		t.Fatalf("assertion flags = 0x%02x, want 0x%02x", aData[32], authFlagUP|authFlagUV)
+	}
+	if sc := binary.BigEndian.Uint32(aData[33:37]); sc != 1 {
+		t.Fatalf("assertion signCount = %d, want 1", sc)
+	}
+	um, ok := asCBORMap(rmap[int64(4)])
+	if !ok {
+		t.Fatal("discoverable assertion with allowList missing user map")
+	}
+	if uid, _ := asCBORBytes(um["id"]); !bytes.Equal(uid, []byte("uid-alice")) {
+		t.Fatalf("userHandle = %q, want uid-alice", uid)
+	}
+
+	// 6. Unknown false option ignored; unknown true option returns 0x2b.
+	req, _ = buildGet("accounts.google.com", [][]byte{credID}, true, true, []cborMapEntry{{key: "futureOpt", val: false}})
+	if r := auth.HandleCBOR(context.Background(), req); len(r) < 2 || r[0] != ctapOK {
+		t.Fatalf("unknown false option = %x, want 0x00", r)
+	}
+	req, _ = buildGet("accounts.google.com", [][]byte{credID}, true, true, []cborMapEntry{{key: "futureOpt", val: true}})
+	if r := auth.HandleCBOR(context.Background(), req); len(r) != 1 || r[0] != ctapErrUnsupportedOption {
+		t.Fatalf("unknown true option = %x, want 0x2b", r)
+	}
+
+	// 7. Non-public-key descriptor skipped and large allowList (80 items) succeeds.
+	al := make([]any, 0, 81)
+	al = append(al, []cborMapEntry{{key: "id", val: credID}, {key: "type", val: "other-type"}})
+	for i := 0; i < 79; i++ {
+		id := make([]byte, 32)
+		binary.BigEndian.PutUint32(id, uint32(i+1))
+		al = append(al, []cborMapEntry{{key: "id", val: id}, {key: "type", val: "public-key"}})
+	}
+	al = append(al, []cborMapEntry{{key: "id", val: credID}, {key: "type", val: "public-key"}})
+	cdhLarge := sha256.Sum256([]byte("large"))
+	largeBody, err := encodeCBOR([]cborMapEntry{
+		{key: int64(1), val: "accounts.google.com"},
+		{key: int64(2), val: cdhLarge[:]},
+		{key: int64(3), val: al},
+		{key: int64(5), val: []cborMapEntry{{key: "up", val: false}, {key: "uv", val: false}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := auth.HandleCBOR(context.Background(), append([]byte{ctapCmdGetAssertion}, largeBody...)); len(r) < 2 || r[0] != ctapOK {
+		t.Fatalf("large allowList silent probe = %x, want 0x00", r)
+	}
+}
+
 type pipePair struct {
 	r *io.PipeReader
 	w *io.PipeWriter
