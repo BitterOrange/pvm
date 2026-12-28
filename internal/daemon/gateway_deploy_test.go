@@ -1,8 +1,10 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
@@ -13,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/huangzheng2016/pvm/internal/fsutil"
+	"github.com/huangzheng2016/pvm/internal/mihomo"
 	"github.com/huangzheng2016/pvm/internal/native"
 	"github.com/huangzheng2016/pvm/internal/qemu"
 	"github.com/huangzheng2016/pvm/internal/vm"
@@ -266,5 +270,67 @@ func TestGatewayDNSUpstream(t *testing.T) {
 	t.Setenv("PVM_DNS_UPSTREAM", " tcp://192.0.2.53:5353 ")
 	if got := gatewayDNSUpstream("linux"); got != "tcp://192.0.2.53:5353" {
 		t.Fatalf("DNS override = %q", got)
+	}
+}
+
+func TestGatewayAgentDeploymentSyncsDeferredMihomo(t *testing.T) {
+	s, logPath, bin := setupGatewayDeployTest(t, "old gateway")
+	cl := s.Clusters.Get(1)
+
+	mihomoBin := filepath.Join(s.P.Runtime, "mihomo", mihomo.Version, mihomo.BinaryName(native.Arch))
+	if err := os.MkdirAll(filepath.Dir(mihomoBin), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mihomoBin, []byte("fake mihomo core"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	_ = json.NewEncoder(&buf).Encode(map[string]any{
+		"name":        "my-sub",
+		"content_b64": base64.StdEncoding.EncodeToString([]byte(testSub)),
+		"select":      "JP 01",
+		"file":        "sub.yaml",
+	})
+	rec := httptest.NewRecorder()
+	s.handler().ServeHTTP(rec, httptest.NewRequest("POST", "/v1/exits/import", &buf))
+	if rec.Code != 201 {
+		t.Fatalf("deferred mihomo import = %d %s", rec.Code, rec.Body.String())
+	}
+
+	staleMarker := mihomoRemovedPath(s.P.Home, "stale-sub")
+	if err := fsutil.AtomicWrite(staleMarker, []byte("stale-sub\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s.applyWait = func(context.Context, *vm.Spec, string) error { return nil }
+	s.syncForwards = func(int) error { return nil }
+	if err := os.WriteFile(bin, []byte("new gateway"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.deployGatewayAgentCtx(context.Background(), cl); err != nil {
+		t.Fatalf("deployGatewayAgentCtx: %v", err)
+	}
+
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commands := string(data)
+	removeIdx := strings.Index(commands, "pvm-mihomo-stale-sub.service")
+	installCoreIdx := strings.Index(commands, "/usr/local/bin/pvm-mihomo")
+	startExitIdx := strings.Index(commands, "pvm-mihomo-my-sub.service")
+	gwCfgIdx := strings.Index(commands, "/etc/pvm/gateway.json.pvm-new")
+	if removeIdx < 0 || installCoreIdx < 0 || startExitIdx < 0 || gwCfgIdx < 0 {
+		t.Fatalf("missing expected mihomo sync commands in log:\n%s", commands)
+	}
+	if !(installCoreIdx < gwCfgIdx && startExitIdx < gwCfgIdx) {
+		t.Fatalf("expected mihomo sync before gateway.json install:\n%s", commands)
+	}
+	if _, err := os.Stat(staleMarker); !os.IsNotExist(err) {
+		t.Fatalf("expected stale removal marker to be deleted, err=%v", err)
+	}
+	if !s.isGatewayAgentReady(1) {
+		t.Fatal("expected gateway agent to be marked ready")
 	}
 }
