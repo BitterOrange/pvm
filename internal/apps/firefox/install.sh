@@ -5,6 +5,7 @@
 . /etc/os-release
 echo "[pvm:step] repository"
 if [ "$ID" = ubuntu ]; then
+  install -d -m 0755 /usr/share/fonts /usr/local/share/fonts /var/cache/fontconfig
   if grep -qs packages.mozilla.org /etc/apt/preferences.d/mozilla; then
     rm -f /etc/apt/preferences.d/mozilla /etc/apt/sources.list.d/mozilla.sources \
       /etc/apt/keyrings/mozilla.asc /etc/apt/keyrings/packages.mozilla.org.asc
@@ -33,6 +34,23 @@ if [ "$ID" = ubuntu ]; then
   # the content snaps Firefox needs, which snapd does not retry
   snap_content firefox
   snap connect firefox:u2f-devices 2>/dev/null || true
+  if [ -d /usr/share/fonts ] && [ -f /var/lib/snapd/mount/snap.firefox.fstab ] &&
+    { ! grep -qs '/var/lib/snapd/hostfs/usr/share/fonts ' /var/lib/snapd/mount/snap.firefox.fstab ||
+      ! grep -qs '/var/lib/snapd/hostfs/var/cache/fontconfig ' /var/lib/snapd/mount/snap.firefox.fstab; }; then
+    install -d -m 0755 /usr/share/fonts /usr/local/share/fonts /var/cache/fontconfig
+    if command -v fc-cache >/dev/null 2>&1; then fc-cache -f || true; fi
+    snap disconnect firefox:desktop 2>/dev/null || true
+    /usr/lib/snapd/snap-discard-ns firefox 2>/dev/null || true
+    snap connect firefox:desktop
+    rm -rf /var/snap/firefox/common/fontconfig
+    home_f=$(getent passwd "$PVM_USER" | cut -d: -f6)
+    if [ -n "$home_f" ]; then
+      rm -rf "$home_f/snap/firefox/common/.cache/fontconfig" \
+        "$home_f/snap/firefox/current/.cache/fontconfig" \
+        "$home_f/snap/firefox/current/.config/fontconfig/fonts.conf" \
+        "$home_f/snap/firefox/current/.last_revision"
+    fi
+  fi
   # /usr/bin/firefox calls xdg-settings; without it Firefox still starts,
   # after a "not found" line
   if ! command -v xdg-settings >/dev/null; then

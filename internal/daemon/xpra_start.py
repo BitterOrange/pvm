@@ -97,13 +97,101 @@ import time
 from time import monotonic
 
 
+def _repair_snap_fonts(
+    mount_dir="/var/lib/snapd/mount",
+    fonts_dir="/usr/share/fonts",
+    home_dir=None,
+    run_cmd=None,
+    discard_ns_bin="/usr/lib/snapd/snap-discard-ns",
+):
+    """Reconnect desktop snaps whose fstab was generated before host font
+    directories existed, so snapd bind-mounts /usr/share/fonts and
+    /var/cache/fontconfig into the snap namespace."""
+    import glob
+    import shutil
+
+    if not os.path.isdir(fonts_dir) or not os.path.isdir(mount_dir):
+        return
+    injected = run_cmd is not None
+    if run_cmd is None:
+        if not shutil.which("snap"):
+            return
+
+        def run_cmd(argv):
+            return subprocess.run(
+                argv,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            ).returncode
+
+    if home_dir is None:
+        home_dir = os.path.expanduser("~")
+    prepared = False
+    for user_fstab in sorted(glob.glob(os.path.join(mount_dir, "snap.*.user-fstab"))):
+        base = os.path.basename(user_fstab)
+        if not base.startswith("snap.") or not base.endswith(".user-fstab"):
+            continue
+        snap_name = base[len("snap.") : -len(".user-fstab")]
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", snap_name):
+            continue
+        try:
+            with open(user_fstab, "r", encoding="utf-8", errors="ignore") as f:
+                user_text = f.read()
+        except OSError:
+            continue
+        if f"/doc/by-app/snap.{snap_name}" not in user_text:
+            continue
+        fstab = os.path.join(mount_dir, f"snap.{snap_name}.fstab")
+        try:
+            with open(fstab, "r", encoding="utf-8", errors="ignore") as f:
+                fstab_text = f.read()
+        except OSError:
+            continue
+        if (
+            "/var/lib/snapd/hostfs/usr/share/fonts " in fstab_text
+            and "/var/lib/snapd/hostfs/var/cache/fontconfig " in fstab_text
+        ):
+            continue
+        if not prepared:
+            prepared = True
+            run_cmd([
+                "sudo", "-n", "install", "-d", "-m", "0755",
+                "/usr/share/fonts", "/usr/local/share/fonts", "/var/cache/fontconfig",
+            ])
+            if injected or shutil.which("fc-cache"):
+                run_cmd(["sudo", "-n", "fc-cache", "-f"])
+        run_cmd(["sudo", "-n", "snap", "disconnect", f"{snap_name}:desktop"])
+        if os.path.exists(discard_ns_bin):
+            run_cmd(["sudo", "-n", discard_ns_bin, snap_name])
+        if run_cmd(["sudo", "-n", "snap", "connect", f"{snap_name}:desktop"]) == 0:
+            run_cmd(["sudo", "-n", "rm", "-rf", f"/var/snap/{snap_name}/common/fontconfig"])
+            for rel in (
+                os.path.join("snap", snap_name, "common", ".cache", "fontconfig"),
+                os.path.join("snap", snap_name, "current", ".cache", "fontconfig"),
+                os.path.join("snap", snap_name, "current", ".config", "fontconfig", "fonts.conf"),
+                os.path.join("snap", snap_name, "current", ".last_revision"),
+            ):
+                target = os.path.join(home_dir, rel)
+                try:
+                    if os.path.isdir(target) and not os.path.islink(target):
+                        shutil.rmtree(target, ignore_errors=True)
+                    elif os.path.exists(target) or os.path.islink(target):
+                        os.unlink(target)
+                except OSError:
+                    pass
+
+
 def _pvm_prep(runtime_dir):
-    """Install Firefox touch-caret default policies if absent and compile
-    pvm-xinput.c into ~/.cache/pvm/pvm-xinput-<arch>.so when Xtigervnc and
-    gcc are available. Prints the compiled .so path on stdout."""
+    """Repair missing snap font bind mounts, install Firefox touch-caret
+    default policies if absent, and compile pvm-xinput.c into
+    ~/.cache/pvm/pvm-xinput-<arch>.so when Xtigervnc and gcc are available.
+    Prints the compiled .so path on stdout."""
     import json
     import platform
     import shutil
+
+    _repair_snap_fonts()
 
     pol_body = json.dumps(
         {
