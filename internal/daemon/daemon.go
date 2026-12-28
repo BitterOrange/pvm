@@ -91,7 +91,8 @@ type Server struct {
 	routeMu sync.Mutex // serializes route transactions
 	// mihomoMu serializes changes to Mihomo exits: imports, updates,
 	// chain changes and removal.
-	mihomoMu sync.Mutex
+	mihomoMu  sync.Mutex
+	mihomoGen uint64
 	// mihomoDeploy stands in for the gateway when set (tests).
 	mihomoDeploy func(name string, cfg []byte) error
 	// mihomoTestMu runs one node test at a time: test cores share their

@@ -2,11 +2,14 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -16,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/huangzheng2016/pvm/internal/cluster"
 	"github.com/huangzheng2016/pvm/internal/exit"
 	"github.com/huangzheng2016/pvm/internal/fsutil"
 	"github.com/huangzheng2016/pvm/internal/mihomo"
@@ -34,6 +38,10 @@ func mihomoSourcePath(home, name string) string {
 // provider's token: like a key, it is written 0600 and never printed.
 func mihomoLinkPath(home, name string) string {
 	return filepath.Join(home, "exits", "sources", name+".url")
+}
+
+func mihomoRemovedPath(home, name string) string {
+	return filepath.Join(home, "exits", "sources", name+".removed")
 }
 
 func mihomoPortForName(home, name string) int {
@@ -230,19 +238,25 @@ func (s *Server) handleExitImport(w http.ResponseWriter, r *http.Request) {
 		selected = src.Names()[0]
 	}
 
+	if err := s.ensureMihomoGatewayReady(r.Context()); err != nil {
+		writeErr(w, 502, fmt.Errorf("prepare cluster gateway for mihomo exit: %w", err))
+		return
+	}
+
 	s.mihomoMu.Lock()
-	defer s.mihomoMu.Unlock()
 	port := mihomoPortForName(s.P.Home, req.Name)
 	old, err := exit.LoadEntry(s.exitsDir(), req.Name)
 	if err == nil && old.Mihomo != nil {
 		port = old.Mihomo.Port
 	}
 	if err == nil && !old.IsMihomo() {
+		s.mihomoMu.Unlock()
 		writeErr(w, 409, fmt.Errorf("exit %s exists and is not a Mihomo exit; remove it first", req.Name))
 		return
 	}
 	rendered, err := proxyimport.BuildMihomoConfig(src, selected, req.Chain, port)
 	if err != nil {
+		s.mihomoMu.Unlock()
 		writeErr(w, 400, err)
 		return
 	}
@@ -251,6 +265,7 @@ func (s *Server) handleExitImport(w http.ResponseWriter, r *http.Request) {
 		keepFile(filepath.Join(s.exitsDir(), req.Name+".json")),
 		keepFile(mihomoSourcePath(s.P.Home, req.Name)),
 		keepFile(mihomoLinkPath(s.P.Home, req.Name)),
+		keepFile(mihomoRemovedPath(s.P.Home, req.Name)),
 	}
 	rollback := func() {
 		for _, f := range restore {
@@ -277,13 +292,19 @@ func (s *Server) handleExitImport(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = exit.SaveEntry(s.exitsDir(), entry)
 	}
+	if rerr := os.Remove(mihomoRemovedPath(s.P.Home, req.Name)); err == nil && rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+		err = rerr
+	}
 	if err != nil {
 		rollback()
+		s.mihomoMu.Unlock()
 		writeErr(w, 500, err)
 		return
 	}
-	if err := s.deployMihomo(req.Name, rendered, true); err != nil {
+	clusterID, deployed, err := s.deployMihomoLocked(r.Context(), req.Name, rendered)
+	if err != nil {
 		rollback()
+		s.mihomoMu.Unlock()
 		what := "rolled back local registration"
 		if old != nil {
 			what = "kept the exit as it was"
@@ -291,11 +312,21 @@ func (s *Server) handleExitImport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 502, fmt.Errorf("deploy mihomo exit (%s): %w", what, err))
 		return
 	}
+	s.mihomoGen++
+	s.mihomoMu.Unlock()
+	if deployed {
+		if err := s.pushGatewayConfigCtx(r.Context(), clusterID); err != nil {
+			writeErr(w, 502, fmt.Errorf("announce mihomo exit to gateway: %w", err))
+			return
+		}
+	}
 	writeJSON(w, 201, map[string]any{
 		"name": req.Name, "provider": "mihomo", "selected": selected, "chain": req.Chain,
 		"nodes": len(src.Proxies), "skipped": src.Skipped, "host": host, "every": every,
 	})
 }
+
+var errMihomoGatewayNotReady = errors.New("cluster gateway is not ready")
 
 // mihomoGateway is the running gateway VM that runs the Mihomo cores.
 func (s *Server) mihomoGateway() (*vm.Spec, int, error) {
@@ -313,24 +344,84 @@ func (s *Server) mihomoGateway() (*vm.Spec, int, error) {
 	return gw, cl.ID, nil
 }
 
-// deployMihomo installs the Mihomo core of exit name on the gateway or
-// replaces its config. A replaced config comes back when the new one does
-// not start; a new core that does not start is removed again. announce
-// tells the gateway agent about a new exit.
-func (s *Server) deployMihomo(name string, rendered []byte, announce bool) error {
-	if s.mihomoDeploy != nil {
-		return s.mihomoDeploy(name, rendered)
+// mihomoReadyGateway returns the default cluster gateway only when it exists,
+// is running, and has its gateway agent ready.
+func (s *Server) mihomoReadyGateway() (*vm.Spec, int, error) {
+	if s.Clusters == nil {
+		return nil, 0, errMihomoGatewayNotReady
 	}
-	gw, clusterID, err := s.mihomoGateway()
+	cl := s.Clusters.Get(cluster.DefaultClusterID)
+	if cl == nil {
+		return nil, 0, errMihomoGatewayNotReady
+	}
+	gw, err := s.getSpec(cl.Gateway)
 	if err != nil {
-		return err
+		if errors.Is(err, errVMNotFound) {
+			return nil, 0, errMihomoGatewayNotReady
+		}
+		return nil, 0, err
+	}
+	st, err := s.instance(gw).Running()
+	if err != nil {
+		return nil, 0, err
+	}
+	if st == nil || !s.isGatewayAgentReady(cl.ID) {
+		return nil, 0, errMihomoGatewayNotReady
+	}
+	return gw, cl.ID, nil
+}
+
+// ensureMihomoGatewayReady deploys the gateway agent when the gateway is
+// running but not marked ready, without blocking when a gateway deployment is
+// already in progress. The caller must not hold mihomoMu.
+func (s *Server) ensureMihomoGatewayReady(ctx context.Context) error {
+	if s.mihomoDeploy != nil || s.Clusters == nil {
+		return nil
+	}
+	cl := s.Clusters.Get(cluster.DefaultClusterID)
+	if cl == nil || !s.isGatewayRunning(cl.ID) || s.isGatewayAgentReady(cl.ID) {
+		return nil
+	}
+	if v, ok := s.gwAgentLocks.Load(cl.ID); ok && len(v.(chan struct{})) > 0 {
+		return nil
+	}
+	if _, err := s.gatewayAgentBinary(); err != nil {
+		return nil
+	}
+	return s.deployGatewayAgentCtx(ctx, cl)
+}
+
+// deployMihomoLocked installs or updates the Mihomo core of exit name on the
+// running ready gateway. When no gateway is ready yet, it returns deployed=false
+// and nil error so the saved exit is synced when deployGatewayAgentCtx runs.
+// Caller holds mihomoMu; pushGatewayConfig must be called after unlocking.
+func (s *Server) deployMihomoLocked(ctx context.Context, name string, rendered []byte) (clusterID int, deployed bool, err error) {
+	if s.mihomoDeploy != nil {
+		return 0, false, s.mihomoDeploy(name, rendered)
+	}
+	gw, clusterID, err := s.mihomoReadyGateway()
+	if errors.Is(err, errMihomoGatewayNotReady) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
 	}
 	binPath, err := mihomo.EnsureBinary(s.P.Runtime, native.Arch, nil)
 	if err != nil {
-		return err
+		return 0, false, err
 	}
-	tmpBin := "/tmp/pvm-mihomo.new"
-	if err := s.scpTo(gw, binPath, tmpBin); err != nil {
+	if err := s.deployMihomoToGatewayCtx(ctx, gw, binPath, name, rendered); err != nil {
+		return 0, false, err
+	}
+	return clusterID, true, nil
+}
+
+// deployMihomoToGatewayCtx installs the Mihomo core of exit name on gw or
+// replaces its config. A replaced config comes back when the new one does
+// not start; a new core that does not start is removed again.
+func (s *Server) deployMihomoToGatewayCtx(ctx context.Context, gw *vm.Spec, binPath, name string, rendered []byte) error {
+	tmpBin := fmt.Sprintf("/tmp/pvm-mihomo-%s.bin", name)
+	if err := s.scpToCtx(ctx, gw, binPath, tmpBin); err != nil {
 		return fmt.Errorf("upload mihomo binary: %w", err)
 	}
 	cfgRemote := fmt.Sprintf("/tmp/pvm-mihomo-%s.yaml", name)
@@ -344,14 +435,14 @@ func (s *Server) deployMihomo(name string, rendered []byte, announce bool) error
 		return err
 	}
 	cfgTmp.Close()
-	if err := s.scpTo(gw, cfgTmp.Name(), cfgRemote); err != nil {
+	if err := s.scpToCtx(ctx, gw, cfgTmp.Name(), cfgRemote); err != nil {
 		return fmt.Errorf("upload mihomo config: %w", err)
 	}
 	// a config the core refuses never stops the running one
 	testCmd := fmt.Sprintf(`chmod 0755 %[1]s && d=$(mktemp -d) || exit 1; %[1]s -t -d "$d/home" -f %[2]s > "$d/out" 2>&1; r=$?; `+
 		`if [ $r != 0 ]; then grep -i -m1 'fatal\|error' "$d/out"; rm -f %[1]s %[2]s; fi; rm -rf -- "$d"; exit $r`,
 		shellQuote(tmpBin), shellQuote(cfgRemote))
-	if out, err := s.sshRun(gw, testCmd); err != nil {
+	if out, err := s.sshRunCtx(ctx, gw, testCmd); err != nil {
 		why := strings.TrimSpace(out)
 		if why == "" {
 			why = err.Error()
@@ -399,12 +490,18 @@ WantedBy=multi-user.target
 		conf, conf, conf,
 		shellQuote(cfgRemote), conf, shellQuote(cfgRemote),
 		unitB64, name, name, name, name, conf)
-	out, err := s.sshRun(gw, installCmd)
+	out, err := s.sshRunCtx(ctx, gw, installCmd)
 	if err != nil {
+		cleanupCtx := ctx
+		var cancel context.CancelFunc
+		if ctx.Err() != nil {
+			cleanupCtx, cancel = context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+		}
 		why := strings.TrimSpace(out)
 		if why == "" {
 			// the core ran and stopped: its own last error says why
-			jout, _ := s.sshRun(gw, fmt.Sprintf("sudo journalctl -u pvm-mihomo-%s.service -n 30 -o cat --no-pager | tac | grep -i -m1 'fatal\\|error'", name))
+			jout, _ := s.sshRunCtx(cleanupCtx, gw, fmt.Sprintf("sudo journalctl -u pvm-mihomo-%s.service -n 30 -o cat --no-pager | tac | grep -i -m1 'fatal\\|error'", name))
 			why = "Mihomo did not start with the new config"
 			if line := strings.TrimSpace(jout); line != "" {
 				why += ": " + line
@@ -412,15 +509,137 @@ WantedBy=multi-user.target
 		}
 		// a new unit left behind would restart-loop on the gateway
 		restore := fmt.Sprintf("if sudo test -f %s.prev; then sudo mv %s.prev %s && sudo systemctl restart pvm-mihomo-%s.service; else %s; fi", conf, conf, conf, name, mihomoUninstallCmd(name))
-		if cout, cerr := s.sshRun(gw, restore); cerr != nil {
+		if cout, cerr := s.sshRunCtx(cleanupCtx, gw, restore); cerr != nil {
 			return fmt.Errorf("install mihomo service: %v: %s; putting back the gateway's previous state also failed: %v %s", err, why, cerr, strings.TrimSpace(cout))
 		}
 		return errors.New(why)
 	}
-	if announce {
-		return s.pushGatewayConfig(clusterID)
-	}
 	return nil
+}
+
+func fileSHA256Hex(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// syncGatewayMihomoExitsLocked reconciles registered Mihomo exits and pending
+// removals onto gw. Caller holds mihomoMu.
+func (s *Server) syncGatewayMihomoExitsLocked(ctx context.Context, gw *vm.Spec) (bool, error) {
+	entries, err := exit.ListEntries(s.exitsDir())
+	if err != nil {
+		return false, fmt.Errorf("list exits for gateway sync: %w", err)
+	}
+	var mihomoEntries []*exit.Entry
+	active := map[string]bool{}
+	for _, e := range entries {
+		if e.IsMihomo() && e.Mihomo != nil {
+			mihomoEntries = append(mihomoEntries, e)
+			active[e.Name] = true
+		}
+	}
+	var pendingRemoved []string
+	sourcesDir := filepath.Join(s.P.Home, "exits", "sources")
+	if dirEntries, err := os.ReadDir(sourcesDir); err == nil {
+		for _, de := range dirEntries {
+			if de.IsDir() || !strings.HasSuffix(de.Name(), ".removed") {
+				continue
+			}
+			name := strings.TrimSuffix(de.Name(), ".removed")
+			if !exit.ValidName(name) || active[name] {
+				_ = os.Remove(filepath.Join(sourcesDir, de.Name()))
+				continue
+			}
+			pendingRemoved = append(pendingRemoved, name)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, fmt.Errorf("scan mihomo removal markers: %w", err)
+	}
+	if len(mihomoEntries) == 0 && len(pendingRemoved) == 0 {
+		return false, nil
+	}
+
+	changed := false
+	for _, name := range pendingRemoved {
+		if s.mihomoDeploy == nil {
+			if out, err := s.sshRunCtx(ctx, gw, mihomoUninstallCmd(name)); err != nil {
+				return changed, fmt.Errorf("remove deferred mihomo exit %s: %v %s", name, err, strings.TrimSpace(out))
+			}
+		}
+		if err := os.Remove(mihomoRemovedPath(s.P.Home, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return changed, err
+		}
+		changed = true
+	}
+	if len(mihomoEntries) == 0 {
+		return changed, nil
+	}
+
+	type wantedMihomo struct {
+		name     string
+		rendered []byte
+		cfgSHA   string
+	}
+	wanted := make([]wantedMihomo, 0, len(mihomoEntries))
+	for _, e := range mihomoEntries {
+		src, err := s.loadMihomoSource(e.Name)
+		if err != nil {
+			return changed, err
+		}
+		rendered, err := proxyimport.BuildMihomoConfig(src, e.Mihomo.Selected, chainArg(e.Mihomo.Hops()), e.Mihomo.Port)
+		if err != nil {
+			return changed, fmt.Errorf("build mihomo config for %s: %w", e.Name, err)
+		}
+		digest := sha256.Sum256(rendered)
+		wanted = append(wanted, wantedMihomo{
+			name:     e.Name,
+			rendered: rendered,
+			cfgSHA:   hex.EncodeToString(digest[:]),
+		})
+	}
+	if s.mihomoDeploy != nil {
+		for _, w := range wanted {
+			if err := s.mihomoDeploy(w.name, w.rendered); err != nil {
+				return changed, err
+			}
+		}
+		return true, nil
+	}
+	binPath, err := mihomo.EnsureBinary(s.P.Runtime, native.Arch, nil)
+	if err != nil {
+		return changed, err
+	}
+	binSHA, err := fileSHA256Hex(binPath)
+	if err != nil {
+		return changed, err
+	}
+	for _, w := range wanted {
+		inspectCmd := fmt.Sprintf(
+			"if systemctl is-active --quiet pvm-mihomo-%s.service && test -x /usr/local/bin/pvm-mihomo && sudo test -f /etc/pvm/mihomo/%s.yaml; then "+
+				"b=$(sha256sum /usr/local/bin/pvm-mihomo | awk '{print $1}'); "+
+				"c=$(sudo sha256sum /etc/pvm/mihomo/%s.yaml | awk '{print $1}'); "+
+				"printf '%%s %%s\\n' \"$b\" \"$c\"; fi",
+			w.name, w.name, w.name,
+		)
+		out, err := s.sshRunCtx(ctx, gw, inspectCmd)
+		if err == nil {
+			if fields := strings.Fields(out); len(fields) == 2 && fields[0] == binSHA && fields[1] == w.cfgSHA {
+				continue
+			}
+		}
+		if err := s.deployMihomoToGatewayCtx(ctx, gw, binPath, w.name, w.rendered); err != nil {
+			return changed, fmt.Errorf("deploy mihomo exit %s: %w", w.name, err)
+		}
+		changed = true
+	}
+	return changed, nil
 }
 
 func mihomoUninstallCmd(name string) string {
@@ -490,6 +709,10 @@ func (s *Server) handleMihomoUpdate(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if !exit.ValidName(name) {
 		writeErr(w, 400, fmt.Errorf("invalid exit name"))
+		return
+	}
+	if err := s.ensureMihomoGatewayReady(r.Context()); err != nil {
+		writeErr(w, 502, err)
 		return
 	}
 	s.mihomoMu.Lock()
@@ -562,10 +785,14 @@ func (s *Server) refreshSubscription(ctx context.Context, e *exit.Entry) (subscr
 	if err != nil {
 		return res, err
 	}
-	if err := s.deployMihomo(e.Name, rendered, false); err != nil {
+	if _, _, err := s.deployMihomoLocked(ctx, e.Name, rendered); err != nil {
 		return res, errCode(502, "apply the update on the gateway: %v; the exit keeps its previous nodes", err)
 	}
-	return res, s.saveMihomoSource(e.Name, merged)
+	if err := s.saveMihomoSource(e.Name, merged); err != nil {
+		return res, err
+	}
+	s.mihomoGen++
+	return res, nil
 }
 
 // handleMihomoSet changes the chain of a Mihomo exit, or how often its
@@ -590,9 +817,13 @@ func (s *Server) handleMihomoSet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, errors.New("nothing to change: give a chain or an update interval"))
 		return
 	}
+	if err := s.ensureMihomoGatewayReady(r.Context()); err != nil {
+		writeErr(w, 502, err)
+		return
+	}
 	s.mihomoMu.Lock()
 	defer s.mihomoMu.Unlock()
-	if err := s.setMihomo(name, req.Chain, req.UpdateEvery); err != nil {
+	if err := s.setMihomo(r.Context(), name, req.Chain, req.UpdateEvery); err != nil {
 		writeCodeErr(w, err)
 		return
 	}
@@ -604,7 +835,7 @@ func (s *Server) handleMihomoSet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"name": name, "selected": e.Mihomo.Selected, "chain": e.Mihomo.Hops(), "subscription": e.Mihomo.Subscription})
 }
 
-func (s *Server) setMihomo(name string, hops []string, every string) error {
+func (s *Server) setMihomo(ctx context.Context, name string, hops []string, every string) error {
 	e, err := s.loadMihomoExit(name)
 	if err != nil {
 		return err
@@ -646,7 +877,7 @@ func (s *Server) setMihomo(name string, hops []string, every string) error {
 		if err != nil {
 			return errCode(400, "%v; see the nodes with pvm exit nodes %s", err, name)
 		}
-		if err := s.deployMihomo(name, rendered, false); err != nil {
+		if _, _, err := s.deployMihomoLocked(ctx, name, rendered); err != nil {
 			return errCode(502, "apply the chain on the gateway: %v; the exit keeps its previous chain", err)
 		}
 		if len(gone) > 0 {
@@ -657,7 +888,7 @@ func (s *Server) setMihomo(name string, hops []string, every string) error {
 	} else if sub != nil {
 		kept = sub.Kept
 	}
-	return s.changeMihomo(name, func(m *exit.MihomoSpec) {
+	if err := s.changeMihomo(name, func(m *exit.MihomoSpec) {
 		if len(hops) > 0 {
 			m.Selected, m.Chain = hops[len(hops)-1], chainArg(hops)
 		}
@@ -667,7 +898,11 @@ func (s *Server) setMihomo(name string, hops []string, every string) error {
 				m.Subscription.Every = every
 			}
 		}
-	})
+	}); err != nil {
+		return err
+	}
+	s.mihomoGen++
+	return nil
 }
 
 func (s *Server) handleMihomoRemove(w http.ResponseWriter, r *http.Request) {
@@ -678,9 +913,20 @@ func (s *Server) handleMihomoRemove(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mihomoMu.Lock()
 	defer s.mihomoMu.Unlock()
-	if cl := s.Clusters.Get(1); cl != nil {
-		if gw, err := s.getSpec(cl.Gateway); err == nil {
-			_, _ = s.sshRun(gw, mihomoUninstallCmd(name))
+	s.mihomoGen++
+	if gw, _, err := s.mihomoReadyGateway(); err == nil {
+		if _, uerr := s.sshRunCtx(r.Context(), gw, mihomoUninstallCmd(name)); uerr == nil {
+			_ = os.Remove(mihomoRemovedPath(s.P.Home, name))
+		} else {
+			_ = os.MkdirAll(filepath.Dir(mihomoRemovedPath(s.P.Home, name)), 0o700)
+			_ = fsutil.AtomicWrite(mihomoRemovedPath(s.P.Home, name), []byte(name+"\n"), 0o600)
+		}
+	} else if s.Clusters != nil {
+		if cl := s.Clusters.Get(cluster.DefaultClusterID); cl != nil {
+			if _, gerr := s.getSpec(cl.Gateway); gerr == nil {
+				_ = os.MkdirAll(filepath.Dir(mihomoRemovedPath(s.P.Home, name)), 0o700)
+				_ = fsutil.AtomicWrite(mihomoRemovedPath(s.P.Home, name), []byte(name+"\n"), 0o600)
+			}
 		}
 	}
 	_ = os.Remove(mihomoSourcePath(s.P.Home, name))
@@ -721,7 +967,7 @@ func (s *Server) updateDueSubscriptions(ctx context.Context, now time.Time) {
 		}
 		// nothing uses the exits while the gateway is down
 		if s.mihomoDeploy == nil {
-			if _, _, err := s.mihomoGateway(); err != nil {
+			if _, _, err := s.mihomoReadyGateway(); err != nil {
 				return
 			}
 		}

@@ -463,7 +463,24 @@ func (s *Server) deployGatewayAgentCtx(ctx context.Context, cl *cluster.Cluster)
 		return fmt.Errorf("inspect gateway agent: %w", err)
 	}
 	if fields := strings.Fields(out); len(fields) > 0 && fields[0] == localSHA {
-		s.updateClusterStatus(cl.ID, func(cs *ClusterStatus) { cs.GatewayRunning = true; cs.GatewayAgentReady = true; cs.LastError = "" })
+		s.mihomoMu.Lock()
+		changed, syncErr := s.syncGatewayMihomoExitsLocked(ctx, gwSpec)
+		if syncErr == nil {
+			s.updateClusterStatus(cl.ID, func(cs *ClusterStatus) { cs.GatewayRunning = true; cs.GatewayAgentReady = true; cs.LastError = "" })
+		}
+		s.mihomoMu.Unlock()
+		if syncErr != nil {
+			return syncErr
+		}
+		if changed {
+			sum, err := s.pushGatewayConfigOpts(ctx, cl.ID, false)
+			if err != nil {
+				return err
+			}
+			if err := s.waitGatewayApplied(ctx, gwSpec, sum); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
 	// sshd wins the race against cloud-init; /etc/pvm and the systemd
@@ -481,6 +498,13 @@ func (s *Server) deployGatewayAgentCtx(ctx context.Context, cl *cluster.Cluster)
 	if err := s.ensureGatewaySystemConfigCtx(ctx, gwSpec); err != nil {
 		return err
 	}
+	s.mihomoMu.Lock()
+	genBefore := s.mihomoGen
+	_, syncErr := s.syncGatewayMihomoExitsLocked(ctx, gwSpec)
+	s.mihomoMu.Unlock()
+	if syncErr != nil {
+		return syncErr
+	}
 	// The new agent writes the receipt only once it runs, so wait after
 	// the restart.
 	sum, err := s.pushGatewayConfigOpts(ctx, cl.ID, false)
@@ -496,7 +520,27 @@ func (s *Server) deployGatewayAgentCtx(ctx context.Context, cl *cluster.Cluster)
 	if err := s.waitGatewayApplied(ctx, gwSpec, sum); err != nil {
 		return err
 	}
-	s.updateClusterStatus(cl.ID, func(cs *ClusterStatus) { cs.GatewayRunning = true; cs.GatewayAgentReady = true; cs.LastError = "" })
+	s.mihomoMu.Lock()
+	var changedAfter bool
+	if s.mihomoGen != genBefore {
+		changedAfter, syncErr = s.syncGatewayMihomoExitsLocked(ctx, gwSpec)
+	}
+	if syncErr == nil {
+		s.updateClusterStatus(cl.ID, func(cs *ClusterStatus) { cs.GatewayRunning = true; cs.GatewayAgentReady = true; cs.LastError = "" })
+	}
+	s.mihomoMu.Unlock()
+	if syncErr != nil {
+		return syncErr
+	}
+	if changedAfter {
+		sum2, err := s.pushGatewayConfigOpts(ctx, cl.ID, false)
+		if err != nil {
+			return err
+		}
+		if err := s.waitGatewayApplied(ctx, gwSpec, sum2); err != nil {
+			return err
+		}
+	}
 	log.Printf("gateway %s: agent deployed", cl.Gateway)
 	return nil
 }
