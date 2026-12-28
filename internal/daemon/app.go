@@ -387,6 +387,7 @@ func (s *Server) appSecretFile(name, file string) (string, string, error) {
 var appLatePackages = []struct{ pkg, without string }{
 	{"gtk3-nocsd", "GTK apps keep their own title bar"},
 	{"xpra-audio-server", "apps have no sound"},
+	{"fonts-noto-cjk", "apps show boxes for CJK text"},
 	{"fonts-noto-core", "apps show boxes for scripts other than Latin and CJK"},
 	{"fonts-noto-color-emoji", "apps show boxes for emoji"},
 }

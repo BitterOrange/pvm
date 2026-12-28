@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -771,6 +772,87 @@ esac
 	}
 	if got := snapUnconnected(appSnapUnconnected + " firefox:gpu-2604 mesa-2604\n"); len(got) != 1 || got[0].provider != "mesa-2604" {
 		t.Fatalf("provider = %+v", got)
+	}
+}
+
+func TestSnapFontMountRepairAndCJKPackage(t *testing.T) {
+	if !strings.Contains(appInstallScript(true), "fonts-noto-cjk") || !strings.Contains(appInstalledCheck(), "fonts-noto-cjk") {
+		t.Fatal("appInstallScript/appInstalledCheck must ensure fonts-noto-cjk is installed")
+	}
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		py, err = exec.LookPath("python")
+	}
+	if err != nil {
+		t.Skip("no python interpreter")
+	}
+	marker := `if len(sys.argv) >= 2 and sys.argv[1] == "--pvm-prep":`
+	src, _, ok := strings.Cut(xpraStartPy, marker)
+	if !ok {
+		t.Fatal("xpra_start.py missing --pvm-prep entrypoint marker")
+	}
+	tmp := t.TempDir()
+	mountDir := filepath.Join(tmp, "mount")
+	fontsDir := filepath.Join(tmp, "fonts")
+	homeDir := filepath.Join(tmp, "home")
+	for _, d := range []string{
+		mountDir,
+		fontsDir,
+		filepath.Join(homeDir, "snap", "firefox", "common", ".cache", "fontconfig"),
+		filepath.Join(homeDir, "snap", "firefox", "current", ".config", "fontconfig"),
+	} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Non-desktop snap: ignored.
+	os.WriteFile(filepath.Join(mountDir, "snap.core26.user-fstab"), []byte("/tmp /tmp none bind 0 0\n"), 0o644)
+	// Healthy desktop snap: already has host font & cache bind mounts.
+	os.WriteFile(filepath.Join(mountDir, "snap.healthy.user-fstab"), []byte("/run/user/1000/doc/by-app/snap.healthy /run/user/1000/doc none bind 0 0\n"), 0o644)
+	os.WriteFile(filepath.Join(mountDir, "snap.healthy.fstab"), []byte(
+		"/var/lib/snapd/hostfs/usr/share/fonts /usr/share/fonts none bind,ro 0 0\n"+
+			"/var/lib/snapd/hostfs/var/cache/fontconfig /var/cache/fontconfig none bind,ro 0 0\n",
+	), 0o644)
+	// Broken Firefox snap: desktop connected, host font bind mounts missing.
+	os.WriteFile(filepath.Join(mountDir, "snap.firefox.user-fstab"), []byte("/run/user/1000/doc/by-app/snap.firefox /run/user/1000/doc none bind 0 0\n"), 0o644)
+	os.WriteFile(filepath.Join(mountDir, "snap.firefox.fstab"), []byte("/var/lib/snapd/hostfs/usr/share/themes /usr/share/themes none bind,ro 0 0\n"), 0o644)
+	staleCache := filepath.Join(homeDir, "snap", "firefox", "common", ".cache", "fontconfig", "stale")
+	staleConf := filepath.Join(homeDir, "snap", "firefox", "current", ".config", "fontconfig", "fonts.conf")
+	staleRev := filepath.Join(homeDir, "snap", "firefox", "current", ".last_revision")
+	for _, f := range []string{staleCache, staleConf, staleRev} {
+		if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := filepath.Join(tmp, "test_repair.py")
+	body := src + "\nimport json\n" +
+		"calls = []\n" +
+		"def fake_run(argv):\n" +
+		"    calls.append(argv)\n" +
+		"    return 0\n" +
+		"_repair_snap_fonts(mount_dir=" + strconv.Quote(mountDir) +
+		", fonts_dir=" + strconv.Quote(fontsDir) +
+		", home_dir=" + strconv.Quote(homeDir) +
+		", run_cmd=fake_run, discard_ns_bin=" + strconv.Quote(filepath.Join(tmp, "no-discard")) + ")\n" +
+		"print(json.dumps(calls))\n"
+	if err := os.WriteFile(script, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(py, script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("python failed: %v\n%s", err, out)
+	}
+	got := string(out)
+	if !strings.Contains(got, `"disconnect", "firefox:desktop"`) || !strings.Contains(got, `"connect", "firefox:desktop"`) {
+		t.Fatalf("expected firefox:desktop reconnect, got %s", got)
+	}
+	if strings.Contains(got, "core26:desktop") || strings.Contains(got, "healthy:desktop") {
+		t.Fatalf("unexpected reconnect for healthy or non-desktop snap: %s", got)
+	}
+	for _, f := range []string{staleCache, staleConf, staleRev} {
+		if _, err := os.Stat(f); !os.IsNotExist(err) {
+			t.Errorf("expected stale file %s to be removed, err=%v", f, err)
+		}
 	}
 }
 
