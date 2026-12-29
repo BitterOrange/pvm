@@ -126,6 +126,10 @@ func streamTarget(target string) (io.ReadWriteCloser, error) {
 		return net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", portStr), 5*time.Second)
 	}
 	switch target {
+	case "sshfs":
+		// Host workspace sshfs mount over pvm.stream: loopback sshd without
+		// interactive tcp:22 stream priority.
+		return net.DialTimeout("tcp", "127.0.0.1:22", 5*time.Second)
 	case "novnc":
 		// pvm desktop's websockify, which serves noVNC and proxies RFB
 		return net.DialTimeout("tcp", "127.0.0.1:6080", 5*time.Second)
