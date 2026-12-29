@@ -93,10 +93,28 @@ func TestDesktopUpgradeAndSelectInstaller(t *testing.T) {
 	if _, err := app.SelectDesktopInstaller("invalid-kind"); err == nil {
 		t.Fatalf("expected error for invalid installer kind")
 	}
-	altKind := "msi"
-	if runtime.GOOS == "darwin" {
-		altKind = "dmg"
-	} else if runtime.GOOS == "linux" {
+	if runtime.GOOS == "windows" {
+		if len(info.AvailableInstallers) != 1 || info.AvailableInstallers[0] != info.AutoInstallerKind {
+			t.Fatalf("expected Windows AvailableInstallers=[%q], got %v", info.AutoInstallerKind, info.AvailableInstallers)
+		}
+		sel, err := app.SelectDesktopInstaller(info.AutoInstallerKind)
+		if err != nil {
+			t.Fatalf("SelectDesktopInstaller(%q) failed: %v", info.AutoInstallerKind, err)
+		}
+		if sel.InstallerKind != info.AutoInstallerKind {
+			t.Fatalf("InstallerKind = %q, want %q", sel.InstallerKind, info.AutoInstallerKind)
+		}
+		otherKind := "msi"
+		if info.AutoInstallerKind == "msi" {
+			otherKind = "exe"
+		}
+		if _, err := app.SelectDesktopInstaller(otherKind); err == nil {
+			t.Fatalf("expected error when switching Windows installer format from %q to %q", info.AutoInstallerKind, otherKind)
+		}
+		return
+	}
+	altKind := "dmg"
+	if runtime.GOOS == "linux" {
 		altKind = "tar.gz"
 	}
 	sel, err := app.SelectDesktopInstaller(altKind)

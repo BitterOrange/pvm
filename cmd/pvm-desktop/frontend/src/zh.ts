@@ -1090,6 +1090,9 @@ export const zh: Messages = {
     readyMac: "DMG 已校验。打开后将 PVM Desktop 拖入“应用程序”。",
     readyLinux: "安装包已校验。打开所在文件夹即可安装。",
     linuxDebHint: (file) => "安装命令：sudo apt install ./" + file,
+    windowsFormatLockedHint: (cur: string, alt: string) =>
+      "自动更新已根据当前安装锁定为 " + cur + " 安装包；若希望改用 " + alt + "，请用浏览器手动下载 " + alt + " 安装包，并先手动卸载当前版本后再安装。",
+    windowsDownloadAlt: (alt: string) => "在浏览器中下载 " + alt,
     readyOther: "安装包已校验。在文件夹里打开它来安装：macOS 上是 DMG，Linux 上是 .deb 或压缩包。",
     installTitle: (version) => "安装 PVM Desktop " + version + "？",
     installText: "PVM Desktop 会关闭，让安装程序替换它。装好后重新打开即可。",

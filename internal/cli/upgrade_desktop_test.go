@@ -3,6 +3,7 @@ package cli
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -93,5 +94,70 @@ func TestUpgradeDesktopCheckUpToDateMentionsToFlag(t *testing.T) {
 	}
 	if !strings.Contains(out, "--to v2.0.0") {
 		t.Fatalf("expected --to hint in output, got %q", out)
+	}
+}
+
+func TestUpgradeDesktopCheckNoDowngrade(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PVM_HOME", home)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/releases/latest" {
+			_ = json.NewEncoder(w).Encode(ghRelease{
+				TagName:     "v1.7.7",
+				HTMLURL:     "https://example.com/releases/tag/v1.7.7",
+				PublishedAt: "2026-12-28T00:00:00Z",
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	prevAPI := releaseAPIBase
+	prevRaw := rawContentBase
+	prevVer := pvmBuildinfo.Version
+	prevJSON := jsonOutput
+	t.Cleanup(func() {
+		releaseAPIBase = prevAPI
+		rawContentBase = prevRaw
+		pvmBuildinfo.Version = prevVer
+		jsonOutput = prevJSON
+	})
+	releaseAPIBase = srv.URL + "/releases"
+	rawContentBase = srv.URL
+	pvmBuildinfo.Version = "v2.1.0"
+
+	jsonOutput = false
+	code, out := captureStdout(t, func() int {
+		return cmdUpgradeDesktop(true, "", "exe", "", true)
+	})
+	if code != 0 {
+		t.Fatalf("text check exit %d, out=%q", code, out)
+	}
+	if !strings.Contains(out, "already up to date") {
+		t.Fatalf("expected already up to date in text output, got %q", out)
+	}
+
+	jsonOutput = true
+	code, out = captureStdout(t, func() int {
+		return cmdUpgradeDesktop(true, "", "exe", "", true)
+	})
+	if code != 0 {
+		t.Fatalf("json check exit %d, out=%q", code, out)
+	}
+	var resp struct {
+		Status string `json:"status"`
+		Data   struct {
+			Current   string `json:"current"`
+			Latest    string `json:"latest"`
+			Available bool   `json:"available"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(out), &resp); err != nil {
+		t.Fatalf("decode json output %q: %v", out, err)
+	}
+	if resp.Data.Available || resp.Data.Current != "v2.1.0" || resp.Data.Latest != "v1.7.7" {
+		t.Fatalf("unexpected json response: %+v", resp)
 	}
 }

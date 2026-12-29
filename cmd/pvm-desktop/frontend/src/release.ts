@@ -10,6 +10,33 @@ import { act, busy, data, toast } from "./store";
 
 const isGitHubURL = (url: string): boolean => url.startsWith("https://github.com/");
 
+export function windowsFormatSwitchNotice(platform: string, info: DesktopUpgradeInfo | null): Child {
+  if (platform !== "windows" || info === null || (info.installer_kind !== "exe" && info.installer_kind !== "msi")) {
+    return false;
+  }
+  const curLabel = info.installer_kind.toUpperCase();
+  const altLabel = info.installer_kind === "msi" ? "EXE" : "MSI";
+  const altAsset = info.installer_kind === "msi" ? "pvm_windows_amd64_setup.exe" : "pvm_windows_amd64_setup.msi";
+  const altURL =
+    isGitHubURL(info.download_url) && info.asset_name !== "" && info.download_url.endsWith(info.asset_name)
+      ? info.download_url.slice(0, -info.asset_name.length) + altAsset
+      : isGitHubURL(info.release_url)
+        ? info.release_url
+        : "https://github.com/BitterOrange/pvm/releases/latest";
+  return h(
+    "p",
+    { class: "hint" },
+    t.settings.windowsFormatLockedHint(curLabel, altLabel),
+    " ",
+    h(
+      "button",
+      { type: "button", class: "linkbtn", onclick: () => openURL(altURL) },
+      icon("external", "sm"),
+      t.settings.windowsDownloadAlt(altLabel),
+    ),
+  );
+}
+
 // renderInline parses **bold**, `code`, and [label](https://github.com/...)
 // into safe DOM nodes. Any other URL scheme or host renders as plain text.
 function renderInline(line: string): Node[] {
@@ -417,6 +444,7 @@ export function openReleaseDialog(opts: ReleaseDialogOptions): void {
       ghNotice,
       notesNode,
       linuxDebHint,
+      windowsFormatSwitchNotice(platform, info),
       h("div", { class: "release-actions" }, ...actions),
     ];
     body.replaceChildren(...parts.filter((n): n is Node | string => typeof n === "string" || n instanceof Node));

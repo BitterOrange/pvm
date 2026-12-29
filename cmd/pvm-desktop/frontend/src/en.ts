@@ -1143,6 +1143,9 @@ export const en = {
     readyMac: "The DMG is verified. Open it to drag PVM Desktop into Applications.",
     readyLinux: "The package is verified. Open its folder to install it.",
     linuxDebHint: (file: string) => "Install with: sudo apt install ./" + file,
+    windowsFormatLockedHint: (cur: string, alt: string) =>
+      "Automatic updates are locked to " + cur + " to match your current installation. To switch to " + alt + ", manually download the " + alt + " installer in your browser, uninstall the current version first, and then install it.",
+    windowsDownloadAlt: (alt: string) => "Download " + alt + " in browser",
     readyOther: "The installer is verified. Open it from its folder to install it: a DMG on macOS, a .deb or an archive on Linux.",
     installTitle: (version: string) => "Install PVM Desktop " + version + "?",
     installText: "PVM Desktop closes so that the installer can replace it. Open it again once it is installed.",

@@ -2,7 +2,7 @@ import { backend, errorText, openURL, type DesktopUpgradeInfo, type Settings } f
 import { badge, banner, button, callout, command, dialog, fold, h, loading, mono, part, redraw, select, tag, type Child } from "./dom";
 import { choice, choose, t, type Choice } from "./i18n";
 import { icon } from "./icons";
-import { openReleaseDialog } from "./release";
+import { openReleaseDialog, windowsFormatSwitchNotice } from "./release";
 import { powerScheduling } from "./shell";
 import { act, busy, data, nav, toast, touched } from "./store";
 import { chooseMotion, chooseTheme, chooseWhenStopped, motion, theme, whenStopped, type Motion, type Theme, type WhenStopped } from "./theme";
@@ -302,6 +302,7 @@ function updates(): Child[] {
                 ? t.settings.availableWindows
                 : t.settings.availableHint,
         ),
+        windowsFormatSwitchNotice(st.platform, info),
       ),
     ),
   ];

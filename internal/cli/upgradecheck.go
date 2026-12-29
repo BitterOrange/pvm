@@ -167,32 +167,154 @@ func fetchReleaseByURL(ctx context.Context, client *http.Client, apiURL string) 
 	}, nil
 }
 
-// A release outranks a pre-release with the same numeric version.
+// versionNewer reports whether release a is strictly newer than b using strict
+// SemVer comparison. Unparseable versions and local dev/dirty/local/next
+// pre-releases or build-metadata builds at the same core triple never trigger
+// an upgrade.
 func versionNewer(a, b string) bool {
-	at, apre := parseVersion(a)
-	bt, bpre := parseVersion(b)
-	if at != bt {
-		return at > bt
+	aVer, aPre, _, aOK := parseSemver(a)
+	bVer, bPre, bBuild, bOK := parseSemver(b)
+	if !aOK || !bOK {
+		return false
 	}
-	return bpre && !apre
+	for i := range aVer {
+		if aVer[i] != bVer[i] {
+			return aVer[i] > bVer[i]
+		}
+	}
+	if isLocalPreRelease(bPre) || (bPre == "" && bBuild != "") {
+		return false
+	}
+	if aPre == "" && bPre == "" {
+		return false
+	}
+	if aPre == "" && bPre != "" {
+		return true
+	}
+	if aPre != "" && bPre == "" {
+		return false
+	}
+	return comparePrerelease(aPre, bPre) > 0
 }
 
-func parseVersion(v string) (int, bool) {
+func parseSemver(v string) (ver [3]int, pre string, buildMeta string, ok bool) {
+	v = strings.TrimSpace(v)
 	v = strings.TrimPrefix(v, "v")
-	pre := false
-	if i := strings.IndexByte(v, '-'); i >= 0 {
-		pre = true
+	if i := strings.IndexByte(v, '+'); i >= 0 {
+		buildMeta = v[i+1:]
 		v = v[:i]
 	}
-	var n int
-	for _, part := range strings.Split(v, ".") {
+	if i := strings.IndexByte(v, '-'); i >= 0 {
+		pre = v[i+1:]
+		v = v[:i]
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) != 3 {
+		return [3]int{}, "", "", false
+	}
+	for i, part := range parts {
+		if !isASCIIDigits(part) {
+			return [3]int{}, "", "", false
+		}
 		num, err := strconv.Atoi(part)
 		if err != nil {
-			return 0, false
+			return [3]int{}, "", "", false
 		}
-		n = n*1000 + num
+		ver[i] = num
 	}
-	return n, pre
+	return ver, pre, buildMeta, true
+}
+
+func isLocalPreRelease(pre string) bool {
+	if pre == "" {
+		return false
+	}
+	lower := strings.ToLower(pre)
+	for _, prefix := range []string{"dev", "dirty", "local", "next"} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func isASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func splitPrefixDigits(s string) (prefix, digits string) {
+	i := len(s)
+	for i > 0 && s[i-1] >= '0' && s[i-1] <= '9' {
+		i--
+	}
+	return s[:i], s[i:]
+}
+
+func compareNumericStrings(a, b string) int {
+	a = strings.TrimLeft(a, "0")
+	b = strings.TrimLeft(b, "0")
+	if len(a) != len(b) {
+		if len(a) < len(b) {
+			return -1
+		}
+		return 1
+	}
+	return strings.Compare(a, b)
+}
+
+func comparePrerelease(a, b string) int {
+	aParts := strings.Split(a, ".")
+	bParts := strings.Split(b, ".")
+	minLen := min(len(aParts), len(bParts))
+	for i := range minLen {
+		ap, bp := aParts[i], bParts[i]
+		if ap == bp {
+			continue
+		}
+		aNum := isASCIIDigits(ap)
+		bNum := isASCIIDigits(bp)
+		if aNum && bNum {
+			if c := compareNumericStrings(ap, bp); c != 0 {
+				return c
+			}
+			continue
+		}
+		if aNum != bNum {
+			if aNum {
+				return -1
+			}
+			return 1
+		}
+		aPref, aDig := splitPrefixDigits(ap)
+		bPref, bDig := splitPrefixDigits(bp)
+		if aPref != bPref {
+			return strings.Compare(aPref, bPref)
+		}
+		if aDig == "" || bDig == "" {
+			if aDig == "" {
+				return -1
+			}
+			return 1
+		}
+		if c := compareNumericStrings(aDig, bDig); c != 0 {
+			return c
+		}
+	}
+	if len(aParts) < len(bParts) {
+		return -1
+	}
+	if len(aParts) > len(bParts) {
+		return 1
+	}
+	return 0
 }
 
 func saveReleaseInfoCache(p *paths.Paths, info ReleaseInfo) {
