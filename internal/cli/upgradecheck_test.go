@@ -28,6 +28,17 @@ func TestVersionNewer(t *testing.T) {
 		{"v0.1.0", "v0.2.0", false},
 		{"0.1.0-m1", "v0.1.0", false},
 		{"garbage", "v0.1.0", false},
+		{"v1.7.7", "v1.8.0", false},
+		{"v1.7.7", "v1.7.8-rc1", false},
+		{"v1.7.7", "v2.0.1-rc2", false},
+		{"v1.7.7", "v1.7.7-dev", false},
+		{"v1.7.7", "v1.7.7+local", false},
+		{"v1.7.7", "dev", false},
+		{"v1.7.7", "garbage", false},
+		{"v1.7.8", "v1.7.8-rc1", true},
+		{"v1.7.8-rc1", "v1.7.8", false},
+		{"v1.7.8-rc10", "v1.7.8-rc2", true},
+		{"v1.7.8-rc2", "v1.7.8-rc10", false},
 	}
 	for _, c := range cases {
 		if got := versionNewer(c.a, c.b); got != c.want {

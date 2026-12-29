@@ -24,7 +24,7 @@ func DetectDesktopInstaller() string {
 func AvailableDesktopInstallers() []string {
 	switch runtime.GOOS {
 	case "windows":
-		return []string{"exe", "msi"}
+		return []string{detectDesktopInstaller()}
 	case "darwin":
 		return []string{"dmg"}
 	default:
@@ -84,6 +84,9 @@ func cmdUpgradeDesktop(check bool, to, installer, outPath string, yes bool) int 
 	}
 	cur := pvmBuildinfo.Version
 	available := cur != tag
+	if to == "" {
+		available = cur != "dev" && versionNewer(tag, cur)
+	}
 	canAutoApply := runtime.GOOS == "windows" && (kind == "exe" || kind == "msi")
 
 	if to == "" {

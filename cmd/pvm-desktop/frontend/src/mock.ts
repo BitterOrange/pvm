@@ -1537,7 +1537,7 @@ function exitTest(name: string, req: ExitTestRequest): Promise<Task> {
 // cache, as Upgrade says, and ?installer=dmg (or deb, tar.gz) is a Mac's or
 // Linux's installer.
 const autoInstallerKind = mockPlatform === "darwin" ? "dmg" : mockPlatform === "linux" ? "deb" : "exe";
-const availableInstallers = mockPlatform === "darwin" ? ["dmg"] : mockPlatform === "linux" ? ["deb", "tar.gz"] : ["exe", "msi"];
+const availableInstallers = mockPlatform === "darwin" ? ["dmg"] : mockPlatform === "linux" ? ["deb", "tar.gz"] : [autoInstallerKind];
 let installerKind = new URLSearchParams(location.search).get("installer") ?? autoInstallerKind;
 const mockCanVerifyDownload = new URLSearchParams(location.search).get("gh") !== "off";
 const installerAsset: Record<string, string> = {
@@ -2505,10 +2505,15 @@ const backend: Backend = {
     return mockDesktopUpgrade();
   },
   SelectDesktopInstaller: async (kind) => {
-    if (availableInstallers.includes(kind)) {
-      installerKind = kind;
-      desktopDownloaded = false;
+    if (!availableInstallers.includes(kind)) {
+      return refuse(
+        mockPlatform !== "darwin" && mockPlatform !== "linux"
+          ? `cannot switch Windows installer format from ${autoInstallerKind} to ${kind}; uninstall the current version first and install the ${kind.toUpperCase()} package manually`
+          : `installer format ${kind} is not available on this platform`,
+      );
     }
+    installerKind = kind;
+    desktopDownloaded = false;
     return mockDesktopUpgrade();
   },
   RevealDesktopUpgrade: async () => {

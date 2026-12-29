@@ -200,13 +200,17 @@ func CmdUpgrade(args []string) int {
 	}
 	cur := pvmBuildinfo.Version
 	fmt.Printf("current: %s, target: %s\n", cur, tag)
+	upToDate := cur == tag
+	if *to == "" {
+		upToDate = cur == "dev" || !versionNewer(tag, cur)
+	}
 	if *check {
-		if cur == tag {
+		if upToDate {
 			fmt.Println("already up to date")
 		}
 		return 0
 	}
-	if cur == tag {
+	if upToDate {
 		fmt.Println("already up to date")
 		return 0
 	}

@@ -160,7 +160,7 @@ func (a *App) DesktopUpgrade() (DesktopUpgradeInfo, error) {
 	selected := a.installerKind
 	a.upgradeMu.Unlock()
 	kind := autoKind
-	if selected != "" && slices.Contains(availableInstallers, selected) {
+	if runtime.GOOS != "windows" && selected != "" && slices.Contains(availableInstallers, selected) {
 		kind = selected
 	}
 	asset := desktopAssetForKind(kind)
@@ -200,6 +200,12 @@ func (a *App) DesktopUpgrade() (DesktopUpgradeInfo, error) {
 func (a *App) SelectDesktopInstaller(kind string) (DesktopUpgradeInfo, error) {
 	if err := a.native(); err != nil {
 		return DesktopUpgradeInfo{}, err
+	}
+	if runtime.GOOS == "windows" {
+		autoKind := detectInstallerKind()
+		if kind != autoKind {
+			return DesktopUpgradeInfo{}, fmt.Errorf("Windows automatic updates are locked to the current %s installer format; to switch formats, download the other installer manually in a browser and uninstall the current version first", strings.ToUpper(autoKind))
+		}
 	}
 	available := cli.AvailableDesktopInstallers()
 	if !slices.Contains(available, kind) {
