@@ -85,10 +85,26 @@ func (s *Server) runPasskeyBridge(ctx context.Context, spec *vm.Spec, entry *pas
 		log.Printf("passkeys %s: load vault failed (refusing to overwrite): %v", spec.Name, err)
 		return
 	}
+	var (
+		noCredMu      sync.Mutex
+		lastNoCredLog time.Time
+	)
 	auth := &fido2.Authenticator{
 		VM:     spec.Name,
 		Vault:  vault,
 		Verify: s.verifyPasskeyUser,
+		OnNoCredentials: func(string) {
+			noCredMu.Lock()
+			now := time.Now()
+			shouldLog := now.Sub(lastNoCredLog) >= 30*time.Second
+			if shouldLog {
+				lastNoCredLog = now
+			}
+			noCredMu.Unlock()
+			if shouldLog {
+				log.Printf("passkeys %s: sign-in failed with no matching passkey in this VM's vault (register a passkey inside this VM first)", spec.Name)
+			}
+		},
 	}
 	target := "fido:" + strconv.Itoa(spec.GuestUID)
 	for ctx.Err() == nil {

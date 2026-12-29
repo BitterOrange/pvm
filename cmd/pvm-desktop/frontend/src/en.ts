@@ -129,7 +129,7 @@ export const en = {
     passkeys: "Passkeys",
     passkeysHost: "Kept on this computer, verified on each use",
     passkeysHint:
-      "Gives browsers and desktop apps in the VM, such as Firefox, Chrome and Electron apps, a security key for passkeys (WebAuthn, FIDO2) with no add-on. The keys are encrypted for this VM alone and kept on this computer: not on the VM's disk, and not shared with this computer's own passkeys or other VMs. Each sign-up or sign-in asks on this computer first (Windows Hello, Touch ID or a confirmation), naming the VM, the site and the account, so the VM cannot make or use a key unseen. Turned off, the saved passkeys stay and work again once it is back on; they go with the VM when it is deleted.",
+      "Gives browsers and desktop apps in the VM, such as Firefox, Chrome and Electron apps, a security key for passkeys (WebAuthn, FIDO2) with no add-on. The keys are encrypted for this VM alone and kept on this computer: not on the VM's disk, and not shared with this computer's own passkeys or other VMs. Each sign-up or sign-in asks on this computer first (Windows Hello, Touch ID or a confirmation), naming the VM, the site and the account, so the VM cannot make or use a key unseen. Turned off, the saved passkeys stay and work again once it is back on; they go with the VM when it is deleted. Before signing in on a site for the first time, sign in once inside the VM and create a passkey in that site's security settings (in Linux Firefox, choose \"Use another device\" or \"Security key\" if prompted).",
 
     // The groups of App settings, and what each setting says around it.
     interaction: "Interaction",
