@@ -259,8 +259,12 @@ func TestResolveVM(t *testing.T) {
 		if _, ws, rel, _ := resolveVM(c, p, "dev2"); ws == nil || rel != "src" {
 			t.Fatalf("explicit same vm lost the workspace: %v %q", ws, rel)
 		}
-		// another vm does not start in a folder it does not have
-		if _, ws, _, _ := resolveVM(c, p, "dev1"); ws != nil {
+		// explicit dev1 resolves to its own outer workspace containing api/src
+		if _, ws, rel, _ := resolveVM(c, p, "dev1"); ws == nil || ws.ID != "outer" || rel != "api/src" {
+			t.Fatalf("explicit dev1 got %v %q, want outer api/src", ws, rel)
+		}
+		// another vm with no workspace here does not start in a folder it does not have
+		if _, ws, _, _ := resolveVM(c, p, "dev3"); ws != nil {
 			t.Fatalf("explicit other vm kept workspace %s", ws.ID)
 		}
 	})
@@ -422,6 +426,31 @@ func TestResolveVMSymlinkWorkspace(t *testing.T) {
 			t.Fatalf("got %q %v %q %v", name, ws, rel, err)
 		}
 	})
+}
+
+func TestResolveVMMultipleWorkspacesSameFolder(t *testing.T) {
+	p, c := fakeVMDaemon(t, "dev1", "dev2", "dev3")
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "pkg")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	saveWorkspace(t, p, "web-dev1", "dev1", dir)
+	saveWorkspace(t, p, "web-dev2", "dev2", dir)
+	t.Chdir(sub)
+
+	name, ws, rel, err := resolveVM(c, p, "dev1")
+	if err != nil || name != "dev1" || ws == nil || ws.ID != "web-dev1" || rel != "pkg" {
+		t.Fatalf("dev1 got %q %v %q %v", name, ws, rel, err)
+	}
+	name, ws, rel, err = resolveVM(c, p, "dev2")
+	if err != nil || name != "dev2" || ws == nil || ws.ID != "web-dev2" || rel != "pkg" {
+		t.Fatalf("dev2 got %q %v %q %v", name, ws, rel, err)
+	}
+	name, ws, rel, err = resolveVM(c, p, "dev3")
+	if err != nil || name != "dev3" || ws != nil || rel != "" {
+		t.Fatalf("dev3 got %q %v %q %v", name, ws, rel, err)
+	}
 }
 
 func TestSplitVMArg(t *testing.T) {

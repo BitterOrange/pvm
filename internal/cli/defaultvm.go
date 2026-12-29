@@ -24,11 +24,7 @@ import (
 // that land the user in a shell (`pvm ssh`) can start there.
 func resolveVM(c *daemon.Client, p *paths.Paths, explicit string) (name string, ws *workspace.Workspace, rel string, err error) {
 	if explicit != "" {
-		if ws, rel = cwdWorkspace(p); ws != nil {
-			if ws.VM != explicit {
-				ws, rel = nil, ""
-			}
-		}
+		ws, rel = cwdWorkspaceForVM(p, explicit)
 		return explicit, ws, rel, nil
 	}
 	if ws, rel = cwdWorkspace(p); ws != nil {
@@ -87,6 +83,39 @@ func cwdWorkspace(p *paths.Paths) (*workspace.Workspace, string) {
 	}
 	all, err := workspace.NewStore(p).List()
 	if err != nil {
+		return nil, ""
+	}
+	return matchBestWorkspace(all, cwd)
+}
+
+// cwdWorkspaceForVM returns the innermost workspace belonging to vmName
+// (falling back to workspaces with no VM recorded) that contains cwd.
+func cwdWorkspaceForVM(p *paths.Paths, vmName string) (*workspace.Workspace, string) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil, ""
+	}
+	all, err := workspace.NewStore(p).List()
+	if err != nil {
+		return nil, ""
+	}
+	var exact, unbound []*workspace.Workspace
+	for _, ws := range all {
+		switch ws.VM {
+		case vmName:
+			exact = append(exact, ws)
+		case "":
+			unbound = append(unbound, ws)
+		}
+	}
+	if ws, rel := matchBestWorkspace(exact, cwd); ws != nil {
+		return ws, rel
+	}
+	return matchBestWorkspace(unbound, cwd)
+}
+
+func matchBestWorkspace(all []*workspace.Workspace, cwd string) (*workspace.Workspace, string) {
+	if len(all) == 0 {
 		return nil, ""
 	}
 	if best, rel := bestWorkspace(all, cwd, func(s string) string { return s }); best != nil {

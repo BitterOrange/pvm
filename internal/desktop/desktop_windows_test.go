@@ -47,6 +47,25 @@ func TestCommandLine(t *testing.T) {
 	}
 }
 
+func TestExplorerMenuVerbForLangID(t *testing.T) {
+	cases := []struct {
+		langID uint16
+		want   string
+	}{
+		{0x0409, "Create or Open PVM Workspace"},
+		{0x0804, "新建或打开 PVM 工作区"},
+		{0x1004, "新建或打开 PVM 工作区"},
+		{0x0404, "新增或開啟 PVM 工作區"},
+		{0x0C04, "新增或開啟 PVM 工作區"},
+		{0x0411, "Create or Open PVM Workspace"},
+	}
+	for _, tc := range cases {
+		if got := explorerMenuVerbForLangID(tc.langID); got != tc.want {
+			t.Errorf("explorerMenuVerbForLangID(0x%04x) = %q, want %q", tc.langID, got, tc.want)
+		}
+	}
+}
+
 func TestSetExplorerMenuPersistsChoice(t *testing.T) {
 	base := fmt.Sprintf(`Software\pvm-test-%d`, time.Now().UnixNano())
 	prevPrefs := pvmPrefsKey
@@ -71,12 +90,62 @@ func TestSetExplorerMenuPersistsChoice(t *testing.T) {
 		explorerMenuKeys = prevKeys
 	})
 
+	// Disabled by default: SyncExplorerMenu must be a no-op.
+	SyncExplorerMenu(`C:\does-not-exist\pvm-desktop.exe`)
+	if on, err := explorerMenu(); err != nil || on {
+		t.Fatalf("explorerMenu when disabled after SyncExplorerMenu = %v, %v", on, err)
+	}
+
 	if err := setExplorerMenu(true); err != nil {
 		t.Fatalf("enable: %v", err)
 	}
 	if on, err := explorerMenu(); err != nil || !on {
 		t.Fatalf("explorerMenu after enable = %v, %v", on, err)
 	}
+	wantVerb := currentExplorerMenuVerb()
+	for _, keyPath := range explorerMenuKeys {
+		mk, err := registry.OpenKey(registry.CURRENT_USER, keyPath, registry.QUERY_VALUE)
+		if err != nil {
+			t.Fatalf("open menu key %s: %v", keyPath, err)
+		}
+		def, _, err := mk.GetStringValue("")
+		mui, _, muiErr := mk.GetStringValue("MUIVerb")
+		mk.Close()
+		if err != nil || def != wantVerb {
+			t.Fatalf("%s (Default) = %q, %v; want %q", keyPath, def, err, wantVerb)
+		}
+		if muiErr != nil || mui == "" {
+			t.Fatalf("%s MUIVerb = %q, %v; want non-empty", keyPath, mui, muiErr)
+		}
+	}
+
+	// Simulate stale label and verify SyncExplorerMenu refreshes it when enabled.
+	for _, keyPath := range explorerMenuKeys {
+		mk, err := registry.OpenKey(registry.CURRENT_USER, keyPath, registry.SET_VALUE)
+		if err != nil {
+			t.Fatalf("open menu key for stale write %s: %v", keyPath, err)
+		}
+		_ = mk.SetStringValue("", "Create PVM workspace")
+		_ = mk.SetStringValue("MUIVerb", "Create PVM workspace")
+		mk.Close()
+	}
+	SyncExplorerMenu(`C:\does-not-exist\pvm-desktop.exe`)
+	for _, keyPath := range explorerMenuKeys {
+		mk, err := registry.OpenKey(registry.CURRENT_USER, keyPath, registry.QUERY_VALUE)
+		if err != nil {
+			t.Fatalf("open menu key after sync %s: %v", keyPath, err)
+		}
+		def, _, err := mk.GetStringValue("")
+		mui, _, muiErr := mk.GetStringValue("MUIVerb")
+		mk.Close()
+		if err != nil || def != wantVerb {
+			t.Fatalf("%s (Default) after sync = %q, %v; want %q", keyPath, def, err, wantVerb)
+		}
+		if muiErr != nil || mui != wantVerb {
+			t.Fatalf("%s MUIVerb after sync = %q, %v; want %q", keyPath, mui, muiErr, wantVerb)
+		}
+	}
+
 	k, err := registry.OpenKey(registry.CURRENT_USER, pvmPrefsKey, registry.QUERY_VALUE)
 	if err != nil {
 		t.Fatalf("open prefs key: %v", err)

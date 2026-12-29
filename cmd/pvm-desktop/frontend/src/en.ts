@@ -1151,9 +1151,9 @@ export const en = {
     installText: "PVM Desktop closes so that the installer can replace it. Open it again once it is installed.",
     installVMs: "When it needs to, the installer asks you to stop the running VMs and the daemon first.",
     windows: "Windows",
-    explorerMenu: "Create PVM workspace in the Explorer menu",
+    explorerMenu: "Create or Open PVM Workspace in the Explorer menu",
     explorerMenuHint:
-      "Right-click a folder in Explorer and choose Create PVM workspace: PVM Desktop opens the new workspace form with the folder filled in. Only the current user's registry is written.",
+      "Right-click a folder in Explorer and choose Create or Open PVM Workspace: PVM Desktop opens the workspace attached to that folder, or opens the new workspace form with the folder filled in. Only the current user's registry is written.",
     hostGpu: "Host GPU for QEMU and Xpra",
     hostGpuHint: "Which GPU Windows assigns to QEMU (when virgl is on) and Xpra. Integrated avoids discrete GPU wakeup stalls on dual-GPU laptops.",
     hostGpuIgpu: "Integrated GPU (power saving, recommended)",

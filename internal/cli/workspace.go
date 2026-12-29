@@ -34,7 +34,7 @@ const workspaceUsage = `usage: pvm workspace create <id> <vm> --mode mount|sync|
        pvm workspace push <id> [--prefer host|vm | --keep-both]
        pvm workspace pull <id> [--prefer host|vm | --keep-both]
        pvm workspace clone <id> <dest-dir>
-       pvm workspace ssh <id> [command...]
+       pvm workspace ssh [-t|--tty] [--yes] <id> [command...]
        pvm workspace rm <id> [--delete-guest] [-y]`
 
 const (
@@ -1368,11 +1368,20 @@ func cloneGuest(p *paths.Paths, store *workspace.Store, ws *workspace.Workspace,
 
 func cmdWorkspaceSSH(args []string) int {
 	yes := false
-	for len(args) > 0 && (args[0] == "--yes" || args[0] == "-y") {
-		yes, args = true, args[1:]
+	forceTTY := false
+	for len(args) > 0 {
+		switch args[0] {
+		case "--yes", "-y":
+			yes, args = true, args[1:]
+		case "-t", "--tty":
+			forceTTY, args = true, args[1:]
+		default:
+			goto parsed
+		}
 	}
+parsed:
 	if len(args) < 1 {
-		return fatalf("usage: pvm workspace ssh [--yes] <id> [command...]")
+		return fatalf("usage: pvm workspace ssh [-t|--tty] [--yes] <id> [command...]")
 	}
 	p, err := mustPaths()
 	if err != nil {
@@ -1389,7 +1398,13 @@ func cmdWorkspaceSSH(args []string) int {
 	if err := vmUp(c, ws.VM, yes); err != nil {
 		return fatalf("%v", err)
 	}
-	return runSSH(p, c, ws.VM, args[1:], sshOpts{forceTTY: len(args) == 1, dir: ws.GuestPath, root: ws.GuestPath})
+	dir := ws.GuestPath
+	if cwd, err := os.Getwd(); err == nil {
+		if rel, ok := workspace.RelInsideHostPath(ws.HostPath, cwd); ok && rel != "" {
+			dir = path.Join(ws.GuestPath, rel)
+		}
+	}
+	return runSSH(p, c, ws.VM, args[1:], sshOpts{forceTTY: forceTTY || len(args) == 1, dir: dir, root: ws.GuestPath})
 }
 
 // workspaceUnsaved lists the VM-side changes of a sync or copy workspace

@@ -2669,6 +2669,70 @@ const backend: Backend = {
     pendingWorkspace = "";
     return dir;
   },
+  InspectWorkspaceFolder: async (hostPath) => {
+    const clean = hostPath.replace(/[\\/]+$/, "");
+    const folder = clean.split(/[\\/]/).pop() || "workspace";
+    const norm = (s: string) => s.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    const target = norm(clean);
+    const matches = workspaces
+      .map((ws) => {
+        const root = norm(ws.host_path);
+        if (target === root) {
+          return { workspace: ws, rel_path: "", guest_target_path: ws.guest_path, exact: true };
+        }
+        if (target.startsWith(root + "/")) {
+          const rel = clean.slice(ws.host_path.length).replace(/^[\\/]+/, "").replace(/\\/g, "/");
+          return { workspace: ws, rel_path: rel, guest_target_path: ws.guest_path + "/" + rel, exact: false };
+        }
+        return null;
+      })
+      .filter((m): m is NonNullable<typeof m> => m !== null)
+      .sort((a, b) => Number(b.exact) - Number(a.exact) || a.rel_path.length - b.rel_path.length || a.workspace.id.localeCompare(b.workspace.id));
+    const taken = new Set(workspaces.map((w) => w.id));
+    const base = folder.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 58) || "workspace";
+    let suggested = base;
+    for (let n = 2; taken.has(suggested); n++) {
+      suggested = base + "-" + n;
+    }
+    return {
+      host_path: clean,
+      folder_name: folder,
+      exists: true,
+      is_dir: true,
+      suggested_id: suggested,
+      default_vm: settings.default_vm || machines[0]?.name || "",
+      blocked_reason: "",
+      mount_credential_hits: [],
+      sync_credential_hits: [],
+      scan_truncated: false,
+      matches,
+    };
+  },
+  OpenWorkspaceTerminalAt: async () => undefined,
+  OpenWorkspaceTerminalApp: async () => undefined,
+  RunWorkspaceCatalogApp: async (id, _hostDir, appID) => {
+    const ws = workspaces.find((w) => w.id === id);
+    if (!ws) {
+      return refuse("workspace not found: " + id);
+    }
+    return one("Open " + appID + " in workspace " + id, "pvm app " + ws.vm + " -- " + appID, ["opened " + appID]);
+  },
+  OpenWorkspaceFilesAt: async (id, hostDir) => {
+    const ws = workspaces.find((w) => w.id === id);
+    if (!ws) {
+      return refuse("workspace not found: " + id);
+    }
+    const rel = hostDir && hostDir.length > ws.host_path.length ? hostDir.slice(ws.host_path.length).replace(/^[\\/]+/, "").replace(/\\/g, "/") : "";
+    const guest = rel ? ws.guest_path + "/" + rel : ws.guest_path;
+    return one("Open files in workspace " + id, "pvm app " + ws.vm + " -- thunar " + guest, ["opened " + guest]);
+  },
+  RunWorkspaceAppAt: async (id, _hostDir, target) => {
+    const ws = workspaces.find((w) => w.id === id);
+    if (!ws) {
+      return refuse("workspace not found: " + id);
+    }
+    return one("Open an app in workspace " + id, "pvm app " + ws.vm + " -- " + target, ["opened " + target]);
+  },
 };
 
 interface Past {

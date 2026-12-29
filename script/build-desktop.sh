@@ -76,15 +76,18 @@ build_windows() {
   # Wails sets the window icon from icon resource 3, so winres.json gives the
   # icon that ID; Explorer and the shortcuts show the same icon.
   local syso="$app/rsrc_windows_amd64.syso"
-  trap 'rm -f cmd/pvm-desktop/rsrc_windows_amd64.syso' EXIT
-  go run "github.com/tc-hib/go-winres@$PVM_WINRES_VERSION" make --in "$app/winres.json" --arch amd64 --out "$app/rsrc"
+  local reswork
+  reswork=$(mktemp -d)
+  trap "rm -rf \"$reswork\" cmd/pvm-desktop/rsrc_windows_amd64.syso" EXIT
+  go run "$app/winres_gen.go" -in "$app/winres.json" -out "$reswork"
+  go run "github.com/tc-hib/go-winres@$PVM_WINRES_VERSION" make --in "$reswork/winres.json" --arch amd64 --out "$app/rsrc"
   # wv2runtime.browser: a missing WebView2 runtime opens Microsoft's download
   # page; the default would download and install it without asking.
   CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -buildvcs=false \
     -tags desktop,production,wv2runtime.browser \
     -ldflags "-s -w -buildid= -H windowsgui -X github.com/huangzheng2016/pvm/internal/buildinfo.Version=${PVM_VERSION}" \
     -o "$OUT/pvm-desktop.exe" ./cmd/pvm-desktop
-  rm -f "$syso"
+  rm -rf "$reswork" "$syso"
   trap - EXIT
   check_embedded "$OUT/pvm-desktop.exe"
   if ! LC_ALL=C grep -aqF dpiAwareness "$OUT/pvm-desktop.exe"; then
