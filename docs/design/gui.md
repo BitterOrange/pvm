@@ -415,3 +415,4 @@ These land in the CLI and daemon before the app. Each is its own commit, with te
    - The WSL2 backend through a bridge to the daemon in WSL.
    - Exit lists with failover.
    - macOS and Linux builds.
+   - One dialog for a folder sent from Explorer, which opens the folder's workspace or creates one: the prototype in [workspace-dialog](workspace-dialog/README.md). It waits for a folder inspection in the backend.
