@@ -1,0 +1,3321 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Create or Open PVM Workspace</title>
+<meta name="color-scheme" content="light dark">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap" rel="stylesheet">
+<style>
+/* Create or Open PVM Workspace: an interactive prototype of one dialog.
+
+   Layout: a slim review bar, then a stage that stands for the desktop (a
+   file manager behind a scrim) with the dialog in the middle.
+
+   The sheet has four parts:
+   1. tokens, as in PVM Desktop's style.css
+   2. components PVM Desktop already has, copied from style.css
+   3. what this dialog adds: the part to carry into style.css
+   4. the prototype's own bar, stage and file manager, not part of the app */
+
+/* Newsreader draws the Latin titles. It comes from Google Fonts; without it
+   the stack falls back to Georgia. */
+
+/* 1. Tokens: light ------------------------------------------------------- */
+:root {
+  color-scheme: light;
+
+  --bg-app: #FAF9F5;
+  --bg-sunken: #F5F4ED;
+  --surface: #FFFFFF;
+  --surface-raised: #FFFFFF;
+  --field-bg: #FFFFFF;
+  --bg-hover: rgba(115, 114, 108, 0.10);
+  --bg-active: rgba(115, 114, 108, 0.18);
+  --scrim: rgba(20, 20, 19, 0.42);
+
+  --border: rgba(31, 30, 29, 0.12);
+  --border-strong: rgba(31, 30, 29, 0.24);
+  --field-border: #8F8D86;
+  --switch-off: #87867F;
+
+  --text: #141413;
+  --text-2: #5E5D59;
+  --text-3: #6B6A64;
+  --text-disabled: #9C9A92;
+  --caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%235E5D59' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+
+  /* Clay. --accent is for marks, --accent-solid carries the button text. */
+  --accent: #D97757;
+  --accent-solid: #B85533;
+  --accent-solid-hover: #A3472A;
+  --on-accent: #FFFFFF;
+  --accent-text: #A84B2A;
+  --accent-soft: #F5E7DF;
+
+  --ok: #4A7C3A;
+  --ok-text: #3B6A2C;
+  --ok-soft: #E9F0E2;
+  --info: #2A78D6;
+  --info-text: #1F5FAE;
+  --info-soft: #E3EDF8;
+  --warn: #9A6700;
+  --warn-text: #7A5200;
+  --warn-soft: #FBF3DC;
+  --warn-border: #EAD9A6;
+  --danger: #B01E2F;
+  --danger-text: #A51C2B;
+  --danger-soft: #FBE9EA;
+  --danger-border: #F0C4C8;
+  --neutral-soft: #EEECE4;
+  --focus: #2A78D6;
+
+  /* The terminal pane is dark in both themes. */
+  --term-bg: #1F1E1D;
+  --term-fg: #E8E6DC;
+  --term-dim: #9C9A92;
+  --term-accent: #E8916F;
+
+  --shadow-1: 0 1px 2px rgba(20, 20, 19, 0.06);
+  --shadow-2: 0 4px 14px rgba(20, 20, 19, 0.08), 0 1px 2px rgba(20, 20, 19, 0.06);
+  --shadow-3: 0 18px 44px rgba(20, 20, 19, 0.18), 0 2px 6px rgba(20, 20, 19, 0.08);
+
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", -apple-system, "PingFang SC", "Noto Sans CJK SC", "Ubuntu", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --font-ui-display: "Segoe UI Variable Display", "Segoe UI", -apple-system, "PingFang SC", "Noto Sans CJK SC", "Ubuntu", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --font-serif: "Newsreader", Georgia, "Times New Roman", serif;
+  --font-display: var(--font-serif);
+  --font-mono: "Cascadia Mono", "Cascadia Code", Consolas, "SF Mono", "Menlo", "DejaVu Sans Mono", "Microsoft YaHei UI", "Microsoft YaHei", ui-monospace, monospace;
+  --display-weight: 500;
+  --fs-heading: 20px;
+  --fs-body: 13px;
+  --fs-small: 12px;
+  --fs-micro: 11px;
+  --fs-mono: 12px;
+  --lh-body: 1.45;
+
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-xl: 16px;
+  --r-pill: 999px;
+  --control-h: 32px;
+  --control-h-sm: 28px;
+
+  --dur-1: 150ms;
+  --dur-2: 200ms;
+  --dur-3: 250ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
+
+  /* the prototype's desktop */
+  --desk: #E9E6DC;
+}
+
+/* 1b. Tokens: dark, when the system is, or when the bar says so */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg-app: #1F1E1D;
+    --bg-sunken: #1A1918;
+    --surface: #262624;
+    --surface-raised: #30302E;
+    --field-bg: #1F1E1D;
+    --bg-hover: rgba(240, 238, 230, 0.07);
+    --bg-active: rgba(240, 238, 230, 0.13);
+    --scrim: rgba(0, 0, 0, 0.56);
+    --border: rgba(240, 238, 230, 0.10);
+    --border-strong: rgba(240, 238, 230, 0.20);
+    --field-border: #73726C;
+    --text: #F5F4ED;
+    --text-2: #B0AEA5;
+    --text-3: #9C9A92;
+    --text-disabled: #73726C;
+    --caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23B0AEA5' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --accent-solid: #D97757;
+    --accent-solid-hover: #E38A6B;
+    --on-accent: #1F1E1D;
+    --accent-text: #E38A6B;
+    --accent-soft: rgba(217, 119, 87, 0.18);
+    --ok: #7FB069;
+    --ok-text: #9BC27F;
+    --ok-soft: rgba(127, 176, 105, 0.18);
+    --info: #4C94E8;
+    --info-text: #8DB8F0;
+    --info-soft: rgba(76, 148, 232, 0.20);
+    --warn: #D9A441;
+    --warn-text: #E5C16A;
+    --warn-soft: rgba(217, 164, 65, 0.16);
+    --warn-border: rgba(217, 164, 65, 0.36);
+    --danger: #C2303F;
+    --danger-text: #F0958C;
+    --danger-soft: rgba(229, 72, 77, 0.18);
+    --danger-border: rgba(229, 72, 77, 0.38);
+    --neutral-soft: rgba(240, 238, 230, 0.10);
+    --focus: #6FA8F0;
+    --term-bg: #141413;
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.30);
+    --shadow-2: 0 4px 14px rgba(0, 0, 0, 0.36), 0 1px 2px rgba(0, 0, 0, 0.30);
+    --shadow-3: 0 18px 44px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.35);
+    --desk: #121211;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-app: #1F1E1D;
+  --bg-sunken: #1A1918;
+  --surface: #262624;
+  --surface-raised: #30302E;
+  --field-bg: #1F1E1D;
+  --bg-hover: rgba(240, 238, 230, 0.07);
+  --bg-active: rgba(240, 238, 230, 0.13);
+  --scrim: rgba(0, 0, 0, 0.56);
+  --border: rgba(240, 238, 230, 0.10);
+  --border-strong: rgba(240, 238, 230, 0.20);
+  --field-border: #73726C;
+  --text: #F5F4ED;
+  --text-2: #B0AEA5;
+  --text-3: #9C9A92;
+  --text-disabled: #73726C;
+  --caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23B0AEA5' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --accent-solid: #D97757;
+  --accent-solid-hover: #E38A6B;
+  --on-accent: #1F1E1D;
+  --accent-text: #E38A6B;
+  --accent-soft: rgba(217, 119, 87, 0.18);
+  --ok: #7FB069;
+  --ok-text: #9BC27F;
+  --ok-soft: rgba(127, 176, 105, 0.18);
+  --info: #4C94E8;
+  --info-text: #8DB8F0;
+  --info-soft: rgba(76, 148, 232, 0.20);
+  --warn: #D9A441;
+  --warn-text: #E5C16A;
+  --warn-soft: rgba(217, 164, 65, 0.16);
+  --warn-border: rgba(217, 164, 65, 0.36);
+  --danger: #C2303F;
+  --danger-text: #F0958C;
+  --danger-soft: rgba(229, 72, 77, 0.18);
+  --danger-border: rgba(229, 72, 77, 0.38);
+  --neutral-soft: rgba(240, 238, 230, 0.10);
+  --focus: #6FA8F0;
+  --term-bg: #141413;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.30);
+  --shadow-2: 0 4px 14px rgba(0, 0, 0, 0.36), 0 1px 2px rgba(0, 0, 0, 0.30);
+  --shadow-3: 0 18px 44px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.35);
+  --desk: #121211;
+}
+
+/* 1c. Chinese. Headings move to the interface font: a Latin serif beside a
+   Han sans in one line reads as two voices. */
+:root:lang(zh) {
+  --font-display: var(--font-ui-display);
+  --display-weight: 700;
+  --fs-heading: 18px;
+  --fs-micro: 12px;
+  --lh-body: 1.6;
+  line-break: strict;
+}
+
+/* 2. From PVM Desktop ---------------------------------------------------- */
+html,
+body {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background: var(--bg-app);
+  font: 400 var(--fs-body) / var(--lh-body) var(--font-ui);
+  color: var(--text);
+  text-rendering: optimizeLegibility;
+  font-variant-numeric: lining-nums;
+}
+[hidden] {
+  display: none !important;
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+h1,
+h2,
+h3,
+p,
+ul {
+  margin: 0;
+  padding: 0;
+}
+ul {
+  list-style: none;
+}
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+::selection {
+  background: var(--accent-soft);
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+.mono {
+  font-family: var(--font-mono);
+  font-size: var(--fs-mono);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.ico {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ico--sm {
+  width: 14px;
+  height: 14px;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--control-h);
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text);
+  font: 600 var(--fs-body) / 1 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out),
+    transform var(--dur-1) var(--ease-out), opacity var(--dur-1) var(--ease-out);
+}
+.btn:hover {
+  background: var(--bg-sunken);
+  border-color: var(--field-border);
+}
+.btn:active {
+  transform: scale(0.97);
+}
+.btn--primary {
+  background: var(--accent-solid);
+  border-color: transparent;
+  color: var(--on-accent);
+}
+.btn--primary:hover {
+  background: var(--accent-solid-hover);
+  border-color: transparent;
+}
+.btn--ghost {
+  background: transparent;
+  border-color: transparent;
+}
+.btn--ghost:hover {
+  background: var(--bg-hover);
+  border-color: transparent;
+}
+.btn--sm {
+  height: var(--control-h-sm);
+  padding: 0 10px;
+  font-size: var(--fs-small);
+}
+.btn--lg {
+  height: 38px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+.btn[disabled] {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+}
+.icon-btn {
+  width: var(--control-h);
+  height: var(--control-h);
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out),
+    transform var(--dur-1) var(--ease-out);
+}
+.icon-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.icon-btn:active {
+  transform: scale(0.9);
+}
+.icon-btn--sm {
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
+}
+
+.seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: var(--control-h);
+  padding: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+.seg > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.seg > button:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.seg > button[aria-pressed="true"] {
+  background: var(--bg-active);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--r-pill);
+  background: var(--neutral-soft);
+  color: var(--text-2);
+  font: 600 var(--fs-micro) / 1 var(--font-ui);
+  white-space: nowrap;
+}
+.badge--ok {
+  background: var(--ok-soft);
+  color: var(--ok-text);
+}
+.badge--info {
+  background: var(--info-soft);
+  color: var(--info-text);
+}
+.badge--danger {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+.badge--accent {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.badge--outline {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.badge .ico {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.25;
+}
+.dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--neutral-soft);
+  color: var(--text-2);
+  font: 500 var(--fs-micro) / 1 var(--font-mono);
+  white-space: nowrap;
+}
+
+.ws-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+.ws-name {
+  font: 600 var(--fs-body) / 1.3 var(--font-ui);
+  margin-right: 2px;
+}
+.ws-last {
+  margin-left: auto;
+}
+.ws-path {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  color: var(--text-2);
+  font: var(--fs-mono) / 1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.ws-path .ico {
+  color: var(--text-3);
+}
+
+.radio-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  cursor: pointer;
+  transition: background var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out);
+}
+.radio-card:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.radio-card input {
+  margin: 3px 0 0;
+  accent-color: var(--accent-solid);
+}
+.radio-card > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.form-grid {
+  display: grid;
+  gap: 14px 16px;
+}
+.form-grid--id {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.field--span {
+  grid-column: 1 / -1;
+}
+.field--tight {
+  margin-top: -6px;
+}
+.label {
+  font: 600 var(--fs-small) / 1.3 var(--font-ui);
+}
+.hint {
+  font-size: var(--fs-small);
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.input,
+.select {
+  width: 100%;
+  height: var(--control-h);
+  padding: 0 10px;
+  border: 1px solid var(--field-border);
+  border-radius: var(--r-md);
+  background-color: var(--field-bg);
+  color: var(--text);
+  font: 400 var(--fs-body) / 1.2 var(--font-ui);
+  transition: border-color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
+}
+.input::placeholder {
+  color: var(--text-3);
+}
+.input:hover,
+.select:hover {
+  border-color: var(--text-2);
+}
+.input:focus-visible,
+.select:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -1px;
+  border-color: var(--focus);
+}
+.input--mono {
+  font-family: var(--font-mono);
+  font-size: var(--fs-mono);
+}
+.input[aria-invalid="true"] {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 1px var(--danger);
+}
+.select {
+  appearance: none;
+  padding-right: 30px;
+  cursor: pointer;
+  background-image: var(--caret);
+  background-position: right 11px center;
+  background-size: 10px 6px;
+  background-repeat: no-repeat;
+}
+.input-row {
+  display: flex;
+  gap: 8px;
+}
+.field-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: var(--fs-small);
+  color: var(--danger-text);
+}
+.field-error:empty {
+  display: none;
+}
+.field-error .ico {
+  margin-top: 1px;
+}
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.check input {
+  width: 16px;
+  height: 16px;
+  margin: 1px 0 0;
+  flex: none;
+  accent-color: var(--accent-solid);
+  cursor: pointer;
+}
+.check[data-disabled] {
+  color: var(--text-disabled);
+  cursor: not-allowed;
+}
+.check[data-disabled] input {
+  cursor: not-allowed;
+}
+
+.callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-border);
+  border-radius: var(--r-md);
+  background: var(--warn-soft);
+  color: var(--warn-text);
+  font-size: var(--fs-small);
+  line-height: 1.5;
+}
+.callout .ico {
+  margin-top: 1px;
+  color: var(--warn);
+}
+.callout strong {
+  font-weight: 600;
+}
+.callout--info {
+  border-color: var(--border);
+  background: var(--bg-sunken);
+  color: var(--text-2);
+}
+.callout--info .ico {
+  color: var(--text-3);
+}
+.callout .btn {
+  margin-top: 8px;
+}
+.callout .btn .ico {
+  margin-top: 0;
+  color: inherit;
+}
+
+.toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 10px 12px 14px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-3);
+  animation: pvm-toast var(--dur-3) var(--ease-out);
+}
+.toast-title {
+  font-weight: 600;
+}
+.toast-text {
+  margin-top: 2px;
+  font-size: var(--fs-small);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+/* In the app this is the native dialog element, 480px wide; here it is a
+   box on the stage, so that the review bar stays in reach. */
+.dialog {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(580px, 100%);
+  max-height: 100%;
+  overflow: hidden;
+  background: var(--surface-raised);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r-xl);
+  box-shadow: var(--shadow-3);
+}
+.dialog--narrow {
+  width: min(440px, 100%);
+}
+.dialog-form {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+.dialog-head {
+  padding: 22px 24px 4px;
+}
+.dialog-title {
+  font: var(--display-weight) var(--fs-heading) / 1.3 var(--font-display);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.dialog-title .mono {
+  font-size: 0.86em;
+}
+.dialog-desc {
+  margin-top: 6px;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+.dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  padding: 14px 24px 4px;
+  overflow: auto;
+  scroll-padding: 24px 0 32px;
+}
+.dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 18px 24px 22px;
+  transition: box-shadow var(--dur-1) var(--ease-out);
+}
+.dialog-foot .btn {
+  min-width: 72px;
+}
+.dialog-back {
+  margin-right: auto;
+}
+.dialog-body[data-below] {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent);
+}
+.dialog-body[data-above] {
+  mask-image: linear-gradient(to top, #000 calc(100% - 24px), transparent);
+}
+.dialog-body[data-above][data-below] {
+  mask-image: linear-gradient(to bottom, transparent, #000 24px, #000 calc(100% - 32px), transparent);
+}
+.dialog-body[data-below] + .dialog-foot {
+  box-shadow: 0 -1px 0 var(--border);
+}
+
+/* Chinese: Microsoft YaHei UI has no weight between Regular and Bold, so
+   controls and captions are set at 500, and Han gets a taller line. */
+.btn:lang(zh),
+.label:lang(zh),
+.badge:lang(zh) {
+  font-weight: 500;
+}
+.hint:lang(zh),
+.dialog-desc:lang(zh),
+.callout:lang(zh),
+.toast-text:lang(zh) {
+  line-height: 1.65;
+}
+.tag:lang(zh) {
+  height: 20px;
+}
+
+@keyframes pvm-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes pvm-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes pvm-toast {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@keyframes pvm-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* 3. New with this dialog ------------------------------------------------ */
+
+/* 580px for a form or one workspace, 620px with a choice of workspaces.
+   In the app: min(580px, calc(100vw - 32px)). */
+.dialog--pick {
+  width: min(620px, 100%);
+}
+
+/* The folder the dialog was opened for: always the first thing in the body. */
+.ws-where {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 3px 4px 3px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-sunken);
+}
+.ws-where > .ico {
+  color: var(--text-3);
+}
+.ws-where-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 5px 0;
+  color: var(--text-2);
+  font: var(--fs-mono) / 1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.ws-where-path b {
+  color: var(--text);
+  font-weight: 400;
+}
+/* the part of the path below a workspace's own folder */
+.ws-where-path mark {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.ws-where-said {
+  font: 600 var(--fs-micro) / 1 var(--font-ui);
+  color: var(--ok-text);
+  white-space: nowrap;
+}
+.ws-where-said[data-failed] {
+  color: var(--danger-text);
+}
+.ws-where--blocked {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+}
+.ws-where--blocked > .ico,
+.ws-where--blocked .ws-where-path,
+.ws-where--blocked .ws-where-path b {
+  color: var(--danger-text);
+}
+
+/* The workspace a folder belongs to, drawn as its card on the Workspaces page. */
+.ws-bound {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+}
+.ws-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+.ws-line .ws-path {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.ws-line .hint {
+  white-space: nowrap;
+}
+/* where a subfolder lands: its path in the workspace, and in the VM */
+.ws-map {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  align-self: flex-start;
+  gap: 2px 8px;
+  padding: 5px 10px;
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font: var(--fs-mono) / 1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.ws-map b {
+  font-weight: 700;
+}
+.ws-map .ico {
+  color: var(--accent);
+}
+
+/* A choice of workspaces: radio cards side by side. */
+.ws-pick {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.ws-pick .radio-card > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 4px;
+}
+.ws-opt-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ws-opt-head strong {
+  min-width: 0;
+  font: 600 var(--fs-body) / 1.4 var(--font-ui);
+  overflow-wrap: anywhere;
+}
+.ws-opt-head .badge {
+  margin-left: auto;
+}
+.radio-card:has(input:checked) .badge--accent {
+  background: var(--surface-raised);
+}
+.ws-opt-vm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+}
+.dot--ok {
+  background: var(--ok);
+}
+.dot--off {
+  background: var(--switch-off);
+}
+.dot--info {
+  background: var(--info);
+  animation: pvm-pulse 1.4s var(--ease-in-out) infinite;
+}
+.dot--danger {
+  background: var(--danger);
+}
+
+/* The two things most people came for. */
+.ws-go {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 16px;
+}
+.label-row .hint {
+  font-size: var(--fs-micro);
+  line-height: 1.3;
+  color: var(--text-3);
+}
+.app-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.app-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--text);
+  font: 500 var(--fs-body) / 1 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out),
+    transform var(--dur-1) var(--ease-out);
+}
+.app-pill:hover {
+  background: var(--bg-sunken);
+  border-color: var(--field-border);
+}
+.app-pill:active {
+  transform: scale(0.97);
+}
+.app-pill .ico {
+  color: var(--text-3);
+  transition: color var(--dur-1) var(--ease-out);
+}
+.app-pill:hover .ico {
+  color: var(--accent-text);
+}
+
+/* The three modes side by side, each with a line about it. */
+.mode-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.radio-card--stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+.radio-card--stack > .radio-card-top {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.radio-card-top input {
+  margin: 0;
+}
+/* what a mode would do with the folder's credential files */
+.mode-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: 5px;
+  font: 600 var(--fs-micro) / 1 var(--font-ui);
+}
+.mode-flag .ico {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2;
+}
+.mode-flag--warn {
+  background: var(--warn-soft);
+  box-shadow: inset 0 0 0 1px var(--warn-border);
+  color: var(--warn-text);
+}
+.mode-flag--ok {
+  background: var(--ok-soft);
+  color: var(--ok-text);
+}
+.callout .mono {
+  font-weight: 600;
+}
+/* what a warning becomes once the mode is one that leaves the files out */
+.ws-safe {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--r-md);
+  background: var(--ok-soft);
+  color: var(--ok-text);
+  font-size: var(--fs-small);
+  line-height: 1.5;
+}
+.ws-safe .ico {
+  margin-top: 2px;
+}
+.ws-safe strong,
+.ws-safe .mono {
+  font-weight: 600;
+}
+.ws-safe:lang(zh) {
+  line-height: 1.65;
+}
+
+/* The command the form runs: folded away, with a line of it showing. */
+.cli > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  font: 600 var(--fs-small) / 1.3 var(--font-ui);
+  list-style: none;
+  cursor: pointer;
+}
+.cli > summary::-webkit-details-marker {
+  display: none;
+}
+.cli > summary .ico {
+  color: var(--text-3);
+  transition: rotate var(--dur-1) var(--ease-out);
+}
+.cli[open] > summary .ico {
+  rotate: 90deg;
+}
+.cli > summary:lang(zh) {
+  font-weight: 500;
+}
+.cli-label {
+  flex: none;
+  white-space: nowrap;
+}
+.cli-peek {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font: 400 var(--fs-mono) / 1.3 var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cli[open] .cli-peek {
+  visibility: hidden;
+}
+.cli-term {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 9px 5px 9px 12px;
+  border-radius: var(--r-md);
+  background: var(--term-bg);
+  color: var(--term-fg);
+  font: var(--fs-mono) / 1.6 var(--font-mono);
+}
+.cli-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 3px 0;
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+.cli-prompt {
+  color: var(--term-dim);
+  user-select: none;
+}
+.cli-flag {
+  color: var(--term-accent);
+}
+.cli-term .icon-btn {
+  color: var(--term-dim);
+}
+.cli-term .icon-btn:hover {
+  background: rgba(250, 249, 245, 0.10);
+  color: var(--term-fg);
+}
+
+/* A folder pvm does not share: the kinds of place, with this one marked. */
+.ws-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ws-rule {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: var(--r-md);
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  line-height: 1.45;
+}
+.ws-rule > .ico {
+  margin-top: 2px;
+  color: var(--text-3);
+}
+.ws-rule > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ws-rule strong {
+  display: block;
+  color: var(--text);
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+.ws-rule[data-current] {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+.ws-rule[data-current] strong,
+.ws-rule[data-current] > .ico {
+  color: var(--danger-text);
+}
+.ws-rule > .badge {
+  flex: none;
+  margin-top: 1px;
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 1px var(--danger-border);
+  color: var(--danger-text);
+}
+.ws-rule:lang(zh) {
+  line-height: 1.6;
+}
+
+/* What is new in a drawing rises into place; a whole new view crosses
+   over the one it replaces. */
+.enter {
+  animation: pvm-rise var(--dur-2) var(--ease-out);
+}
+.dialog-ghost {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.dialog[data-sizing] .dialog-body {
+  mask-image: none;
+  overflow: hidden;
+}
+.dialog[data-sizing] .dialog-foot {
+  box-shadow: none;
+}
+
+@media (max-width: 560px) {
+  .mode-grid,
+  .ws-pick,
+  .ws-go,
+  .form-grid--id {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dialog-head {
+    padding: 18px 18px 4px;
+  }
+  .dialog-body {
+    padding: 14px 18px 4px;
+  }
+  .dialog-foot {
+    padding: 16px 18px 18px;
+  }
+}
+
+/* 4. The prototype's own -------------------------------------------------- */
+.proto {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 100%;
+  padding: 12px;
+}
+.proto-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 7px 8px 7px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+.proto-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  font: 500 16px / 1 var(--font-serif);
+  white-space: nowrap;
+}
+.seg--scenes {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.seg--scenes > button {
+  flex: none;
+}
+.seg--scenes > button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.seg-n {
+  color: var(--text-3);
+  font: 500 var(--fs-micro) / 1 var(--font-mono);
+}
+.seg--scenes > button[aria-pressed="true"] .seg-n {
+  color: inherit;
+}
+
+.stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 440px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--desk);
+}
+.desk {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 28px;
+  transition: filter var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out);
+}
+.stage[data-open="true"] .desk {
+  filter: blur(3px);
+  transform: scale(1.012);
+}
+.scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-2) var(--ease-out);
+}
+.stage[data-open="true"] .scrim {
+  opacity: 1;
+  pointer-events: auto;
+}
+.stage-modal,
+.stage-ask {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 14px 16px;
+  pointer-events: none;
+}
+.stage-modal > *,
+.stage-ask > * {
+  pointer-events: auto;
+}
+.stage-ask {
+  background: rgba(20, 20, 19, 0.28);
+  pointer-events: auto;
+  animation: pvm-fade var(--dur-2) var(--ease-out);
+}
+.stage-closed {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 6px 6px 6px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-2);
+  translate: -50% 0;
+  animation: pvm-rise var(--dur-2) var(--ease-out);
+}
+.stage-closed .btn {
+  border-radius: var(--r-pill);
+}
+
+.toasts {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(300px, calc(100% - 32px));
+}
+.toasts .toast {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: 6px 6px 12px 14px;
+}
+.toast-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.toast-head .ico {
+  color: var(--accent);
+}
+.toast-head .icon-btn {
+  margin-left: auto;
+}
+.toast-title {
+  font-size: var(--fs-small);
+  color: var(--text-2);
+}
+.toast-code {
+  display: block;
+  padding-right: 8px;
+  color: var(--text);
+  font: var(--fs-mono) / 1.55 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.toast-then {
+  color: var(--text-3);
+  font-size: var(--fs-micro);
+}
+.toasts .toast-text {
+  margin-top: 4px;
+  padding-right: 8px;
+}
+.tok-fn {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.tok-key,
+.tok-kw {
+  color: var(--text-2);
+}
+
+/* A file manager, as plain as one can be drawn. */
+.xp {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(1000px, 100%);
+  height: min(600px, 100%);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+.xp-title,
+.xp-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-2);
+}
+.xp-title {
+  height: 36px;
+  border-radius: 9px 9px 0 0;
+  background: var(--bg-sunken);
+  color: var(--text);
+  font-weight: 600;
+}
+.xp-ctl {
+  display: flex;
+  gap: 16px;
+  margin-left: auto;
+  color: var(--text-3);
+}
+.xp-bar {
+  height: 40px;
+}
+.xp-crumbs {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 0 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  line-height: 24px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.xp-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 150px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text-3);
+  font-size: var(--fs-small);
+}
+.xp-list {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 6px 8px;
+}
+.xp-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 150px 100px;
+  align-items: center;
+  gap: 12px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  white-space: nowrap;
+}
+.xp-row--head {
+  color: var(--text-3);
+}
+.xp-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--fs-body);
+}
+.xp-name .ico {
+  color: var(--accent);
+}
+.xp-row.is-picked {
+  background: var(--bg-active);
+}
+.xp-menu {
+  position: absolute;
+  top: calc(64px + var(--row) * 30px);
+  left: min(64px, 12%);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 264px;
+  max-width: calc(100% - 16px);
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-2);
+}
+.xp-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  padding: 0 10px 0 36px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text);
+  font: 400 var(--fs-body) / 1.3 var(--font-ui);
+  text-align: left;
+}
+.xp-item--pvm {
+  padding-left: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 600;
+  cursor: pointer;
+}
+.xp-item--pvm:lang(zh) {
+  font-weight: 500;
+}
+.xp-item--pvm:hover {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.xp-sep {
+  height: 1px;
+  margin: 2px 6px;
+  background: var(--border);
+}
+
+.proto-foot {
+  padding: 0 8px 2px;
+  color: var(--text-3);
+  font-size: var(--fs-micro);
+  line-height: 1.5;
+  text-align: center;
+  text-wrap: balance;
+}
+
+@media (max-width: 1140px) {
+  .seg--scenes {
+    order: 3;
+    flex: 1 1 100%;
+  }
+  .seg--scenes > button {
+    flex: 1 0 auto;
+    justify-content: center;
+  }
+}
+@media (max-width: 640px) {
+  .proto {
+    gap: 8px;
+    padding: 8px 0 0;
+  }
+  .proto-bar {
+    margin: 0 8px;
+  }
+  .stage {
+    border-width: 1px 0;
+    border-radius: 0;
+  }
+  .desk {
+    padding: 12px;
+  }
+  .xp-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .xp-row > :not(:first-child),
+  .xp-search {
+    display: none;
+  }
+  .proto-foot {
+    padding-bottom: 8px;
+  }
+}
+
+/* A short frame: the bar and the margins give their room to the dialog, and
+   the dialog takes the tighter head and foot that the app's dialogs have in
+   a short window (there at 640px; the bar and the caption add about 96px). */
+@media (max-height: 736px) {
+  .proto {
+    gap: 8px;
+    padding: 8px;
+  }
+  .proto-bar {
+    padding: 5px 6px 5px 14px;
+  }
+  .stage-modal,
+  .stage-ask {
+    padding: 8px 16px;
+  }
+  .dialog-head {
+    padding-top: 18px;
+  }
+  .dialog-foot {
+    padding-top: 14px;
+    padding-bottom: 18px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+  .btn:active,
+  .icon-btn:active,
+  .app-pill:active {
+    transform: none;
+  }
+}
+</style>
+</head>
+<body>
+<div class="proto" id="proto"></div>
+<script type="module">
+
+/* Create or Open PVM Workspace: the prototype's script.
+
+   Sections 1 and 6 are what carries over to cmd/pvm-desktop/frontend/src:
+   the contract, and the dialog with its three views. The helpers of
+   section 4 have the names and shapes of dom.ts. The rest is a made-up
+   backend and the review bar. */
+
+/* 1. The contract --------------------------------------------------------- */
+
+/**
+ * The backend's own field names; the dialog reads nothing else about a folder.
+ *
+ * @typedef {"mount" | "sync" | "copy"} WorkspaceMode
+ * @typedef {{ id: string, vm: string, mode: WorkspaceMode, host_path: string, guest_path: string, read_only: boolean, last_transfer: string }} Workspace
+ * @typedef {{ workspace: Workspace, rel_path: string, guest_target_path: string, exact: boolean }} WorkspaceFolderMatch
+ * @typedef {{ host_path: string, folder_name: string, exists: boolean, is_dir: boolean, suggested_id: string, default_vm: string, blocked_reason: string, mount_credential_hits: string[], sync_credential_hits: string[], scan_truncated: boolean, matches: WorkspaceFolderMatch[] }} WorkspaceFolderInspection
+ */
+
+/* 2. A made-up backend ---------------------------------------------------- */
+
+const vms = [
+  { name: "dev1", state: "ready" },
+  { name: "dev2", state: "stopped" },
+];
+
+// InstalledApps(vm): window says whether a program opens a window or runs
+// in a terminal.
+const installed = {
+  dev1: [
+    { id: "claude-code", name: "Claude Code", window: false },
+    { id: "codex", name: "Codex", window: false },
+    { id: "firefox", name: "Firefox", window: true },
+    { id: "gedit", name: "gedit", window: true },
+  ],
+  dev2: [
+    { id: "codex", name: "Codex", window: false },
+    { id: "firefox", name: "Firefox", window: true },
+  ],
+};
+
+const hoursAgo = (n) => new Date(Date.now() - n * 3600e3).toISOString();
+
+/** @returns {WorkspaceFolderInspection} */
+const inspection = (over) => ({
+  host_path: "",
+  folder_name: "",
+  exists: true,
+  is_dir: true,
+  suggested_id: "",
+  default_vm: "dev1",
+  blocked_reason: "",
+  mount_credential_hits: [],
+  sync_credential_hits: [],
+  scan_truncated: false,
+  matches: [],
+  ...over,
+});
+
+/** @returns {Workspace} */
+const workspace = (id, vm, mode, host_path, last_transfer = "") => ({
+  id,
+  vm,
+  mode,
+  host_path,
+  guest_path: "/workspace/" + id,
+  read_only: false,
+  last_transfer,
+});
+
+/** @returns {WorkspaceFolderMatch} */
+const match = (ws, rel_path = "") => ({
+  workspace: ws,
+  rel_path,
+  guest_target_path: ws.guest_path + (rel_path === "" ? "" : "/" + rel_path),
+  exact: rel_path === "",
+});
+
+const project = "D:\\Projects\\my-project";
+
+const scenarios = [
+  {
+    key: "new",
+    inspection: inspection({ host_path: "D:\\Projects\\my-new-app", folder_name: "my-new-app", suggested_id: "my-new-app" }),
+  },
+  {
+    key: "exact",
+    inspection: inspection({
+      host_path: project,
+      folder_name: "my-project",
+      suggested_id: "my-project-2",
+      matches: [match(workspace("my-project", "dev1", "mount", project))],
+    }),
+  },
+  {
+    key: "subdir",
+    inspection: inspection({
+      host_path: project + "\\packages\\web",
+      folder_name: "web",
+      suggested_id: "web",
+      matches: [match(workspace("my-project", "dev1", "mount", project), "packages/web")],
+    }),
+  },
+  {
+    key: "multi",
+    inspection: inspection({
+      host_path: project,
+      folder_name: "my-project",
+      suggested_id: "my-project",
+      matches: [
+        match(workspace("proj-dev1", "dev1", "mount", project)),
+        match(workspace("proj-dev2", "dev2", "sync", project, hoursAgo(2))),
+      ],
+    }),
+  },
+  {
+    key: "credentials",
+    inspection: inspection({
+      host_path: "D:\\Projects\\api-service",
+      folder_name: "api-service",
+      suggested_id: "api-service",
+      // .gitignore lists both, so an upload leaves them out
+      mount_credential_hits: [".env", "certs/dev.pem"],
+      sync_credential_hits: [],
+    }),
+  },
+  {
+    key: "blocked",
+    inspection: inspection({ host_path: "C:\\Users\\me", folder_name: "me", suggested_id: "me", blocked_reason: "it is your home directory" }),
+  },
+];
+
+// What the file manager behind the dialog lists beside each folder.
+const folders = {
+  "D:\\Projects": ["api-service", "my-new-app", "my-project", "notes"],
+  "D:\\Projects\\my-project\\packages": ["api", "shared", "web"],
+  "C:\\Users": ["me", "Public"],
+};
+
+/* 3. The words ------------------------------------------------------------ */
+
+// A sentence with nodes in it is a list of parts, as in the app's i18n.
+const strings = {
+  "zh-CN": {
+    common: {
+      cancel: "取消",
+      close: "关闭",
+      back: "返回",
+      copied: "已复制",
+      copyFailed: "复制失败",
+      comma: "、",
+      and: " 和 ",
+      gap: "",
+    },
+    state: { stopped: "已停止", starting: "启动中", ready: "运行中", failed: "启动失败" },
+    modes: { mount: "挂载", sync: "同步", copy: "复制" },
+    where: { host: "宿主机文件夹", copy: "复制路径" },
+    create: {
+      title: "新建工作区",
+      descAnother: (id) => ["这个文件夹已经有 ", id, "。再建一个，可以绑到另一台虚拟机，或者换一种模式。"],
+      descSub: (rel, id) => [rel, " 现在通过 ", id, " 共享。单独建一个，它在虚拟机里就有自己的文件夹。"],
+      id: "名称",
+      suggested: "按文件夹名建议",
+      vm: "虚拟机",
+      idHint: (path) => ["这个文件夹在虚拟机里显示为 ", path, "。"],
+      idBad: "ID 只能使用小写字母、数字和 -，以字母或数字开头，最多 63 个字符。",
+      idTaken: (id) => "名为 " + id + " 的工作区已存在。",
+      startCreate: (vm) => [vm, " 已停止。PVM Desktop 会先启动它，就绪后再创建工作区。"],
+      mode: "模式",
+      modeText: {
+        mount: "虚拟机直接读写，两边实时一致。",
+        sync: "两边各有一份，用推送和拉取交换改动。",
+        copy: "上传一次，结果再取回来。",
+      },
+      readOnlyCheck: "只读：虚拟机不能修改宿主机文件夹",
+      readOnlyOff: "只有挂载可以只读",
+      confirmCheck: "上传超过 1 GiB 的内容时不再询问",
+      confirmOff: "挂载不上传文件",
+      cli: "命令预览",
+      copyCommand: "复制命令",
+      submit: "创建工作区",
+    },
+    creds: {
+      carries: (n) => "会带上 " + n + " 个凭据文件",
+      leavesOut: "不带凭据文件",
+      warnTitle: (files) => ["挂载会把 ", files, " 也共享给虚拟机"],
+      warnText: "挂载共享每一个文件，所以 pvm 不挂载带凭据的文件夹。",
+      switch: "切换到同步模式（已由 .gitignore 忽略）",
+      safeIn: (mode) => mode + "模式下安全",
+      safeText: (files) => ["：.gitignore 已忽略 ", files, "，它们不会上传。"],
+      uploadText: (files) => ["上传也会带上凭据文件 ", files, "。在 .pvmignore 里排除它们，或者选别的文件夹。"],
+    },
+    blocked: {
+      title: "这个文件夹不能共享",
+      reason: { home: "它是你的主目录。", root: "它是磁盘根目录。", cred: "它是凭据目录。", data: "它和 pvm 的数据目录重叠。" },
+      intro: "pvm 不会把这些位置共享给虚拟机：",
+      rules: {
+        home: ["主目录，以及包含它的文件夹", "里面有你的个人文件和各种凭据。"],
+        root: ["磁盘根目录", "等于把整块磁盘交给虚拟机。"],
+        cred: ["凭据目录，例如 .ssh、.aws、.gnupg", "密钥和令牌不该进入虚拟机。"],
+        data: ["pvm 的数据目录", "里面是 pvm 自己的密钥和虚拟机的磁盘。"],
+      },
+      current: "这个文件夹",
+      advice: "请选一个项目文件夹。",
+      submit: "选择其他文件夹…",
+    },
+    open: {
+      titleExact: (id) => ["打开工作区 ", id],
+      titleSub: (id) => ["在工作区 ", id, " 中打开"],
+      titleMulti: "打开工作区",
+      descSub: (rel) => ["这个文件夹在工作区里面。终端和文件管理器会直接打开 ", rel, "。"],
+      descMulti: (n) => "这个文件夹绑定了 " + n + " 个工作区，选一个打开。",
+      pick: "工作区",
+      live: "实时",
+      lastSync: "上次同步：",
+      lastCopy: "上次复制：",
+      never: "从未",
+      justNow: "刚刚",
+      minutesAgo: (n) => n + " 分钟前",
+      hoursAgo: (n) => n + " 小时前",
+      daysAgo: (n) => n + " 天前",
+      readOnly: "只读",
+      mapsTo: "对应虚拟机里的",
+      terminal: "在此处打开终端",
+      files: "打开文件（Thunar）",
+      stopped: (vm) => [vm, " 已停止。打开终端、文件或应用之前，PVM Desktop 会先问你要不要启动它。"],
+      push: "推送",
+      pull: "拉取",
+      pushHint: "把宿主机上的改动送进虚拟机",
+      pullHint: "把虚拟机里的改动取回宿主机",
+      apps: "应用",
+      appsHint: "从这个文件夹启动",
+      appTerminal: (name) => name + "，在终端里运行",
+      appWindow: (name) => name + "，打开窗口",
+      runLabel: "命令行或 URL",
+      runPlaceholder: "firefox  或  https://example.com",
+      runEmpty: "请输入命令或 URL。",
+      run: "运行",
+      another: "为这个文件夹另建工作区…",
+      bindSub: (rel) => ["把 ", rel, " 单独建为工作区…"],
+    },
+    ask: {
+      title: (vm) => ["先启动 ", vm, "？"],
+      terminal: (vm, folder) => [vm, " 已停止。PVM Desktop 会先启动它，就绪后在 ", folder, " 中打开终端。"],
+      files: (vm, folder) => [vm, " 已停止。PVM Desktop 会先启动它，就绪后在文件管理器中打开 ", folder, "。"],
+      app: (vm, app, folder) => [vm, " 已停止。PVM Desktop 会先启动它，就绪后在 ", folder, " 中打开 ", app, "。"],
+      command: (vm, folder) => [vm, " 已停止。PVM Desktop 会先启动它，就绪后在 ", folder, " 中运行这条命令。"],
+      push: (vm) => [vm, " 已停止。PVM Desktop 会先启动它，就绪后把宿主机上的改动推送进去。"],
+      pull: (vm) => [vm, " 已停止。PVM Desktop 会先启动它，就绪后把虚拟机里的改动拉取回来。"],
+      note: "如果启动失败，或者期间虚拟机被停止，就不会打开。",
+      noteSync: "如果启动失败，或者期间虚拟机被停止，就不会同步。",
+      submit: "启动并打开",
+      submitRun: "启动并运行",
+      submitPush: "启动并推送",
+      submitPull: "启动并拉取",
+    },
+    explorer: {
+      name: "名称",
+      modified: "修改日期",
+      type: "类型",
+      folder: "文件夹",
+      search: "搜索",
+      open: "打开",
+      openNew: "在新窗口中打开",
+      copyPath: "复制文件地址",
+      properties: "属性",
+      pvm: "新建或打开 PVM 工作区",
+      dates: ["2026/12/18 10:24", "2026/12/21 16:02", "2026/12/22 09:40", "2026/12/09 14:15"],
+    },
+    proto: {
+      tag: "原型",
+      bar: "原型控制",
+      scenario: "场景",
+      scenarios: { new: "未绑定目录", exact: "精确绑定单个", subdir: "子目录命中", multi: "多台 VM 绑定", credentials: "凭据安全提示", blocked: "安全硬拦截" },
+      language: "语言",
+      theme: "主题",
+      light: "浅色",
+      dark: "深色",
+      stage: "桌面和对话框",
+      footer: "资源管理器右键文本跟随系统语言：简体中文「新建或打开 PVM 工作区」 / 繁體中文「新增或開啟 PVM 工作區」 / English「Create or Open PVM Workspace」",
+      closed: "对话框已关闭。右键菜单里的这一项会再打开它。",
+      reopen: "重新打开",
+      calls: "调用预览",
+      wouldCall: "这里会调用",
+      then: "然后",
+      dismiss: "关闭这条预览",
+      runsInVM: "在虚拟机里运行 ",
+      pretend: (dir) => ["原型假定你选了 ", dir, "，对话框接着检查它。"],
+    },
+  },
+  en: {
+    common: {
+      cancel: "Cancel",
+      close: "Close",
+      back: "Back",
+      copied: "Copied",
+      copyFailed: "Copy failed",
+      comma: ", ",
+      and: " and ",
+      gap: " ",
+    },
+    state: { stopped: "Stopped", starting: "Starting", ready: "Running", failed: "Failed to start" },
+    modes: { mount: "mount", sync: "sync", copy: "copy" },
+    where: { host: "Host folder", copy: "Copy the path" },
+    create: {
+      title: "New workspace",
+      descAnother: (id) => ["This folder already has ", id, ". Another one can bind it to a different VM, or in a different mode."],
+      descSub: (rel, id) => [rel, " is shared through ", id, " now. A workspace of its own gives it a separate folder in the VM."],
+      id: "Name",
+      suggested: "suggested from the folder name",
+      vm: "VM",
+      idHint: (path) => ["The folder shows in the VM as ", path, "."],
+      idBad: "The id takes lowercase letters, digits and -, at most 63, starting with a letter or digit.",
+      idTaken: (id) => "A workspace named " + id + " already exists.",
+      startCreate: (vm) => [vm, " is stopped. PVM Desktop starts it, then creates the workspace once it is ready."],
+      mode: "Mode",
+      modeText: {
+        mount: "Live: the VM reads and writes the folder itself.",
+        sync: "A copy in the VM. Push and pull move changes.",
+        copy: "Uploads once. You bring the results back.",
+      },
+      readOnlyCheck: "Read-only: the VM cannot change the host folder",
+      readOnlyOff: "Only a mount can be read-only",
+      confirmCheck: "Upload more than 1 GiB without asking",
+      confirmOff: "A mount uploads nothing",
+      cli: "Command preview",
+      copyCommand: "Copy the command",
+      submit: "Create workspace",
+    },
+    creds: {
+      carries: (n) => "takes " + n + (n === 1 ? " credential file" : " credential files") + " along",
+      leavesOut: "leaves the credential files out",
+      warnTitle: (files) => ["A mount would share ", files, " with the VM"],
+      warnText: "A mount shares every file, so pvm refuses folders that hold credentials.",
+      switch: "Switch to sync mode (ignored by .gitignore)",
+      safeIn: (mode) => "Safe in " + mode + " mode",
+      safeText: (files) => [": .gitignore keeps ", files, " out of the upload."],
+      uploadText: (files) => ["An upload would take the credential files ", files, " along. Exclude them in .pvmignore, or choose another folder."],
+    },
+    blocked: {
+      title: "This folder cannot be shared",
+      reason: { home: "It is your home directory.", root: "It is a drive root.", cred: "It is a credential directory.", data: "It overlaps pvm's data directory." },
+      intro: "pvm never shares these places with a VM:",
+      rules: {
+        home: ["Your home directory, and folders that contain it", "It holds your personal files and credentials."],
+        root: ["Drive roots", "That would hand the VM the whole disk."],
+        cred: ["Credential directories such as .ssh, .aws and .gnupg", "Keys and tokens stay out of VMs."],
+        data: ["pvm's data directory", "It holds pvm's own keys and the VMs' disks."],
+      },
+      current: "this folder",
+      advice: "Choose a project folder instead.",
+      submit: "Choose another folder…",
+    },
+    open: {
+      titleExact: (id) => ["Open workspace ", id],
+      titleSub: (id) => ["Open in workspace ", id],
+      titleMulti: "Open a workspace",
+      descSub: (rel) => ["This folder lies inside the workspace. The terminal and the file manager open right in ", rel, "."],
+      descMulti: (n) => n + " workspaces are bound to this folder. Choose one to open.",
+      pick: "Workspace",
+      live: "live",
+      lastSync: "Last sync: ",
+      lastCopy: "Copied ",
+      never: "never",
+      justNow: "just now",
+      minutesAgo: (n) => n + " min ago",
+      hoursAgo: (n) => n + " h ago",
+      daysAgo: (n) => n + " d ago",
+      readOnly: "read-only",
+      mapsTo: "maps to, in the VM,",
+      terminal: "Open Terminal here",
+      files: "Open Files (Thunar)",
+      stopped: (vm) => [vm, " is stopped. Before a terminal, files or an app opens, PVM Desktop asks whether to start it."],
+      push: "Push",
+      pull: "Pull",
+      pushHint: "Send host changes into the VM",
+      pullHint: "Bring VM changes back to the host",
+      apps: "Apps",
+      appsHint: "start in this folder",
+      appTerminal: (name) => name + ", runs in a terminal",
+      appWindow: (name) => name + ", opens a window",
+      runLabel: "Command line or URL",
+      runPlaceholder: "firefox  or  https://example.com",
+      runEmpty: "Enter a command or a URL.",
+      run: "Run",
+      another: "Create another workspace for this folder…",
+      bindSub: (rel) => ["Bind ", rel, " as its own workspace…"],
+    },
+    ask: {
+      title: (vm) => ["Start ", vm, " first?"],
+      terminal: (vm, folder) => [vm, " is stopped. PVM Desktop starts it, then opens a terminal in ", folder, " once it is ready."],
+      files: (vm, folder) => [vm, " is stopped. PVM Desktop starts it, then opens ", folder, " in its file manager once it is ready."],
+      app: (vm, app, folder) => [vm, " is stopped. PVM Desktop starts it, then opens ", app, " in ", folder, " once it is ready."],
+      command: (vm, folder) => [vm, " is stopped. PVM Desktop starts it, then runs the command in ", folder, " once it is ready."],
+      push: (vm) => [vm, " is stopped. PVM Desktop starts it, then pushes the host changes once it is ready."],
+      pull: (vm) => [vm, " is stopped. PVM Desktop starts it, then pulls the VM changes once it is ready."],
+      note: "If the start fails, or the VM is stopped meanwhile, nothing opens.",
+      noteSync: "If the start fails, or the VM is stopped meanwhile, nothing is synced.",
+      submit: "Start and open",
+      submitRun: "Start and run",
+      submitPush: "Start and push",
+      submitPull: "Start and pull",
+    },
+    explorer: {
+      name: "Name",
+      modified: "Date modified",
+      type: "Type",
+      folder: "File folder",
+      search: "Search",
+      open: "Open",
+      openNew: "Open in new window",
+      copyPath: "Copy as path",
+      properties: "Properties",
+      pvm: "Create or Open PVM Workspace",
+      dates: ["12/18/2026 10:24 AM", "12/21/2026 4:02 PM", "12/22/2026 9:40 AM", "12/9/2026 2:15 PM"],
+    },
+    proto: {
+      tag: "Prototype",
+      bar: "Prototype controls",
+      scenario: "Scenario",
+      scenarios: { new: "New", exact: "Exact", subdir: "Subdir", multi: "Multi", credentials: "Credentials", blocked: "Blocked" },
+      language: "Language",
+      theme: "Theme",
+      light: "Light",
+      dark: "Dark",
+      stage: "Desktop and dialog",
+      footer: "The Explorer menu text follows the system language: 简体中文「新建或打开 PVM 工作区」 / 繁體中文「新增或開啟 PVM 工作區」 / English \"Create or Open PVM Workspace\"",
+      closed: "The dialog is closed. This item of the folder menu opens it again.",
+      reopen: "Open again",
+      calls: "Call previews",
+      wouldCall: "This would call",
+      then: "then",
+      dismiss: "Dismiss this preview",
+      runsInVM: "Runs in the VM: ",
+      pretend: (dir) => ["The prototype pretends you chose ", dir, ", and the dialog inspects it next."],
+    },
+  },
+};
+
+/* 4. Helpers, after dom.ts and icons.ts ----------------------------------- */
+
+// One stroked path each on a 24 grid. arrowRight and home are new; the rest
+// are in icons.ts.
+const paths = {
+  alert: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M12 8v4 M12 16h.01",
+  arrowLeft: "M19 12H5 M11 18l-6-6 6-6",
+  arrowRight: "M5 12h14 M13 6l6 6-6 6",
+  arrowUp: "M12 19V5 M6 11l6-6 6 6",
+  bolt: "M13 2 4 14h7l-1 8 9-12h-7z",
+  box: "M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z M3.3 7 12 12l8.7-5 M12 22V12",
+  check: "M5 12.5l4.5 4.5L19 7.5",
+  chevronRight: "M9 6l6 6-6 6",
+  copy: "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2z M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2",
+  cross: "M6 6l12 12 M18 6L6 18",
+  download: "M12 3v12 M7 10l5 5 5-5 M5 21h14",
+  drive: "M3 13h18 M5.5 5h13l2.5 8v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5z M7 16h.01",
+  files: "M6 14l1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2",
+  folder: "M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z",
+  home: "M4 11l8-7 8 7 M6 9.5V19a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V9.5 M10 20v-6h4v6",
+  info: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M12 16v-4 M12 8h.01",
+  key: "M14.5 3a6.5 6.5 0 0 0-6.2 8.5L3 16.8V21h4.2v-2.2h2.2v-2.2h2.2l1.3-1.3A6.5 6.5 0 1 0 14.5 3z M16.5 7.5h.01",
+  link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1 M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+  lock: "M7 11V7a5 5 0 0 1 10 0v4 M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z",
+  minus: "M5 12h14",
+  moon: "M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z",
+  play: "M7 4.5v15l12-7.5z",
+  plus: "M12 5v14 M5 12h14",
+  refresh: "M20 11a8 8 0 0 0-14.9-3.5 M4 4v4h4 M4 13a8 8 0 0 0 14.9 3.5 M20 20v-4h-4",
+  search: "M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14z M20 20l-4.2-4.2",
+  server: "M4 3h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M4 13h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2z M6 7h.01 M6 17h.01",
+  shield: "M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z M9 12l2 2 4-4",
+  square: "M5 5h14v14H5z",
+  sun: "M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8z M12 2v2 M12 20v2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M2 12h2 M20 12h2 M4.9 19.1l1.4-1.4 M17.7 6.3l1.4-1.4",
+  terminal: "M4 17l6-6-6-6 M12 19h8",
+  upload: "M12 21V9 M7 14l5-5 5 5 M5 3h14",
+  warning: "M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z M12 9v4 M12 17h.01",
+  window: "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M2 9h20 M6 6.5h.01 M9 6.5h.01",
+};
+
+const svg = "http://www.w3.org/2000/svg";
+
+function icon(name, size = "md") {
+  const el = document.createElementNS(svg, "svg");
+  el.setAttribute("class", size === "md" ? "ico" : "ico ico--" + size);
+  el.setAttribute("viewBox", "0 0 24 24");
+  el.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(svg, "path");
+  path.setAttribute("d", paths[name]);
+  el.append(path);
+  return el;
+}
+
+const classes = (...names) => names.filter(Boolean).join(" ");
+
+// h makes an element. A property that starts with "on" is a listener, any
+// other an attribute; false, null and undefined leave the attribute out.
+// Children may be nodes, strings, lists of those, or nothing.
+function h(tag, props, ...children) {
+  const el = document.createElement(tag);
+  for (const [name, value] of Object.entries(props ?? {})) {
+    if (value === undefined || value === null || value === false) {
+      continue;
+    }
+    if (name.startsWith("on")) {
+      el.addEventListener(name.slice(2), value);
+    } else {
+      el.setAttribute(name, value === true ? "" : String(value));
+    }
+  }
+  el.append(...children.flat(Infinity).filter((c) => c !== undefined && c !== null && c !== false && c !== ""));
+  return el;
+}
+
+const mono = (text) => h("span", { class: "mono", lang: "en" }, text);
+const strong = (text) => h("strong", { lang: "en" }, text);
+
+function button(label, onclick, o = {}) {
+  return h(
+    "button",
+    {
+      type: o.submit ? "submit" : "button",
+      class: classes("btn", o.kind && "btn--" + o.kind, o.size && "btn--" + o.size),
+      disabled: o.disabled,
+      "data-key": o.key,
+      title: o.title,
+      onclick: onclick ? () => onclick() : undefined,
+    },
+    o.icon && icon(o.icon, o.size === "sm" ? "sm" : "md"),
+    label,
+  );
+}
+
+function iconButton(name, label, onclick, o = {}) {
+  return h(
+    "button",
+    { type: "button", class: classes("icon-btn", o.small && "icon-btn--sm"), "aria-label": label, title: label, "data-key": o.key, onclick: () => onclick() },
+    icon(name, o.small ? "sm" : "md"),
+  );
+}
+
+const badge = (text, kind = "", lead) => h("span", { class: classes("badge", kind && "badge--" + kind) }, lead, text);
+const tag = (text, kind = "") => h("span", { class: classes("tag", kind && "tag--" + kind) }, text);
+const dot = (kind) => h("span", { class: "dot dot--" + kind, "aria-hidden": "true" });
+
+const calloutIcon = { warn: "warning", info: "info" };
+
+function callout(kind, role, ...content) {
+  return h("div", { class: classes("callout", kind !== "warn" && "callout--" + kind), role }, icon(calloutIcon[kind]), h("div", null, ...content));
+}
+
+// off says why the box cannot be ticked now.
+function checkbox(label, checked, props, off = "") {
+  const box = h("input", { type: "checkbox", checked, disabled: off !== "", ...props });
+  return h("label", { class: "check", "data-disabled": off !== "", title: off || undefined }, box, h("span", null, label));
+}
+
+function select(options, value, props) {
+  const el = h("select", { class: "select", ...props }, options.map((o) => h("option", { value: o.value }, o.label)));
+  el.value = value;
+  return el;
+}
+
+function fieldError(text, id) {
+  return h("p", { class: "field-error", role: "alert", id }, text !== "" && [icon("alert", "sm"), h("span", null, text)]);
+}
+
+// The clipboard may be refused inside a frame: the selection is the way
+// around it.
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const box = h("textarea", { class: "sr-only", "aria-hidden": "true" });
+    box.value = text;
+    document.body.append(box);
+    box.select();
+    const done = document.execCommand("copy");
+    box.remove();
+    if (!done) {
+      throw new Error("copy refused");
+    }
+  }
+}
+
+// copier is an icon button that copies text and says so for a moment. text
+// may be a function, read when the button is pressed.
+function copier(text, label, key, said) {
+  let timer = 0;
+  const el = iconButton(
+    "copy",
+    label,
+    () =>
+      void copyText(typeof text === "function" ? text() : text).then(
+        () => true,
+        () => false,
+      ).then((done) => {
+        if (said) {
+          said.textContent = done ? t.common.copied : t.common.copyFailed;
+          said.toggleAttribute("data-failed", !done);
+        }
+        el.replaceChildren(icon(done ? "check" : "copy", "sm"));
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          if (said) {
+            said.textContent = "";
+          }
+          el.replaceChildren(icon("copy", "sm"));
+        }, 1600);
+      }),
+    { small: true, key },
+  );
+  return el;
+}
+
+// edges marks a box that scrolls with what lies past its top and bottom.
+function edges(box) {
+  const mark = () => {
+    box.toggleAttribute("data-above", box.scrollTop > 1);
+    box.toggleAttribute("data-below", box.scrollTop + box.clientHeight < box.scrollHeight - 1);
+  };
+  box.addEventListener("scroll", mark, { passive: true });
+  new ResizeObserver(mark).observe(box);
+  mark();
+}
+
+// The focus follows a control across drawings by its data-key.
+const heldKey = (root) => (root.contains(document.activeElement) ? document.activeElement.dataset.key : undefined);
+
+function focusKey(root, key) {
+  if (key !== undefined) {
+    root.querySelector('[data-key="' + key + '"]')?.focus();
+  }
+}
+
+/* 5. State and previews --------------------------------------------------- */
+
+const state = {
+  lang: "zh-CN",
+  theme: "light",
+  scenario: "new",
+  // whether the dialog is on the stage; Escape and Cancel take it off
+  open: true,
+  ui: null,
+};
+
+let t = strings[state.lang];
+
+const inspected = () => scenarios.find((s) => s.key === state.scenario).inspection;
+const vmNamed = (name) => vms.find((v) => v.name === name);
+
+// from is what led to the form: nothing, another workspace for a folder
+// that has one, or a workspace of its own for a subfolder of one.
+function formFor(i, from) {
+  const used = new Set(i.matches.map((m) => m.workspace.vm));
+  const free = vms.find((v) => !used.has(v.name));
+  return {
+    id: i.suggested_id,
+    vm: from === "another" && free ? free.name : i.default_vm,
+    mode: "mount",
+    readOnly: false,
+    confirmed: false,
+  };
+}
+
+function freshUI() {
+  const i = inspected();
+  return {
+    view: i.blocked_reason !== "" ? "blocked" : i.matches.length > 0 ? "open" : "create",
+    // which of the folder's workspaces is chosen
+    picked: 0,
+    from: "",
+    form: formFor(i, ""),
+    idError: "",
+    cli: false,
+    target: "",
+    targetError: "",
+  };
+}
+
+const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+const easeOut = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+
+// A preview is the backend call a click would make, shown instead of made.
+const call = (name, ...args) => ({ name, args });
+let previews = [];
+let previewCount = 0;
+const previewTimers = new Map();
+
+function preview(calls, note) {
+  const id = ++previewCount;
+  for (const gone of previews.slice(0, -1)) {
+    window.clearTimeout(previewTimers.get(gone.id));
+    previewTimers.delete(gone.id);
+  }
+  previews = [...previews.slice(-1), { id, calls, note }];
+  drawPreviews();
+  lingerPreview(id, 6000);
+}
+
+function lingerPreview(id, ms) {
+  window.clearTimeout(previewTimers.get(id));
+  previewTimers.set(
+    id,
+    window.setTimeout(() => dropPreview(id), ms),
+  );
+}
+
+function dropPreview(id) {
+  window.clearTimeout(previewTimers.get(id));
+  previewTimers.delete(id);
+  previews = previews.filter((p) => p.id !== id);
+  drawPreviews();
+}
+
+// literal writes a value as TypeScript would.
+function literal(value, indent) {
+  if (typeof value === "string") {
+    return [JSON.stringify(value)];
+  }
+  if (typeof value !== "object") {
+    return [h("span", { class: "tok-kw" }, String(value))];
+  }
+  const fields = Object.entries(value);
+  return [
+    "{",
+    fields.map(([k, v], at) => ["\n" + indent + "  ", h("span", { class: "tok-key" }, k + ":"), " ", literal(v, indent + "  "), at < fields.length - 1 ? "," : ""]),
+    "\n" + indent + "}",
+  ];
+}
+
+function callCode({ name, args }) {
+  const fn = h("span", { class: "tok-fn" }, name);
+  const one = args.map((a) => (typeof a === "object" ? "{}" : JSON.stringify(a))).join(", ");
+  if (args.length === 1 && typeof args[0] === "object") {
+    return h("code", { class: "toast-code", lang: "en" }, fn, "(", literal(args[0], ""), ")");
+  }
+  if (name.length + one.length + 2 <= 36) {
+    return h("code", { class: "toast-code", lang: "en" }, fn, "(", args.map((a, at) => [at > 0 && ", ", literal(a, "")]), ")");
+  }
+  return h("code", { class: "toast-code", lang: "en" }, fn, "(", args.map((a, at) => ["\n  ", literal(a, "  "), at < args.length - 1 ? "," : ""]), "\n)");
+}
+
+/* 6. The dialog ----------------------------------------------------------- */
+
+// The CLI's rule, workspace.ValidID.
+const idRule = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+const modeKind = { mount: "info", sync: "accent", copy: "" };
+const stateKind = { ready: "ok", starting: "info", failed: "danger", stopped: "" };
+const stateDot = { ready: "ok", starting: "info", failed: "danger", stopped: "off" };
+
+// list joins names as a sentence does: a, b and c.
+const list = (nodes) => nodes.flatMap((n, at) => [at === 0 ? "" : at === nodes.length - 1 ? t.common.and : t.common.comma, n]);
+
+function ago(stamp) {
+  const at = new Date(stamp).getTime();
+  if (stamp === "" || Number.isNaN(at)) {
+    return t.open.never;
+  }
+  const minutes = Math.max(0, Math.round((Date.now() - at) / 60000));
+  if (minutes < 1) {
+    return t.open.justNow;
+  }
+  if (minutes < 60) {
+    return t.open.minutesAgo(minutes);
+  }
+  const hours = Math.round(minutes / 60);
+  return hours < 24 ? t.open.hoursAgo(hours) : t.open.daysAgo(Math.round(hours / 24));
+}
+
+// where is the folder the dialog was opened for. Below a workspace's own
+// folder, the part that leads on from it is marked.
+function where(i, m, blocked = false) {
+  const cut = (path) => {
+    const at = path.lastIndexOf("\\") + 1;
+    return [path.slice(0, at), path.slice(at)];
+  };
+  let path;
+  if (m && !m.exact) {
+    const [lead, root] = cut(m.workspace.host_path);
+    path = [lead, h("b", null, root), "\\", h("mark", null, i.host_path.slice(m.workspace.host_path.length + 1))];
+  } else {
+    const [lead, last] = cut(i.host_path);
+    path = [lead, h("b", null, last)];
+  }
+  const said = h("span", { class: "ws-where-said", role: "status" });
+  return h(
+    "div",
+    { class: classes("ws-where", blocked && "ws-where--blocked") },
+    icon(blocked ? "alert" : "folder"),
+    h("span", { class: "ws-where-path" }, h("span", { class: "sr-only" }, t.where.host + " "), h("span", { lang: "en" }, path)),
+    said,
+    copier(i.host_path, t.where.copy, "where:copy", said),
+  );
+}
+
+// last says when a workspace last moved files, or that it never needs to.
+function last(ws) {
+  return ws.mode === "mount"
+    ? t.open.live
+    : [ws.mode === "copy" ? t.open.lastCopy : t.open.lastSync, h("time", { datetime: ws.last_transfer, title: ws.last_transfer === "" ? undefined : new Date(ws.last_transfer).toLocaleString(state.lang) }, ago(ws.last_transfer))];
+}
+
+let patchCreate = () => {};
+
+function createView() {
+  const i = inspected();
+  const ui = state.ui;
+  const f = ui.form;
+  const vm = vmNamed(f.vm);
+  const m = i.matches[ui.picked];
+  // what the chosen mode would carry into the VM
+  const hits = f.mode === "mount" ? i.mount_credential_hits : i.sync_credential_hits;
+  const refused = hits.length > 0;
+
+  const guest = mono("");
+  const suggested = h("span", { class: "hint" }, t.create.suggested);
+  const idError = fieldError(ui.idError, "ws-id-error");
+  const id = h("input", {
+    type: "text",
+    class: "input input--mono",
+    id: "ws-id",
+    value: f.id,
+    placeholder: "my-project",
+    spellcheck: "false",
+    autocomplete: "off",
+    "aria-describedby": "ws-id-error ws-id-hint",
+    "aria-invalid": ui.idError !== "" ? "true" : undefined,
+    "data-key": "id",
+    oninput: () => {
+      f.id = id.value;
+      ui.idError = "";
+      id.removeAttribute("aria-invalid");
+      idError.replaceChildren();
+      patchCreate();
+    },
+  });
+  const vmSelect = select(
+    vms.map((v) => ({ value: v.name, label: v.name })),
+    f.vm,
+    {
+      id: "ws-vm",
+      "data-key": "vm",
+      onchange: () => {
+        f.vm = vmSelect.value;
+        drawDialog();
+      },
+    },
+  );
+
+  const setMode = (mode) => {
+    f.mode = mode;
+    // read-only is a property of a mount, the question of an upload
+    if (mode === "mount") {
+      f.confirmed = false;
+    } else {
+      f.readOnly = false;
+    }
+    drawDialog();
+  };
+  // In a folder with credentials each mode says whether it would carry them.
+  const credFlag = (mode) => {
+    if (i.mount_credential_hits.length === 0) {
+      return null;
+    }
+    const carried = (mode === "mount" ? i.mount_credential_hits : i.sync_credential_hits).length;
+    const says = carried > 0 ? t.creds.carries(carried) : t.creds.leavesOut;
+    return h("span", { class: "mode-flag mode-flag--" + (carried > 0 ? "warn" : "ok"), title: says }, icon(carried > 0 ? "warning" : "shield"), carried > 0 && String(carried), h("span", { class: "sr-only" }, says));
+  };
+  const modes = ["mount", "sync", "copy"].map((mode) =>
+    h(
+      "label",
+      { class: "radio-card radio-card--stack" },
+      h(
+        "span",
+        { class: "radio-card-top" },
+        h("input", { type: "radio", name: "ws-mode", id: "ws-mode-" + mode, value: mode, checked: f.mode === mode, "data-key": "mode:" + mode, onchange: () => setMode(mode) }),
+        h("strong", null, t.modes[mode]),
+        credFlag(mode),
+      ),
+      h("span", { class: "hint" }, t.create.modeText[mode]),
+    ),
+  );
+
+  let creds = null;
+  if (i.mount_credential_hits.length > 0) {
+    const files = (names) => list(names.map(mono));
+    if (f.mode === "mount") {
+      creds = callout(
+        "warn",
+        "alert",
+        h("strong", null, t.creds.warnTitle(files(hits))),
+        h("p", null, t.creds.warnText),
+        i.sync_credential_hits.length === 0 &&
+          button(
+            t.creds.switch,
+            () => {
+              setMode("sync");
+              focusKey(dialogEl, "mode:sync");
+            },
+            { icon: "refresh", key: "creds:switch" },
+          ),
+      );
+      creds.dataset.part = "creds:warn";
+    } else if (refused) {
+      creds = callout("warn", "alert", h("p", null, t.creds.uploadText(files(hits))));
+      creds.dataset.part = "creds:upload";
+    } else {
+      creds = h("p", { class: "ws-safe", role: "status", "data-part": "creds:safe" }, icon("shield"), h("span", null, h("strong", null, t.creds.safeIn(t.modes[f.mode])), t.creds.safeText(files(i.mount_credential_hits))));
+    }
+  }
+
+  const peek = h("code", { class: "cli-peek", lang: "en" });
+  const line = h("code", { class: "cli-text", lang: "en" });
+  const argv = () => {
+    const path = /\s/.test(i.host_path) ? '"' + i.host_path + '"' : i.host_path;
+    return ["pvm", "workspace", "create", f.id || "...", f.vm || "...", "--mode", f.mode, "--path", path, ...(f.readOnly ? ["--read-only"] : []), ...(f.confirmed ? ["-y"] : [])];
+  };
+  const copied = h("span", { class: "sr-only", role: "status" });
+  const cli = h(
+    "details",
+    { class: "cli", open: ui.cli },
+    h(
+      "summary",
+      {
+        "data-key": "cli",
+        // opened by hand, so that the dialog grows in the same frame
+        onclick: (e) => {
+          e.preventDefault();
+          const from = dialogEl.getBoundingClientRect();
+          cli.open = !cli.open;
+          ui.cli = cli.open;
+          resize(from);
+        },
+      },
+      icon("chevronRight", "sm"),
+      h("span", { class: "cli-label" }, t.create.cli),
+      peek,
+    ),
+    h("div", { class: "cli-term" }, line, copied, copier(() => argv().join(" "), t.create.copyCommand, "cli:copy", copied)),
+  );
+
+  patchCreate = () => {
+    guest.textContent = "/workspace/" + (f.id === "" ? "<id>" : f.id);
+    suggested.hidden = f.id !== i.suggested_id;
+    const words = argv();
+    peek.textContent = words.join(" ");
+    line.replaceChildren(h("span", { class: "cli-prompt", "aria-hidden": "true" }, "> "), ...words.flatMap((w, at) => [at > 0 ? " " : "", w.startsWith("-") ? h("span", { class: "cli-flag" }, w) : w]));
+  };
+  patchCreate();
+
+  const submit = () => {
+    if (refused) {
+      return;
+    }
+    const taken = i.matches.some((x) => x.workspace.id === f.id);
+    ui.idError = !idRule.test(f.id) ? t.create.idBad : taken ? t.create.idTaken(f.id) : "";
+    if (ui.idError !== "") {
+      drawDialog();
+      focusKey(dialogEl, "id");
+      return;
+    }
+    preview([
+      call("CreateWorkspace", {
+        id: f.id,
+        vm: f.vm,
+        mode: f.mode,
+        host_path: i.host_path,
+        read_only: f.readOnly,
+        confirmed: f.confirmed,
+        // a stopped VM is started first
+        start: vm.state !== "ready",
+      }),
+    ]);
+  };
+
+  const back = () => {
+    ui.view = "open";
+    drawDialog("swap");
+    focusKey(dialogEl, "foot:create");
+  };
+
+  return {
+    title: [t.create.title],
+    desc: ui.from === "another" ? t.create.descAnother(mono(m.workspace.id)) : ui.from === "sub" ? t.create.descSub(mono(m.rel_path), mono(m.workspace.id)) : null,
+    body: [
+      where(i, null),
+      h(
+        "div",
+        { class: "form-grid form-grid--id" },
+        h("div", { class: "field" }, h("div", { class: "label-row" }, h("label", { class: "label", for: "ws-id" }, t.create.id), suggested), id),
+        h("div", { class: "field" }, h("div", { class: "label-row" }, h("label", { class: "label", for: "ws-vm" }, t.create.vm)), vmSelect),
+        h(
+          "div",
+          { class: "field field--span field--tight" },
+          idError,
+          h("p", { class: "hint", id: "ws-id-hint" }, t.create.idHint(guest)),
+          vm.state === "stopped" && h("p", { class: "hint", "data-part": "vm:" + vm.name }, t.create.startCreate(strong(vm.name))),
+        ),
+      ),
+      h("div", { class: "field", role: "radiogroup", "aria-labelledby": "ws-mode-label" }, h("span", { class: "label", id: "ws-mode-label" }, t.create.mode), h("div", { class: "mode-grid" }, modes)),
+      creds,
+      h(
+        "div",
+        { class: "field" },
+        checkbox([t.create.readOnlyCheck], f.readOnly, { id: "ws-read-only", "data-key": "read-only", onchange: (e) => ((f.readOnly = e.target.checked), patchCreate()) }, f.mode === "mount" ? "" : t.create.readOnlyOff),
+        checkbox([t.create.confirmCheck], f.confirmed, { id: "ws-confirmed", "data-key": "confirmed", onchange: (e) => ((f.confirmed = e.target.checked), patchCreate()) }, f.mode === "mount" ? t.create.confirmOff : ""),
+      ),
+      cli,
+    ],
+    foot: [
+      ui.from !== "" && h("span", { class: "dialog-back" }, button(t.common.back, back, { kind: "ghost", icon: "arrowLeft", key: "foot:back" })),
+      button(t.common.cancel, closeDialog, { key: "foot:cancel" }),
+      button(t.create.submit, null, { kind: "primary", submit: true, disabled: refused, key: "foot:submit" }),
+    ],
+    submit,
+    first: "id",
+  };
+}
+
+function openView() {
+  const i = inspected();
+  const ui = state.ui;
+  const many = i.matches.length > 1;
+  const m = i.matches[ui.picked];
+  const ws = m.workspace;
+  const vm = vmNamed(ws.vm);
+  const stopped = vm.state === "stopped";
+  const dir = i.host_path;
+  const folder = () => mono(m.guest_target_path);
+
+  // What needs the VM running asks before it starts a stopped one. The
+  // terminal and a sync have no start of their own, so the VM starts first.
+  const needs = (key, text, submit, run, note = () => t.ask.note) => () => {
+    if (stopped) {
+      ask({ key, vm: ws.vm, text, note, submit, run: () => run(true) });
+    } else {
+      run(false);
+    }
+  };
+  const starting = (start) => (start ? [call("StartVM", ws.vm)] : []);
+
+  const terminal = needs("go:terminal", () => t.ask.terminal(strong(ws.vm), folder()), () => t.ask.submit, (start) =>
+    preview([...starting(start), call("OpenWorkspaceTerminalAt", ws.id, dir)]),
+  );
+  const files = needs("go:files", () => t.ask.files(strong(ws.vm), folder()), () => t.ask.submit, (start) =>
+    preview([call("OpenWorkspaceFilesAt", ws.id, dir, start)], () => [t.proto.runsInVM, mono("thunar " + m.guest_target_path)]),
+  );
+  const app = (a) =>
+    needs("app:" + a.id, () => t.ask.app(strong(ws.vm), strong(a.name), folder()), () => t.ask.submit, (start) =>
+      preview(a.window ? [call("RunWorkspaceCatalogApp", ws.id, dir, a.id, start)] : [...starting(start), call("OpenWorkspaceTerminalApp", ws.id, dir, a.id)]),
+    );
+  const sync = (direction) =>
+    needs(
+      "sync:" + direction,
+      () => t.ask[direction](strong(ws.vm)),
+      () => (direction === "push" ? t.ask.submitPush : t.ask.submitPull),
+      (start) => preview([...starting(start), call("SyncWorkspace", ws.id, direction)]),
+      () => t.ask.noteSync,
+    );
+  const run = () => {
+    const target = ui.target.trim();
+    if (target === "") {
+      ui.targetError = t.open.runEmpty;
+      drawDialog();
+      focusKey(dialogEl, "target");
+      return;
+    }
+    needs("run", () => t.ask.command(strong(ws.vm), folder()), () => t.ask.submitRun, (start) => preview([call("RunWorkspaceAppAt", ws.id, dir, target, start)]))();
+  };
+
+  // where the folder is in the VM, and for a sync the two ways to move changes
+  const line = h(
+    "div",
+    { class: "ws-line" },
+    h("div", { class: "ws-path", lang: "en" }, icon(ws.mode === "mount" ? "link" : "refresh", "sm"), h("span", null, ws.vm + ":" + ws.guest_path)),
+    ws.mode === "sync" && [
+      button(t.open.push, sync("push"), { size: "sm", icon: "upload", key: "sync:push", title: t.open.pushHint }),
+      button(t.open.pull, sync("pull"), { size: "sm", icon: "download", key: "sync:pull", title: t.open.pullHint }),
+    ],
+  );
+  const map =
+    !m.exact &&
+    h(
+      "p",
+      { class: "ws-map", lang: "en" },
+      h("b", null, m.rel_path),
+      icon("arrowRight", "sm"),
+      h("span", { class: "sr-only", lang: state.lang }, t.open.mapsTo),
+      h("span", null, ws.guest_path + "/", h("b", null, m.rel_path)),
+    );
+
+  const pick =
+    many &&
+    h(
+      "div",
+      { class: "ws-pick", role: "radiogroup", "aria-label": t.open.pick },
+      i.matches.map((x, at) => {
+        const of = vmNamed(x.workspace.vm);
+        return h(
+          "label",
+          { class: "radio-card" },
+          h("input", {
+            type: "radio",
+            name: "ws-pick",
+            id: "ws-pick-" + at,
+            value: String(at),
+            checked: at === ui.picked,
+            "data-key": "pick:" + at,
+            onchange: () => {
+              ui.picked = at;
+              drawDialog();
+            },
+          }),
+          h(
+            "span",
+            null,
+            h("span", { class: "ws-opt-head" }, h("strong", { lang: "en" }, x.workspace.id), badge(t.modes[x.workspace.mode], modeKind[x.workspace.mode])),
+            h("span", { class: "ws-opt-vm" }, dot(stateDot[of.state]), h("span", { lang: "en" }, of.name), "· " + t.state[of.state]),
+            h("span", { class: "hint" }, last(x.workspace)),
+          ),
+        );
+      }),
+    );
+
+  const stoppedNote = stopped && callout("info", "note", t.open.stopped(strong(ws.vm)));
+  if (stoppedNote) {
+    stoppedNote.dataset.part = "stopped:" + ws.vm;
+  }
+
+  const bound = many
+    ? h("div", { class: "ws-bound", "data-part": "bound:" + ws.id }, line, map)
+    : h(
+        "section",
+        { class: "ws-bound", "aria-label": t.open.pick + " " + ws.id },
+        h(
+          "div",
+          { class: "ws-head" },
+          h("h3", { class: "ws-name", lang: "en" }, ws.id),
+          badge(t.modes[ws.mode], modeKind[ws.mode]),
+          badge(h("span", { lang: "en" }, ws.vm), "outline", icon("server", "sm")),
+          badge(t.state[vm.state], stateKind[vm.state]),
+          ws.read_only && badge(t.open.readOnly, "outline", icon("lock", "sm")),
+          h("span", { class: "hint ws-last" }, last(ws)),
+        ),
+        line,
+        map,
+      );
+
+  const target = h("input", {
+    type: "text",
+    class: "input input--mono",
+    id: "ws-target",
+    value: ui.target,
+    placeholder: t.open.runPlaceholder,
+    spellcheck: "false",
+    autocomplete: "off",
+    "aria-describedby": "ws-target-error",
+    "aria-invalid": ui.targetError !== "" ? "true" : undefined,
+    "data-key": "target",
+    oninput: () => {
+      ui.target = target.value;
+      if (ui.targetError !== "") {
+        const from = dialogEl.getBoundingClientRect();
+        ui.targetError = "";
+        target.removeAttribute("aria-invalid");
+        targetError.replaceChildren();
+        resize(from);
+      }
+    },
+  });
+  const targetError = fieldError(ui.targetError, "ws-target-error");
+
+  const toCreate = (from) => () => {
+    ui.view = "create";
+    ui.from = from;
+    ui.form = formFor(i, from);
+    ui.idError = "";
+    drawDialog("swap");
+    focusKey(dialogEl, "id");
+  };
+
+  return {
+    wide: many,
+    title: many ? [t.open.titleMulti] : m.exact ? t.open.titleExact(mono(ws.id)) : t.open.titleSub(mono(ws.id)),
+    desc: many ? [t.open.descMulti(i.matches.length)] : m.exact ? null : t.open.descSub(mono(m.rel_path)),
+    body: [
+      where(i, m),
+      pick,
+      bound,
+      stoppedNote,
+      h("div", { class: "ws-go" }, button(t.open.terminal, terminal, { kind: "primary", size: "lg", icon: "terminal", key: "go:terminal" }), button(t.open.files, files, { size: "lg", icon: "files", key: "go:files" })),
+      h(
+        "div",
+        { class: "field", role: "group", "aria-labelledby": "ws-apps-label" },
+        h("div", { class: "label-row" }, h("span", { class: "label", id: "ws-apps-label" }, t.open.apps), h("span", { class: "hint" }, t.open.appsHint)),
+        h(
+          "div",
+          { class: "app-pills", "data-part": "apps:" + ws.vm },
+          installed[ws.vm].map((a) =>
+            h(
+              "button",
+              { type: "button", class: "app-pill", "aria-label": a.window ? t.open.appWindow(a.name) : t.open.appTerminal(a.name), title: a.window ? t.open.appWindow(a.name) : t.open.appTerminal(a.name), "data-key": "app:" + a.id, onclick: app(a) },
+              icon(a.window ? "window" : "terminal", "sm"),
+              h("span", { lang: "en" }, a.name),
+            ),
+          ),
+        ),
+      ),
+      h("div", { class: "field" }, h("label", { class: "label", for: "ws-target" }, t.open.runLabel), h("div", { class: "input-row" }, target, button(t.open.run, null, { submit: true, key: "run" })), targetError),
+    ],
+    foot: [
+      h(
+        "span",
+        { class: "dialog-back" },
+        m.exact
+          ? button(t.open.another, toCreate("another"), { kind: "ghost", icon: "plus", key: "foot:create" })
+          : button(t.open.bindSub(mono(m.rel_path)), toCreate("sub"), { kind: "ghost", icon: "plus", key: "foot:create" }),
+      ),
+      button(t.common.close, closeDialog, { key: "foot:cancel" }),
+    ],
+    submit: run,
+    first: "go:terminal",
+  };
+}
+
+// The reason is the backend's sentence; the kind of place is read from it.
+function blockedKind(reason) {
+  return /home directory/.test(reason) ? "home" : /file system root/.test(reason) ? "root" : /credential directory/.test(reason) ? "cred" : /data directory/.test(reason) ? "data" : "";
+}
+
+function blockedView() {
+  const i = inspected();
+  const kind = blockedKind(i.blocked_reason);
+  const glyphs = { home: "home", root: "drive", cred: "key", data: "box" };
+  const choose = () => {
+    const next = scenarios[0].inspection.host_path;
+    go("new");
+    preview([call("PickFolder")], () => t.proto.pretend(mono(next)));
+    focusKey(dialogEl, "id");
+  };
+  return {
+    title: [t.blocked.title],
+    body: [
+      where(i, null, true),
+      h("p", { role: "alert" }, h("strong", null, kind === "" ? h("span", { lang: "en" }, i.blocked_reason + ".") : t.blocked.reason[kind]), kind === "" ? " " : t.common.gap, t.blocked.intro),
+      h(
+        "ul",
+        { class: "ws-rules" },
+        Object.entries(t.blocked.rules).map(([rule, [what, why]]) =>
+          h("li", { class: "ws-rule", "data-current": rule === kind }, icon(glyphs[rule]), h("span", null, h("strong", null, what), why), rule === kind && badge(t.blocked.current)),
+        ),
+      ),
+      h("p", { class: "hint" }, t.blocked.advice),
+    ],
+    foot: [button(t.common.cancel, closeDialog, { key: "foot:cancel" }), button(t.blocked.submit, choose, { kind: "primary", icon: "folder", key: "blocked:choose" })],
+    first: "blocked:choose",
+  };
+}
+
+const views = { create: createView, open: openView, blocked: blockedView };
+
+const dialogEl = h("div", { class: "dialog", role: "dialog", "aria-labelledby": "dialog-title" });
+let view = null;
+let sizing = null;
+// the parts the last drawing showed, so that a new one can rise in
+let parts = new Set();
+
+// resize carries the dialog from the size it had, which the caller measured
+// before the change, to the one it has now.
+function resize(from) {
+  sizing?.cancel();
+  const now = dialogEl.getBoundingClientRect();
+  if (calm.matches || !state.open || from.height === 0 || (Math.abs(from.height - now.height) < 1 && Math.abs(from.width - now.width) < 1)) {
+    return;
+  }
+  sizing = dialogEl.animate(
+    [
+      { width: from.width + "px", height: from.height + "px" },
+      { width: now.width + "px", height: now.height + "px" },
+    ],
+    { duration: 200, easing: easeOut },
+  );
+  // a body squeezed for a moment is not one that scrolls
+  dialogEl.toggleAttribute("data-sizing", true);
+  const settled = () => dialogEl.toggleAttribute("data-sizing", false);
+  sizing.finished.then(settled, settled);
+}
+
+// drawDialog draws the view the state names. "swap" is another view, which
+// crosses over the old one; without it only the parts that are new move.
+function drawDialog(how = "part") {
+  const key = heldKey(dialogEl);
+  const before = dialogEl.getBoundingClientRect();
+  sizing?.cancel();
+  const old = dialogEl.querySelector(":scope > .dialog-form:not(.dialog-ghost)");
+  const scrolled = old?.querySelector(".dialog-body")?.scrollTop ?? 0;
+  for (const ghost of dialogEl.querySelectorAll(".dialog-ghost")) {
+    ghost.remove();
+  }
+
+  view = views[state.ui.view]();
+  const body = h("div", { class: "dialog-body" }, view.body);
+  const form = h(
+    "form",
+    {
+      class: "dialog-form",
+      novalidate: true,
+      onsubmit: (e) => {
+        e.preventDefault();
+        view.submit?.();
+      },
+    },
+    h("div", { class: "dialog-head" }, h("h2", { class: "dialog-title", id: "dialog-title" }, view.title), view.desc && h("p", { class: "dialog-desc" }, view.desc)),
+    body,
+    h("div", { class: "dialog-foot" }, view.foot),
+  );
+
+  const moving = !calm.matches && state.open && before.height > 0;
+  if (how === "swap" && old && moving) {
+    old.classList.add("dialog-ghost");
+    old.inert = true;
+    old.setAttribute("aria-hidden", "true");
+    for (const el of old.querySelectorAll("[id]")) {
+      el.removeAttribute("id");
+    }
+    dialogEl.append(form);
+    old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, easing: "ease-out", fill: "forwards" }).onfinish = () => old.remove();
+    form.animate(
+      [
+        { opacity: 0, transform: "translateY(6px)" },
+        { opacity: 1, transform: "none" },
+      ],
+      { duration: 200, delay: 50, easing: easeOut, fill: "backwards" },
+    );
+  } else {
+    dialogEl.replaceChildren(form);
+  }
+  dialogEl.classList.toggle("dialog--pick", view.wide === true);
+  if (old) {
+    resize(before);
+  }
+
+  const shown = new Set();
+  for (const el of form.querySelectorAll("[data-part]")) {
+    shown.add(el.dataset.part);
+    if (how === "part" && moving && !parts.has(el.dataset.part)) {
+      el.classList.add("enter");
+    }
+  }
+  parts = shown;
+  body.scrollTop = how === "swap" ? 0 : scrolled;
+  edges(body);
+  focusKey(dialogEl, key);
+}
+
+// ask is the question before a stopped VM starts for what was clicked: the
+// app's startDialog, over this dialog.
+let asking = null;
+const askSlot = h("div", { class: "stage-ask", hidden: true });
+
+function ask(o) {
+  asking = o;
+  drawAsk();
+  focusKey(askSlot, "ask:submit");
+}
+
+function closeAsk() {
+  const key = asking?.key;
+  asking = null;
+  drawAsk();
+  focusKey(dialogEl, key);
+}
+
+function drawAsk() {
+  dialogEl.inert = asking !== null;
+  askSlot.hidden = asking === null;
+  if (asking === null) {
+    askSlot.replaceChildren();
+    return;
+  }
+  const o = asking;
+  askSlot.replaceChildren(
+    h(
+      "div",
+      { class: "dialog dialog--narrow", role: "dialog", "aria-labelledby": "ask-title" },
+      h(
+        "form",
+        {
+          class: "dialog-form",
+          novalidate: true,
+          onsubmit: (e) => {
+            e.preventDefault();
+            closeAsk();
+            o.run();
+          },
+        },
+        h("div", { class: "dialog-head" }, h("h2", { class: "dialog-title", id: "ask-title" }, t.ask.title(mono(o.vm)))),
+        h("div", { class: "dialog-body" }, h("p", null, o.text()), h("p", { class: "hint" }, o.note())),
+        h("div", { class: "dialog-foot" }, button(t.common.cancel, closeAsk, { key: "ask:cancel" }), button(o.submit(), null, { kind: "primary", submit: true, icon: "play", key: "ask:submit" })),
+      ),
+    ),
+  );
+}
+
+/* 7. The review bar, the stage and the file manager ------------------------ */
+
+const bar = h("header", { class: "proto-bar" });
+const desk = h("div", { class: "desk" });
+const closedSlot = h("div");
+const toastsEl = h("div", { class: "toasts", role: "log", "aria-live": "polite" });
+const stage = h("main", { class: "stage" }, desk, h("div", { class: "scrim" }), h("div", { class: "stage-modal" }, dialogEl), askSlot, closedSlot, toastsEl);
+const foot = h("p", { class: "proto-foot" });
+
+function drawBar() {
+  const key = heldKey(bar);
+  const pressed = (on) => (on ? "true" : "false");
+  bar.setAttribute("aria-label", t.proto.bar);
+  bar.replaceChildren(
+    h("div", { class: "proto-brand" }, h("span", { lang: "en" }, "PVM Desktop"), tag(t.proto.tag)),
+    h(
+      "div",
+      { class: "seg seg--scenes", role: "group", "aria-label": t.proto.scenario },
+      scenarios.map((s, at) =>
+        h(
+          "button",
+          { type: "button", "aria-pressed": pressed(s.key === state.scenario), "aria-keyshortcuts": String(at + 1), title: s.inspection.host_path, "data-key": "scene:" + s.key, onclick: () => go(s.key) },
+          h("span", { class: "seg-n", "aria-hidden": "true" }, String(at + 1)),
+          t.proto.scenarios[s.key],
+        ),
+      ),
+    ),
+    h(
+      "div",
+      { class: "seg", role: "group", "aria-label": t.proto.language },
+      [
+        ["zh-CN", "简体中文"],
+        ["en", "English"],
+      ].map(([code, name]) => h("button", { type: "button", lang: code, "aria-pressed": pressed(state.lang === code), "data-key": "lang:" + code, onclick: () => setLang(code) }, name)),
+    ),
+    h(
+      "div",
+      { class: "seg", role: "group", "aria-label": t.proto.theme },
+      [
+        ["light", "sun", t.proto.light],
+        ["dark", "moon", t.proto.dark],
+      ].map(([code, glyph, name]) => h("button", { type: "button", "aria-pressed": pressed(state.theme === code), "data-key": "theme:" + code, onclick: () => setTheme(code) }, icon(glyph, "sm"), name)),
+    ),
+  );
+  const scenes = bar.querySelector(".seg--scenes");
+  const shown = scenes.querySelector('[aria-pressed="true"]');
+  scenes.scrollLeft = shown.offsetLeft - (scenes.clientWidth - shown.offsetWidth) / 2;
+  focusKey(bar, key);
+}
+
+// The folder's parent in a file manager, with the folder chosen and its
+// menu open: where the dialog comes from, and the way back to it.
+function drawDesk() {
+  const i = inspected();
+  const x = t.explorer;
+  const dir = i.host_path.slice(0, i.host_path.lastIndexOf("\\"));
+  const names = folders[dir];
+  const chosen = names.indexOf(i.folder_name);
+  const item = (label) => h("span", { class: "xp-item" }, label);
+  const menu = h(
+    "div",
+    { class: "xp-menu" },
+    item(x.open),
+    item(x.openNew),
+    item(x.copyPath),
+    h("span", { class: "xp-sep" }),
+    h("button", { type: "button", class: "xp-item xp-item--pvm", "data-key": "xp:pvm", onclick: () => setOpen(true) }, icon("box"), x.pvm),
+    h("span", { class: "xp-sep" }),
+    item(x.properties),
+  );
+  menu.style.setProperty("--row", String(chosen));
+  desk.replaceChildren(
+    h(
+      "div",
+      { class: "xp" },
+      h("div", { class: "xp-title" }, icon("folder"), h("span", { lang: "en" }, dir.slice(dir.lastIndexOf("\\") + 1)), h("span", { class: "xp-ctl" }, icon("minus", "sm"), icon("square", "sm"), icon("cross", "sm"))),
+      h("div", { class: "xp-bar" }, icon("arrowLeft"), icon("arrowUp"), h("span", { class: "xp-crumbs mono", lang: "en" }, dir.split("\\").join("  ›  ")), h("span", { class: "xp-search" }, icon("search", "sm"), x.search)),
+      h(
+        "div",
+        { class: "xp-list" },
+        h("div", { class: "xp-row xp-row--head" }, h("span", null, x.name), h("span", null, x.modified), h("span", null, x.type)),
+        names.map((name, at) => h("div", { class: classes("xp-row", at === chosen && "is-picked") }, h("span", { class: "xp-name" }, icon("folder"), h("span", { lang: "en" }, name)), h("span", null, x.dates[at % x.dates.length]), h("span", null, x.folder))),
+        menu,
+      ),
+    ),
+  );
+}
+
+function drawOpen() {
+  stage.dataset.open = String(state.open);
+  stage.setAttribute("aria-label", t.proto.stage);
+  desk.inert = state.open;
+  dialogEl.hidden = !state.open;
+  closedSlot.replaceChildren(...(state.open ? [] : [h("div", { class: "stage-closed" }, h("span", null, t.proto.closed), button(t.proto.reopen, () => setOpen(true), { kind: "primary", size: "sm", key: "closed:reopen" }))]));
+}
+
+function drawPreviews() {
+  toastsEl.setAttribute("aria-label", t.proto.calls);
+  const have = new Map([...toastsEl.children].map((el) => [el.dataset.id, el]));
+  for (const p of previews) {
+    if (!have.delete(String(p.id))) {
+      toastsEl.append(
+        h(
+          "div",
+          { class: "toast", "data-id": String(p.id), onmouseenter: () => window.clearTimeout(previewTimers.get(p.id)), onmouseleave: () => lingerPreview(p.id, 2500) },
+          h("div", { class: "toast-head" }, icon("bolt", "sm"), h("span", { class: "toast-title" }, t.proto.wouldCall), iconButton("cross", t.proto.dismiss, () => dropPreview(p.id), { small: true })),
+          p.calls.map((c, at) => [at > 0 && h("span", { class: "toast-then" }, t.proto.then), callCode(c)]),
+          p.note && h("p", { class: "toast-text" }, p.note()),
+        ),
+      );
+    }
+  }
+  for (const el of have.values()) {
+    el.remove();
+  }
+}
+
+function drawAll(how) {
+  drawBar();
+  drawDesk();
+  drawOpen();
+  drawDialog(how);
+  drawAsk();
+  foot.textContent = t.proto.footer;
+}
+
+/* 8. What the bar and the keys do ----------------------------------------- */
+
+// go shows a scenario from its start, also the one that is showing.
+function go(key) {
+  const closed = !state.open;
+  state.scenario = key;
+  state.ui = freshUI();
+  state.open = true;
+  asking = null;
+  // a preview belongs to the scenario it was clicked in
+  for (const gone of previews) {
+    dropPreview(gone.id);
+  }
+  if (window.location.hash.slice(1) !== key) {
+    window.location.hash = key;
+  }
+  drawAll("swap");
+  if (closed) {
+    arrive();
+  }
+}
+
+// arrive is the dialog's entrance, as the app's dialogs have it.
+function arrive() {
+  if (!calm.matches) {
+    dialogEl.animate(
+      [
+        { opacity: 0, transform: "translateY(8px) scale(0.97)" },
+        { opacity: 1, transform: "none" },
+      ],
+      { duration: 250, easing: easeOut },
+    );
+  }
+}
+
+function closeDialog() {
+  setOpen(false);
+}
+
+function setOpen(open) {
+  state.open = open;
+  drawOpen();
+  if (!open) {
+    asking = null;
+    drawAsk();
+    focusKey(stage, "xp:pvm");
+    return;
+  }
+  drawDialog("still");
+  arrive();
+  focusKey(dialogEl, view.first);
+}
+
+function setLang(lang) {
+  state.lang = lang;
+  t = strings[lang];
+  document.documentElement.lang = lang;
+  try {
+    window.localStorage.setItem("pvm-ws-proto.lang", lang);
+  } catch {
+    // the choice lasts for this visit only
+  }
+  toastsEl.replaceChildren();
+  drawAll("still");
+  drawPreviews();
+}
+
+function setTheme(theme) {
+  state.theme = theme;
+  document.documentElement.dataset.theme = theme;
+  drawBar();
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (asking !== null) {
+      closeAsk();
+    } else if (state.open) {
+      closeDialog();
+    }
+    return;
+  }
+  const typing = e.target instanceof Element && e.target.closest("input, select, textarea") !== null;
+  if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && /^[1-6]$/.test(e.key)) {
+    go(scenarios[Number(e.key) - 1].key);
+  }
+});
+
+window.addEventListener("hashchange", () => {
+  const key = window.location.hash.slice(1);
+  if (key !== state.scenario && scenarios.some((s) => s.key === key)) {
+    go(key);
+  }
+});
+
+// The page takes the theme of whoever shows it until the bar says otherwise.
+const dark = window.matchMedia("(prefers-color-scheme: dark)");
+const themeNow = () => document.documentElement.dataset.theme ?? (dark.matches ? "dark" : "light");
+
+function followTheme() {
+  if (state.theme !== themeNow()) {
+    state.theme = themeNow();
+    drawBar();
+  }
+}
+dark.addEventListener("change", followTheme);
+new MutationObserver(followTheme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+
+// start draws the page: the scenario the address names, in the language
+// chosen before.
+function start() {
+  let lang;
+  try {
+    lang = window.localStorage.getItem("pvm-ws-proto.lang") ?? undefined;
+  } catch {
+    // no storage: the default language
+  }
+  state.lang = lang in strings ? lang : "zh-CN";
+  t = strings[state.lang];
+  document.documentElement.lang = state.lang;
+  state.theme = themeNow();
+  const named = window.location.hash.slice(1);
+  state.scenario = scenarios.some((s) => s.key === named) ? named : "new";
+  state.ui = freshUI();
+  document.getElementById("proto").replaceChildren(bar, stage, foot);
+  drawAll("still");
+}
+
+start();
+</script>
+</body>
+</html>
