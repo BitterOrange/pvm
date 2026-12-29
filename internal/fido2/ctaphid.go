@@ -80,9 +80,7 @@ func ServeHID(ctx context.Context, rw io.ReadWriter, auth *Authenticator) error 
 		inflightCancel context.CancelFunc
 	)
 
-	sendMessage := func(cid uint32, cmd byte, payload []byte) error {
-		writeMu.Lock()
-		defer writeMu.Unlock()
+	sendMessageLocked := func(cid uint32, cmd byte, payload []byte) error {
 		var pkt [hidPacketSize]byte
 		binary.BigEndian.PutUint32(pkt[0:4], cid)
 		pkt[4] = cmd
@@ -105,6 +103,21 @@ func ServeHID(ctx context.Context, rw io.ReadWriter, auth *Authenticator) error 
 			seq++
 		}
 		return nil
+	}
+
+	sendMessage := func(cid uint32, cmd byte, payload []byte) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		return sendMessageLocked(cid, cmd, payload)
+	}
+
+	sendKeepalive := func(txCtx context.Context, cid uint32) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		if txCtx.Err() != nil {
+			return nil
+		}
+		return sendMessageLocked(cid, hidCmdKeepalive, []byte{hidKeepaliveUPNeeded})
 	}
 
 	sendError := func(cid uint32, code byte) {
@@ -162,11 +175,15 @@ func ServeHID(ctx context.Context, rw io.ReadWriter, auth *Authenticator) error 
 			return sendMessage(cid, hidCmdWink, nil)
 
 		case hidCmdCancel:
+			// Lock order writeMu -> inflightMu ensures no keepalive is emitted
+			// after cancel is processed.
+			writeMu.Lock()
 			inflightMu.Lock()
 			if inflightCID == cid && inflightCancel != nil {
 				inflightCancel()
 			}
 			inflightMu.Unlock()
+			writeMu.Unlock()
 			return nil
 
 		case hidCmdCBOR:
@@ -214,7 +231,7 @@ func ServeHID(ctx context.Context, rw io.ReadWriter, auth *Authenticator) error 
 						_ = sendMessage(cid, hidCmdCBOR, resp)
 						return
 					case <-ticker.C:
-						if err := sendMessage(cid, hidCmdKeepalive, []byte{hidKeepaliveUPNeeded}); err != nil {
+						if err := sendKeepalive(txCtx, cid); err != nil {
 							txCancel()
 							return
 						}

@@ -24,9 +24,10 @@ const (
 )
 
 var (
-	fidoMu         sync.Mutex
-	activeFIDO     *uhidDevice
-	snapConnectRan sync.Once
+	fidoMu               sync.Mutex
+	activeFIDO           *uhidDevice
+	firefoxU2FConnected  bool
+	chromiumU2FConnected bool
 )
 
 type uhidDevice struct {
@@ -80,8 +81,17 @@ func openFIDODevice(uid int) (io.ReadWriteCloser, error) {
 	fidoMu.Unlock()
 
 	// Grant hidraw ownership to the VM user and trigger udev so snap-confine
-	// device cgroups pick up the newly hot-plugged token immediately.
-	go grantHIDRawAccess(uid)
+	// device cgroups pick up the newly hot-plugged token immediately. Wait
+	// briefly before returning so fast browser probes see the ready node.
+	grantDone := make(chan struct{})
+	go func() {
+		defer close(grantDone)
+		grantHIDRawAccess(uid)
+	}()
+	select {
+	case <-grantDone:
+	case <-time.After(300 * time.Millisecond):
+	}
 
 	return dev, nil
 }
@@ -111,11 +121,28 @@ func prepareGuestFIDO(user string) error {
 		}
 		_ = exec.Command("udevadm", "control", "--reload-rules").Run()
 	}
-	snapConnectRan.Do(func() {
+	fidoMu.Lock()
+	needFirefox := !firefoxU2FConnected
+	needChromium := !chromiumU2FConnected
+	fidoMu.Unlock()
+	if needFirefox {
 		if _, err := os.Stat("/snap/bin/firefox"); err == nil {
-			_ = exec.Command("snap", "connect", "firefox:u2f-devices").Run()
+			if err := exec.Command("snap", "connect", "firefox:u2f-devices").Run(); err == nil {
+				fidoMu.Lock()
+				firefoxU2FConnected = true
+				fidoMu.Unlock()
+			}
 		}
-	})
+	}
+	if needChromium {
+		if _, err := os.Stat("/snap/bin/chromium"); err == nil {
+			if err := exec.Command("snap", "connect", "chromium:u2f-devices").Run(); err == nil {
+				fidoMu.Lock()
+				chromiumU2FConnected = true
+				fidoMu.Unlock()
+			}
+		}
+	}
 	return nil
 }
 

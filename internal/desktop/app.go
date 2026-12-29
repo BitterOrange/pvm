@@ -191,36 +191,44 @@ type App struct {
 	launches     []Launch // what shortcuts asked for, not yet taken by the page
 	workspaceMu  sync.Mutex
 	pendingWS    string // host directory passed via --workspace, not yet taken by the page
-	createAppsMu sync.Mutex
-	createApps   map[string][]string // remembers requested catalog apps for CreateTemplate
+	createAppsMu      sync.Mutex
+	createApps        map[string][]string // remembers requested catalog apps for CreateTemplate
+	upgradeMu         sync.Mutex
+	installerKind     string
+	checkRelease      func(ctx context.Context, force bool) (cli.ReleaseInfo, error)
+	fetchNotes        func(ctx context.Context, tag string) (cli.ReleaseInfo, error)
+	hasAttestationCLI func() bool
 }
 
 func New(p *paths.Paths, o Options) *App {
 	return &App{
-		p:              p,
-		daemon:         clientReader{daemon.NewClient(p)},
-		run:            pvmRunner{home: p.Home, env: shellenv.Env, find: pvmPath},
-		sys:            hostSystem(p),
-		emit:           o.Emit,
-		pick:           o.PickFolder,
-		pickFile:       o.PickFile,
-		saveFile:       o.SaveFile,
-		links:          o.Links,
-		card:           o.Card,
-		quit:           o.Quit,
-		detectOfficial: qemu.DetectOfficial,
-		locateCLI:      func() (string, bool, error) { return defaultCLILocator().find() },
-		xpraAvailable:  hostXpraAvailable,
-		backend:        func() (string, error) { return cli.ResolveWindowsBackend(p) },
-		followTimeout:  followTimeout,
-		pollInterval:   pollInterval,
-		lostTimeout:    lostTimeout,
-		running:        map[int64]string{},
-		stopping:       map[int64]bool{},
-		stepCancels:    map[int64]context.CancelFunc{},
-		createWatchers: map[string]*createWatcher{},
-		createTaskVM:   map[int64]string{},
-		createApps:     map[string][]string{},
+		p:                 p,
+		daemon:            clientReader{daemon.NewClient(p)},
+		run:               pvmRunner{home: p.Home, env: shellenv.Env, find: pvmPath},
+		sys:               hostSystem(p),
+		emit:              o.Emit,
+		pick:              o.PickFolder,
+		pickFile:          o.PickFile,
+		saveFile:          o.SaveFile,
+		links:             o.Links,
+		card:              o.Card,
+		quit:              o.Quit,
+		detectOfficial:    qemu.DetectOfficial,
+		locateCLI:         func() (string, bool, error) { return defaultCLILocator().find() },
+		xpraAvailable:     hostXpraAvailable,
+		backend:           func() (string, error) { return cli.ResolveWindowsBackend(p) },
+		followTimeout:     followTimeout,
+		pollInterval:      pollInterval,
+		lostTimeout:       lostTimeout,
+		running:           map[int64]string{},
+		stopping:          map[int64]bool{},
+		stepCancels:       map[int64]context.CancelFunc{},
+		createWatchers:    map[string]*createWatcher{},
+		createTaskVM:      map[int64]string{},
+		createApps:        map[string][]string{},
+		checkRelease:      func(ctx context.Context, force bool) (cli.ReleaseInfo, error) { return cli.CheckDesktopRelease(ctx, p, force) },
+		fetchNotes:        func(ctx context.Context, tag string) (cli.ReleaseInfo, error) { return cli.EnsureReleaseNotes(ctx, p, tag) },
+		hasAttestationCLI: cli.HasAttestationCLI,
 	}
 }
 

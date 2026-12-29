@@ -140,6 +140,11 @@ func (in *Instance) startWithAccel(accel Accel) error {
 	}
 	defer logFile.Close()
 
+	if cfg.HostGPU != "" {
+		if err := SyncExeHostGPU(in.Toolchain.System, cfg.HostGPU); err != nil {
+			log.Printf("qemu: set host GPU preference (%s) for %s: %v", cfg.HostGPU, in.Toolchain.System, err)
+		}
+	}
 	cmd := exec.Command(in.Toolchain.System, args...)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
@@ -266,5 +271,7 @@ func firstLine(s string) string {
 // accelerator fails the same way, so it is no reason to fall back.
 func socketBindFailed(err error) bool {
 	msg := err.Error()
-	return strings.Contains(msg, "Failed to bind socket") || strings.Contains(msg, "Could not set up host forwarding rule")
+	return strings.Contains(msg, "Failed to bind socket") ||
+		strings.Contains(msg, "Could not set up host forwarding rule") ||
+		strings.Contains(msg, "Failed to find an available port")
 }

@@ -123,6 +123,14 @@ func TestRenderProvision(t *testing.T) {
 	if strings.Index(s, "snap install firefox") > strings.Index(s, "apt-get -y install docker.io") {
 		t.Error("the Firefox snap must be installed before apt installs Ubuntu's firefox package")
 	}
+	const fontDirsCmd = "install -d -m 0755 /usr/share/fonts /usr/local/share/fonts /var/cache/fontconfig"
+	if i, j := strings.Index(s, fontDirsCmd), strings.Index(s, "snap install firefox"); i < 0 || i > j {
+		t.Error("host font directories must exist before snap install firefox so snapd mounts them into snap.firefox.fstab")
+	}
+	const fcCacheCmd = "if command -v fc-cache >/dev/null 2>&1; then fc-cache -f; fi"
+	if i, j := strings.Index(s, fcCacheCmd), strings.Index(s, "apt-get -y install docker.io"); i < 0 || i < j {
+		t.Error("fc-cache -f must run after apt installs fonts-noto-cjk")
+	}
 	d, err := renderProvision("debian", "baker", ProxyConfig{})
 	if err != nil {
 		t.Fatal(err)

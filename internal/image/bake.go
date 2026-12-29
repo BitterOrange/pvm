@@ -170,7 +170,8 @@ func Bake(o *BakeOptions) (result *GoldenEntry, retErr error) {
 		if !o.FetchBase {
 			return nil, fmt.Errorf("base image %s not found; run `pvm image fetch %s`", base, o.Spec)
 		}
-		baseSet := false
+		var baseTotal int64 = -1
+		var lastDone int64 = -1
 		if _, err := FetchWithClientContext(ctx, o.HTTPClient, ref, o.P.Images, logOut, func(done, total int64, cached bool) {
 			if o.Tracker == nil {
 				return
@@ -179,11 +180,13 @@ func Bake(o *BakeOptions) (result *GoldenEntry, retErr error) {
 				o.Tracker.Done(stepID("download"), fmt.Sprintf("cached (%d MiB)", total>>20), false)
 				return
 			}
-			if !baseSet {
-				baseSet = true
+			if baseTotal < 0 || (baseTotal == 0 && total > 0) || done < lastDone {
+				baseTotal = total
+				lastDone = done
 				o.Tracker.SetByteBase(stepID("download"), done, total, ref.FileName())
 				return
 			}
+			lastDone = done
 			o.Tracker.UpdateBytes(stepID("download"), done, total, ref.FileName())
 		}); err != nil {
 			return nil, fmt.Errorf("fetch base image: %w", err)
@@ -299,6 +302,11 @@ func Bake(o *BakeOptions) (result *GoldenEntry, retErr error) {
 			}
 		}
 	}
+	if !resumingSealed {
+		if _, err := o.P.RefreshVMSockets(name); err != nil {
+			return nil, fmt.Errorf("refresh build vm sockets: %w", err)
+		}
+	}
 	cfg := spec.QEMUConfig(o.P, o.Accel, "")
 	if o.RestrictNetwork {
 		cfg.Network.Restrict = true
@@ -365,7 +373,7 @@ func Bake(o *BakeOptions) (result *GoldenEntry, retErr error) {
 			if o.Tracker != nil {
 				o.Tracker.Detail(stepID("boot"), "applying kernel arguments")
 			}
-			if err := applyKernelArgs(logOut, r, inst, cfg, spec.KernelArgs, sshTimeout); err != nil {
+			if err := applyKernelArgs(logOut, o.P, name, r, inst, cfg, spec.KernelArgs, sshTimeout); err != nil {
 				return nil, err
 			}
 		}
@@ -533,7 +541,7 @@ func firstBootConfig(cfg qemu.VMConfig) qemu.VMConfig {
 // grub, then cold-boots the build VM with the full config, the way the
 // daemon does for gateways. Provisioning, and with it the systemd upgrade,
 // must run on a kernel that has the args.
-func applyKernelArgs(out io.Writer, r *sshRunner, inst *qemu.Instance, cfg qemu.VMConfig, args string, sshTimeout time.Duration) error {
+func applyKernelArgs(out io.Writer, p *paths.Paths, vmName string, r *sshRunner, inst *qemu.Instance, cfg qemu.VMConfig, args string, sshTimeout time.Duration) error {
 	fmt.Fprintf(out, "waiting for cloud-init to install kernel args %q...\n", args)
 	if o, err := r.output("sudo", "cloud-init", "status", "--wait"); err != nil {
 		return fmt.Errorf("cloud-init wait: %v\n%s", err, o)
@@ -553,6 +561,15 @@ func applyKernelArgs(out io.Writer, r *sshRunner, inst *qemu.Instance, cfg qemu.
 	// the process is gone; restarting before then fails the hostfwd bind.
 	if err := waitTCPPortFree(r.port, 15*time.Second); err != nil {
 		return fmt.Errorf("restart build vm for kernel args: %w", err)
+	}
+	if p != nil && vmName != "" {
+		if _, err := p.RefreshVMSockets(vmName); err != nil {
+			return fmt.Errorf("refresh build vm sockets for kernel args: %w", err)
+		}
+		cfg.QMPSock = p.QMPSock(vmName)
+		cfg.SerialSock = p.SerialSock(vmName)
+		cfg.AgentSock = p.AgentSock(vmName)
+		cfg.StreamSock = p.StreamSock(vmName)
 	}
 	inst.Cfg = cfg
 	if err := inst.Start(); err != nil {
@@ -734,7 +751,7 @@ func (p *bakeProgressParser) handleLine(line string) {
 			p.prefetchDoneP, _ = strconv.ParseInt(fields[2], 10, 64)
 			p.prefetchDoneB, _ = strconv.ParseInt(fields[3], 10, 64)
 			if p.tr != nil && p.prefetchTotal > 0 {
-				detail := fmt.Sprintf("%d / %d packages (%d / %d MiB)", p.prefetchDoneP, p.prefetchPkgs, p.prefetchDoneB>>20, p.prefetchTotal>>20)
+				detail := fmt.Sprintf("%d / %d packages", p.prefetchDoneP, p.prefetchPkgs)
 				p.tr.SetByteBase(p.stepID("prefetch"), p.prefetchDoneB, p.prefetchTotal, detail)
 			}
 		}
@@ -748,7 +765,7 @@ func (p *bakeProgressParser) handleLine(line string) {
 		if p.tr != nil && p.prefetchTotal > 0 {
 			doneB := min(p.prefetchDoneB, p.prefetchTotal)
 			doneP := min(p.prefetchDoneP, p.prefetchPkgs)
-			detail := fmt.Sprintf("%d / %d packages (%d / %d MiB)", doneP, p.prefetchPkgs, doneB>>20, p.prefetchTotal>>20)
+			detail := fmt.Sprintf("%d / %d packages", doneP, p.prefetchPkgs)
 			p.tr.UpdateBytes(p.stepID("prefetch"), doneB, p.prefetchTotal, detail)
 		}
 		return

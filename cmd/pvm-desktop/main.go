@@ -125,6 +125,7 @@ func run() error {
 				platformOnStartup(exe)
 			}
 			go desktop.WatchDaemon(ctx, app)
+			go desktop.WatchUpdates(ctx, app)
 		},
 		// Closing ends the app with the command of the current step still
 		// running and the steps after it never run, so the user decides.

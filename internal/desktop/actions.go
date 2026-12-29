@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/huangzheng2016/pvm/internal/apps"
+	"github.com/huangzheng2016/pvm/internal/config"
 	"github.com/huangzheng2016/pvm/internal/exit"
 	"github.com/huangzheng2016/pvm/internal/image"
 	"github.com/huangzheng2016/pvm/internal/qemu"
@@ -216,7 +217,7 @@ func (a *App) CreateTemplate(name string) (CreateRequest, error) {
 		AppConfig: appCfg,
 		Apps:      apps,
 		QEMU:      in.Spec.QEMUBuild,
-		Virgl:     appCfg.Virgl || appCfg.VirglNext,
+		Virgl:     ((appCfg.Virgl && !appCfg.VirglOffNext) || appCfg.VirglNext) && image.SupportsVirgl(in.Spec.Image),
 	}, nil
 }
 
@@ -387,14 +388,20 @@ type AppConfig struct {
 	GPU string `json:"gpu"`
 	// Motion is whether apps animate: default, system (follow Windows),
 	// reduce or full; MotionMode is what default is for the VM, read only.
-	Motion     string `json:"motion"`
+	Motion string `json:"motion"`
+	// Touch is how touchscreen input works on Windows hosts: scroll, mouse
+	// or off.
+	Touch      string `json:"touch"`
 	MotionMode string `json:"motion_mode"`
-	// Virgl, VirglNext and VirglOK are read only: whether the VM has the
-	// virgl GPU that gpu gl draws on, gets it at its next start, and
-	// whether its build has one.
-	Virgl     bool `json:"virgl"`
-	VirglNext bool `json:"virgl_next"`
-	VirglOK   bool `json:"virgl_ok"`
+	// Virgl, VirglNext, VirglOffNext, VirglOK and RunningApps are read only:
+	// whether the VM has the virgl GPU that gpu gl draws on, schedules it
+	// on/off at its next start, whether its build+image support one, and
+	// how many apps are recorded on the running VM.
+	Virgl        bool `json:"virgl"`
+	VirglNext    bool `json:"virgl_next"`
+	VirglOffNext bool `json:"virgl_off_next"`
+	VirglOK      bool `json:"virgl_ok"`
+	RunningApps  int  `json:"running_apps"`
 }
 
 // maxRenderCPUs is the daemon's bound on --render-cpus.
@@ -416,6 +423,7 @@ func (c AppConfig) args() ([]string, error) {
 		{"--passkeys", c.Passkeys, []string{"off", "host"}},
 		{"--gpu", c.GPU, []string{"off", "gl"}},
 		{"--motion", c.Motion, []string{"default", "system", "reduce", "full"}},
+		{"--touch", c.Touch, []string{"scroll", "mouse", "off"}},
 	} {
 		if f.value == "" {
 			continue
@@ -1243,6 +1251,17 @@ func (a *App) SetPower(mode string) (Task, error) {
 	return a.runTask("Power: "+mode, one("power", mode)), nil
 }
 
+// SetHostGPU sets config.yaml's host_gpu: igpu, dgpu or system.
+func (a *App) SetHostGPU(mode string) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if mode != "igpu" && mode != "dgpu" && mode != "system" {
+		return Task{}, fmt.Errorf("invalid host_gpu %q (want igpu, dgpu or system)", mode)
+	}
+	return a.runTask("Host GPU: "+mode, one("host-gpu", mode)), nil
+}
+
 // EnableVirgl gives a VM the virgl GPU: at once when it is stopped, else
 // from its next start.
 func (a *App) EnableVirgl(name string) (Task, error) {
@@ -1253,6 +1272,18 @@ func (a *App) EnableVirgl(name string) (Task, error) {
 		return Task{}, err
 	}
 	return a.runTask("Give "+name+" the virgl GPU", one("qemu", "use", "--vm", name, "--virgl")), nil
+}
+
+// DisableVirgl turns off a VM's virgl GPU: at once when it is stopped, else
+// from its next cold start.
+func (a *App) DisableVirgl(name string) (Task, error) {
+	if err := a.native(); err != nil {
+		return Task{}, err
+	}
+	if err := checkVM(name); err != nil {
+		return Task{}, err
+	}
+	return a.runTask("Turn off "+name+"'s virgl GPU", one("qemu", "use", "--vm", name, "--no-virgl")), nil
 }
 
 func (a *App) BakeImage(spec string, fresh bool) (Task, error) {
@@ -1355,4 +1386,19 @@ func (a *App) SetExplorerMenu(on bool) error {
 		return errors.New("Windows Explorer integration is only supported on Windows")
 	}
 	return a.sys.setExplorerMenu(on)
+}
+
+// SetUpdateCheck enables or disables PVM Desktop's background update check in
+// config.yaml. Enabling it triggers an immediate background check.
+func (a *App) SetUpdateCheck(on bool) error {
+	if err := a.native(); err != nil {
+		return err
+	}
+	if err := config.SetDesktopUpdateCheck(a.p.ConfigFile(), on); err != nil {
+		return err
+	}
+	if on {
+		a.triggerBackgroundUpdateCheck()
+	}
+	return nil
 }

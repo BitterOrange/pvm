@@ -73,6 +73,21 @@ function measure(s: ProgressStep): Measure | null {
 const repeats = (s: ProgressStep): boolean =>
   (s.unit === "packages" && /^\d+ \/ \d+ packages$/.test(s.detail)) || (s.unit === "percent" && /^\d+(\.\d+)?%$/.test(s.detail));
 
+// detailOf formats a step's detail line, stripping redundant byte totals
+// that older daemons appended to package prefetch details.
+function detailOf(s: ProgressStep, state: State, of: Of): { text: string; en: boolean } {
+  if (repeats(s) || (state === "failed" && of.error.includes(s.detail))) {
+    return { text: "", en: true };
+  }
+  if (s.unit === "bytes") {
+    const m = /^(\d+) \/ (\d+) packages(?: \([^)]+\))?$/.exec(s.detail);
+    if (m) {
+      return { text: t.progress.packages(Number(m[1]), Number(m[2])), en: false };
+    }
+  }
+  return { text: s.detail, en: true };
+}
+
 // reached is how far a list of steps is, from 0 to 1. Every step without
 // steps of its own counts the same, and one at work by what it measured.
 // It counts steps: it says nothing about time.
@@ -222,7 +237,13 @@ function show(row: Row, s: ProgressStep, failed: boolean, of: Of): void {
     put(row.rate, state === "running" ? m.rate : "");
   }
   // pvm gives a failed step the error as its detail: the task shows it once
-  put(row.detail, repeats(s) || (state === "failed" && of.error.includes(s.detail)) ? "" : s.detail);
+  const d = detailOf(s, state, of);
+  if (d.en) {
+    row.detail.setAttribute("lang", "en");
+  } else {
+    row.detail.removeAttribute("lang");
+  }
+  put(row.detail, d.text);
 }
 
 // lay makes list show one row per step, in order. A row stays as its

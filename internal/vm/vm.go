@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/huangzheng2016/pvm/internal/fsutil"
@@ -61,6 +62,9 @@ type Spec struct {
 	// while it ran (pvm qemu use --vm --virgl, or pvm Desktop when an
 	// app setting needs it), as a GPU can only be added to a stopped VM.
 	VirglNext bool `json:"virgl_next,omitempty"`
+	// VirglOffNext turns off the virgl GPU at the VM's next cold start
+	// when --no-virgl was requested while the VM ran.
+	VirglOffNext bool `json:"virgl_off_next,omitempty"`
 
 	// cluster membership (user VMs)
 	ClusterID int    `json:"cluster_id,omitempty"`
@@ -148,7 +152,7 @@ func ListAll(p *paths.Paths) ([]*Spec, error) {
 	var out []*Spec
 	var errs []error
 	for _, e := range entries {
-		if !e.IsDir() {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
 		s, err := Load(p, e.Name())
@@ -327,24 +331,42 @@ func Create(p *paths.Paths, tc *qemu.Toolchain, spec *Spec) error {
 		return err
 	}
 	dir := spec.dir(p)
-	if _, err := os.Stat(dir); err == nil {
+	if _, err := os.Lstat(dir); err == nil {
 		return fmt.Errorf("vm %q already exists", spec.Name)
 	}
-	if err := os.Mkdir(dir, 0o700); err != nil {
+	if err := os.MkdirAll(p.VMs, 0o700); err != nil {
+		return err
+	}
+	lockPath := filepath.Join(p.VMs, ".creating-"+spec.Name+".lock")
+	lock, err := fsutil.TryLock(lockPath)
+	if err != nil {
+		return fmt.Errorf("vm %q is already being created: %w", spec.Name, err)
+	}
+	defer func() {
+		lock.Unlock()
+		_ = os.Remove(lockPath)
+	}()
+	if _, err := os.Lstat(dir); err == nil {
+		return fmt.Errorf("vm %q already exists", spec.Name)
+	}
+	stageDir := filepath.Join(p.VMs, ".creating-"+spec.Name)
+	_ = os.RemoveAll(stageDir)
+	if err := os.Mkdir(stageDir, 0o700); err != nil {
 		return err
 	}
 	created := false
 	defer func() {
 		if !created {
-			os.RemoveAll(dir)
+			_ = os.RemoveAll(stageDir)
 		}
 	}()
 
 	if spec.ShareMode == SharePrivate {
-		if err := os.Mkdir(p.VMShare(spec.Name), 0o755); err != nil {
+		stageShare := filepath.Join(stageDir, "share")
+		if err := os.Mkdir(stageShare, 0o755); err != nil {
 			return err
 		}
-		if err := preparePrivateShare(p.VMShare(spec.Name), spec.GuestUID); err != nil {
+		if err := preparePrivateShare(stageShare, spec.GuestUID); err != nil {
 			return err
 		}
 	}
@@ -357,7 +379,7 @@ func Create(p *paths.Paths, tc *qemu.Toolchain, spec *Spec) error {
 		return fmt.Errorf("prepare VM SSH key: %w", err)
 	}
 
-	overlay := spec.Disk(p)
+	overlay := filepath.Join(stageDir, "disk.qcow2")
 	createCmd := exec.Command(tc.Img, "create", "-f", "qcow2", "-b", RelativeBacking(p, overlay, spec.BaseDisk), "-F", "qcow2", overlay)
 	fsutil.ConfigureHiddenCmd(createCmd)
 	out, err := createCmd.CombinedOutput()
@@ -383,7 +405,7 @@ func Create(p *paths.Paths, tc *qemu.Toolchain, spec *Spec) error {
 
 	if native.Arch == "arm64" {
 		// 64 MiB blank pflash; OVMF formats it on first boot.
-		if err := os.WriteFile(spec.Vars(p), make([]byte, 64*1024*1024), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(stageDir, "vars.fd"), make([]byte, 64*1024*1024), 0o600); err != nil {
 			return err
 		}
 	}
@@ -395,13 +417,30 @@ func Create(p *paths.Paths, tc *qemu.Toolchain, spec *Spec) error {
 	if err != nil {
 		return err
 	}
-	if err := WriteSeed(spec.Seed(p), ud, metaData(spec)); err != nil {
+	if err := WriteSeed(filepath.Join(stageDir, "seed.img"), ud, metaData(spec)); err != nil {
 		return fmt.Errorf("seed image: %w", err)
 	}
 
 	spec.CreatedAt = time.Now()
-	if err := spec.Save(p); err != nil {
+	specData, err := json.MarshalIndent(spec, "", "  ")
+	if err != nil {
 		return err
+	}
+	if err := fsutil.AtomicWrite(filepath.Join(stageDir, "vm.json"), specData, 0o600); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(dir); err == nil {
+		return fmt.Errorf("vm %q already exists", spec.Name)
+	}
+	var renameErr error
+	for i := 0; i < 5; i++ {
+		if renameErr = os.Rename(stageDir, dir); renameErr == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if renameErr != nil {
+		return fmt.Errorf("finalize vm dir %s: %w", spec.Name, renameErr)
 	}
 	created = true
 	return nil

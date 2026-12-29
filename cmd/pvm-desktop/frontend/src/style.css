@@ -671,8 +671,14 @@ textarea {
   .nav .nav-label,
   .nav .nav-version,
   .nav .daemon-text,
-  .nav .nav-toggle {
+  .nav .nav-toggle,
+  .nav .update-words,
+  .nav .nav-badge {
     display: none;
+  }
+  .nav .update-hint {
+    justify-content: center;
+    padding: 8px;
   }
   .nav .nav-top {
     padding: 0;
@@ -5581,6 +5587,93 @@ label.node {
 /* Settings: the buttons of an update, under what it found */
 .update-actions {
   margin-top: 4px;
+}
+
+/* Release Notes modal */
+.release-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.release-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-small);
+}
+.release-versions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.release-external {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.release-installer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  font-size: var(--fs-small);
+}
+.release-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 50vh;
+  overflow-y: auto;
+  padding-right: 4px;
+  line-height: var(--lh-body);
+}
+.release-h3 {
+  font-size: var(--fs-subhead);
+  font-weight: 600;
+  color: var(--text);
+  margin-top: 4px;
+}
+.release-h4 {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-2);
+  margin-top: 2px;
+}
+.release-list {
+  list-style: disc;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.release-list--nested {
+  list-style: circle;
+  margin-top: 4px;
+}
+.release-code {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--term-bg);
+  color: var(--term-fg);
+  border: 1px solid var(--border);
+  overflow-x: auto;
+}
+.release-code code {
+  font-size: var(--fs-mono);
+  white-space: pre;
+}
+.release-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
 }
 
 /* The Create wizard -------------------------------------------------------- */

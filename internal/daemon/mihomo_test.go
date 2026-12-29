@@ -20,6 +20,7 @@ import (
 	"github.com/huangzheng2016/pvm/internal/cluster"
 	"github.com/huangzheng2016/pvm/internal/exit"
 	"github.com/huangzheng2016/pvm/internal/paths"
+	"github.com/huangzheng2016/pvm/internal/vm"
 )
 
 const testSub = `proxies:
@@ -313,5 +314,102 @@ func TestMihomoUpdatesWhenDue(t *testing.T) {
 	}
 	if sub := f.entry("fresh").Mihomo.Subscription; !sub.UpdatedAt.Equal(before) {
 		t.Errorf("fresh was updated: %+v", sub)
+	}
+}
+
+func TestMihomoWithoutGatewayAndDeferredSync(t *testing.T) {
+	f := newMihomoFixture(t)
+	f.s.mihomoDeploy = nil
+
+	// Import subscription and file exits with no cluster or gateway VM yet.
+	code, out := f.call("POST", "/v1/exits/import", map[string]any{"name": "my-sub", "subscription": f.link, "select": "HK 01"})
+	if code != 201 {
+		t.Fatalf("subscription import without gateway = %d %v", code, out)
+	}
+	fileReq := map[string]any{
+		"name":        "my-file",
+		"content_b64": "cHJveGllczoKICAtIHtuYW1lOiBIIDAxLCB0eXBlOiBzcywgc2VydmVyOiAyMDMuMC4xMTMuMTAsIHBvcnQ6IDgzODgsIGNpcGhlcjogYWVzLTI1Ni1nY20sIHBhc3N3b3JkOiB4fQo=",
+		"file":        "sub.yaml",
+	}
+	if code, out = f.call("POST", "/v1/exits/import", fileReq); code != 201 {
+		t.Fatalf("file import without gateway = %d %v", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(f.s.P.Home, "exits", "my-sub.json")); err != nil {
+		t.Fatalf("missing my-sub entry: %v", err)
+	}
+	if _, err := os.Stat(mihomoSourcePath(f.s.P.Home, "my-sub")); err != nil {
+		t.Fatalf("missing my-sub source: %v", err)
+	}
+	if _, err := os.Stat(mihomoLinkPath(f.s.P.Home, "my-sub")); err != nil {
+		t.Fatalf("missing my-sub subscription link: %v", err)
+	}
+
+	// Chain change and subscription update succeed locally before gateway exists.
+	if code, out = f.call("POST", "/v1/exits/my-sub/mihomo", map[string]any{"chain": []string{"HK 01", "JP 01"}}); code != 200 {
+		t.Fatalf("set chain without gateway = %d %v", code, out)
+	}
+	f.set(strings.Replace(testSub, "name: US 01", "name: SG 01", 1), 200)
+	if code, out = f.call("POST", "/v1/exits/my-sub/update", nil); code != 200 || out["changed"] != true {
+		t.Fatalf("update without gateway = %d %v", code, out)
+	}
+	if got := f.nodes("my-sub"); !reflect.DeepEqual(got, []string{"HK 01", "JP 01", "SG 01"}) {
+		t.Fatalf("nodes after offline update = %v", got)
+	}
+
+	// Create cluster 1 and a stopped gateway VM spec.
+	cl, err := f.s.Clusters.Ensure(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gwSpec := &vm.Spec{Name: cl.Gateway, Role: "gateway", User: "pvmgw", SSHPort: 10022}
+	if err := os.MkdirAll(f.s.P.VMDir(gwSpec.Name), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := gwSpec.Save(f.s.P); err != nil {
+		t.Fatal(err)
+	}
+	f.s.cacheSpec(gwSpec)
+
+	if code, out = f.call("POST", "/v1/exits/my-sub/mihomo", map[string]any{"chain": []string{"JP 01"}}); code != 200 {
+		t.Fatalf("set chain with stopped gateway = %d %v", code, out)
+	}
+	if code, out = f.call("DELETE", "/v1/exits/my-file/mihomo", nil); code != 200 {
+		t.Fatalf("remove exit with stopped gateway = %d %v", code, out)
+	}
+	if err := os.Remove(filepath.Join(f.s.P.Home, "exits", "my-file.json")); err != nil {
+		t.Fatal(err)
+	}
+	removedMarker := mihomoRemovedPath(f.s.P.Home, "my-file")
+	if _, err := os.Stat(removedMarker); err != nil {
+		t.Fatalf("expected deferred removal marker for my-file: %v", err)
+	}
+
+	// Reconciling onto gateway processes pending removal and deploys my-sub.
+	var synced map[string]string
+	f.s.mihomoDeploy = func(name string, cfg []byte) error {
+		if synced == nil {
+			synced = map[string]string{}
+		}
+		synced[name] = string(cfg)
+		return nil
+	}
+	f.s.mihomoMu.Lock()
+	changed, err := f.s.syncGatewayMihomoExitsLocked(t.Context(), gwSpec)
+	f.s.mihomoMu.Unlock()
+	if err != nil {
+		t.Fatalf("syncGatewayMihomoExitsLocked: %v", err)
+	}
+	if !changed {
+		t.Fatal("expected syncGatewayMihomoExitsLocked to report changes")
+	}
+	if _, err := os.Stat(removedMarker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("removal marker still present after sync: %v", err)
+	}
+	cfg, ok := synced["my-sub"]
+	if !ok {
+		t.Fatalf("expected my-sub to be deployed on sync, got %v", synced)
+	}
+	if !strings.Contains(cfg, "JP 01") || !strings.Contains(cfg, "SG 01") {
+		t.Fatalf("deployed config missing updated nodes:\n%s", cfg)
 	}
 }

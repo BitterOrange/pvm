@@ -27,15 +27,72 @@ import (
 	"github.com/huangzheng2016/pvm/internal/config"
 	"github.com/huangzheng2016/pvm/internal/daemon"
 	"github.com/huangzheng2016/pvm/internal/fsutil"
+	"github.com/huangzheng2016/pvm/internal/hostegress"
 	"github.com/huangzheng2016/pvm/internal/paths"
 	"github.com/huangzheng2016/pvm/internal/qemu"
+	"github.com/huangzheng2016/pvm/internal/shellenv"
 	"github.com/huangzheng2016/pvm/internal/vm"
 )
 
 const upgradeRepo = "BitterOrange/pvm"
 
 type ghRelease struct {
-	TagName string `json:"tag_name"`
+	TagName     string `json:"tag_name"`
+	Body        string `json:"body"`
+	HTMLURL     string `json:"html_url"`
+	PublishedAt string `json:"published_at"`
+}
+
+type fallbackRoundTripper struct {
+	primary  http.RoundTripper
+	fallback http.RoundTripper
+}
+
+func (rt *fallbackRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	canRetry := req.Body == nil || req.Method == http.MethodGet || req.Method == http.MethodHead
+	var reqCopy *http.Request
+	if canRetry {
+		reqCopy = req.Clone(req.Context())
+	}
+	resp, err := rt.primary.RoundTrip(req)
+	if err == nil || !canRetry {
+		return resp, err
+	}
+	return rt.fallback.RoundTrip(reqCopy)
+}
+
+// upgradeHTTPClient returns an HTTP client that tries p's configured hostegress
+// route first (when non-direct and not noexit) and falls back to the direct/env
+// proxy transport on dial or transport errors.
+func upgradeHTTPClient(ctx context.Context, p *paths.Paths, headerTimeout time.Duration) (*http.Client, func()) {
+	fallback := &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		ResponseHeaderTimeout: headerTimeout,
+	}
+	if p != nil {
+		if router, err := hostegress.Open(ctx, p, ""); err == nil {
+			if !router.IsDirect() && router.Kind() != "noexit" {
+				primary := router.HTTPClient(headerTimeout).Transport
+				return &http.Client{Transport: &fallbackRoundTripper{primary: primary, fallback: fallback}}, router.Close
+			}
+			router.Close()
+		}
+	}
+	return &http.Client{Transport: fallback}, func() {}
+}
+
+func lookPathGH() (string, error) {
+	if p, err := exec.LookPath("gh"); err == nil {
+		return p, nil
+	}
+	return shellenv.LookPath("gh")
+}
+
+// HasAttestationCLI reports whether the GitHub CLI (gh) needed to verify
+// release download attestations is available on PATH or the login shell PATH.
+func HasAttestationCLI() bool {
+	_, err := lookPathGH()
+	return err == nil
 }
 
 func upgradeAsset() (string, error) {
@@ -121,15 +178,18 @@ func CmdUpgrade(args []string) int {
 	}
 	// No total timeout: a slow link must still finish; a stalled server
 	// fails on the header timeout.
-	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 30 * time.Second}}
+	p, _ := paths.Default()
+	client, closeClient := upgradeHTTPClient(context.Background(), p, 30*time.Second)
+	defer closeClient()
 	tag := *to
 	if tag == "" {
-		tag, err = latestReleaseTag(client)
-		if err != nil {
-			return fatalf("query latest release: %v", err)
+		rel, rerr := fetchReleaseByURL(context.Background(), client, releaseAPIBase+"/latest")
+		if rerr != nil {
+			return fatalf("query latest release: %v", rerr)
 		}
-		if p, perr := paths.Default(); perr == nil {
-			saveUpgradeCheckCache(p, tag)
+		tag = rel.Latest
+		if p != nil {
+			saveReleaseInfoCache(p, rel)
 		}
 	}
 	if !releaseTagPattern.MatchString(tag) {
@@ -140,13 +200,17 @@ func CmdUpgrade(args []string) int {
 	}
 	cur := pvmBuildinfo.Version
 	fmt.Printf("current: %s, target: %s\n", cur, tag)
+	upToDate := cur == tag
+	if *to == "" {
+		upToDate = cur == "dev" || !versionNewer(tag, cur)
+	}
 	if *check {
-		if cur == tag {
+		if upToDate {
 			fmt.Println("already up to date")
 		}
 		return 0
 	}
-	if cur == tag {
+	if upToDate {
 		fmt.Println("already up to date")
 		return 0
 	}
@@ -170,10 +234,10 @@ func CmdUpgrade(args []string) int {
 	if err := downloadFile(client, sumsURL, sums); err != nil {
 		return fatalf("download sums: %v", err)
 	}
-	if err := verifyReleaseAttestation(sums, tag); err != nil {
+	if err := verifyReleaseAttestationWithClient(sums, tag, client); err != nil {
 		return fatalf("release provenance: %v", err)
 	}
-	if err := verifyReleaseAttestation(arc, tag); err != nil {
+	if err := verifyReleaseAttestationWithClient(arc, tag, client); err != nil {
 		return fatalf("release provenance: %v", err)
 	}
 	if err := verifyArchiveSum(arc, sums, asset+".tar.gz"); err != nil {
@@ -287,14 +351,18 @@ var attestationAPI = "https://api.github.com/repos/" + upgradeRepo + "/attestati
 // without a login and verified offline: gh without --bundle would need a
 // logged-in GitHub account.
 func verifyReleaseAttestation(path, tag string) error {
+	return verifyReleaseAttestationWithClient(path, tag, nil)
+}
+
+func verifyReleaseAttestationWithClient(path, tag string, client *http.Client) error {
 	name := filepath.Base(path)
-	gh, err := exec.LookPath("gh")
+	gh, err := lookPathGH()
 	if err != nil {
 		return fmt.Errorf("GitHub CLI (gh) with attestation support is required to verify release downloads (no GitHub login is needed); install it first")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	bundles, err := fetchAttestationBundles(ctx, path, name)
+	bundles, err := fetchAttestationBundles(ctx, client, path, name)
 	if err != nil {
 		return err
 	}
@@ -318,7 +386,10 @@ func verifyReleaseAttestation(path, tag string) error {
 
 // fetchAttestationBundles returns path's attestation bundles from the GitHub
 // API, one JSON object per line, as gh's --bundle reads them.
-func fetchAttestationBundles(ctx context.Context, path, name string) ([]byte, error) {
+func fetchAttestationBundles(ctx context.Context, client *http.Client, path, name string) ([]byte, error) {
+	if client == nil {
+		client = http.DefaultClient
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -334,7 +405,7 @@ func fetchAttestationBundles(ctx context.Context, path, name string) ([]byte, er
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("cannot reach api.github.com for the attestation of %s: %w", name, err)
 	}
@@ -496,21 +567,22 @@ func rollbackUpgrade(exe string, noRestart, yes bool) int {
 	return 0
 }
 
-// perfVMSince and powerSince are the first releases that know perfvm and
-// power in config.yaml.
+// perfVMSince, powerSince and hostGPUSince are the first releases that
+// know perfvm, power and host_gpu in config.yaml.
 var (
-	perfVMSince = [3]int{1, 5, 5}
-	powerSince  = [3]int{1, 5, 7}
+	perfVMSince  = [3]int{1, 5, 5}
+	powerSince   = [3]int{1, 5, 7}
+	hostGPUSince = [3]int{1, 7, 2}
 )
 
 // checkRollbackQEMUPins refuses a rollback to a pvm that would misread the
-// QEMU or power settings: one before v1.5.7 rejects power in config.yaml,
-// one before v1.5.5 rejects perfvm in config.yaml, and one before v1.5 runs
-// every VM on the default build with its own CPU arguments, so it must not
-// find VMs pinned to a build or guests still booting with the PerfVM kernel
-// args.
+// QEMU, power or host GPU settings: one before v1.7.2 rejects host_gpu,
+// one before v1.5.7 rejects power, one before v1.5.5 rejects perfvm, and
+// one before v1.5 runs every VM on the default build with its own CPU
+// arguments, so it must not find VMs pinned to a build or guests still
+// booting with the PerfVM kernel args.
 func checkRollbackQEMUPins(version string) error {
-	if !releaseTagPattern.MatchString(version) || !tagBelow(version, powerSince) {
+	if !releaseTagPattern.MatchString(version) || !tagBelow(version, hostGPUSince) {
 		return nil
 	}
 	p, err := paths.Default()
@@ -546,8 +618,11 @@ func checkRollbackQEMUPins(version string) error {
 	if tagBelow(version, perfVMSince) && cfg.PerfVM != "" {
 		return fmt.Errorf("%s does not know perfvm in config.yaml; remove that line first", version)
 	}
-	if cfg.Power != "" {
+	if tagBelow(version, powerSince) && cfg.Power != "" {
 		return fmt.Errorf("%s does not know power in config.yaml; run `pvm power auto` (on Windows) or remove that line first", version)
+	}
+	if cfg.HostGPU != "" {
+		return fmt.Errorf("%s does not know host_gpu in config.yaml; run `pvm host-gpu igpu` (on Windows) or remove that line first", version)
 	}
 	return nil
 }

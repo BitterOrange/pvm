@@ -173,6 +173,11 @@ elif summary:
 ) &
 pvm_snap_watch_pid=$!
 `)
+	// snapd's desktop interface adds /usr/share/fonts, /usr/local/share/fonts
+	// and /var/cache/fontconfig to snap.firefox.fstab only if those directories
+	// exist when firefox:desktop is connected; create them before snap install
+	// so fonts installed later by apt are visible inside the snap namespace.
+	b.WriteString("install -d -m 0755 /usr/share/fonts /usr/local/share/fonts /var/cache/fontconfig\n")
 	b.WriteString("snap install firefox\n")
 	b.WriteString(SnapContentFunc + "snap_content firefox\n")
 	b.WriteString("snap connect firefox:u2f-devices || true\n")
@@ -250,6 +255,7 @@ apt-get -y install ` + goldenInstallArgs(distro) + `
 # without recommends: they pull in CUPS and a web client
 apt-get -y install --no-install-recommends ` + strings.Join(XpraPackages, " ") + `
 ` + XpraMaskScript + `
+if command -v fc-cache >/dev/null 2>&1; then fc-cache -f; fi
 echo "[pvm:step] config"
 echo "[provision] configuring desktop environment..."
 cat > /etc/environment.d/ibus.conf <<'EOF'

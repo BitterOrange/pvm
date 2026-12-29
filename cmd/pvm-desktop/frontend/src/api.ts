@@ -99,6 +99,10 @@ export interface VM {
   qemu_running: string; // the build a running VM was started with; "" when stopped
   qemu_missing: boolean; // the pinned build is not installed
   perfvm: boolean; // under WHPX: a PerfVM from its next start
+  virgl: boolean;
+  virgl_next: boolean;
+  virgl_off_next: boolean;
+  virgl_ok: boolean;
   user: string;
   ip: string; // "" before it has one
   uptime_s: number; // how long a running VM has run
@@ -223,7 +227,9 @@ export interface Settings {
   daemon_at_login_old: boolean; // the login task predates autostart
   app_at_login: boolean;
   power: "auto" | "off";
+  host_gpu: "igpu" | "dgpu" | "system";
   explorer_menu: boolean;
+  update_check: boolean;
 }
 
 export interface DesktopUpgradeInfo {
@@ -231,9 +237,17 @@ export interface DesktopUpgradeInfo {
   latest: string;
   available: boolean;
   installer_kind: string;
+  auto_installer_kind: string;
+  available_installers: string[];
   asset_name: string;
+  download_url: string;
+  release_url: string;
+  published_at: string;
+  notes_en: string;
+  notes_zh: string;
   downloaded_path: string;
   can_auto_apply: boolean;
+  can_verify_download: boolean;
 }
 
 export interface Image {
@@ -280,12 +294,16 @@ export interface AppConfig {
   passkeys: string; // off or host
   gpu: string; // off or gl: how Chromium and Electron apps draw
   motion: string; // default, system, reduce or full: whether apps animate
+  touch: string; // scroll, mouse or off: how touchscreen input works on Windows
   motion_mode: string; // what default is for this VM; read only
-  // read only: whether the VM has the virgl GPU gpu gl draws on, gets it at
-  // its next start, and whether its build has one
+  // read only: whether the VM has the virgl GPU gpu gl draws on, schedules
+  // it on/off at its next start, whether its build+image support one, and
+  // how many apps are recorded on the running VM
   virgl: boolean;
   virgl_next: boolean;
+  virgl_off_next: boolean;
   virgl_ok: boolean;
+  running_apps: number;
 }
 
 export interface CreateRequest {
@@ -434,6 +452,8 @@ export interface CreateJob {
   error: string;
   vm_created: boolean;
   updated_at: string; // RFC 3339
+  steps: Step[];
+  logs: TaskOutput[];
   request: CreateRequest;
 }
 
@@ -590,7 +610,9 @@ export interface Backend {
   SetDaemonAtLogin(on: boolean): Promise<Task>;
   SetVMAutostart(name: string, on: boolean): Promise<Task>;
   SetPower(mode: string): Promise<Task>;
+  SetHostGPU(mode: string): Promise<Task>;
   EnableVirgl(name: string): Promise<Task>;
+  DisableVirgl(name: string): Promise<Task>;
   InstallQEMU(): Promise<Task>;
   InstallQEMUVia(tag: string, via: string): Promise<Task>;
   InstallQEMUFromFile(path: string): Promise<Task>;
@@ -633,9 +655,13 @@ export interface Backend {
   ExportDiag(path: string, offline: boolean): Promise<Task>;
   CheckForUpgrade(): Promise<Task>;
   DesktopUpgrade(): Promise<DesktopUpgradeInfo>;
+  ReleaseNotes(): Promise<DesktopUpgradeInfo>;
+  SelectDesktopInstaller(kind: string): Promise<DesktopUpgradeInfo>;
+  RevealDesktopUpgrade(): Promise<void>;
   UpgradeCLI(): Promise<Task>;
   DownloadDesktopUpgrade(): Promise<Task>;
   ApplyDesktopUpgrade(): Promise<void>;
+  SetUpdateCheck(on: boolean): Promise<void>;
   UninstallApp(vm: string, id: string, start: boolean, confirmed: boolean): Promise<Task>;
   AppSources(): Promise<AppSource[]>;
   AddAppSource(name: string, indexURL: string, publicKey: string): Promise<Task>;

@@ -11,6 +11,7 @@ import * as images from "./images";
 import * as plugins from "./plugins";
 import * as prefs from "./prefs";
 import * as qemu from "./qemu";
+import { openReleaseDialog } from "./release";
 import * as settings from "./settings";
 import { applyShell, titlebar } from "./shell";
 import { act, busy, changed, data, following, nav, onChange, readVMs, ready, refresh, revision, toastArea } from "./store";
@@ -76,10 +77,23 @@ const collapse = iconButton("sidebar", "", () => setCollapsed(side.dataset.colla
 collapse.classList.add("nav-toggle");
 const updateTitle = h("span", { class: "update-title" });
 const updateText = h("small");
-// update names a newer pvm the CLI's update check found; it leads to About.
+// update names a newer PVM release; clicking it opens the release notes modal.
 const update = h(
   "button",
-  { type: "button", class: "update-hint", hidden: true, "data-tip-rail": true, onclick: () => nav.go("settings") },
+  {
+    type: "button",
+    class: "update-hint",
+    hidden: true,
+    "data-tip-rail": true,
+    onclick: () =>
+      openReleaseDialog({
+        onGoToUpdates: () => {
+          nav.go("settings");
+          settings.scrollToUpdates();
+        },
+        onChanged: () => void refresh(),
+      }),
+  },
   icon("sparkle"),
   h("span", { class: "update-words" }, updateTitle, updateText),
 );
@@ -205,13 +219,19 @@ nav.go = (id, vm, tab) => {
   void refresh();
 };
 
+let stateFailures = 0;
+
 async function readState(): Promise<void> {
   try {
     data.state = await backend().State();
     data.stateError = "";
+    stateFailures = 0;
   } catch (e) {
-    data.state = null;
-    data.stateError = errorText(e);
+    stateFailures++;
+    if (data.state === null || stateFailures >= 3) {
+      data.state = null;
+      data.stateError = errorText(e);
+    }
   }
   applyShell(data.state);
 }
@@ -318,10 +338,14 @@ function gate(): HTMLElement {
 // navBadges says which screens need the user, and why.
 function navBadges(): Record<string, string> {
   const out: Record<string, string> = {};
+  const stoppedJobs = (data.createJobs ?? []).some((j) => j.status !== "running");
   if ((data.vms ?? []).some((vm) => vm.state === "failed")) {
     out.vms = t.nav.badgeVMs;
-  } else if ((data.createJobs ?? []).some((j) => j.status !== "running")) {
+  } else if (stoppedJobs) {
     out.vms = t.nav.badgeJobs;
+  }
+  if (stoppedJobs) {
+    out.create = t.nav.badgeJobs;
   }
   const st = data.state;
   if (st && (st.qemu.problem !== "" || st.qemu.blocked.length > 0)) {

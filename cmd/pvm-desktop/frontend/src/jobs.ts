@@ -7,7 +7,7 @@ import { backend, type CreateJob } from "./api";
 import { button, checkbox, dialog, h, mono, redraw } from "./dom";
 import { language, onLanguage, t } from "./i18n";
 import { icon } from "./icons";
-import { act, actStart, busy, data, onChange, toast } from "./store";
+import { act, actStart, busy, createForm, data, nav, onChange, toast } from "./store";
 import * as tasks from "./tasks";
 import { configFlags, jobsSlot } from "./vms";
 import { when } from "./workspaces";
@@ -35,6 +35,14 @@ function summary(job: CreateJob): string {
 }
 
 export function resume(name: string): void {
+  if ((data.createJobs ?? []).some((j) => j.name === name)) {
+    tasks.setOpen(false);
+    if (nav.current !== "create") {
+      nav.go("create");
+    }
+    createForm.resume(name);
+    return;
+  }
   // the drawer shows the create as it goes on
   const found = tasks.whenStarted("Create " + name, (id) => tasks.reveal(id));
   void actStart(name, () => backend().ResumeCreateVM(name)).finally(found);
@@ -66,7 +74,7 @@ function deleteBox(name: string, label: string): { el: HTMLElement; submit: () =
 
 // cancel discards a job that does not run. It asks first when the VM was
 // made, which stays unless it is deleted with the cancel.
-function cancel(job: CreateJob): void {
+export function cancel(job: CreateJob): void {
   if (!job.vm_created) {
     void cancelNow(job.name, false);
     return;

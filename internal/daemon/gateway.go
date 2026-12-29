@@ -35,9 +35,14 @@ func (s *Server) gatewayAgentBinary() (string, error) {
 }
 
 func (s *Server) ensureCluster(id int) (*cluster.Cluster, error) {
+	cl, _, err := s.ensureClusterWithMode(id, false)
+	return cl, err
+}
+
+func (s *Server) ensureClusterWithMode(id int, eco bool) (*cluster.Cluster, bool, error) {
 	cl, err := s.Clusters.Ensure(id)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	// Gateway lifecycle is serialised too: two user VMs racing their
 	// first start (or an API start racing daemon recovery) would both
@@ -49,21 +54,53 @@ func (s *Server) ensureCluster(id int) (*cluster.Cluster, error) {
 	if err != nil {
 		spec, err = s.createGatewayVM(cl)
 		if err != nil {
-			return nil, fmt.Errorf("create gateway vm: %w", err)
+			return nil, false, fmt.Errorf("create gateway vm: %w", err)
 		}
 	}
 	inst := s.instance(spec)
 	if st, err := inst.Running(); err != nil {
-		return nil, err
+		return nil, false, err
 	} else if st == nil {
+		preRunning := s.runningClusterMembers(cl)
 		s.refreshSockets(spec)
-		s.powerHold(spec.Name, 2*time.Minute, reasonStart)
-		if err := s.instance(spec).Start(); err != nil {
-			return nil, fmt.Errorf("start gateway: %w", err)
+		if eco {
+			s.powerEcoBoot(spec.Name)
+		} else {
+			s.powerStartHold(spec.Name)
 		}
-		go s.onGatewayStarted(cl)
+		s.updateClusterStatus(cl.ID, func(cs *ClusterStatus) { cs.GatewayRunning = false; cs.GatewayAgentReady = false })
+		if err := s.instance(spec).Start(); err != nil {
+			return nil, false, fmt.Errorf("start gateway: %w", err)
+		}
+		s.updateClusterStatus(cl.ID, func(cs *ClusterStatus) { cs.GatewayRunning = true; cs.GatewayAgentReady = false })
+		go s.onGatewayStarted(cl, preRunning)
+		return cl, true, nil
 	}
-	return cl, nil
+	if !eco {
+		if !s.isGatewayAgentReady(cl.ID) {
+			s.powerStartHold(spec.Name)
+		} else {
+			s.powerHold(spec.Name, 30*time.Second, reasonStart)
+		}
+	}
+	return cl, false, nil
+}
+
+func (s *Server) runningClusterMembers(cl *cluster.Cluster) []*vm.Spec {
+	if cl == nil {
+		return nil
+	}
+	var out []*vm.Spec
+	for _, vn := range cl.VMs {
+		spec, err := s.getSpec(vn.Name)
+		if err != nil || spec.Role == "gateway" {
+			continue
+		}
+		if st, err := s.instance(spec).Running(); err == nil && st != nil {
+			out = append(out, spec)
+		}
+	}
+	return out
 }
 
 // ensureGatewayKernelArgs cold-boots the gateway when the running kernel
@@ -148,25 +185,22 @@ func (s *Server) clearKernelArgsPending(spec *vm.Spec) error {
 	return s.setKernelArgsPending(spec, false)
 }
 
-func (s *Server) onGatewayStarted(cl *cluster.Cluster) {
-	var repaired []*vm.Spec
+func (s *Server) onGatewayStarted(cl *cluster.Cluster, preRunning []*vm.Spec) {
 	for _, vn := range cl.VMs {
 		if err := s.ensureLink(cl, vn.Name); err != nil {
 			log.Printf("re-link %s: %v", vn.Name, err)
-			continue
 		}
-		spec, err := s.getSpec(vn.Name)
-		if err != nil {
-			continue
-		}
+	}
+	var repaired []*vm.Spec
+	for _, spec := range preRunning {
 		if st, rerr := s.instance(spec).Running(); rerr != nil {
-			log.Printf("inspect vm %s state: %v", vn.Name, rerr)
+			log.Printf("inspect vm %s state: %v", spec.Name, rerr)
 			continue
 		} else if st == nil {
 			continue
 		}
 		if err := s.repairClientLink(cl, spec); err != nil {
-			log.Printf("repair nic %s: %v", vn.Name, err)
+			log.Printf("repair nic %s: %v", spec.Name, err)
 			continue
 		}
 		repaired = append(repaired, spec)
@@ -222,6 +256,10 @@ func (s *Server) repairClientLink(cl *cluster.Cluster, spec *vm.Spec) error {
 	lock := qemu.LockVM(spec.Name)
 	lock.Lock()
 	defer lock.Unlock()
+	return s.repairClientLinkNoLock(cl, spec)
+}
+
+func (s *Server) repairClientLinkNoLock(cl *cluster.Cluster, spec *vm.Spec) error {
 	q, err := qemu.DialQMP(s.P.QMPSock(spec.Name))
 	if err != nil {
 		return fmt.Errorf("qmp: %w", err)
@@ -425,6 +463,24 @@ func (s *Server) deployGatewayAgentCtx(ctx context.Context, cl *cluster.Cluster)
 		return fmt.Errorf("inspect gateway agent: %w", err)
 	}
 	if fields := strings.Fields(out); len(fields) > 0 && fields[0] == localSHA {
+		s.mihomoMu.Lock()
+		changed, syncErr := s.syncGatewayMihomoExitsLocked(ctx, gwSpec)
+		if syncErr == nil {
+			s.updateClusterStatus(cl.ID, func(cs *ClusterStatus) { cs.GatewayRunning = true; cs.GatewayAgentReady = true; cs.LastError = "" })
+		}
+		s.mihomoMu.Unlock()
+		if syncErr != nil {
+			return syncErr
+		}
+		if changed {
+			sum, err := s.pushGatewayConfigOpts(ctx, cl.ID, false)
+			if err != nil {
+				return err
+			}
+			if err := s.waitGatewayApplied(ctx, gwSpec, sum); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
 	// sshd wins the race against cloud-init; /etc/pvm and the systemd
@@ -442,6 +498,13 @@ func (s *Server) deployGatewayAgentCtx(ctx context.Context, cl *cluster.Cluster)
 	if err := s.ensureGatewaySystemConfigCtx(ctx, gwSpec); err != nil {
 		return err
 	}
+	s.mihomoMu.Lock()
+	genBefore := s.mihomoGen
+	_, syncErr := s.syncGatewayMihomoExitsLocked(ctx, gwSpec)
+	s.mihomoMu.Unlock()
+	if syncErr != nil {
+		return syncErr
+	}
 	// The new agent writes the receipt only once it runs, so wait after
 	// the restart.
 	sum, err := s.pushGatewayConfigOpts(ctx, cl.ID, false)
@@ -456,6 +519,27 @@ func (s *Server) deployGatewayAgentCtx(ctx context.Context, cl *cluster.Cluster)
 	}
 	if err := s.waitGatewayApplied(ctx, gwSpec, sum); err != nil {
 		return err
+	}
+	s.mihomoMu.Lock()
+	var changedAfter bool
+	if s.mihomoGen != genBefore {
+		changedAfter, syncErr = s.syncGatewayMihomoExitsLocked(ctx, gwSpec)
+	}
+	if syncErr == nil {
+		s.updateClusterStatus(cl.ID, func(cs *ClusterStatus) { cs.GatewayRunning = true; cs.GatewayAgentReady = true; cs.LastError = "" })
+	}
+	s.mihomoMu.Unlock()
+	if syncErr != nil {
+		return syncErr
+	}
+	if changedAfter {
+		sum2, err := s.pushGatewayConfigOpts(ctx, cl.ID, false)
+		if err != nil {
+			return err
+		}
+		if err := s.waitGatewayApplied(ctx, gwSpec, sum2); err != nil {
+			return err
+		}
 	}
 	log.Printf("gateway %s: agent deployed", cl.Gateway)
 	return nil
@@ -512,6 +596,16 @@ func (s *Server) pushGatewayConfigOpts(ctx context.Context, clusterID int, wait 
 	gwSpec, err := s.getSpec(cl.Gateway)
 	if err != nil {
 		return "", err
+	}
+	if s.isGatewayRunning(clusterID) {
+		s.powerHold(gwSpec.Name, 30*time.Second, reasonExec)
+		if wait && s.applyWait == nil && !s.isGatewayAgentReady(clusterID) {
+			if _, berr := s.gatewayAgentBinary(); berr == nil {
+				if err := s.deployGatewayAgentCtx(ctx, cl); err != nil {
+					return "", fmt.Errorf("deploy gateway agent: %w", err)
+				}
+			}
+		}
 	}
 	var sum string
 	err = s.renderGatewayConfigLocked(ctx, clusterID, func(cfg []byte) error {

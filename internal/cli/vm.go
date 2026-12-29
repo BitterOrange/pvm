@@ -40,6 +40,7 @@ type vmInfoView struct {
 		IdentityReset bool   `json:"identity_reset,omitempty"`
 		SSHKeyName    string `json:"ssh_key_name,omitempty"`
 		Autostart     bool   `json:"autostart,omitempty"`
+		Virgl         bool   `json:"virgl,omitempty"`
 	} `json:"spec"`
 	Running           bool   `json:"running"`
 	PID               int    `json:"pid"`
@@ -141,17 +142,20 @@ func CmdImage(args []string) int {
 			{ID: "download", Label: "Base image download"},
 		}, nil, renderer.Emit)
 		tr.Start("download", ref.FileName())
-		baseSet := false
+		var baseTotal int64 = -1
+		var lastDone int64 = -1
 		path, err := image.FetchWithProgress(ref, p.Images, io.Discard, func(done, total int64, cached bool) {
 			if cached {
 				tr.Done("download", fmt.Sprintf("cached (%d MiB)", total>>20), false)
 				return
 			}
-			if !baseSet {
-				baseSet = true
+			if baseTotal < 0 || (baseTotal == 0 && total > 0) || done < lastDone {
+				baseTotal = total
+				lastDone = done
 				tr.SetByteBase("download", done, total, ref.FileName())
 				return
 			}
+			lastDone = done
 			tr.UpdateBytes("download", done, total, ref.FileName())
 		}, *force)
 		if err != nil {
@@ -402,6 +406,7 @@ func CmdCreate(args []string) int {
 	passkeys := fs.String("passkeys", "", "app passkeys (WebAuthn / FIDO2): off or host (per-VM host vault with host verification)")
 	gpu := fs.String("gpu", "", "app GPU mode: off or gl")
 	motion := fs.String("motion", "", "app motion mode: default, system, reduce or full")
+	touch := fs.String("touch", "", "app touchscreen mode on Windows hosts: scroll, mouse or off")
 	yes := fs.Bool("y", false, "skip interactive functional settings prompts and accept defaults")
 	yesLong := fs.Bool("yes", false, "skip interactive functional settings prompts and accept defaults")
 	pos, err := parseInterleaved(fs, args)
@@ -477,7 +482,7 @@ func CmdCreate(args []string) int {
 	if err := validateCreateAppConfig(*clipboard, *drop, *notifications, *audio, *keyring, *passkeys); err != nil {
 		return failErr(err)
 	}
-	if err := validateExtendedCreateAppConfig(*audioSilence, *renderCPUs, *scale, *gpu, *motion); err != nil {
+	if err := validateExtendedCreateAppConfig(*audioSilence, *renderCPUs, *scale, *gpu, *motion, *touch); err != nil {
 		return failErr(err)
 	}
 	if *user == "" {
@@ -546,6 +551,9 @@ func CmdCreate(args []string) int {
 	if _, err := image.Resolve(spec); err != nil {
 		return failCreate("image", "invalid_input", err.Error(), "", false)
 	}
+	if *virgl && !image.SupportsVirgl(spec) {
+		return failCreate("image", "state_conflict", fmt.Sprintf("--virgl: image %s does not support the virgl GPU (its TigerVNC is older than 1.14 and lacks DRI3 -rendernode; Ubuntu 26.04 and Debian 13 have it)", spec), "", false)
+	}
 
 	supports9p := true
 	if runtime.GOOS == "windows" || *qemuBuild != "" || *virgl {
@@ -608,7 +616,7 @@ func CmdCreate(args []string) int {
 	if *exitVia != "" {
 		body["exit"] = *exitVia
 	}
-	if appCfg := fullCreateAppConfigBody(*clipboard, *drop, *notifications, *audio, *audioSilence, *renderCPUs, *scale, *keyring, *passkeys, *gpu, *motion); len(appCfg) > 0 {
+	if appCfg := fullCreateAppConfigBody(*clipboard, *drop, *notifications, *audio, *audioSilence, *renderCPUs, *scale, *keyring, *passkeys, *gpu, *motion, *touch); len(appCfg) > 0 {
 		body["app_config"] = appCfg
 	}
 	if len(appIDs) > 0 {

@@ -106,10 +106,13 @@ const bareConfig = (): AppConfig => ({
   passkeys: "off",
   gpu: "off",
   motion: "default",
+  touch: "scroll",
   motion_mode: "system",
   virgl: false,
   virgl_next: false,
+  virgl_off_next: false,
   virgl_ok: true,
+  running_apps: 0,
 });
 const appSettings: Record<string, AppConfig> = {
   apptest: { ...bareConfig(), clipboard: "both", notifications: "on", keyring: "host", passkeys: "host" },
@@ -266,7 +269,7 @@ let workspaces: Workspace[] = empty
       { id: "site", vm: "apptest", mode: "copy", host_path: "C:\\Users\\me\\site", guest_path: "/workspace/site", read_only: false, last_transfer: new Date(Date.now() - 26 * 3600000).toISOString() },
     ];
 
-const settings: Settings = { default_vm: empty ? "" : "dev1", daemon_at_login: true, daemon_at_login_old: false, app_at_login: false, power: "auto", explorer_menu: true };
+const settings: Settings = { default_vm: empty ? "" : "dev1", daemon_at_login: true, daemon_at_login_old: false, app_at_login: false, power: "auto", host_gpu: "igpu", explorer_menu: true, update_check: true };
 
 const noQEMU = scene === "noqemu" || scene === "installing";
 const tag = "11.1.3-pvm1";
@@ -1033,6 +1036,7 @@ function configFlags(c: AppConfig): string[] {
     ["passkeys", "--passkeys"],
     ["gpu", "--gpu"],
     ["motion", "--motion"],
+    ["touch", "--touch"],
     ["render_cpus", "--render-cpus"],
   ];
   return order.filter(([key]) => c[key] !== "").map(([key, flag]) => flag + " " + c[key]);
@@ -1053,10 +1057,13 @@ const configure = (name: string, c: AppConfig): Step =>
       passkeys: c.passkeys || now.passkeys,
       gpu: c.gpu || now.gpu,
       motion: c.motion || now.motion,
+      touch: c.touch || now.touch,
       motion_mode: now.motion_mode,
       virgl: now.virgl,
       virgl_next: now.virgl_next,
+      virgl_off_next: now.virgl_off_next,
       virgl_ok: now.virgl_ok,
+      running_apps: now.running_apps,
     };
   });
 
@@ -1155,7 +1162,7 @@ async function bake(image: string, p: Progress, say: Say, report: Report, fails:
     await transfer(p, report, at("download"), 620 * MiB, [0, 0, 0, 14.2, 18.4, 21.7, 19.3, 16.8, 22.4, 20.6], () => file);
     p.done(at("download"), file);
     say("fetching 340 packages");
-    await transfer(p, report, at("prefetch"), 412 * MiB, [0, 7.2, 9.6, 8.1, 10.4, 6.9, 9.2], (done) => Math.round((done / (412 * MiB)) * 340) + " / 340 packages (" + (done >> 20) + " / 412 MiB)");
+    await transfer(p, report, at("prefetch"), 412 * MiB, [0, 7.2, 9.6, 8.1, 10.4, 6.9, 9.2], (done) => Math.round((done / (412 * MiB)) * 340) + " / 340 packages");
     p.done(at("prefetch"));
   }
   say("upgrading and installing 615 packages");
@@ -1249,6 +1256,7 @@ let createJobs: CreateJob[] = [];
 // the tasks that play a kept create, to cancel it, and the creates
 // cancelled while they ran, which the daemon forgets
 const jobTasks = new Map<string, number>();
+const jobPromises = new Map<string, Promise<Task>>();
 const cancelledJobs = new Set<string>();
 const phaseIds = (r: CreateRequest): string[][] => [
   ["image", "disk"],
@@ -1259,19 +1267,37 @@ const phaseIds = (r: CreateRequest): string[][] => [
 ];
 // from is the first phase a job has not done
 const firstUndone = (job: CreateJob): number => Math.max(0, phaseIds(job.request).findIndex((ids) => !ids.every((id) => job.completed_steps.includes(id))));
-const jobRecord = (r: CreateRequest, status: CreateJob["status"], more: Partial<CreateJob> = {}): CreateJob => ({
-  name: r.name,
-  job_id: status === "running" ? "job-" + r.name : "",
-  status,
-  current_step: "image",
-  completed_steps: [],
-  failed_step: "",
-  error: "",
-  vm_created: machines.some((m) => m.name === r.name),
-  updated_at: new Date().toISOString(),
-  request: structuredClone(r),
-  ...more,
-});
+const jobRecord = (r: CreateRequest, status: CreateJob["status"], more: Partial<CreateJob> = {}): CreateJob => {
+  const completed = more.completed_steps ?? [];
+  const phases = phaseIds(r);
+  const rawSteps = createSteps(r).map((s, i) => {
+    const done = phases[i].every((id) => completed.includes(id));
+    return {
+      command: s.command,
+      state: (done ? "done" : status === "running" && i === phases.findIndex((p) => !p.every((id) => completed.includes(id))) ? "running" : i === phases.findIndex((p) => !p.every((id) => completed.includes(id))) ? "failed" : "pending") as Task["steps"][number]["state"],
+      step_id: phases[i][0] ?? "",
+      failed_step: !done && status !== "running" ? (more.failed_step ?? more.current_step ?? "") : "",
+      eta_sec: null,
+      elapsed_ms: 0,
+      substeps: [] as ProgressStep[],
+    };
+  });
+  return {
+    name: r.name,
+    job_id: status === "running" ? "job-" + r.name : "",
+    status,
+    current_step: "image",
+    completed_steps: [],
+    failed_step: "",
+    error: "",
+    vm_created: machines.some((m) => m.name === r.name),
+    updated_at: new Date().toISOString(),
+    steps: rawSteps,
+    logs: [],
+    request: structuredClone(r),
+    ...more,
+  };
+};
 
 // playJob plays a create from its phase from on, as a running job. One
 // that fails stays to resume; one that ends or is cancelled is dropped.
@@ -1281,17 +1307,20 @@ function playJob(r: CreateRequest, from: number): Promise<Task> {
   createJobs = [...createJobs.filter((j) => j.name !== r.name), jobRecord(r, "running", { completed_steps: done, current_step: phases[from]?.[0] ?? "" })];
   // runTask numbers the task next
   jobTasks.set(r.name, ids + 1);
-  return runTask("Create " + r.name, createSteps(r).slice(from), r.name).then((task) => {
+  const promise = runTask("Create " + r.name, createSteps(r).slice(from), r.name).then((task) => {
     jobTasks.delete(r.name);
+    jobPromises.delete(r.name);
     createJobs = createJobs.filter((j) => j.name !== r.name);
     if (task.ok || cancelledJobs.delete(r.name)) {
       return task;
     }
     const at = from + Math.max(0, task.steps.findIndex((st) => st.state !== "done"));
     const failed = at === 0 ? (machines.some((m) => m.name === r.name) ? "disk" : "image") : phases[at][0] === "gateway" ? "boot" : phases[at][0];
-    createJobs.push(jobRecord(r, "failed", { completed_steps: phases.slice(0, at).flat(), current_step: failed, failed_step: failed, error: task.error }));
+    createJobs.push(jobRecord(r, "failed", { completed_steps: phases.slice(0, at).flat(), current_step: failed, failed_step: failed, error: task.error, steps: task.steps }));
     return task;
   });
+  jobPromises.set(r.name, promise);
+  return promise;
 }
 
 if (scene === "jobs" || scene === "cancelfail") {
@@ -1321,9 +1350,33 @@ if (scene === "jobs" || scene === "cancelfail") {
     }),
     jobRecord(request("lab", "ubuntu:24.04", "default", []), "failed", {
       current_step: "image",
-      failed_step: "image",
+      failed_step: "image/download",
       error: "bake: installing packages failed: temporary failure resolving the package mirror (exit status 100)",
       updated_at: hoursAgo(0.4),
+      logs: [{ id: 0, step: 0, line: "downloading ubuntu-24.04-server-cloudimg-amd64.img" }],
+      steps: [
+        {
+          command: "pvm create --name lab --image ubuntu:24.04 --user dev --cpus 2 --mem 4096 --disk 20 --no-start",
+          state: "failed",
+          step_id: "image/download",
+          failed_step: "image/download",
+          eta_sec: null,
+          elapsed_ms: 0,
+          substeps: [
+            sub("image", "Prepare golden image", "failed", {
+              steps: [
+                sub("download", "Base image download", "failed", {
+                  unit: "bytes",
+                  done: 316 * MiB,
+                  total: 620 * MiB,
+                }),
+              ],
+            }),
+            sub("disk", "Create disk", "pending"),
+          ],
+        },
+        { command: "pvm start lab", state: "pending", step_id: "boot", failed_step: "", eta_sec: null, elapsed_ms: 0, substeps: [] },
+      ],
     }),
     jobRecord(request("web1", "ubuntu:26.04", "my-exit", ["firefox"]), "running", { completed_steps: ["image", "disk", "route"], current_step: "boot" }),
   ];
@@ -1483,7 +1536,10 @@ function exitTest(name: string, req: ExitTestRequest): Promise<Task> {
 // The update of this app: ?mock=upgrade has a newer release in pvm's update
 // cache, as Upgrade says, and ?installer=dmg (or deb, tar.gz) is a Mac's or
 // Linux's installer.
-const installerKind = new URLSearchParams(location.search).get("installer") ?? "exe";
+const autoInstallerKind = mockPlatform === "darwin" ? "dmg" : mockPlatform === "linux" ? "deb" : "exe";
+const availableInstallers = mockPlatform === "darwin" ? ["dmg"] : mockPlatform === "linux" ? ["deb", "tar.gz"] : [autoInstallerKind];
+let installerKind = new URLSearchParams(location.search).get("installer") ?? autoInstallerKind;
+const mockCanVerifyDownload = new URLSearchParams(location.search).get("gh") !== "off";
 const installerAsset: Record<string, string> = {
   exe: "pvm_windows_amd64_setup.exe",
   msi: "pvm_windows_amd64_setup.msi",
@@ -1494,6 +1550,61 @@ const installerAsset: Record<string, string> = {
 let desktopLatest = scene === "upgrade" ? "v1.5.12" : "";
 let desktopDownloaded = false;
 const cliVersion = scene === "upgrade" ? "v1.5.12" : "v1.5.11";
+const mockNotesEn = [
+  "## Highlights",
+  "",
+  "- Automatic background update checks with a Release Notes modal right inside **PVM Desktop**.",
+  "- Auto-matched installers per platform (`exe` / `msi` on Windows, `dmg` on macOS, `deb` / `tar.gz` on Linux).",
+  "  - Switch installer format directly from the update modal or Settings.",
+  "- Faster startup for `dev1` when reconnecting through `my-exit`.",
+  "",
+  "### CLI",
+  "",
+  "```bash",
+  "pvm upgrade --check",
+  "pvm upgrade --desktop -y",
+  "```",
+  "",
+  "Full changelog on [GitHub Releases](https://github.com/example/pvm/releases/tag/v1.5.12).",
+].join("\n");
+const mockNotesZh = [
+  "## 本次更新亮点",
+  "",
+  "- 支持后台自动检查更新，并可在 **PVM Desktop** 内直接查看更新日志弹窗。",
+  "- 按当前平台自动匹配安装包（Windows 支持 `exe` / `msi`，macOS 支持 `dmg`，Linux 支持 `deb` / `tar.gz`）。",
+  "  - 可在弹窗或设置页中直接切换安装包格式。",
+  "- 优化 `dev1` 通过 `my-exit` 重连时的启动速度。",
+  "",
+  "### 命令行",
+  "",
+  "```bash",
+  "pvm upgrade --check",
+  "pvm upgrade --desktop -y",
+  "```",
+  "",
+  "完整说明请见 [GitHub Releases](https://github.com/example/pvm/releases/tag/v1.5.12)。",
+].join("\n");
+const mockDesktopUpgrade = () => {
+  const asset = installerAsset[installerKind] ?? installerAsset[autoInstallerKind] ?? "pvm_windows_amd64_setup.exe";
+  const latest = desktopLatest;
+  return {
+    current: state.app_version,
+    latest,
+    available: latest !== "",
+    installer_kind: installerKind,
+    auto_installer_kind: autoInstallerKind,
+    available_installers: [...availableInstallers],
+    asset_name: asset,
+    download_url: latest !== "" ? "https://github.com/example/pvm/releases/download/" + latest + "/" + asset : "",
+    release_url: latest !== "" ? "https://github.com/example/pvm/releases/tag/" + latest : "",
+    published_at: latest !== "" ? "2026-12-28T10:00:00Z" : "",
+    notes_en: latest !== "" ? mockNotesEn : "",
+    notes_zh: latest !== "" ? mockNotesZh : "",
+    downloaded_path: desktopDownloaded && latest !== "" ? "C:\\Users\\me\\.pvm\\downloads\\" + latest + "\\" + asset : "",
+    can_auto_apply: installerKind === "exe" || installerKind === "msi",
+    can_verify_download: mockCanVerifyDownload,
+  };
+};
 
 // A folder Windows Explorer sent: ?workspace=C:\Users\me\notes as the
 // app opens, or window.pvmMock.sendWorkspace(dir) while it runs.
@@ -1541,6 +1652,7 @@ const poweredSince = new Date(Date.now() - 95_000).toISOString();
 // nothing.
 function forget(name: string): void {
   machines = machines.filter((m) => m.name !== name);
+  createJobs = createJobs.filter((j) => j.name !== name || j.status === "running");
   [installed, appSettings, wanted, details].forEach((kept) => delete kept[name]);
 }
 
@@ -1631,6 +1743,10 @@ const backend: Backend = {
         qemu_missing: m.qemu !== undefined && !qemuBuilds.some((b) => b.id === m.qemu),
         qemu_running: m.state === "stopped" ? "" : m.qemu || (qemuBuilds.find((b) => b.default)?.id ?? ""),
         perfvm: (m.qemu === undefined || m.qemu === "" ? qemuBuilds.find((b) => b.default) : qemuBuilds.find((b) => b.id === m.qemu))?.perfvm ?? false,
+        virgl: appSettings[m.name]?.virgl ?? false,
+        virgl_next: appSettings[m.name]?.virgl_next ?? false,
+        virgl_off_next: appSettings[m.name]?.virgl_off_next ?? false,
+        virgl_ok: appSettings[m.name]?.virgl_ok ?? false,
         user: m.user ?? "pvm",
         ip: "100.99.1." + (11 + machines.indexOf(m)),
         uptime_s: m.state === "ready" ? Math.round((Date.now() - (m.started ?? Date.now())) / 1000) : 0,
@@ -2023,7 +2139,22 @@ const backend: Backend = {
     one("Give " + name + " the virgl GPU", "pvm qemu use --vm " + name + " --virgl", [name + ": it runs, so it gets the virgl GPU at its next cold start"], () => {
       const c = appSettings[name];
       if (c) {
-        c.virgl_next = true;
+        if (c.virgl) {
+          c.virgl_off_next = false;
+        } else {
+          c.virgl_next = true;
+        }
+      }
+    }),
+  DisableVirgl: (name) =>
+    one("Turn off " + name + "'s virgl GPU", "pvm qemu use --vm " + name + " --no-virgl", [name + ": it runs, so the virgl GPU turns off at its next cold start"], () => {
+      const c = appSettings[name];
+      if (c) {
+        if (c.virgl) {
+          c.virgl_off_next = true;
+        } else {
+          c.virgl_next = false;
+        }
       }
     }),
   SetVMAutostart: (name, on) =>
@@ -2034,6 +2165,7 @@ const backend: Backend = {
       }
     }),
   SetPower: (mode) => one("Power: " + mode, "pvm power " + mode, [], () => (settings.power = mode === "off" ? "off" : "auto")),
+  SetHostGPU: (mode) => one("Host GPU: " + mode, "pvm host-gpu " + mode, [], () => (settings.host_gpu = mode === "dgpu" || mode === "system" ? mode : "igpu")),
   SetDaemonAtLogin: (on) =>
     on
       ? one("Start the daemon at login", "pvm daemon install", [], () => (settings.daemon_at_login = true))
@@ -2202,7 +2334,11 @@ const backend: Backend = {
     if (!job || job.status !== "running") {
       return refuse("create job " + JSON.stringify(name) + " is " + (job?.status ?? "missing") + ", not running");
     }
-    return jobTasks.has(name) ? refuse("creation of " + JSON.stringify(name) + " is already followed") : playJob(job.request, firstUndone(job));
+    const existing = jobPromises.get(name);
+    if (existing) {
+      return existing;
+    }
+    return playJob(job.request, firstUndone(job));
   },
   ResumeCreateVM: (name) => {
     const job = createJobs.find((j) => j.name === name);
@@ -2363,15 +2499,31 @@ const backend: Backend = {
   AuditVM: (vm) => one("Audit " + vm, "pvm audit " + vm + " --privacy", ["ports: 2 maps on 127.0.0.1", "clipboard: off", "tz: Asia/Tokyo matches the exit"]),
   ExportDiag: (path, offline) => one("Export diagnostics", "pvm diag " + path + (offline ? " --offline" : ""), ["wrote " + path]),
   CheckForUpgrade: () => one("Check for updates", "pvm upgrade --check", ["current: " + cliVersion + ", target: " + cliVersion, "already up to date"]),
-  DesktopUpgrade: async () => ({
-    current: state.app_version,
-    latest: desktopLatest,
-    available: desktopLatest !== "",
-    installer_kind: installerKind,
-    asset_name: installerAsset[installerKind] ?? installerAsset.exe,
-    downloaded_path: desktopDownloaded && desktopLatest !== "" ? "C:\\Users\\me\\.pvm\\downloads\\" + desktopLatest + "\\" + (installerAsset[installerKind] ?? "") : "",
-    can_auto_apply: installerKind === "exe" || installerKind === "msi",
-  }),
+  DesktopUpgrade: async () => mockDesktopUpgrade(),
+  ReleaseNotes: async () => {
+    await sleep(300);
+    return mockDesktopUpgrade();
+  },
+  SelectDesktopInstaller: async (kind) => {
+    if (!availableInstallers.includes(kind)) {
+      return refuse(
+        mockPlatform !== "darwin" && mockPlatform !== "linux"
+          ? `cannot switch Windows installer format from ${autoInstallerKind} to ${kind}; uninstall the current version first and install the ${kind.toUpperCase()} package manually`
+          : `installer format ${kind} is not available on this platform`,
+      );
+    }
+    installerKind = kind;
+    desktopDownloaded = false;
+    return mockDesktopUpgrade();
+  },
+  RevealDesktopUpgrade: async () => {
+    if (!desktopDownloaded) {
+      return refuse("no verified Desktop update is downloaded yet; download it first");
+    }
+  },
+  SetUpdateCheck: async (on) => {
+    settings.update_check = on;
+  },
   UpgradeCLI: () =>
     one("Upgrade pvm CLI", "pvm upgrade -y", ["current: " + cliVersion + ", target: " + cliVersion, "already up to date"]),
   DownloadDesktopUpgrade: () =>

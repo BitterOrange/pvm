@@ -45,6 +45,47 @@ func TestLoadDefaultsAndValidation(t *testing.T) {
 	}
 }
 
+func TestSetDesktopUpdateCheck(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("# mine\ndefault_vm: dev1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.DesktopUpdateCheckAllowed() {
+		t.Fatalf("default DesktopUpdateCheckAllowed = false, want true")
+	}
+	if err := SetDesktopUpdateCheck(path, false); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DesktopUpdateCheckAllowed() || cfg.DesktopUpdateCheck != "off" {
+		t.Fatalf("after disable: %+v", cfg)
+	}
+	if err := SetDesktopUpdateCheck(path, true); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "# mine\ndefault_vm: dev1\n" {
+		t.Fatalf("after re-enable file = %q, want comments and keys preserved", string(got))
+	}
+	bad := filepath.Join(t.TempDir(), "bad.yaml")
+	if err := os.WriteFile(bad, []byte("desktop_update_check: maybe\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(bad); err == nil {
+		t.Fatal("expected error for invalid desktop_update_check")
+	}
+}
+
 func TestSetDefaultVM(t *testing.T) {
 	const commented = "# my settings\ndefaults:\n  mem_mb: 2048 # plenty\n\nupdate_check: true\n"
 	for _, tt := range []struct {
@@ -136,5 +177,45 @@ func TestSetPower(t *testing.T) {
 	}
 	if err := SetPower(path, "eco"); err == nil {
 		t.Fatal("power eco accepted")
+	}
+}
+
+func TestSetHostGPU(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("# mine\ndefault_vm: dev1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := Load(path); err != nil || cfg.EffectiveHostGPU() != "igpu" {
+		t.Fatalf("default host_gpu = %+v, %v", cfg, err)
+	}
+	if err := SetHostGPU(path, "dgpu"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "# mine\ndefault_vm: dev1\nhost_gpu: dgpu\n" {
+		t.Fatalf("file = %q", got)
+	}
+	if cfg, err := Load(path); err != nil || cfg.EffectiveHostGPU() != "dgpu" {
+		t.Fatalf("load = %+v, %v", cfg, err)
+	}
+	if err := SetHostGPU(path, "system"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "# mine\ndefault_vm: dev1\nhost_gpu: system\n" {
+		t.Fatalf("file = %q", got)
+	}
+	if err := SetHostGPU(path, "igpu"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "# mine\ndefault_vm: dev1\n" {
+		t.Fatalf("file = %q", got)
+	}
+	if err := SetHostGPU(path, "auto"); err == nil {
+		t.Fatal("host_gpu auto accepted")
+	}
+	if err := os.WriteFile(path, []byte("host_gpu: invalid\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil {
+		t.Fatal("invalid host_gpu accepted")
 	}
 }

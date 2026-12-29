@@ -17,8 +17,11 @@ import (
 type Config struct {
 	Defaults    Defaults `yaml:"defaults"`
 	UpdateCheck bool     `yaml:"update_check"`
-	Backend     string   `yaml:"backend,omitempty"` // auto | native | wsl (Windows host mode)
-	DefaultVM   string   `yaml:"default_vm,omitempty"`
+	// DesktopUpdateCheck controls PVM Desktop's background update check:
+	// "" or "on" (default) enables it, "off" disables it.
+	DesktopUpdateCheck string `yaml:"desktop_update_check,omitempty"`
+	Backend            string `yaml:"backend,omitempty"` // auto | native | wsl (Windows host mode)
+	DefaultVM          string `yaml:"default_vm,omitempty"`
 	// PerfVM is the global switch for the PerfVM CPU profile under WHPX:
 	// auto (the default) gives it to every VM on a build validated for
 	// it, off reverts every VM to the safe profile at its next start.
@@ -28,13 +31,30 @@ type Config struct {
 	// performance cores where the host supports it, off leaves every VM
 	// at full speed all the time.
 	Power string `yaml:"power,omitempty"`
+	// HostGPU selects the Windows host GPU preference for QEMU and Xpra:
+	// igpu (default), dgpu, or system.
+	HostGPU string `yaml:"host_gpu,omitempty"`
 }
 
 // PowerAuto reports whether VMs are scheduled by load.
 func (c *Config) PowerAuto() bool { return c.Power != "off" }
 
+// EffectiveHostGPU returns the effective Windows host GPU preference.
+func (c *Config) EffectiveHostGPU() string {
+	if c == nil || c.HostGPU == "" {
+		return "igpu"
+	}
+	return c.HostGPU
+}
+
 // PerfVMAllowed reports whether perfvm lets VMs use the PerfVM profile.
 func (c *Config) PerfVMAllowed() bool { return c.PerfVM != "off" }
+
+// DesktopUpdateCheckAllowed reports whether PVM Desktop may check for updates
+// in the background; defaults to true unless desktop_update_check is "off".
+func (c *Config) DesktopUpdateCheckAllowed() bool {
+	return c == nil || c.DesktopUpdateCheck != "off"
+}
 
 type Defaults struct {
 	CPUs   int `yaml:"cpus"`
@@ -92,6 +112,16 @@ func parse(data []byte) (*Config, error) {
 	default:
 		return nil, fmt.Errorf("invalid power %q (want auto or off)", cfg.Power)
 	}
+	switch cfg.HostGPU {
+	case "", "igpu", "dgpu", "system":
+	default:
+		return nil, fmt.Errorf("invalid host_gpu %q (want igpu, dgpu, or system)", cfg.HostGPU)
+	}
+	switch cfg.DesktopUpdateCheck {
+	case "", "on", "off":
+	default:
+		return nil, fmt.Errorf("invalid desktop_update_check %q (want on or off)", cfg.DesktopUpdateCheck)
+	}
 	if cfg.DefaultVM != "" {
 		if err := vm.ValidateName(cfg.DefaultVM); err != nil {
 			return nil, fmt.Errorf("default_vm: %w", err)
@@ -120,6 +150,29 @@ func SetPower(path, mode string) error {
 		return fmt.Errorf("invalid power %q (want auto or off)", mode)
 	}
 	return setKey(path, "power", mode, func(c *Config) *string { return &c.Power })
+}
+
+// SetHostGPU stores host_gpu (dgpu or system), or removes the key when mode
+// is empty or igpu (the default).
+func SetHostGPU(path, mode string) error {
+	switch mode {
+	case "", "igpu":
+		mode = ""
+	case "dgpu", "system":
+	default:
+		return fmt.Errorf("invalid host_gpu %q (want igpu, dgpu, or system)", mode)
+	}
+	return setKey(path, "host_gpu", mode, func(c *Config) *string { return &c.HostGPU })
+}
+
+// SetDesktopUpdateCheck stores desktop_update_check as "off" when disabled, or
+// removes the key when enabled (the default).
+func SetDesktopUpdateCheck(path string, on bool) error {
+	mode := ""
+	if !on {
+		mode = "off"
+	}
+	return setKey(path, "desktop_update_check", mode, func(c *Config) *string { return &c.DesktopUpdateCheck })
 }
 
 // setKey stores value under the top-level key, or removes the key when
