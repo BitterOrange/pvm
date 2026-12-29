@@ -1,4 +1,4 @@
-import { backend, bound, closeWindow, errorText, minimiseWindow, onLaunch, onState, onWorkspace, toggleMaximised, windowIsMaximised, windowIsMinimised } from "./api";
+import { backend, bound, closeWindow, errorText, minimiseWindow, onLaunch, onState, onWorkspace, showWindow, toggleMaximised, windowIsMaximised, windowIsMinimised } from "./api";
 import * as apps from "./apps";
 import * as create from "./create";
 import * as diag from "./diag";
@@ -513,8 +513,9 @@ function handOver(): void {
   if (handOff !== "" && ready() && data.vms !== null) {
     const dir = handOff;
     handOff = "";
+    showWindow();
     nav.go("workspaces");
-    workspaces.createFor(dir);
+    workspaces.openFor(dir);
   }
 }
 function takeWorkspace(sent = ""): void {

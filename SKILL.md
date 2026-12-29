@@ -296,7 +296,7 @@ pvm workspace status web                 # sync only: changes on each side and c
 pvm workspace push web [--prefer host|vm | --keep-both]
 pvm workspace pull web [--prefer host|vm | --keep-both]
 pvm workspace clone web ./web-result     # dest must be missing or empty; never overwrites
-pvm workspace ssh web [command...]       # like pvm ssh, starting in /workspace/web
+pvm workspace ssh [-t|--tty] [--yes] web [command...]       # like pvm ssh, starting in /workspace/web
 pvm workspace rm web [--delete-guest] [-y]
 ```
 

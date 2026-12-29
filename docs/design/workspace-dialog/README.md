@@ -2,7 +2,7 @@
 
 资源管理器右键菜单打开的对话框的可交互原型，用来评审界面和流程。纯前端：文件夹的检查结果、虚拟机和已安装的程序都是写死的假数据，不连 daemon，也不运行任何命令。按钮点了以后只显示它会调用的后端方法和参数。
 
-这是设计稿。对话框还没有进 PVM Desktop，检查文件夹的后端接口也还没有合入。应用现在的做法是右键菜单直接打开新建表单，见 [gui.md](../gui.md) 的 Workspaces 一节。
+PVM Desktop 现已实现该对话框及 `InspectWorkspaceFolder` 后端接口（`internal/desktop/workspace_folder.go` 与 `cmd/pvm-desktop/frontend/src/workspace_dialog.ts`），包括通用的 `.gitignore / .pvmignore` 提示文案以及 `exists`、`is_dir`、`scan_truncated` 状态处理。`index.html` 仍作为独立的可交互设计原型保留，见 [gui.md](../gui.md) 的 Workspaces 一节。
 
 ## 打开
 
@@ -89,8 +89,8 @@ interface WorkspaceFolderInspection {
 - 新图标两个：`arrowRight` 和 `home`。
 - 中文标题按应用现有的规则用界面字体，英文标题用 Newsreader。
 
-## 还没定的
+## 实现备注
 
-- 检查结果没有说明凭据是被哪个忽略文件排除的，按钮却写了 `.gitignore`。如果实际是 `.pvmignore` 排除的，文案就不对：要么改成通用的说法，要么后端带上来源。
-- `exists`、`is_dir` 和 `scan_truncated` 在六个场景里都没有出现，还没有对应的画面。
+- 检查结果不区分凭据是被 `.gitignore` 还是 `.pvmignore` 排除，正式实现采用通用的 `.gitignore / .pvmignore` 文案。
+- `exists`、`is_dir` 和 `scan_truncated` 已在 PVM Desktop 的对话框中处理；独立原型 `index.html` 仍仅覆盖上述六个场景。
 - 原型只在 Chromium 里运行过。

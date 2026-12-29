@@ -25,6 +25,7 @@ import { icon, type IconName } from "./icons";
 import { hostPathExample, isWindows } from "./shell";
 import { act, actStart, busy, data, following, nav, onlyFollowed, toast } from "./store";
 import { appDialog, openTerminal, readiness, runIn, startDialog, strong } from "./vms";
+import { openWorkspaceFolderDialog } from "./workspace_dialog";
 
 // The CLI's rule, workspace.ValidID.
 const idRule = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -39,6 +40,11 @@ const modes = ["mount", "sync", "copy"] as const;
 // PVM workspace": the folder is filled in, with an id made from its name.
 export function createFor(dir: string): void {
   createDialog(dir);
+}
+
+// openFor opens the unified Explorer folder dialog for dir.
+export function openFor(dir: string): void {
+  openWorkspaceFolderDialog(dir);
 }
 
 // idFor makes a workspace id from a folder's name, one no workspace has.
