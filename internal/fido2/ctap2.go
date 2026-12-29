@@ -46,14 +46,13 @@ const (
 	authFlagED = 0x80
 
 	coseAlgES256 = -7
-	maxCTAPMsg   = 4096
+	// maxCTAPMsg matches the exact CTAPHID transport payload limit:
+	// 57 bytes in the init packet + 128 continuation packets * 59 bytes.
+	maxCTAPMsg = 7609
 )
 
-// AAGUID identifies PVM's virtual per-VM passkey authenticator.
-var AAGUID = func() []byte {
-	sum := sha256.Sum256([]byte("pvm-virtual-passkey-aaguid-v1"))
-	return sum[:16]
-}()
+// AAGUID is all zeros per W3C WebAuthn self-attestation ("packed" without x5c).
+var AAGUID = make([]byte, 16)
 
 // VerifyRequest describes a passkey operation requiring host user verification.
 type VerifyRequest struct {
@@ -76,6 +75,9 @@ type Authenticator struct {
 	VM     string
 	Vault  *Vault
 	Verify UserVerifier
+	// OnNoCredentials is called (when non-nil) on user-facing sign-in misses,
+	// never on silent up=false pre-flight probes.
+	OnNoCredentials func(rpID string)
 
 	mu           sync.Mutex
 	nextQueue    []pendingAssertion
@@ -116,7 +118,6 @@ func (a *Authenticator) clearNextAssertions() {
 func (a *Authenticator) handleGetInfo() []byte {
 	body, err := encodeCBOR([]cborMapEntry{
 		{key: int64(1), val: []string{"FIDO_2_0"}},
-		{key: int64(2), val: []string{"credProps"}},
 		{key: int64(3), val: AAGUID},
 		{key: int64(4), val: []cborMapEntry{
 			{key: "plat", val: false},
@@ -125,6 +126,8 @@ func (a *Authenticator) handleGetInfo() []byte {
 			{key: "uv", val: true},
 		}},
 		{key: int64(5), val: int64(maxCTAPMsg)},
+		{key: int64(7), val: int64(16)},
+		{key: int64(8), val: int64(128)},
 	})
 	if err != nil {
 		return []byte{ctapErrInvalidCBOR}
@@ -202,6 +205,9 @@ func (a *Authenticator) handleMakeCredential(ctx context.Context, params []byte)
 
 	// Reject pinAuth since clientPin is not configured.
 	if _, hasPinAuth := m[int64(8)]; hasPinAuth {
+		if rpID == "make.me.blink" && a.OnNoCredentials != nil {
+			a.OnNoCredentials(rpID)
+		}
 		return []byte{ctapErrPINNotSet}
 	}
 
@@ -234,13 +240,11 @@ func (a *Authenticator) handleMakeCredential(ctx context.Context, params []byte)
 		}
 	}
 
-	// Parse extensions (param 6).
-	wantCredProps := false
+	// Validate extensions (param 6) shape and ignore unknown extensions per CTAP2 §6.1.
+	// credProps is a client-only WebAuthn extension, not an authenticator extension.
 	if extVal, exists := m[int64(6)]; exists {
-		if extMap, ok := asCBORMap(extVal); ok {
-			if cp, ok := asCBORBool(extMap["credProps"]); ok && cp {
-				wantCredProps = true
-			}
+		if _, ok := asCBORMap(extVal); !ok {
+			return []byte{ctapErrInvalidCBOR}
 		}
 	}
 
@@ -323,22 +327,10 @@ func (a *Authenticator) handleMakeCredential(ctx context.Context, params []byte)
 		return []byte{ctapErrOperationDenied}
 	}
 
-	var extBytes []byte
 	flags := byte(authFlagUP | authFlagUV | authFlagAT)
-	if wantCredProps {
-		flags |= authFlagED
-		extBytes, err = encodeCBOR([]cborMapEntry{
-			{key: "credProps", val: []cborMapEntry{
-				{key: "rk", val: rk},
-			}},
-		})
-		if err != nil {
-			return []byte{ctapErrOperationDenied}
-		}
-	}
 
 	rpHash := sha256.Sum256([]byte(rpID))
-	authData := make([]byte, 0, 37+16+2+len(credID)+len(coseKey)+len(extBytes))
+	authData := make([]byte, 0, 37+16+2+len(credID)+len(coseKey))
 	authData = append(authData, rpHash[:]...)
 	authData = append(authData, flags)
 	authData = binary.BigEndian.AppendUint32(authData, 0)
@@ -346,7 +338,6 @@ func (a *Authenticator) handleMakeCredential(ctx context.Context, params []byte)
 	authData = binary.BigEndian.AppendUint16(authData, uint16(len(credID)))
 	authData = append(authData, credID...)
 	authData = append(authData, coseKey...)
-	authData = append(authData, extBytes...)
 
 	sig, err := signAuthData(priv, authData, clientDataHash)
 	if err != nil {
@@ -473,35 +464,54 @@ func (a *Authenticator) handleGetAssertion(ctx context.Context, params []byte) [
 		if len(allowList) == 0 || len(matches) == 0 {
 			return []byte{ctapErrNoCredentials}
 		}
-		cred := matches[0]
-		priv, err := cred.PrivateKey()
-		if err != nil {
-			return []byte{ctapErrOperationDenied}
-		}
 		rpHash := sha256.Sum256([]byte(rpID))
-		authData := make([]byte, 0, 37)
-		authData = append(authData, rpHash[:]...)
-		authData = append(authData, 0x00)
-		authData = binary.BigEndian.AppendUint32(authData, cred.SignCount)
-		sig, err := signAuthData(priv, authData, clientDataHash)
-		if err != nil {
-			return []byte{ctapErrOperationDenied}
+		encoded := make([][]byte, 0, len(matches))
+		for i, cred := range matches {
+			priv, err := cred.PrivateKey()
+			if err != nil {
+				return []byte{ctapErrOperationDenied}
+			}
+			authData := make([]byte, 0, 37)
+			authData = append(authData, rpHash[:]...)
+			authData = append(authData, 0x00)
+			authData = binary.BigEndian.AppendUint32(authData, cred.SignCount)
+			sig, err := signAuthData(priv, authData, clientDataHash)
+			if err != nil {
+				return []byte{ctapErrOperationDenied}
+			}
+			entries := []cborMapEntry{
+				{key: int64(1), val: []cborMapEntry{
+					{key: "id", val: cred.ID},
+					{key: "type", val: "public-key"},
+				}},
+				{key: int64(2), val: authData},
+				{key: int64(3), val: sig},
+			}
+			if i == 0 && len(matches) > 1 {
+				entries = append(entries, cborMapEntry{key: int64(5), val: int64(len(matches))})
+			}
+			body, err := encodeCBOR(entries)
+			if err != nil {
+				return []byte{ctapErrOperationDenied}
+			}
+			encoded = append(encoded, append([]byte{ctapOK}, body...))
 		}
-		body, err := encodeCBOR([]cborMapEntry{
-			{key: int64(1), val: []cborMapEntry{
-				{key: "id", val: cred.ID},
-				{key: "type", val: "public-key"},
-			}},
-			{key: int64(2), val: authData},
-			{key: int64(3), val: sig},
-		})
-		if err != nil {
-			return []byte{ctapErrOperationDenied}
+		if len(encoded) > 1 {
+			a.mu.Lock()
+			a.nextQueue = make([]pendingAssertion, 0, len(encoded)-1)
+			for _, p := range encoded[1:] {
+				a.nextQueue = append(a.nextQueue, pendingAssertion{payload: p})
+			}
+			a.nextDeadline = time.Now().Add(30 * time.Second)
+			a.mu.Unlock()
 		}
-		return append([]byte{ctapOK}, body...)
+		return encoded[0]
 	}
 
 	if len(matches) == 0 {
+		if a.OnNoCredentials != nil {
+			a.OnNoCredentials(rpID)
+		}
 		return []byte{ctapErrNoCredentials}
 	}
 
