@@ -197,12 +197,15 @@ func (c *hijackedConn) CloseWrite() error {
 // streamForward is a host listener that forwards every connection to one
 // guest stream target, bypassing the gateway.
 type streamForward struct {
-	ln     net.Listener
-	vm     string
-	target string
-	bind   string
-	done   chan struct{}
-	active atomic.Int32 // open connections
+	ln             net.Listener
+	vm             string
+	target         string
+	fallbackTarget string
+	noWatchInput   bool
+	lowPriority    bool
+	bind           string
+	done           chan struct{}
+	active         atomic.Int32 // open connections
 }
 
 func (f *streamForward) port() int { return f.ln.Addr().(*net.TCPAddr).Port }
@@ -213,11 +216,32 @@ func (s *Server) startStreamForward(vm, target, bind string, port int) (*streamF
 	if !validStreamTarget(target) {
 		return nil, fmt.Errorf("unknown stream target %q", target)
 	}
+	return s.listenStreamForward(vm, target, "", false, false, bind, port)
+}
+
+// startWorkspaceSSHForward listens on a loopback port and forwards workspace
+// sshfs traffic over pvm.stream using the non-interactive "sshfs" target (falling
+// back to "tcp:22" with priority disabled for older guest agents) without
+// triggering input power holds.
+func (s *Server) startWorkspaceSSHForward(vm string) (*streamForward, error) {
+	return s.listenStreamForward(vm, "sshfs", "tcp:22", true, true, "127.0.0.1", 0)
+}
+
+func (s *Server) listenStreamForward(vm, target, fallbackTarget string, noWatchInput, lowPriority bool, bind string, port int) (*streamForward, error) {
 	ln, err := net.Listen("tcp", fmt.Sprintf("%s:%d", bind, port))
 	if err != nil {
 		return nil, fmt.Errorf("listen %s:%d: %w", bind, port, err)
 	}
-	f := &streamForward{ln: ln, vm: vm, target: target, bind: bind, done: make(chan struct{})}
+	f := &streamForward{
+		ln:             ln,
+		vm:             vm,
+		target:         target,
+		fallbackTarget: fallbackTarget,
+		noWatchInput:   noWatchInput,
+		lowPriority:    lowPriority,
+		bind:           bind,
+		done:           make(chan struct{}),
+	}
 	go func() {
 		defer close(f.done)
 		for {
@@ -246,9 +270,19 @@ func (s *Server) forwardStreamConn(f *streamForward, conn net.Conn) {
 		return
 	}
 	st, err := sess.Open(ctx, f.target)
+	if err != nil && f.fallbackTarget != "" && strings.Contains(err.Error(), "guest refused") {
+		st, err = sess.Open(ctx, f.fallbackTarget)
+	}
 	if err != nil {
 		log.Printf("stream forward %s/%s: %v", f.vm, f.target, err)
 		conn.Close()
+		return
+	}
+	if f.lowPriority {
+		st.SetPriority(false)
+	}
+	if f.noWatchInput {
+		stream.Pipe(st, conn)
 		return
 	}
 	stream.Pipe(st, s.watchInput(f.vm, f.target, conn))

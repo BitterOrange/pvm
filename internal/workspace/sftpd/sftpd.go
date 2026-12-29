@@ -454,12 +454,37 @@ func (h *handler) derive(name string, fi os.FileInfo) os.FileInfo {
 	return modeInfo{fi, m&^fs.ModePerm | perm}
 }
 
-// maxExecEntries bounds the cache; past it the cache starts over.
-const maxExecEntries = 1 << 16
+// maxExecEntries bounds the executable-bit cache; when full, half the
+// entries are evicted to preserve hot lookups.
+const maxExecEntries = 16384
 
-// executable reads the first bytes of name once per size and mtime, since
-// sshfs runs with attribute caching off and stats files constantly.
+// hasNonExecutableExt reports whether name has an extension that is
+// never probed for a shebang or ELF header. Extensionless names and
+// script/binary extensions are intentionally excluded.
+func hasNonExecutableExt(name string) bool {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".svg", ".tif", ".tiff", ".avif", ".heic",
+		".mp4", ".mkv", ".avi", ".mov", ".webm", ".mp3", ".wav", ".ogg", ".flac", ".m4a",
+		".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+		".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst", ".7z", ".rar",
+		".woff", ".woff2", ".ttf", ".otf",
+		".safetensors", ".pt", ".pth", ".onnx", ".gguf", ".npy", ".npz", ".parquet",
+		".db", ".sqlite", ".sqlite3",
+		".json", ".jsonl", ".yaml", ".yml", ".toml", ".xml", ".csv", ".tsv",
+		".md", ".rst", ".txt", ".log", ".css", ".scss", ".less", ".html", ".htm", ".map", ".lock",
+		".o", ".a", ".d":
+		return true
+	}
+	return false
+}
+
+// executable reads the first bytes of name once per size and mtime,
+// skipping tiny files and known non-executable extensions to avoid
+// unnecessary opens across short-TTL sshfs attribute refreshes.
 func (h *handler) executable(name string, fi os.FileInfo) bool {
+	if fi.Size() < 2 || hasNonExecutableExt(name) {
+		return false
+	}
 	h.mu.Lock()
 	e, ok := h.exec[name]
 	h.mu.Unlock()
@@ -474,8 +499,17 @@ func (h *handler) executable(name string, fi os.FileInfo) bool {
 	}
 	exec := n >= 2 && string(head[:2]) == "#!" || n == 4 && string(head[:]) == "\x7fELF"
 	h.mu.Lock()
-	if h.exec == nil || len(h.exec) >= maxExecEntries {
+	if h.exec == nil {
 		h.exec = make(map[string]execEntry)
+	}
+	if len(h.exec) >= maxExecEntries {
+		target := maxExecEntries / 2
+		for k := range h.exec {
+			delete(h.exec, k)
+			if len(h.exec) <= target {
+				break
+			}
+		}
 	}
 	h.exec[name] = execEntry{fi.Size(), fi.ModTime(), exec}
 	h.mu.Unlock()

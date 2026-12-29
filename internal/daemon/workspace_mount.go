@@ -304,9 +304,19 @@ func (s *Server) workspaceMountSession(ctx context.Context, ws *workspace.Worksp
 	if err != nil {
 		return fmt.Errorf("install sshfs in %s: %w", ws.VM, err)
 	}
-	args, target, err := s.sshBaseArgs(spec)
-	if err != nil {
-		return err
+	var args []string
+	var target string
+	if s.canStreamMap(ctx, spec) {
+		if fwd, ferr := s.startWorkspaceSSHForward(ws.VM); ferr == nil {
+			defer fwd.Close()
+			args, target = s.sshLoopbackArgs(spec, fwd.port())
+		}
+	}
+	if target == "" {
+		args, target, err = s.sshBaseArgs(spec)
+		if err != nil {
+			return err
+		}
 	}
 	args = append(args, "-T", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", target, mountCmd)
 
