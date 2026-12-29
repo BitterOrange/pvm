@@ -19,9 +19,17 @@ import (
 )
 
 const (
-	runKey      = `Software\Microsoft\Windows\CurrentVersion\Run`
-	runValue    = "pvm-desktop"
-	windowsTerm = "wt.exe"
+	runKey               = `Software\Microsoft\Windows\CurrentVersion\Run`
+	runValue             = "pvm-desktop"
+	windowsTerm          = "wt.exe"
+	explorerMenuStringID = 101
+)
+
+var (
+	kernel32DLL             = windows.NewLazySystemDLL("kernel32.dll")
+	user32DLL               = windows.NewLazySystemDLL("user32.dll")
+	procGetUserDefaultUILang = kernel32DLL.NewProc("GetUserDefaultUILanguage")
+	procLoadStringW         = user32DLL.NewProc("LoadStringW")
 )
 
 func hostSystem(p *paths.Paths) system {
@@ -206,25 +214,39 @@ func writeExplorerMenuPref(on bool) error {
 	return k.SetStringValue(explorerMenuPrefValue, val)
 }
 
-func setExplorerMenu(on bool) error {
-	if err := writeExplorerMenuPref(on); err != nil {
-		return err
-	}
-	if !on {
-		for _, base := range explorerMenuKeys {
-			_ = registry.DeleteKey(registry.CURRENT_USER, base+`\command`)
-			if err := registry.DeleteKey(registry.CURRENT_USER, base); err != nil && !errors.Is(err, registry.ErrNotExist) {
-				return err
-			}
+func explorerMenuVerbForLangID(langID uint16) string {
+	if langID&0x03ff == 0x04 {
+		switch langID >> 10 {
+		case 0x02, 0x04: // zh-CN, zh-SG
+			return "新建或打开 PVM 工作区"
+		default:
+			return "新增或開啟 PVM 工作區"
 		}
-		return nil
 	}
-	exe, err := os.Executable()
+	return "Create or Open PVM Workspace"
+}
+
+func currentExplorerMenuVerb() string {
+	langID, _, _ := procGetUserDefaultUILang.Call()
+	return explorerMenuVerbForLangID(uint16(langID))
+}
+
+func exeHasStringResource(exe string, id uint32) bool {
+	h, err := windows.LoadLibraryEx(exe, 0, windows.LOAD_LIBRARY_AS_DATAFILE|windows.LOAD_LIBRARY_AS_IMAGE_RESOURCE)
 	if err != nil {
-		return err
+		return false
 	}
-	if exe, err = filepath.EvalSymlinks(exe); err != nil {
-		return err
+	defer windows.FreeLibrary(h)
+	var buf [128]uint16
+	n, _, _ := procLoadStringW.Call(uintptr(h), uintptr(id), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	return n > 0
+}
+
+func writeExplorerMenuKeys(exe string) error {
+	fallback := currentExplorerMenuVerb()
+	muiVerb := fallback
+	if exeHasStringResource(exe, explorerMenuStringID) {
+		muiVerb = fmt.Sprintf(`@"%s",-%d`, exe, explorerMenuStringID)
 	}
 	// %V\. prevents drive roots like C:\ from escaping the closing quote.
 	cmdLine := `"` + exe + `" --workspace "%V\."`
@@ -234,11 +256,11 @@ func setExplorerMenu(on bool) error {
 		if err != nil {
 			return err
 		}
-		if err := k.SetStringValue("", "Create PVM workspace"); err != nil {
+		if err := k.SetStringValue("", fallback); err != nil {
 			k.Close()
 			return err
 		}
-		if err := k.SetStringValue("MUIVerb", "Create PVM workspace"); err != nil {
+		if err := k.SetStringValue("MUIVerb", muiVerb); err != nil {
 			k.Close()
 			return err
 		}
@@ -259,6 +281,41 @@ func setExplorerMenu(on bool) error {
 		ck.Close()
 	}
 	return nil
+}
+
+// SyncExplorerMenu refreshes the Explorer context menu entries for exe when
+// the menu is already enabled, so upgrades keep the label and icon in sync.
+func SyncExplorerMenu(exe string) {
+	if on, err := explorerMenu(); err != nil || !on {
+		return
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	_ = writeExplorerMenuKeys(exe)
+}
+
+func setExplorerMenu(on bool) error {
+	if err := writeExplorerMenuPref(on); err != nil {
+		return err
+	}
+	if !on {
+		for _, base := range explorerMenuKeys {
+			_ = registry.DeleteKey(registry.CURRENT_USER, base+`\command`)
+			if err := registry.DeleteKey(registry.CURRENT_USER, base); err != nil && !errors.Is(err, registry.ErrNotExist) {
+				return err
+			}
+		}
+		return nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if exe, err = filepath.EvalSymlinks(exe); err != nil {
+		return err
+	}
+	return writeExplorerMenuKeys(exe)
 }
 
 func launchWindowsInstaller(kind, path string) error {

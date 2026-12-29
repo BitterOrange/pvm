@@ -221,6 +221,27 @@ export interface Workspace {
   last_transfer: string; // RFC 3339, or empty
 }
 
+export interface WorkspaceFolderMatch {
+  workspace: Workspace;
+  rel_path: string;
+  guest_target_path: string;
+  exact: boolean;
+}
+
+export interface WorkspaceFolderInspection {
+  host_path: string;
+  folder_name: string;
+  exists: boolean;
+  is_dir: boolean;
+  suggested_id: string;
+  default_vm: string;
+  blocked_reason: string;
+  mount_credential_hits: string[];
+  sync_credential_hits: string[];
+  scan_truncated: boolean;
+  matches: WorkspaceFolderMatch[];
+}
+
 export interface Settings {
   default_vm: string;
   daemon_at_login: boolean;
@@ -677,6 +698,12 @@ export interface Backend {
   UpgradeApps(vm: string, ids: string[], all: boolean, start: boolean): Promise<Task>;
   SetExplorerMenu(on: boolean): Promise<void>;
   PendingWorkspace(): Promise<string>;
+  InspectWorkspaceFolder(hostPath: string): Promise<WorkspaceFolderInspection>;
+  OpenWorkspaceTerminalAt(id: string, hostDir: string): Promise<void>;
+  OpenWorkspaceTerminalApp(id: string, hostDir: string, appID: string): Promise<void>;
+  RunWorkspaceCatalogApp(id: string, hostDir: string, appID: string, start: boolean): Promise<Task>;
+  OpenWorkspaceFilesAt(id: string, hostDir: string, start: boolean): Promise<Task>;
+  RunWorkspaceAppAt(id: string, hostDir: string, target: string, start: boolean): Promise<Task>;
 
   // StopTask lets the running step end and skips the steps after it
   StopTask(id: number): Promise<void>;

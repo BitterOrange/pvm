@@ -253,7 +253,7 @@ Section "pvm"
     Abort "cannot create the Start menu shortcut ${DESKTOP_LNK}"
   ${EndIf}
 
-  ; Explorer context menu: "Create PVM workspace" on folders and folder background,
+  ; Explorer context menu: "Create or Open PVM Workspace" on folders and folder background,
   ; honoring HKCU\Software\pvm\ExplorerMenu when the user disabled it in Settings.
   !insertmacro ExplorerMenu install "$INSTDIR\pvm-desktop.exe"
 SectionEnd

@@ -67,7 +67,7 @@ workspace:
   workspace ls      list workspaces
   workspace status|push|pull  sync mode: pvm workspace push web [--prefer host|vm | --keep-both]
   workspace clone   download the vm copy into a new folder: pvm workspace clone web ./web-result
-  workspace ssh     ssh into the workspace directory: pvm workspace ssh web [cmd...]
+  workspace ssh     ssh into the workspace directory: pvm workspace ssh [-t|--tty] [--yes] web [cmd...]
   workspace rm      forget a workspace (host files kept): pvm workspace rm web [--delete-guest] [-y]
 
 network:

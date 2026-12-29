@@ -948,7 +948,7 @@ function presetConfig(p: Exclude<Preset, "custom">): AppConfig {
   const motion = perfVM() ? "default" : "reduce";
   switch (p) {
     case "desktop":
-      return { ...base, clipboard: "both", drop: "on", notifications: "on", audio: "out", keyring: "host", passkeys: "host", gpu: virglOK() ? "gl" : "off", motion };
+      return { ...base, clipboard: "both", drop: "on", notifications: "on", audio: "out", keyring: "host", passkeys: "host", gpu: "off", motion };
     case "pvm":
       return { ...base, clipboard: "off", drop: "off", notifications: "on", audio: "out", keyring: wantsKeyring() ? "host" : "off", passkeys: "off", gpu: "off", motion };
     case "strict":

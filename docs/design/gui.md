@@ -415,3 +415,4 @@ These land in the CLI and daemon before the app. Each is its own commit, with te
    - The WSL2 backend through a bridge to the daemon in WSL.
    - Exit lists with failover.
    - macOS and Linux builds.
+   - One dialog for a folder sent from Explorer, which opens the folder's workspace or creates one: now implemented in PVM Desktop (`internal/desktop/workspace_folder.go`, `cmd/pvm-desktop/frontend/src/workspace_dialog.ts`) with `InspectWorkspaceFolder`. The standalone design prototype remains in [workspace-dialog](workspace-dialog/README.md).

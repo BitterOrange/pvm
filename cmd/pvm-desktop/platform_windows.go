@@ -26,7 +26,12 @@ func fatal(err error) {
 // before any window: the taskbar groups by it (aumid.go)
 func platformInit() { _ = setAppID() }
 
-func platformOnStartup(exe string) { go stampShortcuts(exe) }
+func platformOnStartup(exe string) {
+	go func() {
+		stampShortcuts(exe)
+		desktop.SyncExplorerMenu(exe)
+	}()
+}
 
 func newLinks() desktop.LinkSystem { return links{} }
 
