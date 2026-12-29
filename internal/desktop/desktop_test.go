@@ -335,7 +335,7 @@ func TestReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if settings != (Settings{DefaultVM: "dev3", DaemonAtLogin: true, Power: "auto", HostGPU: "igpu"}) {
+	if settings != (Settings{DefaultVM: "dev3", DaemonAtLogin: true, Power: "auto", HostGPU: "igpu", UpdateCheck: true}) {
 		t.Fatalf("settings = %+v", settings)
 	}
 
@@ -454,7 +454,7 @@ func TestActionArgv(t *testing.T) {
 		{"prune images", task(func() (Task, error) { return app.PruneImages(true) }), []string{"image prune -y"}, ""},
 		{"uninstall app", task(func() (Task, error) { return app.UninstallApp("dev1", "firefox", false, true) }), []string{"app uninstall dev1 firefox -y"}, ""},
 		{"upgrade cli", task(func() (Task, error) { return app.UpgradeCLI() }), []string{"upgrade -y"}, ""},
-		{"download desktop upgrade", task(func() (Task, error) { return app.DownloadDesktopUpgrade() }), []string{"upgrade --desktop --to v1.6.0 -y"}, ""},
+		{"download desktop upgrade", task(func() (Task, error) { return app.DownloadDesktopUpgrade() }), []string{"upgrade --desktop --to v1.6.0 --installer " + detectInstallerKind() + " -y"}, ""},
 		{"remove exit", task(func() (Task, error) { return app.RemoveExit("my-exit", "noexit", true) }),
 			[]string{"route group remove-rule work-rules 1", "route group remove-rule work-rules 0", "route group add work-rules proxy --domain-suffix example.com --via noexit", "route group add work-rules proxy --domain-suffix example.org --via noexit", "exit rm my-exit"}, ""},
 		{"deploy exit", task(func() (Task, error) { return app.DeployExit("my-vps", "root@vps.example.com", "auto") }),
@@ -1329,9 +1329,9 @@ var boundMethods = []string{
 	"EndLaunchCard", "ExitGroups", "Exits", "ExplainRoute", "ExportClientConfig", "ExportDiag", "FetchImage", "ImageRecords", "Images", "ImportMihomoExit", "ImportMihomoSubscription", "InstallAppPlugin", "InstallAppPluginVia", "InstallApps", "InstallQEMU", "InstallQEMUBuild",
 	"InstallQEMUFromFile", "InstallQEMUVia", "InstalledApps", "LaunchCard", "MapPort", "MihomoNodeHealth", "MihomoNodes", "Mounts", "OpenDataFolder", "OpenFiles", "OpenTerminal", "OpenWorkspaceFiles",
 	"OpenWorkspaceFolder", "OpenWorkspaceTerminal", "PendingWorkspace", "PickFolder", "PickMihomoFile", "PickPluginPackage", "PickQEMUArchive", "PickSaveFile", "Ports", "PruneImages",
-	"QEMUBuilds", "QEMULeftovers", "QEMUPinned", "ReadMihomoNodes", "RemoveAppPlugin", "RemoveAppSource", "RemoveExit", "RemoveExitGroup", "RemoveImage", "RemoveMount", "RemoveQEMU", "RemoveRouteGroup", "RemoveShortcut", "RemoveSnapshot", "RemoveWorkspace", "ResizeVM", "RestartVM", "ResumeCreateVM", "RouteGroups", "RouteRules",
-	"RunApp", "RunCatalogApp", "RunWorkspaceApp", "SaveRouteGroup", "SaveSnapshot", "SetAppAtLogin", "SetDaemonAtLogin",
-	"SetDefaultExit", "SetDefaultImage", "SetDefaultVM", "SetExitGroup", "SetExitOptions", "SetExitTransport", "SetExplorerMenu", "SetHostGPU", "SetMihomoChain", "SetMihomoUpdateEvery", "SetPower", "SetVMAutostart", "SetVMExit", "SetVMQEMU", "Settings", "Shortcuts", "Snapshot", "StartDaemon", "StartVM",
+	"QEMUBuilds", "QEMULeftovers", "QEMUPinned", "ReadMihomoNodes", "ReleaseNotes", "RemoveAppPlugin", "RemoveAppSource", "RemoveExit", "RemoveExitGroup", "RemoveImage", "RemoveMount", "RemoveQEMU", "RemoveRouteGroup", "RemoveShortcut", "RemoveSnapshot", "RemoveWorkspace", "ResizeVM", "RestartVM", "ResumeCreateVM", "RevealDesktopUpgrade", "RouteGroups", "RouteRules",
+	"RunApp", "RunCatalogApp", "RunWorkspaceApp", "SaveRouteGroup", "SaveSnapshot", "SelectDesktopInstaller", "SetAppAtLogin", "SetDaemonAtLogin",
+	"SetDefaultExit", "SetDefaultImage", "SetDefaultVM", "SetExitGroup", "SetExitOptions", "SetExitTransport", "SetExplorerMenu", "SetHostGPU", "SetMihomoChain", "SetMihomoUpdateEvery", "SetPower", "SetUpdateCheck", "SetVMAutostart", "SetVMExit", "SetVMQEMU", "Settings", "Shortcuts", "Snapshot", "StartDaemon", "StartVM",
 	"State", "StopDaemon", "StopTask", "StopVM", "SyncAppSources", "SyncAppSourcesVia", "SyncWorkspace", "TakeLaunches", "TestExit", "TestExitWith", "UninstallApp", "UnmapPort", "UpdateMihomoExit", "Upgrade", "UpgradeApps", "UpgradeCLI", "UseOfficialQEMU", "UseQEMU", "VMInstalledApps", "VMs",
 	"WatchCreateVM", "Workspaces",
 }

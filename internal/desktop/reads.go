@@ -633,6 +633,8 @@ type Settings struct {
 	// ExplorerMenu is whether the Windows Explorer "Create PVM workspace"
 	// context menu is registered under HKCU.
 	ExplorerMenu bool `json:"explorer_menu"`
+	// UpdateCheck controls whether PVM Desktop checks for updates in the background.
+	UpdateCheck bool `json:"update_check"`
 }
 
 func (a *App) Settings() (Settings, error) {
@@ -643,7 +645,7 @@ func (a *App) Settings() (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
-	s := Settings{DefaultVM: a.defaultVM(cfg), Power: "auto", HostGPU: cfg.EffectiveHostGPU()}
+	s := Settings{DefaultVM: a.defaultVM(cfg), Power: "auto", HostGPU: cfg.EffectiveHostGPU(), UpdateCheck: cfg.DesktopUpdateCheckAllowed()}
 	if !cfg.PowerAuto() {
 		s.Power = "off"
 	}

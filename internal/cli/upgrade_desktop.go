@@ -1,17 +1,42 @@
 package cli
 
 import (
+	"context"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	pvmBuildinfo "github.com/huangzheng2016/pvm/internal/buildinfo"
 )
 
 var releaseDownloadBase = "https://github.com/" + upgradeRepo + "/releases/download"
+
+// DetectDesktopInstaller detects the installer kind that matches the current
+// PVM Desktop installation on this host.
+func DetectDesktopInstaller() string {
+	return detectDesktopInstaller()
+}
+
+// AvailableDesktopInstallers lists the installer formats offered for this OS.
+func AvailableDesktopInstallers() []string {
+	switch runtime.GOOS {
+	case "windows":
+		return []string{"exe", "msi"}
+	case "darwin":
+		return []string{"dmg"}
+	default:
+		return []string{"deb", "tar.gz"}
+	}
+}
+
+// DesktopReleaseDownloadURL returns the GitHub release download URL for asset
+// at tag.
+func DesktopReleaseDownloadURL(tag, asset string) string {
+	return fmt.Sprintf("%s/%s/%s", releaseDownloadBase, tag, asset)
+}
 
 func desktopReleaseAsset(kind string) (string, error) {
 	switch kind {
@@ -39,13 +64,20 @@ func cmdUpgradeDesktop(check bool, to, installer, outPath string, yes bool) int 
 	if err != nil {
 		return fatalf("%v", err)
 	}
-	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 30 * time.Second}}
+	p, err := mustPaths()
+	if err != nil {
+		return fatalf("%v", err)
+	}
+	client, closeClient := upgradeHTTPClient(context.Background(), p, 30*time.Second)
+	defer closeClient()
 	tag := to
+	var rel ReleaseInfo
 	if tag == "" {
-		tag, err = latestReleaseTag(client)
+		rel, err = fetchReleaseByURL(context.Background(), client, releaseAPIBase+"/latest")
 		if err != nil {
 			return fatalf("query latest release: %v", err)
 		}
+		tag = rel.Latest
 	}
 	if !releaseTagPattern.MatchString(tag) {
 		return fatalf("invalid release tag")
@@ -54,12 +86,8 @@ func cmdUpgradeDesktop(check bool, to, installer, outPath string, yes bool) int 
 	available := cur != tag
 	canAutoApply := runtime.GOOS == "windows" && (kind == "exe" || kind == "msi")
 
-	p, err := mustPaths()
-	if err != nil {
-		return fatalf("%v", err)
-	}
 	if to == "" {
-		saveUpgradeCheckCache(p, tag)
+		saveReleaseInfoCache(p, rel)
 	}
 	dlDir := filepath.Join(p.Home, "downloads", tag)
 	dst := outPath
@@ -109,7 +137,7 @@ func cmdUpgradeDesktop(check bool, to, installer, outPath string, yes bool) int 
 		return fatalf("aborted")
 	}
 
-	url := fmt.Sprintf("%s/%s/%s", releaseDownloadBase, tag, asset)
+	url := DesktopReleaseDownloadURL(tag, asset)
 	if !jsonOutput {
 		fmt.Printf("downloading %s...\n", url)
 	}
@@ -122,15 +150,15 @@ func cmdUpgradeDesktop(check bool, to, installer, outPath string, yes bool) int 
 	if err := downloadFile(client, url, staged); err != nil {
 		return fatalf("download: %v", err)
 	}
-	sumsURL := fmt.Sprintf("%s/%s/SHA256SUMS", releaseDownloadBase, tag)
+	sumsURL := DesktopReleaseDownloadURL(tag, "SHA256SUMS")
 	sums := filepath.Join(tmp, "SHA256SUMS")
 	if err := downloadFile(client, sumsURL, sums); err != nil {
 		return fatalf("download sums: %v", err)
 	}
-	if err := verifyReleaseAttestation(sums, tag); err != nil {
+	if err := verifyReleaseAttestationWithClient(sums, tag, client); err != nil {
 		return fatalf("release provenance: %v", err)
 	}
-	if err := verifyReleaseAttestation(staged, tag); err != nil {
+	if err := verifyReleaseAttestationWithClient(staged, tag, client); err != nil {
 		return fatalf("release provenance: %v", err)
 	}
 	if err := verifyArchiveSum(staged, sums, asset); err != nil {
@@ -176,4 +204,25 @@ func copyFileAtomic(src, dst string) error {
 		return err
 	}
 	return nil
+}
+
+// resolveWindowsInstallerKind infers "exe" (NSIS) or "msi" from the running
+// executable's sibling files first, then registry hints.
+func resolveWindowsInstallerKind(exePath, msiPvmHome, nsisUninstall string, fileExists func(string) bool) string {
+	if exePath != "" && fileExists != nil {
+		dir := filepath.Dir(exePath)
+		if fileExists(filepath.Join(dir, "uninstall.exe")) {
+			return "exe"
+		}
+		if fileExists(filepath.Join(dir, "user-path.ps1")) {
+			return "msi"
+		}
+	}
+	if strings.TrimSpace(msiPvmHome) != "" {
+		return "msi"
+	}
+	if strings.TrimSpace(nsisUninstall) != "" {
+		return "exe"
+	}
+	return "exe"
 }

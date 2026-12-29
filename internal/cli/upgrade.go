@@ -27,15 +27,72 @@ import (
 	"github.com/huangzheng2016/pvm/internal/config"
 	"github.com/huangzheng2016/pvm/internal/daemon"
 	"github.com/huangzheng2016/pvm/internal/fsutil"
+	"github.com/huangzheng2016/pvm/internal/hostegress"
 	"github.com/huangzheng2016/pvm/internal/paths"
 	"github.com/huangzheng2016/pvm/internal/qemu"
+	"github.com/huangzheng2016/pvm/internal/shellenv"
 	"github.com/huangzheng2016/pvm/internal/vm"
 )
 
 const upgradeRepo = "BitterOrange/pvm"
 
 type ghRelease struct {
-	TagName string `json:"tag_name"`
+	TagName     string `json:"tag_name"`
+	Body        string `json:"body"`
+	HTMLURL     string `json:"html_url"`
+	PublishedAt string `json:"published_at"`
+}
+
+type fallbackRoundTripper struct {
+	primary  http.RoundTripper
+	fallback http.RoundTripper
+}
+
+func (rt *fallbackRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	canRetry := req.Body == nil || req.Method == http.MethodGet || req.Method == http.MethodHead
+	var reqCopy *http.Request
+	if canRetry {
+		reqCopy = req.Clone(req.Context())
+	}
+	resp, err := rt.primary.RoundTrip(req)
+	if err == nil || !canRetry {
+		return resp, err
+	}
+	return rt.fallback.RoundTrip(reqCopy)
+}
+
+// upgradeHTTPClient returns an HTTP client that tries p's configured hostegress
+// route first (when non-direct and not noexit) and falls back to the direct/env
+// proxy transport on dial or transport errors.
+func upgradeHTTPClient(ctx context.Context, p *paths.Paths, headerTimeout time.Duration) (*http.Client, func()) {
+	fallback := &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		ResponseHeaderTimeout: headerTimeout,
+	}
+	if p != nil {
+		if router, err := hostegress.Open(ctx, p, ""); err == nil {
+			if !router.IsDirect() && router.Kind() != "noexit" {
+				primary := router.HTTPClient(headerTimeout).Transport
+				return &http.Client{Transport: &fallbackRoundTripper{primary: primary, fallback: fallback}}, router.Close
+			}
+			router.Close()
+		}
+	}
+	return &http.Client{Transport: fallback}, func() {}
+}
+
+func lookPathGH() (string, error) {
+	if p, err := exec.LookPath("gh"); err == nil {
+		return p, nil
+	}
+	return shellenv.LookPath("gh")
+}
+
+// HasAttestationCLI reports whether the GitHub CLI (gh) needed to verify
+// release download attestations is available on PATH or the login shell PATH.
+func HasAttestationCLI() bool {
+	_, err := lookPathGH()
+	return err == nil
 }
 
 func upgradeAsset() (string, error) {
@@ -121,15 +178,18 @@ func CmdUpgrade(args []string) int {
 	}
 	// No total timeout: a slow link must still finish; a stalled server
 	// fails on the header timeout.
-	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 30 * time.Second}}
+	p, _ := paths.Default()
+	client, closeClient := upgradeHTTPClient(context.Background(), p, 30*time.Second)
+	defer closeClient()
 	tag := *to
 	if tag == "" {
-		tag, err = latestReleaseTag(client)
-		if err != nil {
-			return fatalf("query latest release: %v", err)
+		rel, rerr := fetchReleaseByURL(context.Background(), client, releaseAPIBase+"/latest")
+		if rerr != nil {
+			return fatalf("query latest release: %v", rerr)
 		}
-		if p, perr := paths.Default(); perr == nil {
-			saveUpgradeCheckCache(p, tag)
+		tag = rel.Latest
+		if p != nil {
+			saveReleaseInfoCache(p, rel)
 		}
 	}
 	if !releaseTagPattern.MatchString(tag) {
@@ -170,10 +230,10 @@ func CmdUpgrade(args []string) int {
 	if err := downloadFile(client, sumsURL, sums); err != nil {
 		return fatalf("download sums: %v", err)
 	}
-	if err := verifyReleaseAttestation(sums, tag); err != nil {
+	if err := verifyReleaseAttestationWithClient(sums, tag, client); err != nil {
 		return fatalf("release provenance: %v", err)
 	}
-	if err := verifyReleaseAttestation(arc, tag); err != nil {
+	if err := verifyReleaseAttestationWithClient(arc, tag, client); err != nil {
 		return fatalf("release provenance: %v", err)
 	}
 	if err := verifyArchiveSum(arc, sums, asset+".tar.gz"); err != nil {
@@ -287,14 +347,18 @@ var attestationAPI = "https://api.github.com/repos/" + upgradeRepo + "/attestati
 // without a login and verified offline: gh without --bundle would need a
 // logged-in GitHub account.
 func verifyReleaseAttestation(path, tag string) error {
+	return verifyReleaseAttestationWithClient(path, tag, nil)
+}
+
+func verifyReleaseAttestationWithClient(path, tag string, client *http.Client) error {
 	name := filepath.Base(path)
-	gh, err := exec.LookPath("gh")
+	gh, err := lookPathGH()
 	if err != nil {
 		return fmt.Errorf("GitHub CLI (gh) with attestation support is required to verify release downloads (no GitHub login is needed); install it first")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	bundles, err := fetchAttestationBundles(ctx, path, name)
+	bundles, err := fetchAttestationBundles(ctx, client, path, name)
 	if err != nil {
 		return err
 	}
@@ -318,7 +382,10 @@ func verifyReleaseAttestation(path, tag string) error {
 
 // fetchAttestationBundles returns path's attestation bundles from the GitHub
 // API, one JSON object per line, as gh's --bundle reads them.
-func fetchAttestationBundles(ctx context.Context, path, name string) ([]byte, error) {
+func fetchAttestationBundles(ctx context.Context, client *http.Client, path, name string) ([]byte, error) {
+	if client == nil {
+		client = http.DefaultClient
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -334,7 +401,7 @@ func fetchAttestationBundles(ctx context.Context, path, name string) ([]byte, er
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("cannot reach api.github.com for the attestation of %s: %w", name, err)
 	}

@@ -27,9 +27,12 @@ type system struct {
 	// context menu entry under HKCU\Software\Classes.
 	explorerMenu    func() (bool, error)
 	setExplorerMenu func(on bool) error
-	// launchInstaller launches a verified installer (Windows) or reveals it
-	// in the file manager (macOS/Linux).
+	// launchInstaller launches a verified installer (Windows/macOS) or reveals
+	// it in the file manager (Linux).
 	launchInstaller func(kind, path string) error
+	// revealFile shows a downloaded file in the host file manager without
+	// launching it or quitting the app.
+	revealFile func(path string) error
 }
 
 func daemonServiceAtLogin(p *paths.Paths) (bool, error) {

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -34,6 +35,7 @@ func hostSystem(p *paths.Paths) system {
 		explorerMenu:    explorerMenu,
 		setExplorerMenu: setExplorerMenu,
 		launchInstaller: launchWindowsInstaller,
+		revealFile:      revealWindowsFile,
 	}
 }
 
@@ -273,4 +275,25 @@ func launchWindowsInstaller(kind, path string) error {
 	// Launch interactively (without /S) so pvm-running.ps1 runs in prompt mode
 	// and can safely stop a running daemon/VMs before replacing binaries.
 	return spawn("", []string{path}, 0)
+}
+
+func revealWindowsFile(path string) error {
+	if _, err := os.Stat(path); err != nil {
+		return err
+	}
+	windir, err := windows.GetWindowsDirectory()
+	if err != nil {
+		return err
+	}
+	explorer := filepath.Join(windir, "explorer.exe")
+	clean := filepath.Clean(path)
+	cmd := exec.Command(explorer)
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		CmdLine: fmt.Sprintf(`"%s" /select,"%s"`, explorer, clean),
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("reveal %s: %w", clean, err)
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
 }

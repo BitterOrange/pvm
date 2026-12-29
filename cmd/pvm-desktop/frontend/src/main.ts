@@ -11,6 +11,7 @@ import * as images from "./images";
 import * as plugins from "./plugins";
 import * as prefs from "./prefs";
 import * as qemu from "./qemu";
+import { openReleaseDialog } from "./release";
 import * as settings from "./settings";
 import { applyShell, titlebar } from "./shell";
 import { act, busy, changed, data, following, nav, onChange, readVMs, ready, refresh, revision, toastArea } from "./store";
@@ -76,10 +77,23 @@ const collapse = iconButton("sidebar", "", () => setCollapsed(side.dataset.colla
 collapse.classList.add("nav-toggle");
 const updateTitle = h("span", { class: "update-title" });
 const updateText = h("small");
-// update names a newer pvm the CLI's update check found; it leads to About.
+// update names a newer PVM release; clicking it opens the release notes modal.
 const update = h(
   "button",
-  { type: "button", class: "update-hint", hidden: true, "data-tip-rail": true, onclick: () => nav.go("settings") },
+  {
+    type: "button",
+    class: "update-hint",
+    hidden: true,
+    "data-tip-rail": true,
+    onclick: () =>
+      openReleaseDialog({
+        onGoToUpdates: () => {
+          nav.go("settings");
+          settings.scrollToUpdates();
+        },
+        onChanged: () => void refresh(),
+      }),
+  },
   icon("sparkle"),
   h("span", { class: "update-words" }, updateTitle, updateText),
 );

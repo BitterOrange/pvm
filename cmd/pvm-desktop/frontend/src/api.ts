@@ -229,6 +229,7 @@ export interface Settings {
   power: "auto" | "off";
   host_gpu: "igpu" | "dgpu" | "system";
   explorer_menu: boolean;
+  update_check: boolean;
 }
 
 export interface DesktopUpgradeInfo {
@@ -236,9 +237,17 @@ export interface DesktopUpgradeInfo {
   latest: string;
   available: boolean;
   installer_kind: string;
+  auto_installer_kind: string;
+  available_installers: string[];
   asset_name: string;
+  download_url: string;
+  release_url: string;
+  published_at: string;
+  notes_en: string;
+  notes_zh: string;
   downloaded_path: string;
   can_auto_apply: boolean;
+  can_verify_download: boolean;
 }
 
 export interface Image {
@@ -646,9 +655,13 @@ export interface Backend {
   ExportDiag(path: string, offline: boolean): Promise<Task>;
   CheckForUpgrade(): Promise<Task>;
   DesktopUpgrade(): Promise<DesktopUpgradeInfo>;
+  ReleaseNotes(): Promise<DesktopUpgradeInfo>;
+  SelectDesktopInstaller(kind: string): Promise<DesktopUpgradeInfo>;
+  RevealDesktopUpgrade(): Promise<void>;
   UpgradeCLI(): Promise<Task>;
   DownloadDesktopUpgrade(): Promise<Task>;
   ApplyDesktopUpgrade(): Promise<void>;
+  SetUpdateCheck(on: boolean): Promise<void>;
   UninstallApp(vm: string, id: string, start: boolean, confirmed: boolean): Promise<Task>;
   AppSources(): Promise<AppSource[]>;
   AddAppSource(name: string, indexURL: string, publicKey: string): Promise<Task>;

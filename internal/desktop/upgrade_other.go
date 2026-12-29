@@ -2,17 +2,8 @@
 
 package desktop
 
-import (
-	"os"
-	"runtime"
-)
+import "github.com/huangzheng2016/pvm/internal/cli"
 
 func detectInstallerKind() string {
-	if runtime.GOOS == "darwin" {
-		return "dmg"
-	}
-	if _, err := os.Stat("/usr/bin/pvm-desktop"); err == nil {
-		return "deb"
-	}
-	return "tar.gz"
+	return cli.DetectDesktopInstaller()
 }

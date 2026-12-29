@@ -1,7 +1,8 @@
-import { backend, errorText, type DesktopUpgradeInfo, type Settings } from "./api";
-import { badge, banner, button, callout, dialog, fold, h, loading, mono, part, redraw, select, tag, type Child } from "./dom";
+import { backend, errorText, openURL, type DesktopUpgradeInfo, type Settings } from "./api";
+import { badge, banner, button, callout, command, dialog, fold, h, loading, mono, part, redraw, select, tag, type Child } from "./dom";
 import { choice, choose, t, type Choice } from "./i18n";
 import { icon } from "./icons";
+import { openReleaseDialog } from "./release";
 import { powerScheduling } from "./shell";
 import { act, busy, data, nav, toast, touched } from "./store";
 import { chooseMotion, chooseTheme, chooseWhenStopped, motion, theme, whenStopped, type Motion, type Theme, type WhenStopped } from "./theme";
@@ -125,6 +126,9 @@ function explorer(s: Settings): Child[] {
 let upgrade: DesktopUpgradeInfo | null = null;
 let upgradeError = "";
 let upgradeRead = false;
+let lastUpgradeSeen = "";
+let pendingScrollUpdates = false;
+
 function readUpgrade(): void {
   upgradeRead = true;
   backend()
@@ -143,6 +147,15 @@ export function enter(): void {
   readUpgrade();
 }
 
+export function scrollToUpdates(): void {
+  pendingScrollUpdates = true;
+  const el = document.getElementById("settings-updates");
+  if (el && page.isConnected) {
+    pendingScrollUpdates = false;
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+}
+
 const updateAct = (call: () => Promise<unknown>): void => void act(["settings:upgrade"], call as () => Promise<void>).then(readUpgrade);
 
 // installDialog asks before the installer runs: the app closes for it.
@@ -159,47 +172,136 @@ function installDialog(info: DesktopUpgradeInfo): void {
 
 function updates(): Child[] {
   const st = data.state!;
+  const s = data.settings;
   const info = upgrade;
   const working = busy.has("settings:upgrade");
-  const latest = info && info.available;
+  const latest = info !== null && info.available;
   const downloaded = info !== null && info.downloaded_path !== "";
+  const isMac = st.platform === "darwin";
+  const kind = info?.installer_kind ? info.installer_kind.toUpperCase() : "";
+  const isAuto = info !== null && info.installer_kind !== "" && info.installer_kind === info.auto_installer_kind;
+  const canVerify = info?.can_verify_download ?? true;
+  const hasDownloadURL = info !== null && info.download_url.startsWith("https://github.com/");
   const actions: Child[] = [
     button(t.settings.checkUpgrade, () => updateAct(() => backend().CheckForUpgrade()), { size: "sm", kind: "ghost", icon: "refresh", disabled: working, key: "settings:upgrade" }),
-    latest && !downloaded && button(t.settings.downloadDesktop, () => updateAct(() => backend().DownloadDesktopUpgrade()), { size: "sm", kind: "primary", icon: "download", disabled: working, key: "settings:download" }),
-    latest &&
-      downloaded &&
-      (info.can_auto_apply
-        ? button(t.settings.installRestart, () => installDialog(info), { size: "sm", kind: "primary", icon: "download", disabled: working, key: "settings:install" })
-        : button(t.settings.showInFolder, () => updateAct(() => backend().ApplyDesktopUpgrade()), { size: "sm", kind: "primary", icon: "folder", disabled: working, key: "settings:install" })),
+    ...(latest && !downloaded
+      ? canVerify
+        ? [
+            button(t.settings.downloadDesktop, () => updateAct(() => backend().DownloadDesktopUpgrade()), { size: "sm", kind: "primary", icon: "download", disabled: working, key: "settings:download" }),
+            ...(hasDownloadURL ? [button(t.settings.downloadInBrowser, () => openURL(info!.download_url), { size: "sm", kind: "ghost", icon: "external", key: "settings:download-browser" })] : []),
+          ]
+        : hasDownloadURL
+          ? [button(t.settings.downloadInBrowserKind(kind), () => openURL(info!.download_url), { size: "sm", kind: "primary", icon: "external", key: "settings:download-browser" })]
+          : []
+      : []),
+    ...(latest && downloaded
+      ? info!.can_auto_apply
+        ? [
+            button(t.settings.installRestart, () => installDialog(info!), { size: "sm", kind: "primary", icon: "download", disabled: working, key: "settings:install" }),
+            button(t.settings.showInFolder, () => void backend().RevealDesktopUpgrade().catch((e) => toast(t.common.notRun, errorText(e))), { size: "sm", icon: "folder", disabled: working, key: "settings:reveal" }),
+          ]
+        : isMac
+          ? [
+              button(t.settings.openDmg, () => updateAct(() => backend().ApplyDesktopUpgrade()), { size: "sm", kind: "primary", icon: "download", disabled: working, key: "settings:open-dmg" }),
+              button(t.settings.showInFinder, () => void backend().RevealDesktopUpgrade().catch((e) => toast(t.common.notRun, errorText(e))), { size: "sm", icon: "folder", disabled: working, key: "settings:reveal" }),
+            ]
+          : [button(t.settings.showInFolder, () => void backend().RevealDesktopUpgrade().catch((e) => toast(t.common.notRun, errorText(e))), { size: "sm", kind: "primary", icon: "folder", disabled: working, key: "settings:reveal" })]
+      : []),
     // DownloadDesktopUpgrade passes --to <tag>, so upgrading pvm first no longer blocks it
-    latest && button(t.settings.upgradeCli, () => updateAct(() => backend().UpgradeCLI()), { size: "sm", disabled: working, key: "settings:upgrade-cli" }),
+    latest && canVerify && button(t.settings.upgradeCli, () => updateAct(() => backend().UpgradeCLI()), { size: "sm", disabled: working, key: "settings:upgrade-cli" }),
   ];
+
+  let installerSelect: Child = false;
+  if (info && info.available_installers.length > 1) {
+    const sel = select(
+      info.available_installers.map((k) => ({ value: k, label: k.toUpperCase() })),
+      info.installer_kind,
+      {
+        id: "settings-installer-format",
+        disabled: working,
+        "aria-label": t.settings.installerFormat,
+        "data-key": "settings:installer-format",
+        onchange: () => {
+          void backend()
+            .SelectDesktopInstaller(sel.value)
+            .then(
+              (updated) => {
+                upgrade = updated;
+                upgradeError = "";
+                touched();
+              },
+              (e) => toast(t.common.notRun, errorText(e)),
+            );
+        },
+      },
+    );
+    installerSelect = sel;
+  }
+
   return [
     h("h2", { class: "h2" }, t.settings.updates),
     h(
       "div",
-      { class: "panel panel--pad" },
-      upgradeError !== "" && banner(t.settings.upgradeError, upgradeError),
+      { class: "panel" },
+      toggle("settings-update-check", t.settings.autoUpdateCheck, t.settings.autoUpdateCheckHint, s?.update_check ?? true, (on) => void act(["settings"], () => backend().SetUpdateCheck(on))),
       h(
-        "dl",
-        { class: "kv" },
-        h("dt", { lang: "en" }, "PVM Desktop"),
-        h("dd", null, mono(info?.current || st.app_version)),
-        h("dt", null, t.settings.latest),
+        "div",
+        { class: "panel-notes" },
+        upgradeError !== "" && banner(t.settings.upgradeError, upgradeError),
+        latest && !downloaded && !canVerify && callout("warn", "alert", t.settings.ghRequiredHint),
         h(
-          "dd",
-          null,
-          latest ? mono(info.latest) : h("span", { class: "muted" }, info ? t.settings.noNewer : t.settings.unknown),
-          latest && badge(downloaded ? t.settings.downloaded : t.settings.available, downloaded ? "ok" : "accent", icon(downloaded ? "check" : "sparkle")),
+          "dl",
+          { class: "kv" },
+          h("dt", { lang: "en" }, "PVM Desktop"),
+          h("dd", null, mono(info?.current || st.app_version)),
+          h("dt", null, t.settings.latest),
+          h(
+            "dd",
+            null,
+            latest ? mono(info!.latest) : h("span", { class: "muted" }, info ? t.settings.noNewer : t.settings.unknown),
+            latest && badge(downloaded ? t.settings.downloaded : t.settings.available, downloaded ? "ok" : "accent", icon(downloaded ? "check" : "sparkle")),
+            latest &&
+              h(
+                "button",
+                {
+                  type: "button",
+                  class: "linkbtn",
+                  "data-key": "settings:whats-new",
+                  onclick: () => openReleaseDialog({ onGoToUpdates: scrollToUpdates, onChanged: readUpgrade }),
+                },
+                icon("sparkle", "sm"),
+                t.settings.whatsNew,
+              ),
+          ),
+          info && info.asset_name !== "" && h("dt", null, t.settings.installer),
+          info &&
+            info.asset_name !== "" &&
+            h(
+              "dd",
+              null,
+              mono(info.asset_name),
+              kind !== "" && tag(kind),
+              isAuto && badge(t.settings.autoMatched, "ok", icon("check")),
+              installerSelect,
+            ),
         ),
-        info && info.asset_name !== "" && h("dt", null, t.settings.installer),
-        info && info.asset_name !== "" && h("dd", null, mono(info.asset_name), info.installer_kind !== "" && tag(info.installer_kind)),
-      ),
-      h("div", { class: "row-gap update-actions" }, ...actions),
-      h(
-        "p",
-        { class: "hint" },
-        !latest ? t.settings.updatesHint : downloaded ? (info.can_auto_apply ? t.settings.readyWindows : t.settings.readyOther) : info.can_auto_apply ? t.settings.availableWindows : t.settings.availableHint,
+        h("div", { class: "row-gap update-actions" }, ...actions),
+        latest && downloaded && !info!.can_auto_apply && !isMac && info!.installer_kind === "deb" && info!.asset_name !== "" && command("sudo apt install ./" + info!.asset_name),
+        h(
+          "p",
+          { class: "hint" },
+          !latest
+            ? t.settings.updatesHint
+            : downloaded
+              ? info!.can_auto_apply
+                ? t.settings.readyWindows
+                : isMac
+                  ? t.settings.readyMac
+                  : t.settings.readyLinux
+              : info!.can_auto_apply
+                ? t.settings.availableWindows
+                : t.settings.availableHint,
+        ),
       ),
     ),
   ];
@@ -272,6 +374,18 @@ function about(): Child[] {
           null,
           value(st.app_version),
           data.upgrade !== "" && badge(t.settings.newer(data.upgrade), "accent", icon("sparkle")),
+          data.upgrade !== "" &&
+            h(
+              "button",
+              {
+                type: "button",
+                class: "linkbtn",
+                "data-key": "settings:about-whats-new",
+                onclick: () => openReleaseDialog({ onGoToUpdates: scrollToUpdates, onChanged: readUpgrade }),
+              },
+              icon("sparkle", "sm"),
+              t.settings.whatsNewIn(data.upgrade),
+            ),
         ),
         h("dt", null, t.settings.daemon),
         h("dd", null, value(st.daemon_version), mismatch && badge(t.settings.differs, "warn")),
@@ -306,7 +420,7 @@ const signInBox = h("section", { class: "section" });
 const appsBox = h("section", { class: "section" });
 const explorerBox = h("section", { class: "section" });
 const advancedBox = h("section", { class: "section" });
-const updatesBox = h("section", { class: "section" });
+const updatesBox = h("section", { class: "section", id: "settings-updates" });
 const aboutBox = h("section", { class: "section" });
 const page = h("div", { class: "page page--measure" }, head, h("div", { class: "page-body" }, notice, generalBox, signInBox, appsBox, explorerBox, advancedBox, updatesBox, aboutBox));
 
@@ -324,14 +438,19 @@ export function render(): HTMLElement {
   const explorerShown = s !== null && st?.explorer_menu_supported === true;
   part(explorerBox, [explorerShown, s?.explorer_menu, s?.host_gpu, (data.vms ?? []).filter((vm) => vm.state === "ready" && vm.virgl).map((vm) => vm.name), working], () => (explorerShown ? explorer(s) : []));
   part(advancedBox, [s?.default_vm, (data.vms ?? []).map((vm) => vm.name), working], () => (s ? [fold("settings:advanced", t.settings.advanced, t.settings.defaultVm, [h("div", { class: "panel" }, ...defaultVM(s))])] : []));
-  if (!upgradeRead && st) {
+  if ((!upgradeRead || data.upgrade !== lastUpgradeSeen) && st) {
+    lastUpgradeSeen = data.upgrade;
     readUpgrade();
   }
-  part(updatesBox, st && [st.app_version, upgrade, upgradeError, busy.has("settings:upgrade")], () => (st ? updates() : []));
+  part(updatesBox, st && [st.app_version, st.platform, s?.update_check, upgrade, upgradeError, busy.has("settings:upgrade"), busy.has("settings")], () => (st ? updates() : []));
   part(
     aboutBox,
     st && [st.app_version, st.daemon_version, st.accel, st.tcg_fallback, st.data_dir, st.qemu.default, data.upgrade],
     () => (st ? about() : []),
   );
+  if (pendingScrollUpdates) {
+    pendingScrollUpdates = false;
+    window.setTimeout(() => updatesBox.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
+  }
   return page;
 }
