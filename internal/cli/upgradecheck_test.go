@@ -1,13 +1,19 @@
 package cli
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
-	"github.com/huangzheng2016/pvm/internal/buildinfo"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/huangzheng2016/pvm/internal/buildinfo"
+	"github.com/huangzheng2016/pvm/internal/paths"
 )
 
 func TestVersionNewer(t *testing.T) {
@@ -71,4 +77,177 @@ type upgradeRejectTransport struct{ t *testing.T }
 func (r upgradeRejectTransport) RoundTrip(*http.Request) (*http.Response, error) {
 	r.t.Error("default update check unexpectedly contacted network")
 	return nil, errors.New("network disabled")
+}
+
+func TestResolveWindowsInstallerKind(t *testing.T) {
+	makeExists := func(files ...string) func(string) bool {
+		set := map[string]bool{}
+		for _, f := range files {
+			set[filepath.Clean(f)] = true
+		}
+		return func(p string) bool { return set[filepath.Clean(p)] }
+	}
+	dir := filepath.Join("C:", "pvm-app")
+	exe := filepath.Join(dir, "pvm-desktop.exe")
+	cases := []struct {
+		name      string
+		exePath   string
+		msiHome   string
+		nsisUnins string
+		exists    []string
+		want      string
+	}{
+		{"sibling uninstall.exe overrides msi registry", exe, `C:\pvm`, "", []string{filepath.Join(dir, "uninstall.exe")}, "exe"},
+		{"sibling user-path.ps1 detects msi", exe, "", `C:\old\uninstall.exe`, []string{filepath.Join(dir, "user-path.ps1")}, "msi"},
+		{"msi registry fallback", exe, `C:\pvm`, "", nil, "msi"},
+		{"nsis registry fallback", exe, "", `C:\pvm\uninstall.exe`, nil, "exe"},
+		{"empty fallback is exe", "", "", "", nil, "exe"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := resolveWindowsInstallerKind(c.exePath, c.msiHome, c.nsisUnins, makeExists(c.exists...))
+			if got != c.want {
+				t.Fatalf("resolveWindowsInstallerKind() = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestStripReleaseNotesHeader(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "strips English/Chinese switcher and blank lines",
+			in:   "\r\nEnglish | [简体中文](https://example.com/v1.0.0.zh-CN.md)\r\n\r\n## Changes\r\n- Fix bug\r\n",
+			want: "## Changes\n- Fix bug",
+		},
+		{
+			name: "strips Chinese/English switcher",
+			in:   "[English](v1.0.0.md) | 简体中文\n\n## 更新内容\n- 修复问题\n",
+			want: "## 更新内容\n- 修复问题",
+		},
+		{
+			name: "keeps normal markdown",
+			in:   "## Highlights\n- Fast start\n",
+			want: "## Highlights\n- Fast start",
+		},
+		{
+			name: "header only becomes empty",
+			in:   "English | [简体中文](v1.0.0.zh-CN.md)",
+			want: "",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := stripReleaseNotesHeader(c.in); got != c.want {
+				t.Fatalf("stripReleaseNotesHeader() = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestCheckDesktopReleaseAndEnsureNotes(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PVM_HOME", home)
+	p, err := paths.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+
+	var apiCalls, zhTagCalls, zhMasterCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/releases/latest":
+			apiCalls++
+			_ = json.NewEncoder(w).Encode(ghRelease{
+				TagName:     "v2.1.0",
+				Body:        "English | [简体中文](https://example.com/v2.1.0.zh-CN.md)\n\n## English\n- Added update alerts",
+				HTMLURL:     "https://example.com/releases/tag/v2.1.0",
+				PublishedAt: "2026-12-28T00:00:00Z",
+			})
+		case "/releases/tags/v2.2.0":
+			apiCalls++
+			_ = json.NewEncoder(w).Encode(ghRelease{
+				TagName:     "v2.2.0",
+				Body:        "## v2.2.0\n- New feature",
+				HTMLURL:     "https://example.com/releases/tag/v2.2.0",
+				PublishedAt: "2026-12-29T00:00:00Z",
+			})
+		case "/v2.1.0/docs/release-notes/v2.1.0.zh-CN.md":
+			zhTagCalls++
+			http.NotFound(w, r)
+		case "/master/docs/release-notes/v2.1.0.zh-CN.md":
+			zhMasterCalls++
+			_, _ = w.Write([]byte("[English](v2.1.0.md) | 简体中文\n\n## 中文\n- 新增更新提醒\n"))
+		case "/v2.2.0/docs/release-notes/v2.2.0.zh-CN.md":
+			zhTagCalls++
+			_, _ = w.Write([]byte("## v2.2.0 中文\n- 新功能\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	prevAPI := releaseAPIBase
+	prevRaw := rawContentBase
+	prevVer := buildinfo.Version
+	t.Cleanup(func() {
+		releaseAPIBase = prevAPI
+		rawContentBase = prevRaw
+		buildinfo.Version = prevVer
+	})
+	releaseAPIBase = srv.URL + "/releases"
+	rawContentBase = srv.URL
+	buildinfo.Version = "v2.0.0"
+
+	ctx := context.Background()
+	info, err := CheckDesktopRelease(ctx, p, false)
+	if err != nil {
+		t.Fatalf("CheckDesktopRelease failed: %v", err)
+	}
+	if info.Latest != "v2.1.0" || info.PublishedAt != "2026-12-28T00:00:00Z" {
+		t.Fatalf("unexpected release info: %+v", info)
+	}
+	if !strings.Contains(info.NotesEN, "Added update alerts") || strings.Contains(info.NotesEN, "简体中文") {
+		t.Fatalf("unexpected NotesEN: %q", info.NotesEN)
+	}
+	if !strings.Contains(info.NotesZH, "新增更新提醒") || strings.Contains(info.NotesZH, "English") {
+		t.Fatalf("unexpected NotesZH: %q", info.NotesZH)
+	}
+	if zhTagCalls != 1 || zhMasterCalls != 1 {
+		t.Fatalf("expected tag+master zh fetch, got tag=%d master=%d", zhTagCalls, zhMasterCalls)
+	}
+
+	// Second call within 24h must reuse cache without hitting the server.
+	cached, err := CheckDesktopRelease(ctx, p, false)
+	if err != nil {
+		t.Fatalf("cached CheckDesktopRelease failed: %v", err)
+	}
+	if cached.Latest != "v2.1.0" || apiCalls != 1 {
+		t.Fatalf("expected cache reuse (apiCalls=1), got latest=%q apiCalls=%d", cached.Latest, apiCalls)
+	}
+
+	// EnsureReleaseNotes for cached tag with notes must not fetch.
+	notes, err := EnsureReleaseNotes(ctx, p, "v2.1.0")
+	if err != nil {
+		t.Fatalf("EnsureReleaseNotes cached failed: %v", err)
+	}
+	if apiCalls != 1 || notes.NotesZH == "" {
+		t.Fatalf("expected cached notes, got apiCalls=%d notes=%+v", apiCalls, notes)
+	}
+
+	// EnsureReleaseNotes for a different tag fetches it.
+	notes2, err := EnsureReleaseNotes(ctx, p, "v2.2.0")
+	if err != nil {
+		t.Fatalf("EnsureReleaseNotes v2.2.0 failed: %v", err)
+	}
+	if apiCalls != 2 || !strings.Contains(notes2.NotesZH, "新功能") {
+		t.Fatalf("unexpected EnsureReleaseNotes v2.2.0: apiCalls=%d notes=%+v", apiCalls, notes2)
+	}
 }

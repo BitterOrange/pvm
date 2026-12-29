@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/huangzheng2016/pvm/internal/apps"
+	"github.com/huangzheng2016/pvm/internal/config"
 	"github.com/huangzheng2016/pvm/internal/exit"
 	"github.com/huangzheng2016/pvm/internal/image"
 	"github.com/huangzheng2016/pvm/internal/qemu"
@@ -1385,4 +1386,19 @@ func (a *App) SetExplorerMenu(on bool) error {
 		return errors.New("Windows Explorer integration is only supported on Windows")
 	}
 	return a.sys.setExplorerMenu(on)
+}
+
+// SetUpdateCheck enables or disables PVM Desktop's background update check in
+// config.yaml. Enabling it triggers an immediate background check.
+func (a *App) SetUpdateCheck(on bool) error {
+	if err := a.native(); err != nil {
+		return err
+	}
+	if err := config.SetDesktopUpdateCheck(a.p.ConfigFile(), on); err != nil {
+		return err
+	}
+	if on {
+		a.triggerBackgroundUpdateCheck()
+	}
+	return nil
 }

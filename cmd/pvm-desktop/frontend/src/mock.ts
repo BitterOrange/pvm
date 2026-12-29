@@ -269,7 +269,7 @@ let workspaces: Workspace[] = empty
       { id: "site", vm: "apptest", mode: "copy", host_path: "C:\\Users\\me\\site", guest_path: "/workspace/site", read_only: false, last_transfer: new Date(Date.now() - 26 * 3600000).toISOString() },
     ];
 
-const settings: Settings = { default_vm: empty ? "" : "dev1", daemon_at_login: true, daemon_at_login_old: false, app_at_login: false, power: "auto", host_gpu: "igpu", explorer_menu: true };
+const settings: Settings = { default_vm: empty ? "" : "dev1", daemon_at_login: true, daemon_at_login_old: false, app_at_login: false, power: "auto", host_gpu: "igpu", explorer_menu: true, update_check: true };
 
 const noQEMU = scene === "noqemu" || scene === "installing";
 const tag = "11.1.3-pvm1";
@@ -1536,7 +1536,10 @@ function exitTest(name: string, req: ExitTestRequest): Promise<Task> {
 // The update of this app: ?mock=upgrade has a newer release in pvm's update
 // cache, as Upgrade says, and ?installer=dmg (or deb, tar.gz) is a Mac's or
 // Linux's installer.
-const installerKind = new URLSearchParams(location.search).get("installer") ?? "exe";
+const autoInstallerKind = mockPlatform === "darwin" ? "dmg" : mockPlatform === "linux" ? "deb" : "exe";
+const availableInstallers = mockPlatform === "darwin" ? ["dmg"] : mockPlatform === "linux" ? ["deb", "tar.gz"] : ["exe", "msi"];
+let installerKind = new URLSearchParams(location.search).get("installer") ?? autoInstallerKind;
+const mockCanVerifyDownload = new URLSearchParams(location.search).get("gh") !== "off";
 const installerAsset: Record<string, string> = {
   exe: "pvm_windows_amd64_setup.exe",
   msi: "pvm_windows_amd64_setup.msi",
@@ -1547,6 +1550,61 @@ const installerAsset: Record<string, string> = {
 let desktopLatest = scene === "upgrade" ? "v1.5.12" : "";
 let desktopDownloaded = false;
 const cliVersion = scene === "upgrade" ? "v1.5.12" : "v1.5.11";
+const mockNotesEn = [
+  "## Highlights",
+  "",
+  "- Automatic background update checks with a Release Notes modal right inside **PVM Desktop**.",
+  "- Auto-matched installers per platform (`exe` / `msi` on Windows, `dmg` on macOS, `deb` / `tar.gz` on Linux).",
+  "  - Switch installer format directly from the update modal or Settings.",
+  "- Faster startup for `dev1` when reconnecting through `my-exit`.",
+  "",
+  "### CLI",
+  "",
+  "```bash",
+  "pvm upgrade --check",
+  "pvm upgrade --desktop -y",
+  "```",
+  "",
+  "Full changelog on [GitHub Releases](https://github.com/example/pvm/releases/tag/v1.5.12).",
+].join("\n");
+const mockNotesZh = [
+  "## 本次更新亮点",
+  "",
+  "- 支持后台自动检查更新，并可在 **PVM Desktop** 内直接查看更新日志弹窗。",
+  "- 按当前平台自动匹配安装包（Windows 支持 `exe` / `msi`，macOS 支持 `dmg`，Linux 支持 `deb` / `tar.gz`）。",
+  "  - 可在弹窗或设置页中直接切换安装包格式。",
+  "- 优化 `dev1` 通过 `my-exit` 重连时的启动速度。",
+  "",
+  "### 命令行",
+  "",
+  "```bash",
+  "pvm upgrade --check",
+  "pvm upgrade --desktop -y",
+  "```",
+  "",
+  "完整说明请见 [GitHub Releases](https://github.com/example/pvm/releases/tag/v1.5.12)。",
+].join("\n");
+const mockDesktopUpgrade = () => {
+  const asset = installerAsset[installerKind] ?? installerAsset[autoInstallerKind] ?? "pvm_windows_amd64_setup.exe";
+  const latest = desktopLatest;
+  return {
+    current: state.app_version,
+    latest,
+    available: latest !== "",
+    installer_kind: installerKind,
+    auto_installer_kind: autoInstallerKind,
+    available_installers: [...availableInstallers],
+    asset_name: asset,
+    download_url: latest !== "" ? "https://github.com/example/pvm/releases/download/" + latest + "/" + asset : "",
+    release_url: latest !== "" ? "https://github.com/example/pvm/releases/tag/" + latest : "",
+    published_at: latest !== "" ? "2026-12-28T10:00:00Z" : "",
+    notes_en: latest !== "" ? mockNotesEn : "",
+    notes_zh: latest !== "" ? mockNotesZh : "",
+    downloaded_path: desktopDownloaded && latest !== "" ? "C:\\Users\\me\\.pvm\\downloads\\" + latest + "\\" + asset : "",
+    can_auto_apply: installerKind === "exe" || installerKind === "msi",
+    can_verify_download: mockCanVerifyDownload,
+  };
+};
 
 // A folder Windows Explorer sent: ?workspace=C:\Users\me\notes as the
 // app opens, or window.pvmMock.sendWorkspace(dir) while it runs.
@@ -2441,15 +2499,26 @@ const backend: Backend = {
   AuditVM: (vm) => one("Audit " + vm, "pvm audit " + vm + " --privacy", ["ports: 2 maps on 127.0.0.1", "clipboard: off", "tz: Asia/Tokyo matches the exit"]),
   ExportDiag: (path, offline) => one("Export diagnostics", "pvm diag " + path + (offline ? " --offline" : ""), ["wrote " + path]),
   CheckForUpgrade: () => one("Check for updates", "pvm upgrade --check", ["current: " + cliVersion + ", target: " + cliVersion, "already up to date"]),
-  DesktopUpgrade: async () => ({
-    current: state.app_version,
-    latest: desktopLatest,
-    available: desktopLatest !== "",
-    installer_kind: installerKind,
-    asset_name: installerAsset[installerKind] ?? installerAsset.exe,
-    downloaded_path: desktopDownloaded && desktopLatest !== "" ? "C:\\Users\\me\\.pvm\\downloads\\" + desktopLatest + "\\" + (installerAsset[installerKind] ?? "") : "",
-    can_auto_apply: installerKind === "exe" || installerKind === "msi",
-  }),
+  DesktopUpgrade: async () => mockDesktopUpgrade(),
+  ReleaseNotes: async () => {
+    await sleep(300);
+    return mockDesktopUpgrade();
+  },
+  SelectDesktopInstaller: async (kind) => {
+    if (availableInstallers.includes(kind)) {
+      installerKind = kind;
+      desktopDownloaded = false;
+    }
+    return mockDesktopUpgrade();
+  },
+  RevealDesktopUpgrade: async () => {
+    if (!desktopDownloaded) {
+      return refuse("no verified Desktop update is downloaded yet; download it first");
+    }
+  },
+  SetUpdateCheck: async (on) => {
+    settings.update_check = on;
+  },
   UpgradeCLI: () =>
     one("Upgrade pvm CLI", "pvm upgrade -y", ["current: " + cliVersion + ", target: " + cliVersion, "already up to date"]),
   DownloadDesktopUpgrade: () =>

@@ -27,6 +27,12 @@ func hostSystem(p *paths.Paths) system {
 		explorerMenu:    func() (bool, error) { return false, nil },
 		setExplorerMenu: func(bool) error { return errors.New("Windows Explorer integration is only supported on Windows") },
 		launchInstaller: func(_, path string) error { return openFolder(filepath.Dir(path)) },
+		revealFile: func(path string) error {
+			if _, err := os.Stat(path); err != nil {
+				return err
+			}
+			return openFolder(filepath.Dir(path))
+		},
 	}
 }
 

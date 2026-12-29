@@ -29,7 +29,24 @@ func hostSystem(p *paths.Paths) system {
 		daemonTaskOld:   func() bool { return daemonServiceOld(p) },
 		explorerMenu:    func() (bool, error) { return false, nil },
 		setExplorerMenu: func(bool) error { return errors.New("Windows Explorer integration is only supported on Windows") },
-		launchInstaller: func(_, path string) error { return openFolder(filepath.Dir(path)) },
+		launchInstaller: func(_, path string) error {
+			if _, err := os.Stat(path); err != nil {
+				return err
+			}
+			if out, err := exec.Command("open", path).CombinedOutput(); err != nil {
+				return fmt.Errorf("open %s: %w: %s", path, err, strings.TrimSpace(string(out)))
+			}
+			return nil
+		},
+		revealFile: func(path string) error {
+			if _, err := os.Stat(path); err != nil {
+				return err
+			}
+			if out, err := exec.Command("open", "-R", path).CombinedOutput(); err != nil {
+				return fmt.Errorf("reveal %s: %w: %s", path, err, strings.TrimSpace(string(out)))
+			}
+			return nil
+		},
 	}
 }
 
