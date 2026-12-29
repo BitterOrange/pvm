@@ -18,6 +18,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -41,6 +42,8 @@ const (
 
 	// MaxPayload bounds one data frame, so streams interleave fairly.
 	MaxPayload = 64 << 10
+	// InteractiveBulkPayload caps bulk data frames while a priority stream is open.
+	InteractiveBulkPayload = 8 << 10
 	// Window is how much a sender may have unacknowledged per stream.
 	Window = 256 << 10
 
@@ -56,15 +59,23 @@ var (
 	ErrReset  = errors.New("stream: reset by peer")
 )
 
+// IsInteractiveTarget reports whether target should default to the priority lane.
+func IsInteractiveTarget(target string) bool { return target == "tcp:22" }
+
 // Session is one host connection to the guest's pvm.stream port.
 type Session struct {
 	host bool
 	dial func(target string) (io.ReadWriteCloser, error) // guest only
 
-	r   *bufio.Reader
-	c   io.Closer
-	wmu sync.Mutex
-	w   io.Writer
+	r           *bufio.Reader
+	c           io.Closer
+	gateMu      sync.Mutex
+	hiCond      *sync.Cond
+	loCond      *sync.Cond
+	writing     bool
+	hiWaiting   int
+	prioStreams atomic.Int32
+	w           io.Writer
 
 	// control frames written for the read loop, which must never block on
 	// a write: if both ends' read loops waited on full write buffers,
@@ -83,7 +94,7 @@ type Session struct {
 }
 
 func newSession(rw io.ReadWriteCloser, r *bufio.Reader, host bool) *Session {
-	return &Session{
+	s := &Session{
 		host: host, r: r, c: rw, w: rw,
 		streams:  make(map[uint32]*Stream),
 		pings:    make(map[uint64]chan struct{}),
@@ -91,6 +102,9 @@ func newSession(rw io.ReadWriteCloser, r *bufio.Reader, host bool) *Session {
 		readDone: make(chan struct{}),
 		ctrlWake: make(chan struct{}, 1),
 	}
+	s.hiCond = sync.NewCond(&s.gateMu)
+	s.loCond = sync.NewCond(&s.gateMu)
+	return s
 }
 
 // start runs the read and control loops.
@@ -220,17 +234,56 @@ func (s *Session) writeFrame(typ byte, id uint32, payload []byte) error {
 	return s.writeRaw(append(encodeHeader(typ, id, len(payload)), payload...))
 }
 
+func (s *Session) writeDataFrame(id uint32, payload []byte, hi bool) error {
+	return s.writeRawPriority(append(encodeHeader(frameData, id, len(payload)), payload...), hi)
+}
+
 func (s *Session) writeRaw(frame []byte) error {
-	s.wmu.Lock()
-	defer s.wmu.Unlock()
+	return s.writeRawPriority(frame, true)
+}
+
+func (s *Session) writeRawPriority(frame []byte, hi bool) error {
 	if err := s.Err(); err != nil {
 		return err
 	}
-	if _, err := s.w.Write(frame); err != nil {
-		s.fail(err)
-		return err
+	s.gateMu.Lock()
+	if hi {
+		s.hiWaiting++
+		for s.writing {
+			s.hiCond.Wait()
+		}
+		s.hiWaiting--
+	} else {
+		for s.writing || s.hiWaiting > 0 {
+			s.loCond.Wait()
+		}
 	}
-	return nil
+	s.writing = true
+	s.gateMu.Unlock()
+
+	var err error
+	if err = s.Err(); err == nil {
+		_, err = s.w.Write(frame)
+	}
+
+	s.gateMu.Lock()
+	s.writing = false
+	if s.hiWaiting > 0 {
+		s.hiCond.Signal()
+	} else {
+		s.loCond.Signal()
+	}
+	s.gateMu.Unlock()
+
+	if err != nil && s.Err() == nil {
+		s.fail(err)
+	}
+	return err
+}
+
+// HasPriorityStream reports whether at least one active stream is marked priority.
+func (s *Session) HasPriorityStream() bool {
+	return s.prioStreams.Load() > 0
 }
 
 // Err is the reason the session ended, or nil while it runs.
@@ -257,6 +310,9 @@ func (s *Session) fail(err error) {
 	}
 	s.err = err
 	streams := s.streams
+	for _, st := range streams {
+		s.syncStreamPriorityLocked(st, false)
+	}
 	s.streams = map[uint32]*Stream{}
 	for _, ch := range s.pings {
 		close(ch)
@@ -375,6 +431,17 @@ func (s *Session) handle(typ byte, id uint32, p []byte) error {
 	return fmt.Errorf("stream: unknown frame type %d", typ)
 }
 
+func (s *Session) syncStreamPriorityLocked(st *Stream, active bool) {
+	want := active && st.priority.Load()
+	if want && !st.prioCounted {
+		st.prioCounted = true
+		s.prioStreams.Add(1)
+	} else if !want && st.prioCounted {
+		st.prioCounted = false
+		s.prioStreams.Add(-1)
+	}
+}
+
 func (s *Session) register(st *Stream) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -385,12 +452,16 @@ func (s *Session) register(st *Stream) error {
 		return fmt.Errorf("stream: duplicate stream id %d", st.id)
 	}
 	s.streams[st.id] = st
+	s.syncStreamPriorityLocked(st, true)
 	return nil
 }
 
 func (s *Session) remove(id uint32) {
 	s.mu.Lock()
-	delete(s.streams, id)
+	if st, ok := s.streams[id]; ok {
+		s.syncStreamPriorityLocked(st, false)
+		delete(s.streams, id)
+	}
 	s.mu.Unlock()
 }
 
@@ -515,10 +586,12 @@ func closeWrite(c io.Closer) {
 
 // Stream is one bidirectional byte stream on a session.
 type Stream struct {
-	s      *Session
-	id     uint32
-	target string
-	opened chan error
+	s           *Session
+	id          uint32
+	target      string
+	opened      chan error
+	priority    atomic.Bool
+	prioCounted bool // guarded by s.mu
 
 	mu         sync.Mutex
 	cond       *sync.Cond
@@ -533,8 +606,23 @@ type Stream struct {
 
 func newStream(s *Session, id uint32, target string) *Stream {
 	st := &Stream{s: s, id: id, target: target, sendCredit: Window}
+	st.priority.Store(IsInteractiveTarget(target))
 	st.cond = sync.NewCond(&st.mu)
 	return st
+}
+
+// IsPriority reports whether this stream writes on the priority lane.
+func (st *Stream) IsPriority() bool {
+	return st.priority.Load()
+}
+
+// SetPriority marks whether this stream writes on the priority lane.
+func (st *Stream) SetPriority(on bool) {
+	st.s.mu.Lock()
+	st.priority.Store(on)
+	_, active := st.s.streams[st.id]
+	st.s.syncStreamPriorityLocked(st, active)
+	st.s.mu.Unlock()
 }
 
 func (st *Stream) deliver(p []byte) error {
@@ -632,10 +720,15 @@ func (st *Stream) Write(p []byte) (int, error) {
 			}
 			return written, err
 		}
-		n := min(len(p), st.sendCredit, MaxPayload)
+		prio := st.IsPriority()
+		maxChunk := MaxPayload
+		if !prio && st.s.HasPriorityStream() {
+			maxChunk = InteractiveBulkPayload
+		}
+		n := min(len(p), st.sendCredit, maxChunk)
 		st.sendCredit -= n
 		st.mu.Unlock()
-		if err := st.s.writeFrame(frameData, st.id, p[:n]); err != nil {
+		if err := st.s.writeDataFrame(st.id, p[:n], prio); err != nil {
 			return written, err
 		}
 		written += n

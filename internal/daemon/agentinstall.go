@@ -22,9 +22,18 @@ After=multi-user.target
 ExecStart=/usr/local/bin/pvm agent
 Restart=always
 RestartSec=2
+Nice=-10
+CPUWeight=1000
+IOSchedulingClass=best-effort
+IOSchedulingPriority=0
 
 [Install]
 WantedBy=multi-user.target
+`
+
+const sshPriorityDropIn = `[Service]
+Nice=-5
+CPUWeight=500
 `
 
 type agentInstallTask struct {
@@ -252,8 +261,11 @@ func (s *Server) installAgentGenerationWithProgress(ctx context.Context, spec *v
 		installCmd := fmt.Sprintf(
 			"sudo install -m 0755 /tmp/pvm-agent.new /usr/local/bin/pvm && rm -f /tmp/pvm-agent.new && "+
 				"echo %s | sudo tee /etc/systemd/system/pvm-agent.service >/dev/null && "+
-				"sudo systemctl daemon-reload && sudo systemctl enable pvm-agent && sudo systemctl restart pvm-agent",
-			shellQuote(agentUnit))
+				"sudo mkdir -p /etc/systemd/system/ssh.service.d && "+
+				"echo %s | sudo tee /etc/systemd/system/ssh.service.d/pvm-priority.conf >/dev/null && "+
+				"sudo systemctl daemon-reload && sudo systemctl enable pvm-agent && sudo systemctl restart pvm-agent && "+
+				"(sudo systemctl set-property ssh.service CPUWeight=500 2>/dev/null || true)",
+			shellQuote(agentUnit), shellQuote(sshPriorityDropIn))
 		var out string
 		if err := retryTransientSSH(phaseCtx, func() error {
 			var err error

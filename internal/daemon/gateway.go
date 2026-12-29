@@ -756,10 +756,7 @@ func (s *Server) pushGatewayConfigRetryCtx(ctx context.Context, clusterID int) e
 	return fmt.Errorf("push gateway config: %w (gateway %s may still be initializing)", err, gwName)
 }
 
-// sshBaseArgs builds the ssh arguments and target for a guest. Cluster
-// VMs have no hostfwd: they are reached through the gateway hop, the
-// same ProxyCommand path `pvm ssh` uses.
-func (s *Server) sshBaseArgs(spec *vm.Spec) ([]string, string, error) {
+func (s *Server) sshIdentityArgs(spec *vm.Spec) []string {
 	args := []string{
 		"-F", "/dev/null",
 		"-o", "IdentitiesOnly=yes",
@@ -780,6 +777,18 @@ func (s *Server) sshBaseArgs(spec *vm.Spec) ([]string, string, error) {
 			args = append(args, "-i", s.P.VMSSHKey(spec.Name))
 		}
 	}
+	return args
+}
+
+func (s *Server) sshLoopbackArgs(spec *vm.Spec, port int) ([]string, string) {
+	return append(s.sshIdentityArgs(spec), "-p", strconv.Itoa(port)), fmt.Sprintf("%s@127.0.0.1", spec.User)
+}
+
+// sshBaseArgs builds the ssh arguments and target for a guest. Cluster
+// VMs have no hostfwd: they are reached through the gateway hop, the
+// same ProxyCommand path `pvm ssh` uses.
+func (s *Server) sshBaseArgs(spec *vm.Spec) ([]string, string, error) {
+	args := s.sshIdentityArgs(spec)
 	if spec.Role == "gateway" || spec.ClusterID == 0 {
 		return append(args, "-p", strconv.Itoa(spec.SSHPort)), fmt.Sprintf("%s@127.0.0.1", spec.User), nil
 	}

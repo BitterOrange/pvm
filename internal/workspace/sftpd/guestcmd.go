@@ -43,14 +43,16 @@ func unmount(p string) string {
 
 // MountCommand runs sshfs in passive mode: the SFTP stream is the ssh
 // session's stdin and stdout, so nothing else may write to stdout.
-// Caches are off so host edits show up promptly. The host server reports
-// uid 0, which idmap=user would leave as root, so uid and gid force the
-// login user; git refuses repositories owned by someone else.
+// Short-TTL coherent FUSE caching (1.5s attr/entry, 1.0s negative) cuts
+// repeated stat round-trips, while auto_cache invalidates the page cache
+// whenever mtime or size changes. The host server reports uid 0, which
+// idmap=user would leave as root, so uid and gid force the login user;
+// git refuses repositories owned by someone else.
 func MountCommand(guestPath string, readOnly bool) (string, error) {
 	if err := checkGuestPath(guestPath); err != nil {
 		return "", err
 	}
-	opts := "passive,dir_cache=no,entry_timeout=0,attr_timeout=0,negative_timeout=0,uid=$(id -u),gid=$(id -g)"
+	opts := "passive,auto_cache,dir_cache=yes,entry_timeout=1.5,attr_timeout=1.5,negative_timeout=1.0,uid=$(id -u),gid=$(id -g),umask=0022"
 	if readOnly {
 		opts += ",ro"
 	}

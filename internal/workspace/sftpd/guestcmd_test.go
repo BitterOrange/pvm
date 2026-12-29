@@ -26,6 +26,13 @@ func TestGuestCommandsValidatePath(t *testing.T) {
 	if !strings.Contains(rw, "exec sshfs -f -o passive,") || !strings.HasSuffix(rw, " :/ /workspace/dev1") || strings.Contains(rw, ",ro") || !strings.Contains(rw, ",uid=$(id -u),gid=$(id -g)") {
 		t.Errorf("read-write mount command = %q", rw)
 	}
+	const wantCache = "auto_cache,dir_cache=yes,entry_timeout=1.5,attr_timeout=1.5,negative_timeout=1.0"
+	if !strings.Contains(rw, wantCache) {
+		t.Errorf("read-write mount command lacks %q: %q", wantCache, rw)
+	}
+	if !strings.Contains(ro, wantCache) {
+		t.Errorf("read-only mount command lacks %q: %q", wantCache, ro)
+	}
 	if !strings.Contains(ro, ",ro ") {
 		t.Errorf("read-only mount command = %q", ro)
 	}

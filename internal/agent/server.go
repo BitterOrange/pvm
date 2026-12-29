@@ -61,6 +61,7 @@ func (s *Server) Run(sysfsRoot string) error {
 	}
 	log.Printf("agent: serving on %s (version %s)", dev, s.Version)
 	go runStream(sysfsRoot)
+	startPTYBooster()
 	go func() {
 		if err := s.ServeControl(ControlSock); err != nil {
 			log.Printf("agent: control broker stopped: %v", err)

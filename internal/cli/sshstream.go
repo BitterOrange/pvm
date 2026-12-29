@@ -79,6 +79,7 @@ func CmdSSHStream(args []string) int {
 		return 0
 	}
 	defer conn.Close()
+	raiseSSHStreamPriority()
 	go func() {
 		io.Copy(conn, os.Stdin)
 		if cw, ok := conn.(interface{ CloseWrite() error }); ok {

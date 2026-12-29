@@ -3,6 +3,7 @@ package sftpd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -365,5 +366,74 @@ func TestServeDerivesModes(t *testing.T) {
 	writeFile(t, c, "/empty", "\x7fELF")
 	if fi, err := c.Stat("/empty"); err != nil || fi.Mode() != 0o755 {
 		t.Errorf("rewritten file: %v, %v", fi.Mode(), err)
+	}
+}
+
+func TestExecutableFastSkipAndBoundedEviction(t *testing.T) {
+	root := t.TempDir()
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close() })
+
+	files := map[string]string{
+		"img.png":           "\x7fELF\x02\x01",
+		"config.json":       "#!/bin/sh\n",
+		"model.safetensors": "\x7fELF\x02\x01",
+		"tiny":              "#",
+		"script.py":         "#!/usr/bin/env python3\nprint('hi')\n",
+		"run.sh":            "#!/bin/sh\n",
+		"tool":              "\x7fELF\x02\x01",
+	}
+	for name, data := range files {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	h := &handler{root: r, deriveModes: true}
+	skipped := []string{"img.png", "config.json", "model.safetensors", "tiny"}
+	for _, name := range skipped {
+		fi, err := r.Stat(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := h.derive(name, fi).Mode(); got != 0o644 {
+			t.Errorf("%s: mode %v, want 0644", name, got)
+		}
+		if _, ok := h.exec[name]; ok {
+			t.Errorf("%s was inserted into h.exec despite fast skip", name)
+		}
+	}
+
+	execFiles := []string{"script.py", "run.sh", "tool"}
+	for _, name := range execFiles {
+		fi, err := r.Stat(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := h.derive(name, fi).Mode(); got != 0o755 {
+			t.Errorf("%s: mode %v, want 0755", name, got)
+		}
+		if e, ok := h.exec[name]; !ok || !e.exec {
+			t.Errorf("%s: expected cached exec=true, got %+v (ok=%v)", name, e, ok)
+		}
+	}
+
+	// Fill the cache to maxExecEntries and verify eviction retains half the map.
+	h.exec = make(map[string]execEntry, maxExecEntries)
+	for i := range maxExecEntries {
+		h.exec[fmt.Sprintf("f%d", i)] = execEntry{size: 4, exec: false}
+	}
+	fi, err := r.Stat("tool")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !h.executable("tool", fi) {
+		t.Fatalf("tool reported non-executable after eviction")
+	}
+	if n := len(h.exec); n > maxExecEntries/2+1 || n == 0 {
+		t.Errorf("cache size after eviction = %d, want in (0, %d]", n, maxExecEntries/2+1)
 	}
 }
