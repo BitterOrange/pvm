@@ -183,33 +183,48 @@ def _repair_snap_fonts(
 
 
 def _pvm_prep(runtime_dir):
-    """Repair missing snap font bind mounts, install Firefox touch-caret
-    default policies if absent, and compile pvm-xinput.c into
-    ~/.cache/pvm/pvm-xinput-<arch>.so when Xtigervnc and gcc are available.
-    Prints the compiled .so path on stdout."""
+    """Repair missing snap font bind mounts, merge Firefox touch-caret and
+    software WebRender policies, and compile pvm-xinput.c and
+    pvm-mesa-scope.c into ~/.cache/pvm/. Prints only the compiled
+    pvm-xinput-<arch>.so path on stdout."""
     import json
     import platform
     import shutil
 
     _repair_snap_fonts()
 
-    pol_body = json.dumps(
-        {
-            "policies": {
-                "Preferences": {
-                    "dom.w3c_touch_events.enabled": {"Value": 1, "Status": "default"},
-                    "layout.accessiblecaret.enabled_on_touch": {"Value": True, "Status": "default"},
-                    "layout.accessiblecaret.use_long_tap_injector": {"Value": True, "Status": "default"},
-                }
-            }
-        },
-        indent=2,
-    ) + "\n"
+    want_prefs = {
+        "dom.w3c_touch_events.enabled": {"Value": 1, "Status": "default"},
+        "layout.accessiblecaret.enabled_on_touch": {"Value": True, "Status": "default"},
+        "layout.accessiblecaret.use_long_tap_injector": {"Value": True, "Status": "default"},
+        "gfx.webrender.software": {"Value": True, "Status": "locked"},
+    }
     for pdir in ("/etc/firefox/policies", "/etc/firefox-esr/policies"):
         if pdir == "/etc/firefox-esr/policies" and not os.path.isdir("/etc/firefox-esr") and not shutil.which("firefox-esr"):
             continue
         pfile = os.path.join(pdir, "policies.json")
+        data = {}
+        cur = None
         if os.path.exists(pfile):
+            try:
+                with open(pfile, "r", encoding="utf-8") as f:
+                    cur = f.read()
+                loaded = json.loads(cur)
+                if isinstance(loaded, dict):
+                    data = loaded
+            except (OSError, ValueError):
+                data = {}
+        policies = data.get("policies")
+        if not isinstance(policies, dict):
+            policies = {}
+        prefs = policies.get("Preferences")
+        if not isinstance(prefs, dict):
+            prefs = {}
+        prefs.update(want_prefs)
+        policies["Preferences"] = prefs
+        data["policies"] = policies
+        pol_body = json.dumps(data, indent=2) + "\n"
+        if cur == pol_body:
             continue
         try:
             subprocess.run(["sudo", "-n", "mkdir", "-p", pdir], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
@@ -225,18 +240,20 @@ def _pvm_prep(runtime_dir):
         except OSError:
             pass
 
-    c_src = os.path.join(runtime_dir, "pvm-xinput.c")
-    if shutil.which("Xtigervnc") and shutil.which("gcc") and os.path.isfile(c_src) and os.path.getsize(c_src) > 0:
+    def _compile_cached(src_name, so_name, extra_flags):
+        src_path = os.path.join(runtime_dir, src_name)
+        if not (shutil.which("gcc") and os.path.isfile(src_path) and os.path.getsize(src_path) > 0):
+            return ""
         cache_root = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
         cdir = os.path.join(cache_root, "pvm")
-        tso = os.path.join(cdir, f"pvm-xinput-{platform.machine()}.so")
-        cached_src = os.path.join(cdir, "pvm-xinput.c")
+        so_path = os.path.join(cdir, so_name)
+        cached_src = os.path.join(cdir, src_name)
         try:
-            with open(c_src, "rb") as f:
+            with open(src_path, "rb") as f:
                 want = f.read()
         except OSError:
-            return
-        need_build = not (os.path.isfile(tso) and os.path.getsize(tso) > 0)
+            return ""
+        need_build = not (os.path.isfile(so_path) and os.path.getsize(so_path) > 0)
         if not need_build:
             try:
                 with open(cached_src, "rb") as f:
@@ -246,22 +263,30 @@ def _pvm_prep(runtime_dir):
         if need_build:
             try:
                 os.makedirs(cdir, exist_ok=True)
-                tmp = tso + ".tmp"
+                tmp = so_path + ".tmp"
                 res = subprocess.run(
-                    ["gcc", "-shared", "-fPIC", "-O2", c_src, "-o", tmp, "-ldl", "-lpthread"],
+                    ["gcc", "-shared", "-fPIC", "-O2", src_path, "-o", tmp] + extra_flags,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     check=False,
                 )
                 if res.returncode == 0:
-                    os.replace(tmp, tso)
+                    os.replace(tmp, so_path)
                     with open(cached_src, "wb") as f:
                         f.write(want)
                 elif os.path.exists(tmp):
                     os.unlink(tmp)
             except OSError:
                 pass
-        if os.path.isfile(tso) and os.path.getsize(tso) > 0:
+        if os.path.isfile(so_path) and os.path.getsize(so_path) > 0:
+            return so_path
+        return ""
+
+    arch = platform.machine()
+    _compile_cached("pvm-mesa-scope.c", f"pvm-mesa-scope-{arch}.so", [])
+    if shutil.which("Xtigervnc"):
+        tso = _compile_cached("pvm-xinput.c", f"pvm-xinput-{arch}.so", ["-ldl", "-lpthread"])
+        if tso:
             print(tso)
 
 

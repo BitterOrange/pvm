@@ -260,7 +260,7 @@ Changes from `pvm app config` apply to open windows immediately. See [docs/desig
 
 A workspace binds one host folder to a single VM at `/workspace/<id>`:
 
-- `mount`: one shared copy (9p, or reverse sshfs on native Windows). File watchers need polling such as `CHOKIDAR_USEPOLLING=1`.
+- `mount`: one shared copy (9p on Linux/macOS/WSL2, or `9p-stream` (`9p2000.L` over `pvm.stream`) on native Windows WHPX). File watchers need polling such as `CHOKIDAR_USEPOLLING=1`.
 - `sync`: a copy on each side; `push` and `pull` move changes and stop on conflicts.
 - `copy`: upload once, then download the result with `clone`.
 

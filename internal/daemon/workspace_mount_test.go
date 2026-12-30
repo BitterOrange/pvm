@@ -61,6 +61,10 @@ func (f *fakeMounts) set(fn func()) {
 	f.mu.Unlock()
 }
 
+func stream9pWorkspace(id string) *workspace.Workspace {
+	return &workspace.Workspace{ID: id, VM: "dev1", Mode: workspace.ModeMount, Transport: workspace.Transport9pStream, HostPath: "/src/" + id, GuestPath: workspace.GuestPathFor(id)}
+}
+
 func sftpWorkspace(id string) *workspace.Workspace {
 	return &workspace.Workspace{ID: id, VM: "dev1", Mode: workspace.ModeMount, Transport: workspace.TransportSFTP, HostPath: "/src/" + id, GuestPath: workspace.GuestPathFor(id)}
 }
@@ -95,7 +99,8 @@ func waitState(t *testing.T, m *mountSupervisor, id, state string) mountStatus {
 
 func TestMountSupervisorFollowsVMAndMetadata(t *testing.T) {
 	f := &fakeMounts{list: []*workspace.Workspace{
-		sftpWorkspace("app"),
+		stream9pWorkspace("app"),
+		sftpWorkspace("legacy"),
 		{ID: "nine", VM: "dev1", Mode: workspace.ModeMount, Transport: workspace.Transport9p},
 		{ID: "synced", VM: "dev1", Mode: workspace.ModeSync},
 	}}
@@ -104,6 +109,9 @@ func TestMountSupervisorFollowsVMAndMetadata(t *testing.T) {
 	m.reconcile()
 	if st := m.get("app"); st.State != mountStopped || st.Since == "" {
 		t.Fatalf("VM down: %+v", st)
+	}
+	if st := m.get("legacy"); st.State != mountStopped || st.Since == "" {
+		t.Fatalf("legacy VM down: %+v", st)
 	}
 	for _, id := range []string{"nine", "synced", "missing"} {
 		if st := m.get(id); st.State != mountAbsent {
@@ -114,32 +122,36 @@ func TestMountSupervisorFollowsVMAndMetadata(t *testing.T) {
 	f.set(func() { f.up = true })
 	m.reconcile()
 	st := waitState(t, m, "app", mountMounted)
+	waitState(t, m, "legacy", mountMounted)
 	if _, err := time.Parse(time.RFC3339, st.Since); err != nil {
 		t.Errorf("since %q: %v", st.Since, err)
 	}
 	m.reconcile()
-	if n := f.sessions.Load(); n != 1 {
-		t.Fatalf("sessions = %d after a no-op reconcile", n)
+	if n := f.sessions.Load(); n != 2 {
+		t.Fatalf("sessions = %d after a no-op reconcile, want 2", n)
 	}
 
 	f.set(func() { f.up = false })
 	m.reconcile()
 	waitState(t, m, "app", mountStopped)
+	waitState(t, m, "legacy", mountStopped)
 	waitFor(t, 5*time.Second, func() bool { return f.active.Load() == 0 })
 
 	f.set(func() { f.up = true })
 	m.reconcile()
 	waitState(t, m, "app", mountMounted)
+	waitState(t, m, "legacy", mountMounted)
 
 	// A changed binding restarts the session.
-	f.set(func() { f.list[0] = sftpWorkspace("app"); f.list[0].ReadOnly = true })
+	f.set(func() { f.list[0] = stream9pWorkspace("app"); f.list[0].ReadOnly = true })
 	m.reconcile()
 	waitState(t, m, "app", mountMounted)
-	waitFor(t, 5*time.Second, func() bool { return f.sessions.Load() == 3 && f.active.Load() == 1 })
+	waitFor(t, 5*time.Second, func() bool { return f.sessions.Load() == 5 && f.active.Load() == 2 })
 
 	f.set(func() { f.list = nil })
 	m.reconcile()
 	waitState(t, m, "app", mountAbsent)
+	waitState(t, m, "legacy", mountAbsent)
 	waitFor(t, 5*time.Second, func() bool { return f.active.Load() == 0 })
 }
 

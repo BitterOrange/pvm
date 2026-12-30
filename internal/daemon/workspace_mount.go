@@ -2,19 +2,21 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/huangzheng2016/pvm/internal/fsutil"
+	"github.com/huangzheng2016/pvm/internal/stream"
+	"github.com/huangzheng2016/pvm/internal/vm"
 	"github.com/huangzheng2016/pvm/internal/workspace"
-	"github.com/huangzheng2016/pvm/internal/workspace/sftpd"
+	"github.com/huangzheng2016/pvm/internal/workspace/guest"
+	"github.com/huangzheng2016/pvm/internal/workspace/p9d"
 )
 
 // Workspace mount states reported by /v1/workspaces/{id}/mount.
@@ -32,8 +34,8 @@ type mountStatus struct {
 	Since string `json:"since,omitempty"`
 }
 
-// mountSupervisor keeps one reverse-sshfs session per sftp mount
-// workspace whose VM is up, and restarts it with backoff when it drops.
+// mountSupervisor keeps one 9p-stream session per daemon-managed
+// mount workspace whose VM is up, and restarts it with backoff when it drops.
 type mountSupervisor struct {
 	list    func() ([]*workspace.Workspace, error)
 	vmUp    func(name string) bool
@@ -56,9 +58,9 @@ type mountWorker struct {
 	done   chan struct{}
 }
 
-// sftpMount reports whether the workspace is served by this supervisor.
-func sftpMount(ws *workspace.Workspace) bool {
-	return ws.Mode == workspace.ModeMount && ws.Transport == workspace.TransportSFTP
+// daemonMount reports whether the workspace is served by this supervisor.
+func daemonMount(ws *workspace.Workspace) bool {
+	return workspace.IsDaemonMount(ws)
 }
 
 func sameMount(a, b *workspace.Workspace) bool {
@@ -95,7 +97,7 @@ func (m *mountSupervisor) reconcile() {
 	want := map[string]*workspace.Workspace{}
 	up := map[string]bool{}
 	for _, ws := range list {
-		if !sftpMount(ws) {
+		if !daemonMount(ws) {
 			continue
 		}
 		want[ws.ID] = ws
@@ -196,7 +198,7 @@ func (m *mountSupervisor) work(ctx context.Context, w *mountWorker) {
 			return
 		}
 		if err == nil {
-			err = errors.New("sshfs session ended")
+			err = errors.New("9p session ended")
 		}
 		if mounted {
 			backoff = m.backoffMin
@@ -277,9 +279,9 @@ func (s *Server) workspaceVMUp(name string) bool {
 	return s.vmReady(name) || len(s.stages(name)) == 0
 }
 
-// workspaceMountSession runs one sshfs session: the guest's sshfs speaks
-// SFTP over the ssh session's stdout and stdin, and pvm answers from the
-// host folder. It returns when the session ends.
+// workspaceMountSession runs one 9p-stream session over pvm.stream: the guest
+// agent mounts the kernel 9p client on a socketpair (trans=fd,version=9p2000.L),
+// and the host daemon serves the host folder through p9d confined by os.Root.
 func (s *Server) workspaceMountSession(ctx context.Context, ws *workspace.Workspace, mounted func()) error {
 	spec, err := s.getSpec(ws.VM)
 	if err != nil {
@@ -290,122 +292,185 @@ func (s *Server) workspaceMountSession(ctx context.Context, ws *workspace.Worksp
 	} else if !fi.IsDir() {
 		return fmt.Errorf("%s is not a directory", ws.HostPath)
 	}
-	mountCmd, err := sftpd.MountCommand(ws.GuestPath, ws.ReadOnly)
-	if err != nil {
-		return err
+	if !s.canStreamMap(ctx, spec) {
+		return fmt.Errorf("vm %s does not expose %s (restart the VM to enable 9p-stream mounts)", ws.VM, stream.PortName)
 	}
-	mountedCmd, err := sftpd.MountedCommand(ws.GuestPath)
+	sess, err := s.streamSession(ctx, ws.VM)
 	if err != nil {
-		return err
+		return fmt.Errorf("open %s for %s: %w", stream.PortName, ws.VM, err)
 	}
-	ictx, icancel := context.WithTimeout(ctx, 10*time.Minute)
-	_, err = s.sshRunCtx(ictx, spec, sftpd.InstallCommand())
-	icancel()
-	if err != nil {
-		return fmt.Errorf("install sshfs in %s: %w", ws.VM, err)
-	}
-	var args []string
-	var target string
-	if s.canStreamMap(ctx, spec) {
-		if fwd, ferr := s.startWorkspaceSSHForward(ws.VM); ferr == nil {
-			defer fwd.Close()
-			args, target = s.sshLoopbackArgs(spec, fwd.port())
+	st, err := sess.Open(ctx, "9p")
+	if err != nil && strings.Contains(err.Error(), "unknown target") {
+		if sess.HasPriorityStreams() {
+			return fmt.Errorf("guest agent in %s predates 9p-stream (waiting for active ssh session to finish, or restart %s)", ws.VM, ws.VM)
 		}
-	}
-	if target == "" {
-		args, target, err = s.sshBaseArgs(spec)
+		if uerr := s.upgradeGuestAgentBinary(ctx, spec); uerr != nil {
+			return fmt.Errorf("upgrade guest agent in %s for 9p-stream: %w", ws.VM, uerr)
+		}
+		sess, err = s.streamSession(ctx, ws.VM)
 		if err != nil {
-			return err
+			return fmt.Errorf("reopen %s for %s: %w", stream.PortName, ws.VM, err)
 		}
+		st, err = sess.Open(ctx, "9p")
 	}
-	args = append(args, "-T", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", target, mountCmd)
+	if err != nil {
+		return fmt.Errorf("open 9p stream on %s: %w", ws.VM, err)
+	}
+	st.SetPriority(false)
+	defer st.Close()
+
+	uid := uint32(spec.GuestUID)
+	if uid == 0 {
+		uid = 1000
+	}
+	req := struct {
+		GuestPath string `json:"guest_path"`
+		UID       int    `json:"uid"`
+		GID       int    `json:"gid"`
+		ReadOnly  bool   `json:"read_only"`
+		MSize     int    `json:"msize"`
+	}{
+		GuestPath: ws.GuestPath,
+		UID:       int(uid),
+		GID:       int(uid),
+		ReadOnly:  ws.ReadOnly,
+		MSize:     p9d.MaxMSize,
+	}
+	line, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	line = append(line, '\n')
+	if _, err := st.Write(line); err != nil {
+		return fmt.Errorf("send 9p handshake: %w", err)
+	}
+	resp, err := readHandshakeLine(st, 4096)
+	if err != nil {
+		return fmt.Errorf("read 9p handshake: %w", err)
+	}
+	if resp != "OK" {
+		return fmt.Errorf("guest 9p setup failed: %s", resp)
+	}
 
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	c := exec.CommandContext(cctx, "ssh", args...)
-	fsutil.ConfigureHiddenCmd(c)
-	c.WaitDelay = 2 * time.Second
-	stdin, err := c.StdinPipe()
+	mountedCmd, err := guest.MountedCommand(ws.GuestPath)
 	if err != nil {
 		return err
 	}
-	stdout, err := c.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	stderr := &tailWriter{max: 4096}
-	c.Stderr = stderr
-	if err := c.Start(); err != nil {
-		return err
-	}
-	serveErr := make(chan error, 1)
-	go func() { serveErr <- sftpd.Serve(cctx, stdout, stdin, ws.HostPath, ws.ReadOnly) }()
+
+	var confirmOnce sync.Once
 	confirmed := make(chan struct{})
-	go func() {
-		defer close(confirmed)
-		// sshfs answers only after its SFTP handshake; the mount table is
-		// the proof the guest sees the folder.
-		deadline := time.Now().Add(2 * time.Minute)
-		for cctx.Err() == nil {
-			pctx, pcancel := context.WithTimeout(cctx, 15*time.Second)
-			_, err := s.sshRunCtx(pctx, spec, mountedCmd)
-			pcancel()
-			if err == nil {
-				mounted()
-				return
-			}
-			if time.Now().After(deadline) {
-				stderr.Write([]byte("mount did not appear in the guest within 2m\n"))
-				cancel()
-				return
-			}
-			select {
-			case <-cctx.Done():
-			case <-time.After(time.Second):
-			}
-		}
-	}()
-	sErr := <-serveErr
-	// stdout reached EOF, so ssh is exiting; Wait must come after the
-	// last read, and cancel covers an ssh that lingers.
+	confirm := func() {
+		confirmOnce.Do(func() {
+			go func() {
+				defer close(confirmed)
+				deadline := time.Now().Add(30 * time.Second)
+				for cctx.Err() == nil {
+					pctx, pcancel := context.WithTimeout(cctx, 10*time.Second)
+					out, err := s.guestRunCtx(pctx, spec, mountedCmd)
+					if err != nil {
+						out, err = s.sshRunCtx(pctx, spec, mountedCmd)
+					}
+					pcancel()
+					if err == nil {
+						if ok, perr := guest.ParseMounted([]byte(out)); perr == nil && ok {
+							s.migrateWorkspaceTransport(ws)
+							mounted()
+							return
+						}
+					}
+					if time.Now().After(deadline) {
+						return
+					}
+					select {
+					case <-cctx.Done():
+					case <-time.After(300 * time.Millisecond):
+					}
+				}
+			}()
+		})
+	}
+
+	err = p9d.Serve(cctx, st, ws.HostPath, p9d.Options{
+		ReadOnly:   ws.ReadOnly,
+		UID:        uid,
+		GID:        uid,
+		OnAttached: confirm,
+	})
 	cancel()
-	wErr := c.Wait()
+	confirmOnce.Do(func() { close(confirmed) })
 	<-confirmed
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	err = errors.Join(sErr, wErr)
-	if msg := stderr.lastLines(3); msg != "" {
-		return fmt.Errorf("%v: %s", err, msg)
-	}
 	return err
 }
 
-// tailWriter keeps the last max bytes written to it.
-type tailWriter struct {
-	mu  sync.Mutex
-	max int
-	b   []byte
+func readHandshakeLine(st *stream.Stream, maxLen int) (string, error) {
+	// Read one byte at a time directly from st so no pipelined 9P bytes
+	// following '\n' are buffered and discarded.
+	var b []byte
+	var one [1]byte
+	for len(b) < maxLen {
+		n, err := st.Read(one[:])
+		if n > 0 {
+			if one[0] == '\n' {
+				return strings.TrimRight(string(b), "\r"), nil
+			}
+			b = append(b, one[0])
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	return "", errors.New("handshake response too long")
 }
 
-func (t *tailWriter) Write(p []byte) (int, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.b = append(t.b, p...)
-	if len(t.b) > t.max {
-		t.b = t.b[len(t.b)-t.max:]
+// migrateWorkspaceTransport upgrades legacy "sftp" workspace metadata to
+// "9p-stream" once a live 9p session attaches.
+func (s *Server) migrateWorkspaceTransport(ws *workspace.Workspace) {
+	if ws.Transport == workspace.Transport9pStream {
+		return
 	}
-	return len(p), nil
+	store := workspace.NewStore(s.P)
+	lk, err := store.Lock(ws.ID)
+	if err != nil {
+		return
+	}
+	defer lk.Unlock()
+	cur, err := store.Load(ws.ID)
+	if err != nil || !workspace.IsDaemonMount(cur) || cur.Transport == workspace.Transport9pStream {
+		return
+	}
+	cur.Transport = workspace.Transport9pStream
+	if err := store.Save(cur); err != nil {
+		log.Printf("workspace %s: migrate transport to 9p-stream: %v", ws.ID, err)
+	}
 }
 
-func (t *tailWriter) lastLines(n int) string {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	lines := strings.Split(strings.TrimSpace(string(t.b)), "\n")
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
+// upgradeGuestAgentBinary hot-upgrades /usr/local/bin/pvm in an already-running
+// VM whose agent predates the "9p" stream target.
+func (s *Server) upgradeGuestAgentBinary(ctx context.Context, spec *vm.Spec) error {
+	bin := s.P.AgentBin()
+	if _, err := os.Stat(bin); err != nil {
+		return err
 	}
-	return strings.TrimSpace(strings.Join(lines, "\n"))
+	uctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	if err := retryTransientSSH(uctx, func() error { return s.scpToCtx(uctx, spec, bin, "/tmp/pvm-agent.new") }); err != nil {
+		return fmt.Errorf("scp: %w", err)
+	}
+	installCmd := "sudo install -m 0755 /tmp/pvm-agent.new /usr/local/bin/pvm && rm -f /tmp/pvm-agent.new && sudo systemctl restart pvm-agent"
+	if err := retryTransientSSH(uctx, func() error {
+		_, err := s.sshRunCtx(uctx, spec, installCmd)
+		return err
+	}); err != nil {
+		return fmt.Errorf("restart agent: %w", err)
+	}
+	s.invalidateAgent(spec.Name)
+	s.dropStream(spec.Name)
+	return nil
 }
 
 func (s *Server) handleWorkspaceMountGet(w http.ResponseWriter, r *http.Request) {
@@ -454,15 +519,14 @@ func (s *Server) handleWorkspaceMountStop(w http.ResponseWriter, r *http.Request
 		writeErr(w, 500, err)
 		return
 	}
-	if sftpMount(ws) && s.workspaceVMUp(ws.VM) {
-		cmd, err := sftpd.UnmountCommand(ws.GuestPath)
-		if err != nil {
-			writeErr(w, 500, err)
-			return
-		}
+	if daemonMount(ws) && s.workspaceVMUp(ws.VM) {
+		q := shellQuote(ws.GuestPath)
+		cmd := fmt.Sprintf("if mountpoint -q %s 2>/dev/null; then sudo -n umount -l %s 2>/dev/null || fusermount3 -u -z %s 2>/dev/null || true; fi", q, q, q)
 		spec, err := s.getSpec(ws.VM)
 		if err == nil {
-			_, err = s.sshRunCtx(ctx, spec, cmd)
+			if _, err = s.guestRunCtx(ctx, spec, cmd); err != nil {
+				_, err = s.sshRunCtx(ctx, spec, cmd)
+			}
 		}
 		if err != nil {
 			writeErr(w, 500, fmt.Errorf("unmount %s in %s: %w", ws.GuestPath, ws.VM, err))

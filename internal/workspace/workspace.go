@@ -25,12 +25,21 @@ const (
 	ModeCopy  Mode = "copy"
 )
 
-// Mount transports. 9p reuses the daemon's `pvm mount` path; sftp is the
-// reverse sshfs path for hosts whose QEMU has no virtio-9p (native Windows).
+// Mount transports. 9p reuses the daemon's `pvm mount` path; 9p-stream
+// serves 9P2000.L over the virtio-serial stream channel; sftp is the
+// legacy reverse sshfs path retained so existing metadata is recognized
+// and upgraded on mount.
 const (
-	Transport9p   = "9p"
-	TransportSFTP = "sftp"
+	Transport9p       = "9p"
+	Transport9pStream = "9p-stream"
+	TransportSFTP     = "sftp"
 )
+
+// IsDaemonMount reports whether ws uses a daemon-served mount transport
+// (9p-stream or legacy sftp).
+func IsDaemonMount(ws *Workspace) bool {
+	return ws != nil && ws.Mode == ModeMount && (ws.Transport == Transport9pStream || ws.Transport == TransportSFTP)
+}
 
 // GuestRoot is the parent of every workspace inside the guest.
 const GuestRoot = "/workspace"

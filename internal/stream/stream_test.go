@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -389,5 +390,64 @@ func TestPriorityStreamPreemptsBulk(t *testing.T) {
 	close(errs)
 	for err := range errs {
 		t.Error(err)
+	}
+}
+
+type countingWriter struct {
+	w       io.Writer
+	credits atomic.Int64
+}
+
+func (cw *countingWriter) Write(p []byte) (int, error) {
+	if len(p) >= headerLen && p[0] == frameCredit {
+		cw.credits.Add(1)
+	}
+	return cw.w.Write(p)
+}
+
+func TestSmallRPCCreditThreshold(t *testing.T) {
+	h, g := net.Pipe()
+	served := make(chan error, 1)
+	go func() {
+		served <- Serve(g, echoDial)
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	s, err := Client(ctx, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cw := &countingWriter{w: s.w}
+	s.w = cw
+	t.Cleanup(func() {
+		s.Close()
+		select {
+		case <-served:
+		case <-time.After(5 * time.Second):
+			t.Error("guest session did not end after the host closed")
+		}
+	})
+
+	st, err := s.Open(ctx, "echo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 2,000 * 300 bytes = 600,000 bytes (~2.3x Window of 256 KiB).
+	msg := bytes.Repeat([]byte("x"), 300)
+	buf := make([]byte, len(msg))
+	const rounds = 2000
+	for i := range rounds {
+		if _, err := st.Write(msg); err != nil {
+			t.Fatalf("write %d: %v", i, err)
+		}
+		if _, err := io.ReadFull(st, buf); err != nil {
+			t.Fatalf("read %d: %v", i, err)
+		}
+	}
+	credits := cw.credits.Load()
+	totalBytes := int64(rounds * len(msg))
+	wantMax := totalBytes/(Window/4) + 2
+	if credits == 0 || credits > wantMax {
+		t.Fatalf("emitted %d frameCredit frames for %d bytes; want 1..%d", credits, totalBytes, wantMax)
 	}
 }

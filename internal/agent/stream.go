@@ -126,6 +126,8 @@ func streamTarget(target string) (io.ReadWriteCloser, error) {
 		return net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", portStr), 5*time.Second)
 	}
 	switch target {
+	case "9p":
+		return open9PMountConn(), nil
 	case "sshfs":
 		// Host workspace sshfs mount over pvm.stream: loopback sshd without
 		// interactive tcp:22 stream priority.
