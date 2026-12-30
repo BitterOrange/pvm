@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/huangzheng2016/pvm/internal/daemon"
+	"github.com/huangzheng2016/pvm/internal/fsutil"
 	"github.com/huangzheng2016/pvm/internal/paths"
 	"github.com/huangzheng2016/pvm/internal/vm"
 )
@@ -68,6 +69,9 @@ func CmdSSHStream(args []string) int {
 			return 255
 		}
 		cmd := exec.Command("ssh", gatewayProxyArgs(p, &info)...)
+		if !isTTY(os.Stdin) {
+			fsutil.ConfigureHiddenCmd(cmd)
+		}
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		if err := cmd.Run(); err != nil {
 			if ee, ok := err.(*exec.ExitError); ok {

@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"os/exec"
 
+	"github.com/huangzheng2016/pvm/internal/fsutil"
 	"github.com/huangzheng2016/pvm/internal/qemu"
 )
 
 func virtualSizeGB(tc *qemu.Toolchain, path string) (int, error) {
-	out, err := exec.Command(tc.Img, "info", "--output=json", path).CombinedOutput()
+	cmd := exec.Command(tc.Img, "info", "--output=json", path)
+	fsutil.ConfigureHiddenCmd(cmd)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return 0, fmt.Errorf("qemu-img info: %v\n%s", err, out)
 	}

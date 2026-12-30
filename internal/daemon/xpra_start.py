@@ -1724,6 +1724,36 @@ def _patch_monitors(seamless):
 
     seamless.SeamlessServer.set_screen_size = set_screen_size_monitors
 
+    # Always forward _NET_ACTIVE_WINDOW / Above restacks to clients (even when
+    # the X11 window already had focus inside the guest) so clicking a host
+    # notification can unminimize and foreground the matching host window.
+    orig_restack = getattr(seamless.SeamlessServer, "_restack_window", None)
+    if callable(orig_restack):
+        activate_seq = [0]
+
+        def restack_window_activate(self, window, detail, sibling):
+            orig_restack(self, window, detail, sibling)
+            if detail != 0:
+                return
+            try:
+                wid = self._window_to_id.get(window)
+                if not wid:
+                    return
+                if window.get_property("iconic"):
+                    window.set_property("iconic", False)
+                activate_seq[0] += 1
+                seq = activate_seq[0]
+                for ss in self.window_sources():
+                    try:
+                        ss.send("window-metadata", wid, {"pvm-activate": seq})
+                        ss.raise_window(wid, window)
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+
+        seamless.SeamlessServer._restack_window = restack_window_activate
+
 
 def _patch_xsettings(mod):
     try:

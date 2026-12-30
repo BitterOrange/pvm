@@ -21,6 +21,7 @@ import (
 	"github.com/huangzheng2016/pvm/internal/apps"
 	"github.com/huangzheng2016/pvm/internal/config"
 	"github.com/huangzheng2016/pvm/internal/daemon"
+	"github.com/huangzheng2016/pvm/internal/fsutil"
 	"github.com/huangzheng2016/pvm/internal/hostdpi"
 	"github.com/huangzheng2016/pvm/internal/image"
 	"github.com/huangzheng2016/pvm/internal/paths"
@@ -431,6 +432,8 @@ func CmdApp(args []string) int {
 		return cmdAppDrop(p, args[1:])
 	case "__notify":
 		return cmdAppNotify(p, args[1:])
+	case "__toast-activate":
+		return cmdAppToastActivate(p, args[1:])
 	}
 	return cmdAppStart(p, args)
 }
@@ -692,6 +695,7 @@ func xpraVersionOK(client string) error {
 
 func xpraClientVersionOK(bin, client, goos string) error {
 	c := exec.Command(bin, "--version")
+	fsutil.ConfigureHiddenCmd(c)
 	out, err := c.Output()
 	if err != nil {
 		return fmt.Errorf("%s --version: %v", bin, err)

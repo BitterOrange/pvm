@@ -21,6 +21,7 @@ import (
 
 	"github.com/huangzheng2016/pvm/internal/buildinfo"
 	"github.com/huangzheng2016/pvm/internal/exit"
+	"github.com/huangzheng2016/pvm/internal/fsutil"
 )
 
 // stringList collects a repeatable flag.
@@ -173,6 +174,9 @@ func exitDeploy(args []string) int {
 	}
 	sshArgs = append(sshArgs, "-T", "--", *target, "sh -c "+shellQuoteArg(deployBootstrap))
 	sess := exec.Command("ssh", sshArgs...)
+	if !isTTY(os.Stdin) {
+		fsutil.ConfigureHiddenCmd(sess)
+	}
 	sess.Stderr = os.Stderr
 	stdin, err := sess.StdinPipe()
 	if err != nil {
@@ -372,7 +376,9 @@ func sshHost(target string) string {
 var sshConfigQuery = func(target string, opts []string) (string, error) {
 	argv := append([]string{}, opts...)
 	argv = append(argv, "-G", "--", target)
-	out, err := exec.Command("ssh", argv...).Output()
+	cmd := exec.Command("ssh", argv...)
+	fsutil.ConfigureHiddenCmd(cmd)
+	out, err := cmd.Output()
 	if err != nil {
 		return "", err
 	}

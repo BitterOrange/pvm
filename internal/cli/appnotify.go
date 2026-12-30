@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -35,6 +36,156 @@ type guestNotification struct {
 	App     string `json:"app"`
 	Summary string `json:"summary"`
 	Body    string `json:"body"`
+}
+
+type notifyItem struct {
+	ID    uint32
+	App   string
+	Title string
+	Body  string
+}
+
+type guestActivatedEvent struct {
+	ID    uint32 `json:"id"`
+	ReqID string `json:"req_id"`
+	XID   uint64 `json:"xid"`
+	Title string `json:"title"`
+	App   string `json:"app"`
+}
+
+const (
+	notifyClickDedupWindow = 1500 * time.Millisecond
+	notifyActivateTimeout  = 450 * time.Millisecond
+)
+
+type notifyBridge struct {
+	vmName    string
+	clientPID int
+	desktop   bool
+
+	mu           sync.Mutex
+	stream       io.Writer
+	seq          uint64
+	waiters      map[string]chan guestActivatedEvent
+	recentClicks map[uint32]time.Time
+}
+
+func newNotifyBridge(vmName string, clientPID int, desktop bool) *notifyBridge {
+	return &notifyBridge{
+		vmName:       vmName,
+		clientPID:    clientPID,
+		desktop:      desktop,
+		waiters:      make(map[string]chan guestActivatedEvent),
+		recentClicks: make(map[uint32]time.Time),
+	}
+}
+
+func (b *notifyBridge) setStream(w io.Writer) {
+	b.mu.Lock()
+	b.stream = w
+	b.mu.Unlock()
+}
+
+func (b *notifyBridge) handleGuestLine(line []byte) (guestNotification, bool) {
+	var env struct {
+		Event string `json:"event"`
+		ID    uint32 `json:"id"`
+		ReqID string `json:"req_id"`
+		XID   uint64 `json:"xid"`
+		Title string `json:"title"`
+		App   string `json:"app"`
+	}
+	if json.Unmarshal(line, &env) == nil && env.Event == "activated" {
+		b.mu.Lock()
+		ch := b.waiters[env.ReqID]
+		delete(b.waiters, env.ReqID)
+		b.mu.Unlock()
+		if ch != nil {
+			select {
+			case ch <- guestActivatedEvent{
+				ID:    env.ID,
+				ReqID: env.ReqID,
+				XID:   env.XID,
+				Title: env.Title,
+				App:   env.App,
+			}:
+			default:
+			}
+		}
+		return guestNotification{}, false
+	}
+	var n guestNotification
+	if json.Unmarshal(line, &n) != nil {
+		return guestNotification{}, false
+	}
+	return n, true
+}
+
+func (b *notifyBridge) activate(id uint32, app string) (guestActivatedEvent, bool) {
+	now := time.Now()
+	b.mu.Lock()
+	for k, ts := range b.recentClicks {
+		if now.Sub(ts) > time.Minute {
+			delete(b.recentClicks, k)
+		}
+	}
+	if last, ok := b.recentClicks[id]; ok && id > 0 && now.Sub(last) < notifyClickDedupWindow {
+		b.mu.Unlock()
+		return guestActivatedEvent{}, false
+	}
+	if id > 0 {
+		b.recentClicks[id] = now
+	}
+	w := b.stream
+	b.seq++
+	reqID := fmt.Sprintf("c%d", b.seq)
+	ch := make(chan guestActivatedEvent, 1)
+	if w != nil && id > 0 {
+		b.waiters[reqID] = ch
+	}
+	b.mu.Unlock()
+
+	fallback := guestActivatedEvent{ID: id, App: app}
+	if w == nil || id == 0 {
+		return fallback, true
+	}
+	defer func() {
+		b.mu.Lock()
+		delete(b.waiters, reqID)
+		b.mu.Unlock()
+	}()
+
+	cmd, err := json.Marshal(struct {
+		Type  string `json:"type"`
+		ID    uint32 `json:"id"`
+		ReqID string `json:"req_id"`
+		App   string `json:"app,omitempty"`
+	}{Type: "activate", ID: id, ReqID: reqID, App: app})
+	if err != nil {
+		return fallback, true
+	}
+	if _, err := w.Write(append(cmd, '\n')); err != nil {
+		return fallback, true
+	}
+
+	select {
+	case ev := <-ch:
+		if ev.App == "" {
+			ev.App = app
+		}
+		return ev, true
+	case <-time.After(notifyActivateTimeout):
+		return fallback, true
+	}
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func truncateRunes(s string, max int) string {
@@ -192,7 +343,8 @@ func cmdAppNotify(p *paths.Paths, args []string) int {
 	}
 	c := daemon.NewClient(p)
 	limiter := newNotifyLimiter(time.Now())
-	emitter := newHostNotifier()
+	bridge := newNotifyBridge(vmName, pid, len(args) == 3)
+	emitter := newHostNotifier(p, bridge)
 	defer emitter.Close()
 
 	for clientProcessAlive(pid) {
@@ -204,6 +356,7 @@ func cmdAppNotify(p *paths.Paths, args []string) int {
 			time.Sleep(2 * time.Second)
 			continue
 		}
+		bridge.setStream(s)
 		stopWatch := make(chan struct{})
 		go func() {
 			t := time.NewTicker(time.Second)
@@ -230,8 +383,8 @@ func cmdAppNotify(p *paths.Paths, args []string) int {
 			if tooLong || len(line) == 0 {
 				continue
 			}
-			var n guestNotification
-			if json.Unmarshal(line, &n) != nil {
+			n, ok := bridge.handleGuestLine(line)
+			if !ok {
 				continue
 			}
 			title, text, ok := sanitizeNotification(vmName, n.App, n.Summary, n.Body)
@@ -241,10 +394,17 @@ func cmdAppNotify(p *paths.Paths, args []string) int {
 			if !limiter.allow(time.Now()) {
 				continue
 			}
-			if err := emitter.Show(title, text); err != nil {
+			item := notifyItem{
+				ID:    n.ID,
+				App:   cleanNotifySingleLine(n.App, maxNotifyAppRunes),
+				Title: title,
+				Body:  text,
+			}
+			if err := emitter.Show(item); err != nil {
 				fmt.Fprintf(os.Stderr, "notify %s: %v\n", vmName, err)
 			}
 		}
+		bridge.setStream(nil)
 		close(stopWatch)
 		_ = s.Close()
 		if !clientProcessAlive(pid) {

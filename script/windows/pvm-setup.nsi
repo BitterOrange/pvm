@@ -272,6 +272,10 @@ Section "Uninstall"
 
   Delete "${DESKTOP_LNK}"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "pvm-desktop"
+  nsExec::ExecToLog 'schtasks.exe /Delete /F /TN pvm-daemon'
+  Pop $1
+  DeleteRegKey HKCU "Software\Classes\AppUserModelId\pvm.Desktop"
+  DeleteRegKey HKCU "Software\Classes\CLSID\{7B41F92E-6D3A-4E81-9C52-8A1F4B2D7E90}"
   !insertmacro ExplorerMenu uninstall ""
   Delete "$INSTDIR\pvm-desktop.exe"
   Delete "$INSTDIR\pvm.exe"

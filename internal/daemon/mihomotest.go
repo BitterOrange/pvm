@@ -243,6 +243,7 @@ func (s *Server) runNodeTestOnHost(ctx context.Context, cfg []byte, ports int, s
 
 	var stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, bin, "-d", dir, "-f", cfgPath)
+	fsutil.ConfigureHiddenCmd(cmd)
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start host Mihomo core: %w", err)

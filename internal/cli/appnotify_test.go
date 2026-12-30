@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bufio"
+	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -84,5 +86,73 @@ func TestReadBoundedLine(t *testing.T) {
 	line, over, err = readBoundedLine(r, 64)
 	if err != nil || over || string(line) != "ok" {
 		t.Fatalf("line3 = (%q, %v, %v)", line, over, err)
+	}
+}
+
+func TestNotifyBridgeActivateAndDedup(t *testing.T) {
+	b := newNotifyBridge("dev1", 1234, false)
+	pr, pw := io.Pipe()
+	defer pr.Close()
+	defer pw.Close()
+	b.setStream(pw)
+
+	// Normal notification line decodes properly.
+	n, ok := b.handleGuestLine([]byte(`{"id":7,"app":"Claude","summary":"Done","body":"All tests passed"}`))
+	if !ok || n.ID != 7 || n.App != "Claude" {
+		t.Fatalf("handleGuestLine(notify) = (%+v, %v)", n, ok)
+	}
+
+	// Read command written by activate() and respond with activated event.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		line, err := bufio.NewReader(pr).ReadBytes('\n')
+		if err != nil {
+			t.Errorf("read activate cmd: %v", err)
+			return
+		}
+		var cmd struct {
+			Type  string `json:"type"`
+			ID    uint32 `json:"id"`
+			ReqID string `json:"req_id"`
+			App   string `json:"app"`
+		}
+		if err := json.Unmarshal(line, &cmd); err != nil {
+			t.Errorf("unmarshal cmd: %v", err)
+			return
+		}
+		if cmd.Type != "activate" || cmd.ID != 7 || cmd.ReqID == "" || cmd.App != "Claude" {
+			t.Errorf("unexpected cmd: %+v", cmd)
+			return
+		}
+		evJSON, _ := json.Marshal(map[string]any{
+			"event":  "activated",
+			"id":     cmd.ID,
+			"req_id": cmd.ReqID,
+			"xid":    0x1a00003,
+			"title":  "Project chat — Claude",
+			"app":    "Claude",
+		})
+		if _, isNotify := b.handleGuestLine(evJSON); isNotify {
+			t.Errorf("activated event must not be emitted as a host notification")
+		}
+	}()
+
+	ev, handled := b.activate(7, "Claude")
+	<-done
+	if !handled || ev.Title != "Project chat — Claude" || ev.XID != 0x1a00003 {
+		t.Fatalf("activate() = (%+v, %v)", ev, handled)
+	}
+
+	// Duplicate click on the same ID within dedup window is ignored.
+	if _, dupHandled := b.activate(7, "Claude"); dupHandled {
+		t.Fatal("expected duplicate click within dedup window to be ignored")
+	}
+
+	// Unresponsive stream times out cleanly and still returns fallback handled=true.
+	b.setStream(io.Discard)
+	ev2, handled2 := b.activate(8, "Firefox")
+	if !handled2 || ev2.ID != 8 || ev2.App != "Firefox" {
+		t.Fatalf("activate() timeout fallback = (%+v, %v)", ev2, handled2)
 	}
 }

@@ -39,7 +39,7 @@ func DialEntry(e *Entry) (*Tunnel, error) {
 	if err != nil {
 		return nil, err
 	}
-	dev, err := tunnel.NewDevice(tunDev, tunnel.BindFor(e.Transport), false)
+	dev, err := tunnel.NewDevice(tunDev, tunnel.ClientBindFor(e.Transport), false)
 	if err != nil {
 		tunDev.Close()
 		return nil, err
