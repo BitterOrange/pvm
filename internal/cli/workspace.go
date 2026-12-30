@@ -24,7 +24,6 @@ import (
 	"github.com/huangzheng2016/pvm/internal/paths"
 	"github.com/huangzheng2016/pvm/internal/workspace"
 	"github.com/huangzheng2016/pvm/internal/workspace/guest"
-	"github.com/huangzheng2016/pvm/internal/workspace/sftpd"
 	"github.com/huangzheng2016/pvm/internal/workspace/threeway"
 )
 
@@ -519,17 +518,13 @@ func createMount(p *paths.Paths, c *daemon.Client, store *workspace.Store, info 
 		return 0
 	}
 
-	ws.Transport = workspace.TransportSFTP
+	ws.Transport = workspace.Transport9pStream
 	g, err := newWSGuest(p, info)
 	if err != nil {
 		return fatalf("%v", err)
 	}
 	if err := prepareGuest(g, ws.GuestPath); err != nil {
 		return fatalf("%v", err)
-	}
-	fmt.Printf("checking sshfs in %s (installed on first use)\n", ws.VM)
-	if _, err := g.output(sftpd.InstallCommand(), nil); err != nil {
-		return fatalf("install sshfs: %v", err)
 	}
 	if err := store.Save(ws); err != nil {
 		return fatalf("save workspace %s: %v", ws.ID, err)
@@ -552,7 +547,7 @@ func createMount(p *paths.Paths, c *daemon.Client, store *workspace.Store, info 
 		}
 		return fatalf("%s", msg)
 	}
-	fmt.Printf("mounted %s -> %s:%s over sftp", ws.HostPath, ws.VM, ws.GuestPath)
+	fmt.Printf("mounted %s -> %s:%s over 9p-stream", ws.HostPath, ws.VM, ws.GuestPath)
 	if ws.ReadOnly {
 		fmt.Print(" (read-only)")
 	}
@@ -722,7 +717,7 @@ func cmdWorkspaceList(args []string) int {
 	var c *daemon.Client
 	healthy := false
 	for _, ws := range list {
-		if ws.Transport == workspace.TransportSFTP && c == nil {
+		if workspace.IsDaemonMount(ws) && c == nil {
 			c = daemon.NewClient(p)
 			healthy = c.Healthy()
 		}
@@ -737,7 +732,7 @@ func cmdWorkspaceList(args []string) int {
 		if ws.ReadOnly {
 			transport += " (ro)"
 		}
-		if ws.Transport == workspace.TransportSFTP {
+		if workspace.IsDaemonMount(ws) {
 			state = "unknown (daemon not running)"
 			if healthy {
 				var st wsMountStatus
@@ -1538,9 +1533,9 @@ func cmdWorkspaceRm(args []string) int {
 }
 
 // removeWorkspaceMount detaches a mount workspace before its metadata is
-// deleted; the daemon needs the metadata to find the sftp mount.
+// deleted; the daemon needs the metadata to find daemon-managed mounts.
 func removeWorkspaceMount(c *daemon.Client, ws *workspace.Workspace, info *vmInfoView, vmErr error) error {
-	if ws.Transport == workspace.TransportSFTP {
+	if workspace.IsDaemonMount(ws) {
 		if err := c.Delete(wsMountPath(ws.ID), nil); err != nil {
 			return fmt.Errorf("unmount: %w", err)
 		}

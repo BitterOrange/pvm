@@ -50,8 +50,8 @@ func CmdExec(args []string) int {
 }
 
 // agentWorkspaceDir returns the guest folder the agent should start in for
-// ws, or "" outside a workspace and for reverse sshfs mounts, which only
-// the login user can enter (and which are down when ssh is unreachable).
+// ws, or "" outside a workspace and for legacy reverse sshfs mounts, which only
+// the login user can enter. Kernel 9p mounts (9p and 9p-stream) allow root.
 func agentWorkspaceDir(ws *workspace.Workspace, rel string) string {
 	if ws == nil || ws.Mode == workspace.ModeMount && ws.Transport == workspace.TransportSFTP {
 		return ""

@@ -500,13 +500,23 @@ func xpraXServer(display, size string, gpu bool) (script, env, opt string) {
 }
 
 // pvmXInputC is preloaded into Xtigervnc to expose a virtual XInput 2.2
-// XIDirectTouch touchscreen; see the file.
+// XIDirectTouch touchscreen; see xinput/pvm_xinput.c.
 //
 //go:embed xinput/pvm_xinput.c
 var pvmXInputC string
 
+// pvmMesaScopeC is preloaded into Chromium/Electron apps launched with
+// --gpu gl so Mesa GL overrides do not leak into child processes; see
+// xinput/pvm_mesa_scope.c.
+//
+//go:embed xinput/pvm_mesa_scope.c
+var pvmMesaScopeC string
+
 // appXInputEnd ends pvm_xinput.c on the server script's stdin.
 const appXInputEnd = "# pvm: end of pvm_xinput.c"
+
+// appMesaScopeEnd ends pvm_mesa_scope.c on the server script's stdin.
+const appMesaScopeEnd = "# pvm: end of pvm_mesa_scope.c"
 
 // xpraStartPy starts the Xpra server and types text a host input method
 // commits; see the file.
@@ -516,10 +526,10 @@ var xpraStartPy string
 
 // appServerInput is the stdin of appServerScript: the Xpra secret, the
 // keyring password, empty unless the keyring setting needs it,
-// keyring.py up to appKeyringEnd, pvm_xinput.c up to appXInputEnd, and
-// xpra-start.py.
+// keyring.py up to appKeyringEnd, pvm_xinput.c up to appXInputEnd,
+// pvm_mesa_scope.c up to appMesaScopeEnd, and xpra-start.py.
 func appServerInput(secret, keyringPassword string) string {
-	return secret + "\n" + keyringPassword + "\n" + keyringPy + "\n" + appKeyringEnd + "\n" + pvmXInputC + "\n" + appXInputEnd + "\n" + xpraStartPy
+	return secret + "\n" + keyringPassword + "\n" + keyringPy + "\n" + appKeyringEnd + "\n" + pvmXInputC + "\n" + appXInputEnd + "\n" + pvmMesaScopeC + "\n" + appMesaScopeEnd + "\n" + xpraStartPy
 }
 
 // desktopXpraInput is the stdin of desktopXpraScript: the Xpra secret,
@@ -590,6 +600,7 @@ IFS= read -r keyring_pw
 (umask 077; printf %s "$secret" > "$d/xpra.secret")
 while IFS= read -r line && [ "$line" != '` + appKeyringEnd + `' ]; do printf '%s\n' "$line"; done > "$d/keyring.py"
 while IFS= read -r line && [ "$line" != '` + appXInputEnd + `' ]; do printf '%s\n' "$line"; done > "$d/pvm-xinput.c"
+while IFS= read -r line && [ "$line" != '` + appMesaScopeEnd + `' ]; do printf '%s\n' "$line"; done > "$d/pvm-mesa-scope.c"
 cat > "$d/xpra-start.py"
 printf %s ` + shellQuote(silence) + ` > "$d/audio-silence"
 env="DISPLAY=` + appDisplay + ` XDG_CURRENT_DESKTOP=XFCE"
@@ -721,6 +732,7 @@ user_pref("browser.link.open_newwindow", 2);
 user_pref("dom.w3c_touch_events.enabled", 1);
 user_pref("layout.accessiblecaret.enabled_on_touch", true);
 user_pref("layout.accessiblecaret.use_long_tap_injector", true);
+user_pref("gfx.webrender.software", true);
 user_pref("ui.prefersReducedMotion", @MOTION@);
 EOF
 cat > "$profile/chrome/userChrome.css" <<'EOF'
@@ -807,9 +819,9 @@ func appStopScript(stop []appRecord, webappsLeft bool) string {
 // and close buttons to the host window manager, like Firefox does. The
 // library is libgtk3-nocsd.so.0 up to version 3 and libgtk-nocsd.so.0
 // after; without either, apps keep drawing their own.
-const appNoCSD = `nocsd=
+const appNoCSD = `preload= nocsd=
 for lib in libgtk-nocsd.so.0 libgtk3-nocsd.so.0; do
-  if /sbin/ldconfig -p | grep -q "^[[:space:]]*$lib "; then nocsd="-E LD_PRELOAD=$lib"; break; fi
+  if /sbin/ldconfig -p | grep -q "^[[:space:]]*$lib "; then preload="$lib"; nocsd="-E LD_PRELOAD=$preload"; break; fi
 done
 `
 
@@ -839,7 +851,9 @@ func appChromiumScaled(gpu string, virgl bool, guestScale float64) string {
 	}
 	opts := map[string]string{
 		"off": `gpu=--disable-gpu`,
-		"gl":  `gpu="--use-gl=angle --use-angle=gl" gpuenv="-E MESA_GL_VERSION_OVERRIDE=3.3COMPAT -E MESA_GLSL_VERSION_OVERRIDE=330"`,
+		"gl": `gpu="--use-gl=angle --use-angle=gl" gpuenv="-E MESA_GL_VERSION_OVERRIDE=3.3COMPAT -E MESA_GLSL_VERSION_OVERRIDE=330"
+  ms="$HOME/.cache/pvm/pvm-mesa-scope-$(uname -m).so"
+  if [ -s "$ms" ]; then preload="${preload:+$preload:}$ms"; nocsd="-E LD_PRELOAD=$preload"; fi`,
 	}[gpu]
 	scaleOpt := ""
 	if guestScale > 1 {

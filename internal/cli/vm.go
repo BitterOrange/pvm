@@ -1212,8 +1212,8 @@ type sshOpts struct {
 	// dir is where the session starts. A login falls back to root when dir
 	// is missing in the VM; a command fails instead of running elsewhere.
 	dir, root string
-	// agentDir is where the agent fallback starts; empty for reverse sshfs
-	// mounts, which root cannot enter.
+	// agentDir is where the agent fallback starts; empty for legacy reverse
+	// sshfs mounts, which root cannot enter. Kernel 9p and 9p-stream allow root.
 	agentDir string
 }
 

@@ -46,6 +46,7 @@ func TestExecWorkspaceDir(t *testing.T) {
 		wantCD    bool
 	}{
 		{"9p mount", workspace.ModeMount, workspace.Transport9p, true},
+		{"9p-stream mount", workspace.ModeMount, workspace.Transport9pStream, true},
 		{"mount default", workspace.ModeMount, "", true},
 		{"sync", workspace.ModeSync, "", true},
 		{"copy", workspace.ModeCopy, "", true},

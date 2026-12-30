@@ -286,6 +286,9 @@ func (s *Session) HasPriorityStream() bool {
 	return s.prioStreams.Load() > 0
 }
 
+// HasPriorityStreams reports whether any priority (e.g. interactive SSH) stream is open.
+func (s *Session) HasPriorityStreams() bool { return s.HasPriorityStream() }
+
 // Err is the reason the session ended, or nil while it runs.
 func (s *Session) Err() error {
 	s.mu.Lock()
@@ -694,12 +697,12 @@ func (st *Stream) Read(p []byte) (int, error) {
 	n, _ := st.rbuf.Read(p)
 	st.unacked += n
 	var credit int
-	if st.unacked >= Window/4 || st.rbuf.Len() == 0 {
+	if st.unacked >= Window/4 {
 		credit, st.unacked = st.unacked, 0
 	}
 	st.mu.Unlock()
 	if credit > 0 {
-		st.s.writeFrame(frameCredit, st.id, binary.BigEndian.AppendUint32(nil, uint32(credit)))
+		st.s.sendAsync(frameCredit, st.id, binary.BigEndian.AppendUint32(nil, uint32(credit)))
 	}
 	return n, nil
 }

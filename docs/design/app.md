@@ -228,6 +228,8 @@ But what reaches the client is fewer frames with `gl`, so `off` is the default. 
 
 `gl` stays for a VM whose CPU matters more than its frame rate.
 
+To prevent those Chromium overrides from leaking into Firefox or other non-Chromium processes spawned from a `--gpu gl` app (for example when clicking a link), `pvm-mesa-scope` (`LD_PRELOAD`) checks `/proc/self/exe` for `v8_context_snapshot.bin` and unsets `MESA_GL_VERSION_OVERRIDE`, `MESA_GLSL_VERSION_OVERRIDE`, and itself for everything else (and strips `LD_PRELOAD` entries before `snap` or `snap-confine`). In addition, `policies.json` locks `gfx.webrender.software` to `true` for Firefox so browser UI and page compositing stay reliable on OpenGL 2.1 `virgl` while WebGL2 remains hardware-accelerated.
+
 Animations ran at their default during these measurements, not reduced: the page reported `prefers-reduced-motion: no-preference`. Chrome on X11 takes that from GTK's `gtk-enable-animations`, which is on under the app server. Setting `enable-animations` in GNOME's gsettings changed nothing, as no settings daemon passes it to the session's GTK; `gtk-enable-animations=0` in `~/.config/gtk-3.0/settings.ini` did turn it to `reduce`. Xpra changes gsettings only for a desktop-mode server. pvm sets neither.
 
 ## Sound

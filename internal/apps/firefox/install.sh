@@ -71,5 +71,53 @@ if [ "$ID" = ubuntu ]; then
     echo "copied the Firefox profiles in ~/.config/mozilla/firefox into the snap"
   fi
 fi
+# Firefox touch-caret and software WebRender policies (hardware WebRender
+# breaks on virgl OpenGL 2.1 when Mesa overrides leak from Chromium apps).
+python3 -c '
+import json, os, shutil
+prefs = {
+    "dom.w3c_touch_events.enabled": {"Value": 1, "Status": "default"},
+    "layout.accessiblecaret.enabled_on_touch": {"Value": True, "Status": "default"},
+    "layout.accessiblecaret.use_long_tap_injector": {"Value": True, "Status": "default"},
+    "gfx.webrender.software": {"Value": True, "Status": "locked"},
+}
+for pdir in ("/etc/firefox/policies", "/etc/firefox-esr/policies"):
+    if pdir == "/etc/firefox-esr/policies" and not os.path.isdir("/etc/firefox-esr") and not shutil.which("firefox-esr"):
+        continue
+    pfile = os.path.join(pdir, "policies.json")
+    data = {}
+    if os.path.exists(pfile):
+        try:
+            with open(pfile, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                data = loaded
+        except (OSError, ValueError):
+            data = {}
+    policies = data.get("policies")
+    if not isinstance(policies, dict):
+        policies = {}
+    existing_prefs = policies.get("Preferences")
+    if not isinstance(existing_prefs, dict):
+        existing_prefs = {}
+    existing_prefs.update(prefs)
+    policies["Preferences"] = existing_prefs
+    data["policies"] = policies
+    want = json.dumps(data, indent=2) + "\n"
+    cur = None
+    try:
+        with open(pfile, "r", encoding="utf-8") as f:
+            cur = f.read()
+    except OSError:
+        pass
+    if cur == want:
+        continue
+    os.makedirs(pdir, mode=0o755, exist_ok=True)
+    tmp = pfile + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(want)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, pfile)
+'
 # as the VM user: a snap run by root writes into /root/snap
 runuser -u "$PVM_USER" -- firefox --version

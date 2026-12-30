@@ -177,6 +177,16 @@ func TestAppScriptsParse(t *testing.T) {
 		!strings.Contains(appLaunchScript(&appRecord{ID: "mail", Kind: "url", URL: "https://example.com/"}, "", "", 0, "off", false, true), `user_pref("ui.prefersReducedMotion", 1);`) {
 		t.Error("the web app profile does not carry the motion setting")
 	}
+	if !strings.Contains(scripts["url"], `user_pref("gfx.webrender.software", true);`) {
+		t.Error("the web app profile does not force software WebRender")
+	}
+	glScript := appLaunchScript(&appRecord{ID: "electron", Kind: "cmd", Argv: []string{"electron"}}, "", "", 0, "gl", true, false)
+	if !strings.Contains(glScript, `pvm-mesa-scope-$(uname -m).so`) || !strings.Contains(glScript, `preload="${preload:+$preload:}$ms"`) {
+		t.Errorf("gl launch script does not combine pvm-mesa-scope into LD_PRELOAD:\n%s", glScript)
+	}
+	if !strings.Contains(appServerScript("skip", "off", true), `pvm-mesa-scope.c`) {
+		t.Error("appServerScript does not write pvm-mesa-scope.c")
+	}
 	// a Chromium app's zygotes and renderers go on vCPUs 0-1, every
 	// thread, and only when the VM has more; without a limit nothing is
 	// pinned
@@ -517,7 +527,7 @@ func TestAppServerInputSplits(t *testing.T) {
 	if err != nil || string(out) != "SECRET|PASSWORD" {
 		t.Fatalf("secrets %q, %v", out, err)
 	}
-	for file, want := range map[string]string{"keyring.py": keyringPy, "pvm-xinput.c": pvmXInputC, "xpra-start.py": xpraStartPy} {
+	for file, want := range map[string]string{"keyring.py": keyringPy, "pvm-xinput.c": pvmXInputC, "pvm-mesa-scope.c": pvmMesaScopeC, "xpra-start.py": xpraStartPy} {
 		got, err := os.ReadFile(filepath.Join(d, file))
 		if err != nil || strings.TrimRight(string(got), "\n") != strings.TrimRight(want, "\n") {
 			t.Errorf("%s arrived as %d bytes of %d: %v", file, len(got), len(want), err)

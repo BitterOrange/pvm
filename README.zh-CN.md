@@ -260,7 +260,7 @@ pvm app stop dev1 --all
 
 工作区把一个宿主机目录绑定到单台虚拟机的 `/workspace/<id>`：
 
-- `mount`：共享一份（9p，原生 Windows 上为反向 sshfs）。文件监听需开启轮询，如 `CHOKIDAR_USEPOLLING=1`。
+- `mount`：共享一份（Linux/macOS/WSL2 使用 9p，原生 Windows WHPX 使用 `9p-stream`（通过 `pvm.stream` 承载的内核态 9P））。文件监听需开启轮询，如 `CHOKIDAR_USEPOLLING=1`。
 - `sync`：两边各一份；`push` 和 `pull` 搬运改动，遇到冲突会停下。
 - `copy`：上传一次，之后用 `clone` 下载结果。
 
