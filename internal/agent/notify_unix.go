@@ -52,17 +52,26 @@ func notifySource(uid int, display string) (io.ReadWriteCloser, error) {
 }
 
 type notifyConn struct {
-	r      io.ReadCloser
-	w      io.WriteCloser
-	cmd    *exec.Cmd
-	cancel context.CancelFunc
-	done   chan struct{}
-	once   sync.Once
+	r       io.ReadCloser
+	w       io.WriteCloser
+	cmd     *exec.Cmd
+	cancel  context.CancelFunc
+	done    chan struct{}
+	once    sync.Once
+	writeMu sync.Mutex
+	stopped bool
 }
 
 func (c *notifyConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
-func (c *notifyConn) Write(p []byte) (int, error) { return len(p), nil }
+func (c *notifyConn) Write(p []byte) (int, error) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if c.stopped {
+		return 0, io.ErrClosedPipe
+	}
+	return c.w.Write(p)
+}
 
 func (c *notifyConn) CloseWrite() error {
 	c.once.Do(c.stop)
@@ -76,7 +85,10 @@ func (c *notifyConn) Close() error {
 }
 
 func (c *notifyConn) stop() {
+	c.writeMu.Lock()
+	c.stopped = true
 	_ = c.w.Close()
+	c.writeMu.Unlock()
 	c.cancel()
 	_ = c.r.Close()
 }

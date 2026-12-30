@@ -378,6 +378,7 @@ func verifyReleaseAttestationWithClient(path, tag string, client *http.Client) e
 	cmd := exec.CommandContext(ctx, gh, "attestation", "verify", path, "--bundle", f.Name(), "--repo", upgradeRepo,
 		"--signer-workflow", upgradeRepo+"/.github/workflows/build.yml", "--source-ref", "refs/tags/"+tag,
 		"--deny-self-hosted-runners", "--hostname", "github.com")
+	fsutil.ConfigureHiddenCmd(cmd)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("attestation verification failed for %s: %v: %s", name, err, firstLine(strings.TrimSpace(string(out))))
 	}
@@ -461,7 +462,9 @@ func validateUpgradeBinary(path, version string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, path, "version").Output()
+	verCmd := exec.CommandContext(ctx, path, "version")
+	fsutil.ConfigureHiddenCmd(verCmd)
+	out, err := verCmd.Output()
 	if err != nil {
 		return fmt.Errorf("release version command: %w", err)
 	}
@@ -785,6 +788,7 @@ func checkStagedQEMU(bin, tag string) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "qemu", "check", "--default", "--read-only")
+	fsutil.ConfigureHiddenCmd(cmd)
 	cmd.Env = append(os.Environ(), "PVM_BACKEND=native")
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
@@ -808,6 +812,7 @@ func noteRecommendedQEMU(bin, tag string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "qemu", "ls", "--json")
+	fsutil.ConfigureHiddenCmd(cmd)
 	cmd.Env = append(os.Environ(), "PVM_BACKEND=native")
 	out, err := cmd.Output()
 	if err != nil {

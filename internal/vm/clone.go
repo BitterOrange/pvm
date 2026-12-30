@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/huangzheng2016/pvm/internal/fsutil"
 	"github.com/huangzheng2016/pvm/internal/native"
 	"github.com/huangzheng2016/pvm/internal/paths"
 	"github.com/huangzheng2016/pvm/internal/qemu"
@@ -66,7 +67,9 @@ func CloneDisk(p *paths.Paths, tc *qemu.Toolchain, src, dst *Spec) (created bool
 			return true, err
 		}
 	}
-	out, err := exec.Command(tc.Img, "convert", "-f", "qcow2", "-O", "qcow2", sourceDisk, dst.Disk(p)).CombinedOutput()
+	convCmd := exec.Command(tc.Img, "convert", "-f", "qcow2", "-O", "qcow2", sourceDisk, dst.Disk(p))
+	fsutil.ConfigureHiddenCmd(convCmd)
+	out, err := convCmd.CombinedOutput()
 	if err != nil {
 		return true, fmt.Errorf("qemu-img convert: %v\n%s", err, out)
 	}

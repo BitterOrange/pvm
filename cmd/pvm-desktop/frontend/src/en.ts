@@ -64,7 +64,7 @@ export const en = {
     notifications: "Notifications",
     notificationsOn: "On, shown on this computer",
     notificationsHint:
-      "Notifications of apps in the VM, such as a web page's alerts in a browser, Claude Desktop's or notify-send's, show in this computer's notification center. Each title starts with the VM's name in brackets, such as [dev1], so one never passes for this computer's own; control characters, links and buttons are left out, and only so many show at a time. Off, they stay in the VM. Open windows reconnect to apply it.",
+      "Notifications of apps in the VM, such as a web page's alerts in a browser, Claude Desktop's or notify-send's, show in this computer's notification center. Each title starts with the VM's name in brackets, such as [dev1], so one never passes for this computer's own; control characters, links and custom buttons are left out, and only so many show at a time. Clicking a notification activates it inside the VM and brings the matching window to the front. Off, they stay in the VM. Open windows reconnect to apply it.",
     audio: "Audio",
     off: "Off",
     on: "On",

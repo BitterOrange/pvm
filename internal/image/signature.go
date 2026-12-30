@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"time"
+
+	"github.com/huangzheng2016/pvm/internal/fsutil"
 )
 
 // signatureConfig deliberately does not discover or download trust anchors.
@@ -88,6 +90,7 @@ func verifyChecksumSignature(r *Ref, sums []byte) error {
 	verifyCtx, stop := context.WithTimeout(ctx, 30*time.Second)
 	defer stop()
 	cmd := exec.CommandContext(verifyCtx, binary, "--homedir", ".", "--keyring", "./trusted.gpg", "checksums.sig", "checksums")
+	fsutil.ConfigureHiddenCmd(cmd)
 	cmd.Dir = dir
 	if err := cmd.Run(); err != nil {
 		if verifyCtx.Err() != nil {

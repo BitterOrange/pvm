@@ -34,13 +34,21 @@ func NewTCPBind() conn.Bind {
 	}
 }
 
+func NewClientTCPBind() conn.Bind {
+	b := NewTCPBind().(*TCPBind)
+	b.dialOnly = true
+	return b
+}
+
 type TCPBind struct {
 	mu         sync.Mutex
 	tcpConnMap map[string]*tcpConn
 	perIP      map[string]int
 	dialing    map[string]*sync.Mutex
 	listener   *net.TCPListener
+	opened     bool
 	closed     bool
+	dialOnly   bool
 	acceptOnly bool
 	fwmark     uint32
 
@@ -258,36 +266,45 @@ func (t *TCPBind) accept(listener *net.TCPListener, closeChan chan struct{}, rec
 func (t *TCPBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.listener != nil {
+	if t.opened || t.listener != nil {
 		return nil, 0, conn.ErrBindAlreadyOpen
+	}
+	if t.dialOnly && port != 0 {
+		return nil, 0, fmt.Errorf("client tcp bind cannot listen on port %d", port)
 	}
 	t.recvChan = make(chan *recvData, 1024)
 	t.closeChan = make(chan struct{})
 	t.tcpConnMap = make(map[string]*tcpConn)
 	t.perIP = make(map[string]int)
 	t.dialing = make(map[string]*sync.Mutex)
+	t.opened = true
 	t.closed = false
 	t.acceptOnly = port != 0
 
-	var err error
-	t.listener, err = net.ListenTCP("tcp", &net.TCPAddr{Port: int(port)})
-	if err != nil {
-		return nil, 0, err
+	var actualPort uint16
+	if !t.dialOnly {
+		var err error
+		t.listener, err = net.ListenTCP("tcp", &net.TCPAddr{Port: int(port)})
+		if err != nil {
+			t.opened = false
+			return nil, 0, err
+		}
+		go t.accept(t.listener, t.closeChan, t.recvChan)
+		actualPort = uint16(t.listener.Addr().(*net.TCPAddr).Port)
 	}
-	go t.accept(t.listener, t.closeChan, t.recvChan)
 	fn := t.makeReceive()
-	actualPort := uint16(t.listener.Addr().(*net.TCPAddr).Port)
 	return []conn.ReceiveFunc{fn}, actualPort, nil
 }
 
 func (t *TCPBind) Close() error {
 	var err error
 	t.mu.Lock()
-	if t.closed {
+	if t.closed && !t.opened {
 		t.mu.Unlock()
 		return nil
 	}
 	t.closed = true
+	t.opened = false
 	conns := make([]*tcpConn, 0, len(t.tcpConnMap))
 	for _, entry := range t.tcpConnMap {
 		conns = append(conns, entry)

@@ -37,6 +37,31 @@ if sys.platform == "win32":
     _user32 = ctypes.WinDLL("user32")
     _user32.CreateCaret.argtypes = [wintypes.HWND, wintypes.HANDLE, ctypes.c_int, ctypes.c_int]
     _user32.SetCaretPos.argtypes = [ctypes.c_int, ctypes.c_int]
+    _user32.IsIconic.argtypes = [wintypes.HWND]
+    _user32.IsIconic.restype = wintypes.BOOL
+    _user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    _user32.ShowWindow.restype = wintypes.BOOL
+    _user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    _user32.SetForegroundWindow.restype = wintypes.BOOL
+
+    def _pvm_activate_window(window):
+        try:
+            if hasattr(window, "deiconify"):
+                window.deiconify()
+        except Exception:
+            pass
+        try:
+            if hasattr(window, "present"):
+                window.present()
+        except Exception:
+            pass
+        from xpra.platform.win32.gui import get_window_handle
+        hwnd = get_window_handle(window)
+        if not hwnd:
+            return
+        if _user32.IsIconic(hwnd):
+            _user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        _user32.SetForegroundWindow(hwnd)
 
     def _pvm_place_ime(window, caret):
         from xpra.platform.win32.gui import get_window_handle
@@ -91,6 +116,11 @@ if sys.platform == "win32":
                 _pvm_touch.on_pass_input_metadata(self, bool(metadata.get("pvm-pass-input")))
             except Exception as e:
                 print("pvm: pass input metadata: %s" % e, file=sys.stderr)
+        if metadata.get("pvm-activate"):
+            try:
+                _pvm_activate_window(self)
+            except Exception as e:
+                print("pvm: activate window: %s" % e, file=sys.stderr)
 
     ClientWindowBase.update_metadata = _pvm_update_metadata  # noqa: F821
 

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/huangzheng2016/pvm/internal/buildinfo"
+	"github.com/huangzheng2016/pvm/internal/fsutil"
 	"github.com/huangzheng2016/pvm/internal/paths"
 	"github.com/huangzheng2016/pvm/internal/progress"
 )
@@ -283,6 +284,7 @@ func verifyAttestation(path, tag string) error {
 	cmd := exec.Command("gh", "attestation", "verify", path, "--repo", PinRepo,
 		"--signer-workflow", PinWorkflow, "--source-ref", "refs/tags/"+tag,
 		"--deny-self-hosted-runners", "--hostname", "github.com")
+	fsutil.ConfigureHiddenCmd(cmd)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("gh attestation verify of %s failed: %s", filepath.Base(path), firstLine(string(out)))
 	}

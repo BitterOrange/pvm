@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"runtime"
 
+	"github.com/huangzheng2016/pvm/internal/fsutil"
 	"github.com/huangzheng2016/pvm/internal/native"
 	"github.com/huangzheng2016/pvm/internal/qemu"
 	"github.com/huangzheng2016/pvm/internal/vm"
@@ -110,7 +111,9 @@ func (s *Server) handleResize(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		disk := qemu.ActiveDisk(vmDir, spec.Disk(s.P))
-		out, err := exec.Command(tc.Img, "info", "--output=json", disk).CombinedOutput()
+		infoCmd := exec.Command(tc.Img, "info", "--output=json", disk)
+		fsutil.ConfigureHiddenCmd(infoCmd)
+		out, err := infoCmd.CombinedOutput()
 		if err != nil {
 			writeErr(w, 500, fmt.Errorf("inspect active disk: %v\n%s", err, out))
 			return
@@ -128,7 +131,9 @@ func (s *Server) handleResize(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if requestedBytes > info.VirtualSize {
-			out, err = exec.Command(tc.Img, "resize", disk, fmt.Sprintf("%dG", req.SizeGB)).CombinedOutput()
+			resizeCmd := exec.Command(tc.Img, "resize", disk, fmt.Sprintf("%dG", req.SizeGB))
+			fsutil.ConfigureHiddenCmd(resizeCmd)
+			out, err = resizeCmd.CombinedOutput()
 			if err != nil {
 				writeErr(w, 500, fmt.Errorf("qemu-img resize: %v\n%s", err, out))
 				return

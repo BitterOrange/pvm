@@ -238,7 +238,7 @@ pvm app stop dev1 --all
 - **剪贴板与多文件/文件夹拖放**：默认关闭，按虚拟机开启。宿主机内容仅在该虚拟机窗口位于前台时传入，密码管理器标记为排除的内容永不发送。
 - **输入法与声音**：宿主机输入法（如微软拼音、表情面板）输入的文字直达应用；声音在宿主机播放，`--audio both` 同时借出麦克风。
 - **Windows 触屏与宿主窗口融合**：`--touch scroll`（Windows 默认；可选 `mouse` 或 `off`）转发原生 XInput 2.2 多点触控，支持 1:1 连续滚屏、双指缩放、水滴文本选择手柄与平板模式自动唤起触摸键盘；右键菜单等悬浮弹窗与宿主窗口 Z 轴层级一致，超出宿主屏幕工作区的可缩放窗口会自动适配大小。
-- **系统通知转发**：`--notifications on` 将客户机桌面通知转发到宿主机系统通知中心，自动加上 `[<vm>]` 前缀（默认 `off`）。
+- **系统通知转发**：`--notifications on` 将客户机桌面通知转发到宿主机系统通知中心，自动加上 `[<vm>]` 前缀（默认 `off`）。点击宿主机通知会触发虚拟机内的默认点击动作，并将对应应用窗口切到前台。
 - **密钥环**：`--keyring host` 用宿主机保存的密码加密虚拟机 login 密钥环，让 Claude Desktop 等应用保持登录（默认 `off`）。
 - **按虚拟机隔离的通行密钥 / WebAuthn**：`--passkeys host` 为虚拟机提供由宿主机加密凭据库驱动的虚拟 USB FIDO2 认证器（`1209:F1D0`），每次创建与登录均需宿主机系统验证（Windows Hello、Touch ID 或确认弹窗），与其他虚拟机及宿主机凭据完全隔离（默认 `off`）。
 - **签名 `.pvmapp` 插件生态**：`firefox`、`gedit` 和 `thunar` 内置于 `pvm`；厂商与第三方应用（`claude-code`、`claude-desktop`、`codex` 等）以签名 `.pvmapp` 插件从订阅源分发（默认启用官方源 `official`，使用 OpenSSH `SSHSIG` ECDSA P-384 + SHA-256 验签）。客户机安装包下载严格经虚拟机出口出网。规范见 [docs/plugin-spec/v1.zh-CN.md](docs/plugin-spec/v1.zh-CN.md)。

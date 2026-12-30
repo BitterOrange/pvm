@@ -10,6 +10,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/huangzheng2016/pvm/internal/fido2"
+	"github.com/huangzheng2016/pvm/internal/fsutil"
 )
 
 const winHelloInteropCS = `
@@ -224,6 +225,7 @@ func hostVerifyPasskey(ctx context.Context, req fido2.VerifyRequest) (bool, erro
 		"-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Sta",
 		"-EncodedCommand", encodeUTF16LEBase64(winPasskeyVerifyPS),
 	)
+	fsutil.ConfigureHiddenCmd(cmd)
 	cmd.Env = append(os.Environ(),
 		"PVM_PK_TITLE="+title,
 		"PVM_PK_MSG="+msg,

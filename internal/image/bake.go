@@ -114,6 +114,7 @@ func (r *sshRunner) runScript(script string, out io.Writer) error {
 	}
 	args = append(args, r.args("sudo", "bash", "-s")...)
 	cmd := exec.CommandContext(r.context(), "ssh", args...)
+	fsutil.ConfigureHiddenCmd(cmd)
 	cmd.Stdin = strings.NewReader(script)
 	cmd.Stdout = out
 	cmd.Stderr = out
@@ -122,6 +123,7 @@ func (r *sshRunner) runScript(script string, out io.Writer) error {
 
 func (r *sshRunner) output(args ...string) (string, error) {
 	cmd := exec.CommandContext(r.context(), "ssh", r.args(args...)...)
+	fsutil.ConfigureHiddenCmd(cmd)
 	b, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(b)), err
 }
@@ -504,6 +506,7 @@ func Bake(o *BakeOptions) (result *GoldenEntry, retErr error) {
 	fmt.Fprintf(logOut, "flattening %s -> %s\n", spec.Disk(o.P), dst)
 	var convErr strings.Builder
 	conv := exec.CommandContext(ctx, o.TC.Img, "convert", "-p", "-O", "qcow2", spec.Disk(o.P), tmp)
+	fsutil.ConfigureHiddenCmd(conv)
 	convOut := io.MultiWriter(logOut, &convErr)
 	if o.Tracker != nil {
 		convOut = io.MultiWriter(newQemuImgProgressWriter(o.Tracker, stepID("flatten")), &convErr)
@@ -650,6 +653,7 @@ func waitSSH(r *sshRunner, timeout time.Duration, consoleLog string, out io.Writ
 			return fmt.Errorf("build vm kernel panicked before ssh came up: %s", line)
 		}
 		cmd := exec.CommandContext(ctx, "ssh", r.args("true")...)
+		fsutil.ConfigureHiddenCmd(cmd)
 		if err := cmd.Run(); err == nil {
 			return nil
 		} else {
