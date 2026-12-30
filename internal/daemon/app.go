@@ -21,7 +21,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/huangzheng2016/pvm/internal/daemon/xinput"
 	"github.com/huangzheng2016/pvm/internal/fsutil"
 	"github.com/huangzheng2016/pvm/internal/hostdpi"
 	"github.com/huangzheng2016/pvm/internal/image"
@@ -502,7 +501,16 @@ func xpraXServer(display, size string, gpu bool) (script, env, opt string) {
 
 // pvmXInputC is preloaded into Xtigervnc to expose a virtual XInput 2.2
 // XIDirectTouch touchscreen; see xinput/pvm_xinput.c.
-var pvmXInputC = xinput.Source
+//
+//go:embed xinput/pvm_xinput.c
+var pvmXInputC string
+
+// pvmMesaScopeC is preloaded into Chromium/Electron apps launched with
+// --gpu gl so Mesa GL overrides do not leak into child processes; see
+// xinput/pvm_mesa_scope.c.
+//
+//go:embed xinput/pvm_mesa_scope.c
+var pvmMesaScopeC string
 
 // appXInputEnd ends pvm_xinput.c on the server script's stdin.
 const appXInputEnd = "# pvm: end of pvm_xinput.c"
@@ -521,7 +529,7 @@ var xpraStartPy string
 // keyring.py up to appKeyringEnd, pvm_xinput.c up to appXInputEnd,
 // pvm_mesa_scope.c up to appMesaScopeEnd, and xpra-start.py.
 func appServerInput(secret, keyringPassword string) string {
-	return secret + "\n" + keyringPassword + "\n" + keyringPy + "\n" + appKeyringEnd + "\n" + xinput.Source + "\n" + appXInputEnd + "\n" + xinput.MesaScopeSource + "\n" + appMesaScopeEnd + "\n" + xpraStartPy
+	return secret + "\n" + keyringPassword + "\n" + keyringPy + "\n" + appKeyringEnd + "\n" + pvmXInputC + "\n" + appXInputEnd + "\n" + pvmMesaScopeC + "\n" + appMesaScopeEnd + "\n" + xpraStartPy
 }
 
 // desktopXpraInput is the stdin of desktopXpraScript: the Xpra secret,

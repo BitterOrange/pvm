@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/huangzheng2016/pvm/internal/daemon/xinput"
 	"github.com/huangzheng2016/pvm/internal/vm"
 )
 
@@ -528,7 +527,7 @@ func TestAppServerInputSplits(t *testing.T) {
 	if err != nil || string(out) != "SECRET|PASSWORD" {
 		t.Fatalf("secrets %q, %v", out, err)
 	}
-	for file, want := range map[string]string{"keyring.py": keyringPy, "pvm-xinput.c": xinput.Source, "pvm-mesa-scope.c": xinput.MesaScopeSource, "xpra-start.py": xpraStartPy} {
+	for file, want := range map[string]string{"keyring.py": keyringPy, "pvm-xinput.c": pvmXInputC, "pvm-mesa-scope.c": pvmMesaScopeC, "xpra-start.py": xpraStartPy} {
 		got, err := os.ReadFile(filepath.Join(d, file))
 		if err != nil || strings.TrimRight(string(got), "\n") != strings.TrimRight(want, "\n") {
 			t.Errorf("%s arrived as %d bytes of %d: %v", file, len(got), len(want), err)
