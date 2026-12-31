@@ -625,7 +625,7 @@ func TestAppLaunchChromiumGPU(t *testing.T) {
 		var env []string
 		lines := strings.Split(string(rawOpts), "\n")
 		for i, l := range lines {
-			if l == "-E" && i+1 < len(lines) && !strings.HasPrefix(lines[i+1], "DISPLAY=") && !strings.HasPrefix(lines[i+1], "XAUTHORITY=") && !strings.HasPrefix(lines[i+1], "MOZ_USE_XINPUT2=") && !strings.HasPrefix(lines[i+1], "LD_PRELOAD=") {
+			if l == "-E" && i+1 < len(lines) && !strings.HasPrefix(lines[i+1], "DISPLAY=") && !strings.HasPrefix(lines[i+1], "XAUTHORITY=") && !strings.HasPrefix(lines[i+1], "MOZ_USE_XINPUT2=") && !strings.HasPrefix(lines[i+1], "LD_PRELOAD=") && !strings.HasPrefix(lines[i+1], "DESKTOP_STARTUP_ID=") {
 				env = append(env, lines[i+1])
 			}
 		}

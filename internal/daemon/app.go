@@ -771,11 +771,13 @@ fi
 ` + snapPlugsFirst("firefox") + `export DISPLAY=` + appDisplay + ` XAUTHORITY=` + appXauthority + `
 ` + dpiMerge + webappProfile(reduced) + webappWindows + `before=$(mktemp)
 webapp_windows > "$before"
+pvm_sid="pvm-host-$$"
+[ -x /usr/lib/pvm/open-notify ] && (/usr/lib/pvm/open-notify new "$pvm_sid" >/dev/null 2>&1 &) || true
 if systemctl --user is-active --quiet ` + webappUnit + `; then
-  firefox --profile "$profile" --new-window ` + url + ` >/dev/null 2>&1
+  DESKTOP_STARTUP_ID="$pvm_sid" firefox --profile "$profile" --new-window ` + url + ` >/dev/null 2>&1
 else
   systemctl --user reset-failed ` + webappUnit + ` >/dev/null 2>&1 || true
-  systemd-run --user --quiet --collect --unit=` + webappUnit + ` ` + appXEnv + ` -- firefox --profile "$profile" --class ` + webappClass + ` --name ` + webappClass + ` ` + url + `
+  systemd-run --user --quiet --collect --unit=` + webappUnit + ` ` + appXEnv + ` -E DESKTOP_STARTUP_ID="$pvm_sid" -- firefox --profile "$profile" --class ` + webappClass + ` --name ` + webappClass + ` ` + url + `
 fi
 win=
 for i in $(seq 1 300); do
@@ -785,6 +787,7 @@ for i in $(seq 1 300); do
 done
 rm -f "$before"
 if [ -z "$win" ]; then
+  [ -x /usr/lib/pvm/open-notify ] && /usr/lib/pvm/open-notify remove "$pvm_sid" >/dev/null 2>&1 || true
   echo "no firefox window appeared:" >&2
   journalctl --user -u ` + webappUnit + ` -n 30 --no-pager >&2 || true
   exit 1
@@ -993,7 +996,11 @@ fi
 shift
 ` + snapPlugsFirst("${prog##*/}") + `systemctl --user reset-failed ` + unit + ` >/dev/null 2>&1 || true
 before=$(DISPLAY=` + appDisplay + ` wmctrl -l 2>/dev/null | awk '{print $1}')
-systemd-run --user --quiet --collect --unit=` + unit + workDirOpt + ` ` + appXEnv + scaleEnv + ` $nocsd $gpuenv -- "$prog" $gpu $motion "$@"` + extraDirArg + `
+pvm_sid="pvm-host-$$"
+[ -x /usr/lib/pvm/open-notify ] && (/usr/lib/pvm/open-notify new "$pvm_sid" >/dev/null 2>&1 &) || true
+sid_env=
+[ -z "$chromium" ] && sid_env="-E DESKTOP_STARTUP_ID=$pvm_sid"
+systemd-run --user --quiet --collect --unit=` + unit + workDirOpt + ` ` + appXEnv + ` $sid_env` + scaleEnv + ` $nocsd $gpuenv -- "$prog" $gpu $motion "$@"` + extraDirArg + `
 ` + pinWait + `# up to 2 s for a new window. An app that ends without one failed; one
 # that hands its window to a running instance, as Thunar does, ends with
 # one, and a unit that ended is gone (--collect) with its exit status.
@@ -1006,6 +1013,7 @@ for i in $(seq 1 30); do
   sleep 0.05
 done
 if [ -z "$win" ] && ! systemctl --user is-active --quiet ` + unit + `; then
+  [ -x /usr/lib/pvm/open-notify ] && /usr/lib/pvm/open-notify remove "$pvm_sid" >/dev/null 2>&1 || true
   echo "app exited right away:" >&2
   journalctl --user -u ` + unit + ` -n 30 --no-pager >&2 || true
   exit 1

@@ -2,6 +2,7 @@ import { backend, errorText, openURL, type DesktopUpgradeInfo, type Settings } f
 import { badge, banner, button, callout, command, dialog, fold, h, loading, mono, part, redraw, select, tag, type Child } from "./dom";
 import { choice, choose, t, type Choice } from "./i18n";
 import { icon } from "./icons";
+import { virtCallout } from "./qemu";
 import { openReleaseDialog, windowsFormatSwitchNotice } from "./release";
 import { powerScheduling } from "./shell";
 import { act, busy, data, nav, toast, touched } from "./store";
@@ -362,6 +363,7 @@ function about(): Child[] {
   return [
     h("h2", { class: "h2" }, t.settings.about),
     mismatch && callout("warn", "alert", ...t.settings.versions(st.app_version, st.daemon_version, mono("pvm upgrade"))),
+    virtCallout(st),
     st.tcg_fallback > 0 && callout("warn", "alert", t.settings.fallback(st.tcg_fallback)),
     h(
       "div",
@@ -446,7 +448,7 @@ export function render(): HTMLElement {
   part(updatesBox, st && [st.app_version, st.platform, s?.update_check, upgrade, upgradeError, busy.has("settings:upgrade"), busy.has("settings")], () => (st ? updates() : []));
   part(
     aboutBox,
-    st && [st.app_version, st.daemon_version, st.accel, st.tcg_fallback, st.data_dir, st.qemu.default, data.upgrade],
+    st && [st.app_version, st.daemon_version, st.accel, st.virt_issue, st.platform, st.tcg_fallback, st.data_dir, st.qemu.default, data.upgrade, busy.has("qemu")],
     () => (st ? about() : []),
   );
   if (pendingScrollUpdates) {

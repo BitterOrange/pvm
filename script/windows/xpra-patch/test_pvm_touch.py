@@ -655,5 +655,278 @@ class CornerNcHitTestTests(unittest.TestCase):
         self.assertEqual(fn(pvm_touch.HTCLIENT, 900, 600, ext, cli, dpi_scale=1.5, is_touch_context=True), pvm_touch.HTCLIENT)
 
 
+class CursorClassificationTests(unittest.TestCase):
+    @staticmethod
+    def _cd(name=None, w=24, h=24, xhot=2, yhot=2, pixels=b"\x01", serial=10):
+        base = ("png", 0, 0, w, h, xhot, yhot, serial, pixels)
+        if name is None:
+            return base
+        return base + (name,)
+
+    def test_extract_cursor_name(self):
+        fn = pvm_touch.extract_cursor_name
+        self.assertEqual(fn(self._cd("Left_Ptr")), "left_ptr")
+        self.assertEqual(fn(self._cd(b"  Progress \n")), "progress")
+        self.assertEqual(fn(self._cd(bytearray(b"XTerm"))), "xterm")
+        self.assertEqual(fn(self._cd(None)), "")
+        self.assertEqual(fn(()), "")
+        self.assertEqual(fn(None), "")
+        self.assertEqual(fn(self._cd(12345)), "")
+
+    def test_is_explicit_progress_cursor(self):
+        fn = pvm_touch.is_explicit_progress_cursor
+        self.assertTrue(fn(self._cd("progress")))
+        self.assertTrue(fn(self._cd(b"left_ptr_watch")))
+        self.assertTrue(fn(self._cd(" Progress ")))
+        self.assertFalse(fn(self._cd("left_ptr")))
+        self.assertFalse(fn(self._cd("wait")))
+        self.assertFalse(fn(self._cd(None)))
+        self.assertFalse(fn(None))
+
+    def test_is_busy_replaceable_named_cursors(self):
+        fn = pvm_touch.is_busy_replaceable_cursor
+        self.assertTrue(fn(None))
+        self.assertTrue(fn(()))
+        for name in ("default", "left_ptr", "arrow", "top_left_arrow", "progress", "left_ptr_watch"):
+            self.assertTrue(fn(self._cd(name)), msg=name)
+        for name in (
+            "hand2",
+            "hand1",
+            "pointer",
+            "pointing_hand",
+            "xterm",
+            "text",
+            "ibeam",
+            "grab",
+            "grabbing",
+            "wait",
+            "watch",
+            "crosshair",
+            "sb_h_double_arrow",
+            "sb_v_double_arrow",
+            "nwse-resize",
+            "col-resize",
+        ):
+            self.assertFalse(fn(self._cd(name)), msg=name)
+
+    def test_is_busy_replaceable_unnamed_default_match_and_mismatch(self):
+        fn = pvm_touch.is_busy_replaceable_cursor
+        default_cd = self._cd("", w=24, h=24, xhot=12, yhot=12, pixels=b"arrow_px", serial=42)
+        # Matching pixels (index 8 in 10-tuple)
+        self.assertTrue(fn(self._cd("", w=24, h=24, xhot=12, yhot=12, pixels=b"arrow_px", serial=99), default_cd))
+        # Matching serial (index 7 in 10-tuple)
+        self.assertTrue(fn(self._cd("", w=24, h=24, xhot=12, yhot=12, pixels=b"other_px", serial=42), default_cd))
+        # Server 9-tuple default_cursor_data: [6]=serial, [7]=pixels, [8]=name
+        server_default_cd = (0, 0, 24, 24, 12, 12, 42, b"srv_arrow_px", "")
+        self.assertTrue(fn(self._cd("", w=24, h=24, xhot=12, yhot=12, pixels=b"srv_arrow_px", serial=99), server_default_cd))
+        self.assertTrue(fn(self._cd("", w=24, h=24, xhot=12, yhot=12, pixels=b"other_px", serial=42), server_default_cd))
+        # Legacy _process_cursor 12-tuple default_cursor_data: [7]=serial, [8]=pixels
+        legacy_default_cd = ("raw", 0, 0, 24, 24, 12, 12, 77, b"legacy_px", "", 24, (-1, -1))
+        self.assertTrue(fn(self._cd("", w=24, h=24, xhot=12, yhot=12, pixels=b"legacy_px", serial=99), legacy_default_cd))
+        self.assertTrue(fn(self._cd("", w=24, h=24, xhot=12, yhot=12, pixels=b"other_px", serial=77), legacy_default_cd))
+        # Mismatch falls through to hotspot heuristic: arrow hotspot returns True, centered/other returns False
+        self.assertTrue(fn(self._cd("", w=48, h=48, xhot=4, yhot=4, pixels=b"claude_arrow", serial=99), server_default_cd))
+        self.assertFalse(fn(self._cd("", w=24, h=24, xhot=12, yhot=12, pixels=b"custom_px", serial=99), server_default_cd))
+
+    def test_is_busy_replaceable_unnamed_hotspot_heuristic(self):
+        fn = pvm_touch.is_busy_replaceable_cursor
+        # Top-left arrow hotspot
+        self.assertTrue(fn(self._cd("", w=24, h=24, xhot=0, yhot=0)))
+        self.assertTrue(fn(self._cd("", w=24, h=24, xhot=4, yhot=4)))
+        # 48x48 Adwaita unnamed arrow (150% DPI) and link hand
+        self.assertTrue(fn(self._cd("", w=48, h=48, xhot=14, yhot=8)))
+        self.assertFalse(fn(self._cd("", w=48, h=48, xhot=20, yhot=6)))
+        # X11 initial root default cursor (serial=1, 16x16, center hotspot 7,7)
+        self.assertTrue(fn(self._cd("", w=16, h=16, xhot=7, yhot=7, serial=1)))
+        self.assertFalse(fn(self._cd("", w=16, h=16, xhot=7, yhot=7, serial=5)))
+        # Centered hotspot (crosshair/ibeam/wait) and 24x24 hand hotspot
+        self.assertFalse(fn(self._cd("", w=24, h=24, xhot=12, yhot=12)))
+        self.assertFalse(fn(self._cd("", w=24, h=24, xhot=10, yhot=4)))
+        # Invalid zero dimensions
+        self.assertFalse(fn(self._cd("", w=0, h=24, xhot=0, yhot=0)))
+        # Too short to inspect hotspot -> fallback True
+        self.assertTrue(fn(("png", 0, 0)))
+
+
+class AniCursorAndEnvTests(unittest.TestCase):
+    def test_normalize_cursor_frame_identity_pad_and_downscale(self):
+        norm = pvm_touch.normalize_cursor_frame
+        px2x2 = bytes([
+            255, 0, 0, 255,  0, 255, 0, 255,
+            0, 0, 255, 255,  0, 0, 0, 0,
+        ])
+        out, w, h, xh, yh = norm(px2x2, 2, 2, 1, 0, 2, 2)
+        self.assertEqual((out, w, h, xh, yh), (px2x2, 2, 2, 1, 0))
+
+        # Pad smaller frame at (0, 0) preserving hotspot
+        out_p, wp, hp, xhp, yhp = norm(px2x2, 2, 2, 1, 0, 4, 4)
+        self.assertEqual((wp, hp, xhp, yhp), (4, 4, 1, 0))
+        self.assertEqual(len(out_p), 4 * 4 * 4)
+        self.assertEqual(list(out_p[0:4]), [255, 0, 0, 255])
+        self.assertEqual(list(out_p[8:12]), [0, 0, 0, 0])
+
+        # Downscale 72x72 hot=(9,3) -> 64x64 hot=(8,3)
+        solid = bytes([10, 20, 30, 255]) * (72 * 72)
+        out_d, wd, hd, xhd, yhd = norm(solid, 72, 72, 9, 3, 64, 64)
+        self.assertEqual((wd, hd, xhd, yhd), (64, 64, 8, 3))
+        self.assertEqual(len(out_d), 64 * 64 * 4)
+        self.assertEqual(list(out_d[0:4]), [10, 20, 30, 255])
+
+    def test_build_cur_bytes_bottom_up_bgra_and_positive_double_height(self):
+        import struct
+
+        # 2x2: row0 = [red opaque, transparent], row1 = [blue opaque, green semi]
+        rgba = bytes([
+            255, 0, 0, 255,   0, 0, 0, 0,
+            0, 0, 255, 255,   0, 255, 0, 128,
+        ])
+        cur = pvm_touch.build_cur_bytes(rgba, 2, 2, 1, 0)
+        reserved, ctype, count = struct.unpack_from("<HHH", cur, 0)
+        self.assertEqual((reserved, ctype, count), (0, 2, 1))
+        bw, bh, _cc, _res, hx, hy, dib_sz, offset = struct.unpack_from("<BBBBHHII", cur, 6)
+        self.assertEqual((bw, bh, hx, hy, offset), (2, 2, 1, 0, 22))
+        bi_size, bi_w, bi_h, planes, bpp, comp, img_sz = struct.unpack_from("<IiiHHII", cur, 22)
+        self.assertEqual((bi_size, bi_w, bi_h, planes, bpp, comp), (40, 2, 4, 1, 32, 0))
+        self.assertEqual(dib_sz, 40 + img_sz)
+        # First XOR row must be source row1 (bottom-up): blue opaque then green semi in BGRA
+        xor_off = 22 + 40
+        self.assertEqual(list(cur[xor_off : xor_off + 8]), [255, 0, 0, 255, 0, 255, 0, 128])
+        # Second XOR row must be source row0: red opaque then transparent
+        self.assertEqual(list(cur[xor_off + 8 : xor_off + 16]), [0, 0, 255, 255, 0, 0, 0, 0])
+        # AND mask (stride 4 bytes/row): bottom row has both opaque (0x00), top row has col1 transparent (0x40)
+        and_off = xor_off + 16
+        self.assertEqual(cur[and_off], 0x00)
+        self.assertEqual(cur[and_off + 4], 0x40)
+
+    def test_build_ani_bytes_riff_acon_and_rate_jiffies(self):
+        import struct
+
+        frame = bytes([10, 20, 30, 255]) * 4
+        ani = pvm_touch.build_ani_bytes([frame, frame], 2, 2, 0, 0, [16, 50])
+        self.assertEqual(ani[0:4], b"RIFF")
+        riff_sz = struct.unpack_from("<I", ani, 4)[0]
+        self.assertEqual(riff_sz + 8, len(ani))
+        self.assertEqual(ani[8:12], b"ACON")
+        self.assertEqual(ani[12:16], b"anih")
+        anih = struct.unpack_from("<9I", ani, 20)
+        self.assertEqual(anih[0], 36)
+        self.assertEqual(anih[1], 2)
+        self.assertEqual(anih[2], 2)
+        self.assertEqual(anih[8], 1)  # AF_ICON
+        self.assertEqual(ani[56:60], b"rate")
+        jiffies = struct.unpack_from("<2I", ani, 64)
+        self.assertEqual(jiffies, (1, 3))
+        self.assertEqual(ani[72:76], b"LIST")
+        self.assertEqual(ani[80:84], b"fram")
+        self.assertEqual(ani[84:88], b"icon")
+
+    def test_build_env_block_and_titlebar_hit_tests(self):
+        block = pvm_touch.build_env_block({"A": "1", "DROP": "x"}, {"DROP": None, "PVM_CURSOR_FEEDBACK": "99,ev"})
+        self.assertTrue(block.endswith("\x00\x00"))
+        entries = [e for e in block.split("\x00") if e]
+        self.assertIn("A=1", entries)
+        self.assertIn("PVM_CURSOR_FEEDBACK=99,ev", entries)
+        self.assertFalse(any(e.startswith("DROP=") for e in entries))
+
+        for ht in (pvm_touch.HTCAPTION, pvm_touch.HTSYSMENU, pvm_touch.HTMENU, pvm_touch.HTMINBUTTON, pvm_touch.HTMAXBUTTON, pvm_touch.HTCLOSE):
+            self.assertIn(ht, pvm_touch._TITLEBAR_HT)
+        for ht in range(10, 18):
+            self.assertNotIn(ht, pvm_touch._TITLEBAR_HT)
+
+    def test_progress_cursor_packet_rebuilds_on_pixel_change_same_size(self):
+        import sys
+        import zlib
+
+        if sys.platform != "win32":
+            self.skipTest("win32-only CreateIconFromResourceEx path")
+        pvm_touch._destroy_xfce_progress_cursor()
+        try:
+            frame_a = bytes([255, 0, 0, 255]) * (16 * 16)
+            frame_b = bytes([0, 0, 255, 255]) * (16 * 16)
+            pvm_touch._on_progress_cursor_packet(None, ("pvm-progress-cursor", 16, 16, 1, 1, [16], zlib.compress(frame_a)))
+            key_a = pvm_touch._xfce_progress_cursor_key
+            cur_a = pvm_touch._xfce_progress_cursor
+            self.assertTrue(cur_a)
+            # Same payload should keep the exact same handle.
+            pvm_touch._on_progress_cursor_packet(None, ("pvm-progress-cursor", 16, 16, 1, 1, [16], zlib.compress(frame_a)))
+            self.assertEqual(pvm_touch._xfce_progress_cursor, cur_a)
+            # Different pixels with identical dimensions/delays must produce a new cache key.
+            pvm_touch._on_progress_cursor_packet(None, ("pvm-progress-cursor", 16, 16, 1, 1, [16], zlib.compress(frame_b)))
+            self.assertNotEqual(pvm_touch._xfce_progress_cursor_key, key_a)
+            self.assertTrue(pvm_touch._xfce_progress_cursor)
+        finally:
+            pvm_touch._destroy_xfce_progress_cursor()
+
+    def test_compute_pass_input_exstyle_ulw_rgba_vs_opaque(self):
+        fn = pvm_touch.compute_pass_input_exstyle
+        layered = pvm_touch.WS_EX_LAYERED
+        trans = pvm_touch.WS_EX_TRANSPARENT
+        noact = pvm_touch.WS_EX_NOACTIVATE
+
+        # RGBA / UpdateLayeredWindow popup (has-alpha=True): must never request LWA_ALPHA
+        new_ex, need_lwa, applied = fn(0, True, True, False, False)
+        self.assertEqual(new_ex, layered | trans | noact)
+        self.assertFalse(need_lwa)
+        self.assertTrue(applied)
+
+        # Clearing pass-input on a ULW window clears WS_EX_TRANSPARENT but keeps WS_EX_LAYERED
+        cleared_ex, need_lwa2, applied2 = fn(new_ex, False, True, False, True)
+        self.assertEqual(cleared_ex, layered | noact)
+        self.assertFalse(need_lwa2)
+        self.assertFalse(applied2)
+
+        # Opaque window without prior WS_EX_LAYERED: requests LWA_ALPHA, then removes WS_EX_LAYERED on clear
+        op_ex, op_lwa, op_applied = fn(0, True, False, False, False)
+        self.assertEqual(op_ex, layered | trans | noact)
+        self.assertTrue(op_lwa)
+        self.assertTrue(op_applied)
+
+        op_cleared, op_lwa2, op_applied2 = fn(op_ex, False, False, False, True)
+        self.assertEqual(op_cleared, noact)
+        self.assertFalse(op_lwa2)
+        self.assertFalse(op_applied2)
+
+        # Clearing when never applied is a no-op
+        noop_ex, noop_lwa, noop_applied = fn(layered, False, False, True, False)
+        self.assertEqual((noop_ex, noop_lwa, noop_applied), (layered, False, False))
+
+    def test_client_busy_hooks_on_subsystem_get_caps_and_handlers(self):
+        import sys
+
+        if sys.platform != "win32":
+            self.skipTest("win32-only client busy hook registration")
+
+        class FakePointerClient:
+            def __init__(self):
+                self.handlers = []
+
+            def get_caps(self):
+                return {"pointer": True}
+
+            def init_authenticated_packet_handlers(self):
+                pass
+
+            def add_packet_handler(self, pkt_type, cb, main_thread=False):
+                self.handlers.append((pkt_type, cb, main_thread))
+
+            def cleanup(self):
+                pass
+
+        self.assertTrue(pvm_touch._install_client_busy_hooks(FakePointerClient))
+        # Idempotent
+        self.assertFalse(pvm_touch._install_client_busy_hooks(FakePointerClient))
+
+        inst = FakePointerClient()
+        caps = inst.get_caps()
+        self.assertIs(caps.get("pvm.busy"), True)
+        self.assertIs(caps.get("pointer"), True)
+
+        inst.init_authenticated_packet_handlers()
+        inst.init_authenticated_packet_handlers()
+        pkt_types = [h[0] for h in inst.handlers]
+        self.assertEqual(pkt_types, ["pvm-busy", "pvm-progress-cursor"])
+        self.assertTrue(all(h[2] is True for h in inst.handlers))
+
+
 if __name__ == "__main__":
     unittest.main()

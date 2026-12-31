@@ -10,9 +10,16 @@
 # an input method.
 import marshal
 import os
+import sys
 
 with open(os.path.join(os.path.dirname(__file__), "keyboard_helper.pyc"), "rb") as _f:
     exec(marshal.loads(_f.read()[16:]), globals())
+
+if sys.platform == "win32":
+    try:
+        import xpra.client.gui.pvm_touch  # noqa: F401
+    except Exception:
+        pass
 
 _send_key_action = KeyboardHelper.send_key_action  # noqa: F821
 

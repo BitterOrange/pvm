@@ -33,6 +33,9 @@ func hostSystem(p *paths.Paths) system {
 			}
 			return openFolder(filepath.Dir(path))
 		},
+		openWindowsFeatures: func() error {
+			return errors.New("Windows Features is only available on Windows")
+		},
 	}
 }
 

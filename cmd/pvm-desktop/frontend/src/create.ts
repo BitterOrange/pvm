@@ -13,6 +13,7 @@ import { icon, type IconName } from "./icons";
 import * as jobs from "./jobs";
 import { glyph, originName } from "./plugins";
 import { stepTree, type Tree } from "./progress";
+import { virtCallout } from "./qemu";
 import { cpuControl, sizeControl } from "./resources";
 import { act, actStart, busy, createForm, data, nav, onChange, refresh, toast } from "./store";
 import * as tasks from "./tasks";
@@ -470,7 +471,10 @@ function qemuStep(): StepView {
           ),
         ),
       );
-      part(note, [perfVM(), s?.platform, qemuPick], () => [!perfVM() && callout("info", "note", s?.platform === "windows" ? w.notPerfVM : w.noAccel)]);
+      const showVirt = s !== null && (s.virt_issue !== "" || s.accel === "tcg");
+      part(note, [showVirt, s?.virt_issue, s?.accel, perfVM(), s?.platform, qemuPick, busy.has("qemu")], () => [
+        showVirt ? virtCallout(s!) : !perfVM() && callout("info", "note", s?.platform === "windows" ? w.notPerfVM : w.noAccel),
+      ]);
       const missing = pinned.filter((p) => !p.installed && p.withdrawn === "");
       const o = s?.qemu.official;
       const get = qemuGet;

@@ -255,6 +255,11 @@ func (a *App) OpenTerminal(name string) error {
 	return a.vmTerminal("ssh", name)
 }
 
+// OpenWindowsFeatures opens Windows' "Turn Windows features on or off" dialog.
+func (a *App) OpenWindowsFeatures() error {
+	return a.sys.openWindowsFeatures()
+}
+
 // vmTerminal opens `pvm ssh` in the VM's home directory. pvm ssh enters
 // the guest folder of a workspace holding its working directory, and the
 // child would inherit the app's own; the host home directory cannot be

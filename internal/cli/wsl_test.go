@@ -2,10 +2,12 @@ package cli
 
 import (
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/huangzheng2016/pvm/internal/paths"
 	"github.com/huangzheng2016/pvm/internal/qemu"
 )
 
@@ -160,5 +162,53 @@ func TestWSLEnvPassesWindowsHome(t *testing.T) {
 	}
 	if got := wslEnv([]string{"Path=x"}); !slices.Equal(got, []string{"Path=x"}) {
 		t.Fatalf("without a profile: %q", got)
+	}
+}
+
+func TestWindowsVirtHint(t *testing.T) {
+	required := []string{"HypervisorPlatform", "nestedVirtualization=true", "wsl --shutdown", "/dev/kvm", "PVM_BACKEND=wsl"}
+	for _, issue := range []string{
+		qemu.VirtBIOSAndWHPX,
+		qemu.VirtBIOSDisabled,
+		qemu.VirtWHPXDisabled,
+		qemu.VirtWHPXNotRunning,
+	} {
+		hint := windowsVirtHint(issue)
+		for _, want := range required {
+			if !strings.Contains(hint, want) {
+				t.Errorf("windowsVirtHint(%q) missing %q: %s", issue, want, hint)
+			}
+		}
+	}
+	if !strings.Contains(windowsVirtHint(qemu.VirtBIOSAndWHPX), "BIOS/UEFI") {
+		t.Errorf("VirtBIOSAndWHPX hint should mention BIOS/UEFI")
+	}
+	if !strings.Contains(windowsVirtHint(qemu.VirtBIOSDisabled), "BIOS/UEFI") {
+		t.Errorf("VirtBIOSDisabled hint should mention BIOS/UEFI")
+	}
+	if !strings.Contains(windowsVirtHint(qemu.VirtWHPXNotRunning), "hypervisorlaunchtype") {
+		t.Errorf("VirtWHPXNotRunning hint should mention hypervisorlaunchtype")
+	}
+}
+
+func TestWindowsDoctorChecksIncludesVirt(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("windowsDoctorChecks runs only on Windows")
+	}
+	checks := windowsDoctorChecks(paths.New(t.TempDir()))
+	var found bool
+	for _, c := range checks {
+		if c.Name == "windows_virt" {
+			found = true
+			if c.Status != "ok" && c.Status != "warn" {
+				t.Errorf("windows_virt unexpected status %q", c.Status)
+			}
+			if c.Detail == "" {
+				t.Errorf("windows_virt has empty detail")
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("windowsDoctorChecks did not include windows_virt: %+v", checks)
 	}
 }

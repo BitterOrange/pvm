@@ -283,6 +283,33 @@ export const zh: Messages = {
     withdrawn: (reason) => "已被本 pvm 版本撤回：" + reason,
     label: "QEMU",
     none: "尚未设置",
+    virt: {
+      bios_and_whpx: {
+        title: "硬件加速未开启",
+        text: "需要同时启用 BIOS/UEFI 中的 CPU 虚拟化（Intel VT-x / AMD-V）和 Windows 虚拟机监控程序平台。目前仍可使用软件模拟（TCG）运行虚拟机，但速度会慢很多。",
+        step1: "1. 重启电脑进入 BIOS/UEFI，开启 CPU 虚拟化（Intel VT-x / AMD-V / SVM）。",
+        step2: "2. 点击下方按钮，或在管理员 PowerShell 中运行以下命令以启用 Windows 虚拟机监控程序平台，然后重启 Windows：",
+      },
+      bios_disabled: {
+        title: "BIOS/UEFI 中未开启 CPU 虚拟化",
+        text: "Windows 虚拟机监控程序平台已安装，但 BIOS/UEFI 中的 CPU 虚拟化（Intel VT-x / AMD-V / SVM）处于关闭状态。请重启电脑进入 BIOS/UEFI 开启虚拟化。在此之前仍可使用软件模拟（TCG）运行虚拟机。",
+      },
+      whpx_disabled: {
+        title: "未启用 Windows 虚拟机监控程序平台",
+        text: "CPU 虚拟化已开启，但 Windows 虚拟机监控程序平台尚未启用。请点击下方按钮，或在管理员 PowerShell 中运行以下命令，然后重启 Windows：",
+      },
+      whpx_not_running: {
+        title: "Windows 虚拟机监控程序平台未激活",
+        text: "Windows 虚拟机监控程序平台已安装但尚未激活。如果刚刚启用，请重启 Windows；或在管理员终端中运行以下命令后重启：",
+      },
+      kvm_unavailable: {
+        title: "硬件加速（KVM）不可用",
+        text: "此 Linux 宿主机上的 /dev/kvm 不可用或没有访问权限。请检查 BIOS 虚拟化设置，并确认当前用户已加入 kvm 用户组。",
+      },
+      openFeatures: "打开 Windows 功能",
+      openFeaturesFailed: "无法打开 Windows 功能",
+      checkAgain: "重新检测",
+    },
   },
 
   vms: {

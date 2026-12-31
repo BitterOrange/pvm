@@ -123,11 +123,12 @@ type fixture struct {
 	daemon *fakeDaemon
 	runner *fakeRunner
 
-	mu        sync.Mutex
-	events    []any
-	terminals []string
-	folders   []string
-	atLogin   *bool
+	mu          sync.Mutex
+	events      []any
+	terminals   []string
+	folders     []string
+	atLogin     *bool
+	winFeatures int
 }
 
 const (
@@ -178,8 +179,9 @@ func newFixture(t *testing.T) *fixture {
 		openFolder:    func(path string) error { f.folders = append(f.folders, path); return nil },
 		appAtLogin:    func() (bool, error) { return f.atLogin != nil && *f.atLogin, nil },
 		setAppAtLogin: func(on bool) error { f.atLogin = &on; return nil },
-		daemonAtLogin: func() (bool, error) { return true, nil },
-		daemonTaskOld: func() bool { return false },
+		daemonAtLogin:       func() (bool, error) { return true, nil },
+		daemonTaskOld:       func() bool { return false },
+		openWindowsFeatures: func() error { f.winFeatures++; return nil },
 	}
 	return f
 }
@@ -251,6 +253,53 @@ func TestState(t *testing.T) {
 	}
 	if st.DaemonHealthy || !st.DaemonStopped || st.DaemonVersion != "" {
 		t.Fatalf("stopped state = %+v", st)
+	}
+}
+
+func TestOpenWindowsFeaturesAndVirtIssue(t *testing.T) {
+	f := newFixture(t)
+	if err := f.app.OpenWindowsFeatures(); err != nil {
+		t.Fatalf("native OpenWindowsFeatures: %v", err)
+	}
+	if f.winFeatures != 1 {
+		t.Fatalf("winFeatures = %d, want 1", f.winFeatures)
+	}
+
+	// Also works under WSL backend (no a.native() gate).
+	f.app.backendMu.Lock()
+	f.app.backendName = ""
+	f.app.backendMu.Unlock()
+	f.app.backend = func() (string, error) { return "wsl", nil }
+	if err := f.app.OpenWindowsFeatures(); err != nil {
+		t.Fatalf("wsl OpenWindowsFeatures: %v", err)
+	}
+	if f.winFeatures != 2 {
+		t.Fatalf("winFeatures = %d, want 2", f.winFeatures)
+	}
+
+	// Verify virt_issue field is exposed on State JSON and matches HostVirtIssue.
+	f.app.backendMu.Lock()
+	f.app.backendName = ""
+	f.app.backendMu.Unlock()
+	f.app.backend = func() (string, error) { return "native", nil }
+	f.daemon.set("/v1/status", `{"version":"1.2.3","accel":"tcg","tcg_fallback":0}`)
+	st, err := f.app.State()
+	if err != nil {
+		t.Fatalf("State: %v", err)
+	}
+	raw, err := json.Marshal(st)
+	if err != nil {
+		t.Fatalf("marshal State: %v", err)
+	}
+	if !strings.Contains(string(raw), `"virt_issue":`) {
+		t.Fatalf("State JSON missing virt_issue: %s", raw)
+	}
+	want := qemu.HostVirtIssue(runtime.GOOS)
+	if runtime.GOOS == "windows" && want == "" {
+		want = qemu.VirtWHPXNotRunning
+	}
+	if st.VirtIssue != want {
+		t.Fatalf("VirtIssue = %q, want %q", st.VirtIssue, want)
 	}
 }
 
@@ -1327,7 +1376,7 @@ var boundMethods = []string{
 	"AddAppSource", "AddExit", "AddMount", "AddShortcut", "AddWarpExit", "AppIcons", "AppPlugins", "AppSettings", "AppSources", "ApplyDesktopUpgrade", "AuditVM", "BakeImage", "CancelCreateVM", "Catalog", "CheckForUpgrade", "CheckQEMUAgain", "CheckVM",
 	"CleanQEMU", "ClearDefaultVM", "ClearLegacyRouteRules", "CloneWorkspace", "ConfigureApps", "CreateDefaults", "CreateExitInvite", "CreateJobs", "CreateRouteGroup", "CreateTemplate", "CreateVM", "CreateWorkspace", "DefaultExit", "DeleteVM", "DeployExit", "DesktopUpgrade", "DisableVirgl", "Disk", "Doctor", "DownloadDesktopUpgrade", "EnableVirgl",
 	"EndLaunchCard", "ExitGroups", "Exits", "ExplainRoute", "ExportClientConfig", "ExportDiag", "FetchImage", "ImageRecords", "Images", "ImportMihomoExit", "ImportMihomoSubscription", "InspectWorkspaceFolder", "InstallAppPlugin", "InstallAppPluginVia", "InstallApps", "InstallQEMU", "InstallQEMUBuild",
-	"InstallQEMUFromFile", "InstallQEMUVia", "InstalledApps", "LaunchCard", "MapPort", "MihomoNodeHealth", "MihomoNodes", "Mounts", "OpenDataFolder", "OpenFiles", "OpenTerminal", "OpenWorkspaceFiles", "OpenWorkspaceFilesAt",
+	"InstallQEMUFromFile", "InstallQEMUVia", "InstalledApps", "LaunchCard", "MapPort", "MihomoNodeHealth", "MihomoNodes", "Mounts", "OpenDataFolder", "OpenFiles", "OpenTerminal", "OpenWindowsFeatures", "OpenWorkspaceFiles", "OpenWorkspaceFilesAt",
 	"OpenWorkspaceFolder", "OpenWorkspaceTerminal", "OpenWorkspaceTerminalApp", "OpenWorkspaceTerminalAt", "PendingWorkspace", "PickFolder", "PickMihomoFile", "PickPluginPackage", "PickQEMUArchive", "PickSaveFile", "Ports", "PruneImages",
 	"QEMUBuilds", "QEMULeftovers", "QEMUPinned", "ReadMihomoNodes", "ReleaseNotes", "RemoveAppPlugin", "RemoveAppSource", "RemoveExit", "RemoveExitGroup", "RemoveImage", "RemoveMount", "RemoveQEMU", "RemoveRouteGroup", "RemoveShortcut", "RemoveSnapshot", "RemoveWorkspace", "ResizeVM", "RestartVM", "ResumeCreateVM", "RevealDesktopUpgrade", "RouteGroups", "RouteRules",
 	"RunApp", "RunCatalogApp", "RunWorkspaceApp", "RunWorkspaceAppAt", "RunWorkspaceCatalogApp", "SaveRouteGroup", "SaveSnapshot", "SelectDesktopInstaller", "SetAppAtLogin", "SetDaemonAtLogin",
@@ -1338,7 +1387,7 @@ var boundMethods = []string{
 
 // qemuMethods set up native QEMU, which is how the WSL page moves the app
 // to the native backend, so they work under every backend.
-var qemuMethods = []string{"CheckQEMUAgain", "CleanQEMU", "InstallQEMU", "InstallQEMUBuild", "InstallQEMUFromFile", "InstallQEMUVia", "PickQEMUArchive", "QEMUBuilds",
+var qemuMethods = []string{"CheckQEMUAgain", "CleanQEMU", "InstallQEMU", "InstallQEMUBuild", "InstallQEMUFromFile", "InstallQEMUVia", "OpenWindowsFeatures", "PickQEMUArchive", "QEMUBuilds",
 	"QEMULeftovers", "QEMUPinned", "RemoveQEMU", "UseOfficialQEMU", "UseQEMU"}
 
 func TestBoundMethods(t *testing.T) {

@@ -24,9 +24,23 @@ func shouldWarnTCG(accel qemu.Accel, forced string) bool {
 	return accel == qemu.AccelTCG && forced != "tcg"
 }
 
+func windowsVirtHint(issue string) string {
+	const wslTail = "; for WSL2 set nestedVirtualization=true in %UserProfile%\\.wslconfig, run `wsl --shutdown`, verify /dev/kvm, and use PVM_BACKEND=wsl"
+	switch issue {
+	case qemu.VirtBIOSAndWHPX:
+		return "warning: using TCG software emulation; CPU virtualization (VT-x/AMD-V) appears disabled in BIOS/UEFI and Windows Hypervisor Platform is not installed; enable virtualization in BIOS/UEFI, run `Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All` in elevated PowerShell, and reboot" + wslTail
+	case qemu.VirtBIOSDisabled:
+		return "warning: using TCG software emulation; CPU virtualization (VT-x/AMD-V) appears disabled in BIOS/UEFI; enable virtualization in BIOS/UEFI and reboot (if WHPX is not yet active, also run `Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All` in elevated PowerShell)" + wslTail
+	case qemu.VirtWHPXNotRunning:
+		return "warning: using TCG software emulation; Windows Hypervisor Platform (HypervisorPlatform) is installed but the hypervisor is not running; ensure virtualization is enabled in BIOS/UEFI, verify `bcdedit /set hypervisorlaunchtype auto`, and reboot" + wslTail
+	default:
+		return "warning: using TCG software emulation; for WHPX run `Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All` in elevated PowerShell and reboot" + wslTail
+	}
+}
+
 func tcgHint(goos, wslDistro string) string {
 	if goos == "windows" {
-		return "warning: using TCG software emulation; for WHPX run `Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All` in elevated PowerShell and reboot; for WSL2 set nestedVirtualization=true in %UserProfile%\\.wslconfig, run `wsl --shutdown`, verify /dev/kvm, and use PVM_BACKEND=wsl"
+		return windowsVirtHint(qemu.HostVirtIssue("windows"))
 	}
 	if goos == "linux" && wslDistro != "" {
 		return "warning: using TCG software emulation in WSL2; add [wsl2] nestedVirtualization=true to %UserProfile%\\.wslconfig, run `wsl --shutdown`, restart WSL, and verify /dev/kvm"

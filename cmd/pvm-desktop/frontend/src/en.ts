@@ -298,6 +298,33 @@ export const en = {
     withdrawn: (reason: string) => "Withdrawn by this pvm release: " + reason,
     label: "QEMU",
     none: "none set up",
+    virt: {
+      bios_and_whpx: {
+        title: "Hardware acceleration is off",
+        text: "Both CPU virtualization (Intel VT-x / AMD-V in BIOS/UEFI) and Windows Hypervisor Platform need to be enabled. VMs can still run using software emulation (TCG), which is much slower.",
+        step1: "1. Restart into BIOS/UEFI and enable CPU virtualization (Intel VT-x / AMD-V / SVM).",
+        step2: "2. Enable Windows Hypervisor Platform using the button below or an Administrator PowerShell window, then restart Windows:",
+      },
+      bios_disabled: {
+        title: "CPU virtualization is disabled in BIOS/UEFI",
+        text: "Windows Hypervisor Platform is installed, but CPU virtualization (Intel VT-x / AMD-V / SVM) is disabled in BIOS/UEFI. Restart your computer, enter BIOS/UEFI setup, enable virtualization, and reboot. VMs can still run using software emulation (TCG) in the meantime.",
+      },
+      whpx_disabled: {
+        title: "Windows Hypervisor Platform is not enabled",
+        text: "CPU virtualization is enabled, but Windows Hypervisor Platform is not turned on yet. Enable it using the button below or run this command in an Administrator PowerShell window, then restart Windows:",
+      },
+      whpx_not_running: {
+        title: "Windows Hypervisor Platform is not active",
+        text: "Windows Hypervisor Platform is installed but not active yet. Restart Windows if you just enabled it, or run this command in an Administrator terminal and restart:",
+      },
+      kvm_unavailable: {
+        title: "Hardware acceleration (KVM) is unavailable",
+        text: "/dev/kvm is unavailable or not accessible on this Linux host. Check BIOS virtualization and ensure your user is in the kvm group.",
+      },
+      openFeatures: "Open Windows Features",
+      openFeaturesFailed: "Could not open Windows Features",
+      checkAgain: "Check again",
+    },
   },
 
   vms: {
