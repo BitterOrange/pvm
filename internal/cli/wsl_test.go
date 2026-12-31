@@ -2,6 +2,7 @@ package cli
 
 import (
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -191,6 +192,9 @@ func TestWindowsVirtHint(t *testing.T) {
 }
 
 func TestWindowsDoctorChecksIncludesVirt(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("windowsDoctorChecks runs only on Windows")
+	}
 	checks := windowsDoctorChecks(paths.New(t.TempDir()))
 	var found bool
 	for _, c := range checks {
