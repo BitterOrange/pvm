@@ -54,6 +54,18 @@ func TestGuestPanic(t *testing.T) {
 	}
 }
 
+func TestRenderProvisionExcludesPVMFromNeedrestart(t *testing.T) {
+	for _, distro := range []string{"ubuntu", "debian"} {
+		script, err := renderProvision(distro, "baker", ProxyConfig{})
+		if err != nil {
+			t.Fatalf("renderProvision(%q): %v", distro, err)
+		}
+		if !strings.Contains(script, "/etc/needrestart/conf.d/50-pvm.conf") || !strings.Contains(script, "$nrconf{override_rc}{qr(^pvm-)} = 0;") {
+			t.Errorf("renderProvision(%q) missing needrestart exclusion for pvm-* units", distro)
+		}
+	}
+}
+
 func TestSSHRunnerKeepalive(t *testing.T) {
 	args := strings.Join((&sshRunner{key: "k", port: 10022, user: "baker"}).args("true"), " ")
 	if !strings.Contains(args, "ServerAliveInterval=") || !strings.Contains(args, "ServerAliveCountMax=") {

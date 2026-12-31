@@ -171,3 +171,22 @@ func TestSSHStreamsStderrAndPreservesAgentFallback(t *testing.T) {
 		})
 	}
 }
+
+func TestVMSSHArgsIncludesKeepalive(t *testing.T) {
+	p := paths.New(t.TempDir())
+	for _, role := range []string{"user", "gateway"} {
+		info := &vmInfoView{}
+		info.Spec.Name = "dev1"
+		info.Spec.User = "baker"
+		info.Spec.IP = "203.0.113.7"
+		info.Spec.Role = role
+		info.Spec.SSHPort = 2222
+		args, _ := vmSSHArgs(p, info)
+		joined := strings.Join(args, " ")
+		for _, want := range []string{"-o ServerAliveInterval=15", "-o ServerAliveCountMax=3"} {
+			if !strings.Contains(joined, want) {
+				t.Errorf("role=%s vmSSHArgs missing %q: %s", role, want, joined)
+			}
+		}
+	}
+}

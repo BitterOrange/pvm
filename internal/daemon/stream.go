@@ -52,6 +52,30 @@ type streamState struct {
 	dialing  map[string]chan struct{}
 }
 
+var (
+	streamKeepaliveInterval = 10 * time.Second
+	streamKeepaliveTimeout  = 10 * time.Second
+)
+
+func streamKeepalive(sess *stream.Session) {
+	ticker := time.NewTicker(streamKeepaliveInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-sess.Done():
+			return
+		case <-ticker.C:
+			ctx, cancel := context.WithTimeout(context.Background(), streamKeepaliveTimeout)
+			_, err := sess.Ping(ctx)
+			cancel()
+			if err != nil {
+				sess.Close()
+				return
+			}
+		}
+	}
+}
+
 func (s *Server) streamSession(ctx context.Context, name string) (*stream.Session, error) {
 	st := &s.streamState
 	for {
@@ -85,6 +109,7 @@ func (s *Server) streamSession(ctx context.Context, name string) (*stream.Sessio
 			st.sessions = make(map[string]*stream.Session)
 		}
 		st.sessions[name] = sess
+		go streamKeepalive(sess)
 	}
 	st.mu.Unlock()
 	return sess, err

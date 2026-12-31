@@ -31,19 +31,24 @@ type card struct {
 var _ desktop.CardWindow = (*card)(nil)
 
 var (
-	user32                 = syswin.NewLazySystemDLL("user32.dll")
-	shcore                 = syswin.NewLazySystemDLL("shcore.dll")
-	procGetWindowPlacement = user32.NewProc("GetWindowPlacement")
-	procSetWindowPlacement = user32.NewProc("SetWindowPlacement")
-	procSetWindowPos       = user32.NewProc("SetWindowPos")
-	procShowWindow         = user32.NewProc("ShowWindow")
-	procMonitorFromPoint   = user32.NewProc("MonitorFromPoint")
-	procGetMonitorInfo     = user32.NewProc("GetMonitorInfoW")
-	procGetCursorPos       = user32.NewProc("GetCursorPos")
-	procSetForeground      = user32.NewProc("SetForegroundWindow")
-	procGetForeground      = user32.NewProc("GetForegroundWindow")
-	procGetDpiForMonitor   = shcore.NewProc("GetDpiForMonitor")
+	user32                           = syswin.NewLazySystemDLL("user32.dll")
+	shcore                           = syswin.NewLazySystemDLL("shcore.dll")
+	dwmapi                           = syswin.NewLazySystemDLL("dwmapi.dll")
+	procGetWindowPlacement           = user32.NewProc("GetWindowPlacement")
+	procSetWindowPlacement           = user32.NewProc("SetWindowPlacement")
+	procSetWindowPos                 = user32.NewProc("SetWindowPos")
+	procShowWindow                   = user32.NewProc("ShowWindow")
+	procMonitorFromPoint             = user32.NewProc("MonitorFromPoint")
+	procGetMonitorInfo               = user32.NewProc("GetMonitorInfoW")
+	procGetCursorPos                 = user32.NewProc("GetCursorPos")
+	procSetForeground                = user32.NewProc("SetForegroundWindow")
+	procGetForeground                = user32.NewProc("GetForegroundWindow")
+	procGetDpiForMonitor             = shcore.NewProc("GetDpiForMonitor")
+	procDwmExtendFrameIntoClientArea = dwmapi.NewProc("DwmExtendFrameIntoClientArea")
+	procDwmSetWindowAttribute        = dwmapi.NewProc("DwmSetWindowAttribute")
 )
+
+type dwmMargins struct{ Left, Right, Top, Bottom int32 }
 
 type point struct{ X, Y int32 }
 
@@ -76,13 +81,16 @@ const (
 
 	wpfRestoreToMaximized = 2
 
-	swpNoSize       = 0x0001
-	swpNoMove       = 0x0002
-	swpNoActivate   = 0x0010
-	swpShowWindow   = 0x0040
-	monitorNearest  = 2
-	monitorPrimary  = 1
-	mdtEffectiveDPI = 0
+	swpNoSize                   = 0x0001
+	swpNoMove                   = 0x0002
+	swpNoActivate               = 0x0010
+	swpFrameChanged             = 0x0020
+	swpShowWindow               = 0x0040
+	dwmwaWindowCornerPreference = 33
+	dwmwcpRound                 = 2
+	monitorNearest              = 2
+	monitorPrimary              = 1
+	mdtEffectiveDPI             = 0
 )
 
 var (
@@ -122,6 +130,24 @@ func (c *card) window() (syswin.HWND, error) {
 	}
 	c.hwnd = found
 	return c.hwnd, nil
+}
+
+// applyRoundedFrame asks DWM to keep the 1px extended glass frame and
+// Windows 11 rounded corners before WM_ACTIVATE arrives. Wails v2 only extends
+// the frame on WM_ACTIVATE, which SW_SHOWNOACTIVATE skips.
+func applyRoundedFrame(hwnd syswin.HWND) {
+	margins := dwmMargins{1, 1, 1, 1}
+	_, _, _ = procDwmExtendFrameIntoClientArea.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&margins)))
+	pref := uint32(dwmwcpRound)
+	_, _, _ = procDwmSetWindowAttribute.Call(uintptr(hwnd), dwmwaWindowCornerPreference, uintptr(unsafe.Pointer(&pref)), unsafe.Sizeof(pref))
+}
+
+func (c *card) ensureFrame() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if hwnd, err := c.window(); err == nil {
+		applyRoundedFrame(hwnd)
+	}
 }
 
 func call(p *syswin.LazyProc, args ...uintptr) error {
@@ -194,13 +220,18 @@ func (c *card) Card(width, height int) error {
 		p.Flags, p.ShowCmd = 0, swShowNoActivate
 		base := primaryWork()
 		p.Normal = rect{r.Left - base.Left, r.Top - base.Top, r.Right - base.Left, r.Bottom - base.Top}
+		applyRoundedFrame(hwnd)
 		if err := call(procSetWindowPlacement, uintptr(hwnd), uintptr(unsafe.Pointer(&p))); err != nil {
 			c.minSize(c.width, c.height)
 			return err
 		}
 		c.on = true
 	}
-	return call(procSetWindowPos, uintptr(hwnd), hwndTopmost, uintptr(r.Left), uintptr(r.Top), uintptr(w), uintptr(h), swpNoActivate|swpShowWindow)
+	if err := call(procSetWindowPos, uintptr(hwnd), hwndTopmost, uintptr(r.Left), uintptr(r.Top), uintptr(w), uintptr(h), swpNoActivate|swpShowWindow|swpFrameChanged); err != nil {
+		return err
+	}
+	applyRoundedFrame(hwnd)
+	return nil
 }
 
 func (c *card) Uncard(show bool) error {
@@ -234,6 +265,7 @@ func (c *card) Uncard(show bool) error {
 	if err := call(procSetWindowPlacement, uintptr(hwnd), uintptr(unsafe.Pointer(&p))); err != nil {
 		return err
 	}
+	applyRoundedFrame(hwnd)
 	if show {
 		// allowed: the click on the card was this process's input
 		procSetForeground.Call(uintptr(hwnd))

@@ -329,6 +329,11 @@ install -d -m 0755 /etc/ssh/sshd_config.d
 printf 'MaxStartups 64:30:128\n' > /etc/ssh/sshd_config.d/10-pvm-max-startups.conf
 chmod 0644 /etc/ssh/sshd_config.d/10-pvm-max-startups.conf
 
+# Keep apt's needrestart from restarting pvm-agent/pvm-swtpm during upgrades.
+install -d -m 0755 /etc/needrestart/conf.d
+printf '$nrconf{override_rc}{qr(^pvm-)} = 0;\n' > /etc/needrestart/conf.d/50-pvm.conf
+chmod 0644 /etc/needrestart/conf.d/50-pvm.conf
+
 install -d -m 0755 /etc/modules-load.d
 printf 'uhid\n' > /etc/modules-load.d/pvm-uhid.conf
 chmod 0644 /etc/modules-load.d/pvm-uhid.conf

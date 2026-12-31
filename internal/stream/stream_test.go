@@ -451,3 +451,132 @@ func TestSmallRPCCreditThreshold(t *testing.T) {
 		t.Fatalf("emitted %d frameCredit frames for %d bytes; want 1..%d", credits, totalBytes, wantMax)
 	}
 }
+
+type persistentEnd struct {
+	r io.ReadCloser
+	w io.Writer
+}
+
+func (p *persistentEnd) Read(b []byte) (int, error)  { return p.r.Read(b) }
+func (p *persistentEnd) Write(b []byte) (int, error) { return p.w.Write(b) }
+func (p *persistentEnd) Close() error                { return nil }
+
+func TestGuestRestartFailsStaleHostSessionAndReconnects(t *testing.T) {
+	// Bridge host <-> whichever guest Serve is currently attached.
+	hConn, hPeer := net.Pipe()
+	defer hPeer.Close()
+
+	var mu sync.Mutex
+	g1R, g1W := io.Pipe()
+	g2R, g2W := io.Pipe()
+	activeGIn := g1W
+	g2hR, g2hW := io.Pipe()
+	defer g2hR.Close()
+	defer g2hW.Close()
+
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, err := hPeer.Read(buf)
+			if n > 0 {
+				mu.Lock()
+				w := activeGIn
+				mu.Unlock()
+				if _, werr := w.Write(buf[:n]); werr != nil {
+					return
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	go func() {
+		_, _ = io.Copy(hPeer, g2hR)
+	}()
+
+	guest1 := &persistentEnd{r: g1R, w: g2hW}
+	served1 := make(chan error, 1)
+	go func() {
+		served1 <- Serve(guest1, echoDial)
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	s1, err := Client(ctx, hConn)
+	if err != nil {
+		t.Fatalf("first Client: %v", err)
+	}
+	st1, err := s1.Open(ctx, "echo")
+	if err != nil {
+		t.Fatalf("Open echo: %v", err)
+	}
+	if _, err := st1.Write([]byte("ping")); err != nil {
+		t.Fatalf("write ping: %v", err)
+	}
+	got := make([]byte, 4)
+	if _, err := io.ReadFull(st1, got); err != nil || string(got) != "ping" {
+		t.Fatalf("echo before restart: %q, %v", got, err)
+	}
+
+	// Simulate pvm-agent restart: old guest Serve sees EOF, new Serve attaches
+	// to the same persistent host connection.
+	mu.Lock()
+	activeGIn = g2W
+	mu.Unlock()
+	_ = g1W.Close()
+	_ = g1R.Close()
+	select {
+	case <-served1:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first Serve did not exit after restart")
+	}
+
+	guest2 := &persistentEnd{r: g2R, w: g2hW}
+	served2 := make(chan error, 1)
+	go func() {
+		served2 <- Serve(guest2, echoDial)
+	}()
+
+	// Trigger host traffic so the restarted guest Serve observes non-hello bytes
+	// and sends frameReset(id=0) to tear down the stale host session.
+	readErr := make(chan error, 1)
+	go func() {
+		_, err := st1.Read(make([]byte, 16))
+		readErr <- err
+	}()
+	_, _ = st1.Write([]byte("after-restart"))
+
+	select {
+	case err := <-readErr:
+		if !errors.Is(err, ErrPeerRestarted) {
+			t.Fatalf("st1.Read err = %v, want ErrPeerRestarted", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("stale stream did not fail after guest Serve restarted")
+	}
+	if !errors.Is(s1.Err(), ErrPeerRestarted) {
+		t.Fatalf("s1.Err() = %v, want ErrPeerRestarted", s1.Err())
+	}
+
+	// A new host Client reconnects cleanly on the restarted guest Serve.
+	hConn2, hPeer2 := net.Pipe()
+	go func() {
+		_, _ = io.Copy(g2W, hPeer2)
+	}()
+	go func() {
+		_, _ = io.Copy(hPeer2, g2hR)
+	}()
+	s2, err := Client(ctx, hConn2)
+	if err != nil {
+		t.Fatalf("reconnect Client: %v", err)
+	}
+	defer func() {
+		s2.Close()
+		_ = g2W.Close()
+		_ = g2R.Close()
+	}()
+	if _, err := s2.Ping(ctx); err != nil {
+		t.Fatalf("s2.Ping: %v", err)
+	}
+}

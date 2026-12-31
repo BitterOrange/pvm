@@ -55,8 +55,9 @@ const (
 var magic = []byte("PVMSTRM1")
 
 var (
-	ErrClosed = errors.New("stream: session closed")
-	ErrReset  = errors.New("stream: reset by peer")
+	ErrClosed        = errors.New("stream: session closed")
+	ErrReset         = errors.New("stream: reset by peer")
+	ErrPeerRestarted = errors.New("stream: peer restarted")
 )
 
 // IsInteractiveTarget reports whether target should default to the priority lane.
@@ -184,7 +185,7 @@ func Client(ctx context.Context, conn net.Conn) (*Session, error) {
 // connects an allowed target; anything else must return an error.
 func Serve(rw io.ReadWriteCloser, dial func(target string) (io.ReadWriteCloser, error)) error {
 	r := bufio.NewReaderSize(rw, 2*MaxPayload)
-	if err := scanFor(r, magic); err != nil {
+	if err := scanHelloMagic(r, rw); err != nil {
 		return err
 	}
 	var nonce [8]byte
@@ -200,6 +201,37 @@ func Serve(rw io.ReadWriteCloser, dial func(target string) (io.ReadWriteCloser, 
 	// the next session reads the same port, so wait for this reader
 	<-s.readDone
 	return s.Err()
+}
+
+// scanHelloMagic consumes r up to and including magic. If the first bytes do
+// not match a Client frameHello prefix, an established host session is still
+// attached across a persistent chardev, so emit frameReset(id=0) once to fail
+// that stale session immediately.
+func scanHelloMagic(r *bufio.Reader, w io.Writer) error {
+	helloPrefix := append(encodeHeader(frameHello, 0, len(magic)+8), magic...)
+	matched := 0
+	pos := 0
+	sentReset := false
+	for matched < len(magic) {
+		b, err := r.ReadByte()
+		if err != nil {
+			return err
+		}
+		if !sentReset && (pos >= len(helloPrefix) || b != helloPrefix[pos]) {
+			sentReset = true
+			_, _ = w.Write(encodeHeader(frameReset, 0, 0))
+		}
+		pos++
+		switch {
+		case b == magic[matched]:
+			matched++
+		case b == magic[0]:
+			matched = 1
+		default:
+			matched = 0
+		}
+	}
+	return nil
 }
 
 // scanFor consumes r up to and including the first occurrence of want.
@@ -411,6 +443,9 @@ func (s *Session) handle(typ byte, id uint32, p []byte) error {
 		}
 		return nil
 	case frameReset:
+		if id == 0 {
+			return ErrPeerRestarted
+		}
 		if st := s.stream(id); st != nil {
 			s.remove(id)
 			st.abort(ErrReset)
