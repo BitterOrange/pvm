@@ -70,7 +70,9 @@ func TestSetExplorerMenuPersistsChoice(t *testing.T) {
 	base := fmt.Sprintf(`Software\pvm-test-%d`, time.Now().UnixNano())
 	prevPrefs := pvmPrefsKey
 	prevKeys := explorerMenuKeys
+	prevMuiCache := muiCacheRootKey
 	pvmPrefsKey = base + `\prefs`
+	muiCacheRootKey = base + `\MuiCache`
 	explorerMenuKeys = []string{
 		base + `\Directory\shell\pvm.workspace`,
 		base + `\Background\shell\pvm.workspace`,
@@ -80,6 +82,9 @@ func TestSetExplorerMenuPersistsChoice(t *testing.T) {
 			_ = registry.DeleteKey(registry.CURRENT_USER, k+`\command`)
 			_ = registry.DeleteKey(registry.CURRENT_USER, k)
 		}
+		_ = registry.DeleteKey(registry.CURRENT_USER, base+`\MuiCache\2d6\52C64B7E`)
+		_ = registry.DeleteKey(registry.CURRENT_USER, base+`\MuiCache\2d6`)
+		_ = registry.DeleteKey(registry.CURRENT_USER, base+`\MuiCache`)
 		_ = registry.DeleteKey(registry.CURRENT_USER, base+`\Directory\shell`)
 		_ = registry.DeleteKey(registry.CURRENT_USER, base+`\Directory`)
 		_ = registry.DeleteKey(registry.CURRENT_USER, base+`\Background\shell`)
@@ -88,6 +93,7 @@ func TestSetExplorerMenuPersistsChoice(t *testing.T) {
 		_ = registry.DeleteKey(registry.CURRENT_USER, base)
 		pvmPrefsKey = prevPrefs
 		explorerMenuKeys = prevKeys
+		muiCacheRootKey = prevMuiCache
 	})
 
 	// Disabled by default: SyncExplorerMenu must be a no-op.
@@ -119,7 +125,18 @@ func TestSetExplorerMenuPersistsChoice(t *testing.T) {
 		}
 	}
 
-	// Simulate stale label and verify SyncExplorerMenu refreshes it when enabled.
+	// Simulate stale label and cached MuiCache entries, then verify SyncExplorerMenu refreshes/purges them.
+	testExe := `C:\does-not-exist\pvm-desktop.exe`
+	cacheSub := muiCacheRootKey + `\2d6\52C64B7E`
+	ck, _, err := registry.CreateKey(registry.CURRENT_USER, cacheSub, registry.SET_VALUE)
+	if err != nil {
+		t.Fatalf("create test MuiCache key: %v", err)
+	}
+	_ = ck.SetStringValue(fmt.Sprintf(`@"%s",-101`, testExe), "Create or Open PVM Workspace")
+	_ = ck.SetStringValue(fmt.Sprintf(`@"%s",-102`, testExe), "Create or Open PVM Workspace")
+	_ = ck.SetStringValue(`@"C:\other\app.exe",-101`, "Keep Me")
+	ck.Close()
+
 	for _, keyPath := range explorerMenuKeys {
 		mk, err := registry.OpenKey(registry.CURRENT_USER, keyPath, registry.SET_VALUE)
 		if err != nil {
@@ -129,7 +146,7 @@ func TestSetExplorerMenuPersistsChoice(t *testing.T) {
 		_ = mk.SetStringValue("MUIVerb", "Create PVM workspace")
 		mk.Close()
 	}
-	SyncExplorerMenu(`C:\does-not-exist\pvm-desktop.exe`)
+	SyncExplorerMenu(testExe)
 	for _, keyPath := range explorerMenuKeys {
 		mk, err := registry.OpenKey(registry.CURRENT_USER, keyPath, registry.QUERY_VALUE)
 		if err != nil {
@@ -145,6 +162,19 @@ func TestSetExplorerMenuPersistsChoice(t *testing.T) {
 			t.Fatalf("%s MUIVerb after sync = %q, %v; want %q", keyPath, mui, muiErr, wantVerb)
 		}
 	}
+	ck, err = registry.OpenKey(registry.CURRENT_USER, cacheSub, registry.QUERY_VALUE)
+	if err != nil {
+		t.Fatalf("open test MuiCache key: %v", err)
+	}
+	for _, stale := range []string{fmt.Sprintf(`@"%s",-101`, testExe), fmt.Sprintf(`@"%s",-102`, testExe)} {
+		if _, _, err := ck.GetStringValue(stale); err == nil {
+			t.Errorf("stale MuiCache value %s was not purged", stale)
+		}
+	}
+	if got, _, err := ck.GetStringValue(`@"C:\other\app.exe",-101`); err != nil || got != "Keep Me" {
+		t.Errorf("unrelated MuiCache value = %q, %v; want %q", got, err, "Keep Me")
+	}
+	ck.Close()
 
 	k, err := registry.OpenKey(registry.CURRENT_USER, pvmPrefsKey, registry.QUERY_VALUE)
 	if err != nil {

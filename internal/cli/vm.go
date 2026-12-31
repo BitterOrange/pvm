@@ -1307,6 +1307,8 @@ func vmSSHArgs(p *paths.Paths, info *vmInfoView) ([]string, string) {
 		"-o", "BatchMode=yes",
 		"-o", "ConnectTimeout=10",
 		"-o", "ConnectionAttempts=1",
+		"-o", "ServerAliveInterval=15",
+		"-o", "ServerAliveCountMax=3",
 	}
 	target := ""
 	if info.Spec.Role == "gateway" {

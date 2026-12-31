@@ -70,7 +70,7 @@
          a failed Get-Item alone would fail the uninstall; a failed removal
          still stops before exit 0. -->
     <CustomAction Id="RemoveDesktopRun" Property="POWERSHELL" Execute="deferred" Impersonate="yes" Return="check"
-                  ExeCommand="-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;Get-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction Ignore | Where-Object Property -contains 'pvm-desktop' | Remove-ItemProperty -Name 'pvm-desktop' -ErrorAction Stop; schtasks.exe /Delete /F /TN pvm-daemon 2&gt;$$null | Out-Null; exit 0&quot;"/>
+                  ExeCommand="-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;Get-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction Ignore | Where-Object Property -contains 'pvm-desktop' | Remove-ItemProperty -Name 'pvm-desktop' -ErrorAction Stop; schtasks.exe /Delete /F /TN pvm-daemon 2&gt;$$null | Out-Null; Get-ChildItem -LiteralPath '[INSTALLDIR]xpra\lib\xpra' -Recurse -Force -Directory -Filter '__pycache__' -ErrorAction Ignore | Remove-Item -Recurse -Force -ErrorAction Ignore; exit 0&quot;"/>
     <CustomAction Id="AddExplorerMenu" Property="POWERSHELL" Execute="deferred" Impersonate="yes" Return="check"
                   ExeCommand="-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;&amp; ([\[]scriptblock[\]]::Create([\[]Text.Encoding[\]]::UTF8.GetString([\[]Convert[\]]::FromBase64String('$(var.ExplorerMenuPs1B64)')))) -Action install -DesktopExe '[INSTALLDIR]pvm-desktop.exe'; exit $$LASTEXITCODE&quot;"/>
     <CustomAction Id="RemoveExplorerMenu" Property="POWERSHELL" Execute="deferred" Impersonate="yes" Return="check"

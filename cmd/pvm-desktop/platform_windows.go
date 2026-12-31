@@ -26,7 +26,12 @@ func fatal(err error) {
 // before any window: the taskbar groups by it (aumid.go)
 func platformInit() { _ = setAppID() }
 
+var mainCard *card
+
 func platformOnStartup(exe string) {
+	if mainCard != nil {
+		mainCard.ensureFrame()
+	}
 	go func() {
 		stampShortcuts(exe)
 		desktop.SyncExplorerMenu(exe)
@@ -36,7 +41,7 @@ func platformOnStartup(exe string) {
 func newLinks() desktop.LinkSystem { return links{} }
 
 func newCard() desktop.CardWindow {
-	return &card{
+	mainCard = &card{
 		width:  minWidth,
 		height: minHeight,
 		minSize: func(w, h int) {
@@ -45,6 +50,7 @@ func newCard() desktop.CardWindow {
 			}
 		},
 	}
+	return mainCard
 }
 
 func configureWindow(opts *options.App, launch bool, p *paths.Paths) {

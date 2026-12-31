@@ -22,26 +22,26 @@ const (
 	runKey               = `Software\Microsoft\Windows\CurrentVersion\Run`
 	runValue             = "pvm-desktop"
 	windowsTerm          = "wt.exe"
-	explorerMenuStringID = 101
+	explorerMenuStringID = 102
 )
 
 var (
-	kernel32DLL             = windows.NewLazySystemDLL("kernel32.dll")
-	user32DLL               = windows.NewLazySystemDLL("user32.dll")
+	kernel32DLL              = windows.NewLazySystemDLL("kernel32.dll")
+	user32DLL                = windows.NewLazySystemDLL("user32.dll")
 	procGetUserDefaultUILang = kernel32DLL.NewProc("GetUserDefaultUILanguage")
-	procLoadStringW         = user32DLL.NewProc("LoadStringW")
+	procLoadStringW          = user32DLL.NewProc("LoadStringW")
 )
 
 func hostSystem(p *paths.Paths) system {
 	return system{
-		openTerminal:    openTerminal,
-		openFolder:      openFolder,
-		appAtLogin:      appAtLogin,
-		setAppAtLogin:   setAppAtLogin,
-		daemonAtLogin:   func() (bool, error) { return daemonServiceAtLogin(p) },
-		daemonTaskOld:   func() bool { return daemonServiceOld(p) },
-		explorerMenu:    explorerMenu,
-		setExplorerMenu: setExplorerMenu,
+		openTerminal:        openTerminal,
+		openFolder:          openFolder,
+		appAtLogin:          appAtLogin,
+		setAppAtLogin:       setAppAtLogin,
+		daemonAtLogin:       func() (bool, error) { return daemonServiceAtLogin(p) },
+		daemonTaskOld:       func() bool { return daemonServiceOld(p) },
+		explorerMenu:        explorerMenu,
+		setExplorerMenu:     setExplorerMenu,
 		launchInstaller:     launchWindowsInstaller,
 		revealFile:          revealWindowsFile,
 		openWindowsFeatures: openWindowsFeatures,
@@ -180,6 +180,7 @@ func setAppAtLogin(on bool) error {
 var (
 	pvmPrefsKey           = `Software\pvm`
 	explorerMenuPrefValue = "ExplorerMenu"
+	muiCacheRootKey       = `Software\Classes\Local Settings\MuiCache`
 	explorerMenuKeys      = []string{
 		`Software\Classes\Directory\shell\pvm.workspace`,
 		`Software\Classes\Directory\Background\shell\pvm.workspace`,
@@ -243,6 +244,35 @@ func exeHasStringResource(exe string, id uint32) bool {
 	return n > 0
 }
 
+func clearExplorerMenuMuiCache(exe string) {
+	if exe == "" {
+		return
+	}
+	prefix := strings.ToLower(fmt.Sprintf(`@"%s",-`, exe))
+	clearMuiCacheAt(muiCacheRootKey, prefix, 0)
+}
+
+func clearMuiCacheAt(keyPath, prefix string, depth int) {
+	if depth > 3 {
+		return
+	}
+	k, err := registry.OpenKey(registry.CURRENT_USER, keyPath, registry.QUERY_VALUE|registry.ENUMERATE_SUB_KEYS|registry.SET_VALUE)
+	if err != nil {
+		return
+	}
+	subKeys, _ := k.ReadSubKeyNames(-1)
+	values, _ := k.ReadValueNames(-1)
+	for _, name := range values {
+		if strings.HasPrefix(strings.ToLower(name), prefix) {
+			_ = k.DeleteValue(name)
+		}
+	}
+	k.Close()
+	for _, sub := range subKeys {
+		clearMuiCacheAt(keyPath+`\`+sub, prefix, depth+1)
+	}
+}
+
 func writeExplorerMenuKeys(exe string) error {
 	fallback := currentExplorerMenuVerb()
 	muiVerb := fallback
@@ -281,6 +311,7 @@ func writeExplorerMenuKeys(exe string) error {
 		}
 		ck.Close()
 	}
+	clearExplorerMenuMuiCache(exe)
 	return nil
 }
 
@@ -306,6 +337,12 @@ func setExplorerMenu(on bool) error {
 			if err := registry.DeleteKey(registry.CURRENT_USER, base); err != nil && !errors.Is(err, registry.ErrNotExist) {
 				return err
 			}
+		}
+		if exe, err := os.Executable(); err == nil {
+			if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+				exe = resolved
+			}
+			clearExplorerMenuMuiCache(exe)
 		}
 		return nil
 	}

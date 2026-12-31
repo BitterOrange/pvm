@@ -59,12 +59,18 @@ func TestWinresGen(t *testing.T) {
 		t.Fatalf("missing RT_STRING.#7 in generated winres.json")
 	}
 
+	// LANG_NEUTRAL (0000) would shadow 0804 (zh-CN) in Win32 resource lookup.
+	if _, exists := bundle["0000"]; exists {
+		t.Errorf("RT_STRING.#7 must not contain LANG_NEUTRAL 0000")
+	}
+
 	wantFiles := map[string]string{
-		"0000": "str7_0000.bin",
 		"0404": "str7_0404.bin",
 		"0409": "str7_0409.bin",
 		"0804": "str7_0804.bin",
 		"0C04": "str7_0C04.bin",
+		"1004": "str7_1004.bin",
+		"1404": "str7_1404.bin",
 	}
 	for lcid, wantFile := range wantFiles {
 		if got := bundle[lcid]; got != wantFile {
@@ -75,15 +81,18 @@ func TestWinresGen(t *testing.T) {
 	wantTexts := map[string]string{
 		"str7_0409.bin": "Create or Open PVM Workspace",
 		"str7_0804.bin": "新建或打开 PVM 工作区",
+		"str7_1004.bin": "新建或打开 PVM 工作区",
 		"str7_0404.bin": "新增或開啟 PVM 工作區",
+		"str7_0C04.bin": "新增或開啟 PVM 工作區",
+		"str7_1404.bin": "新增或開啟 PVM 工作區",
 	}
 	for file, want := range wantTexts {
 		data, err := os.ReadFile(filepath.Join(outDir, file))
 		if err != nil {
 			t.Fatalf("read %s: %v", file, err)
 		}
-		if got := decodeStringBundleSlot(t, data, 101%16); got != want {
-			t.Errorf("%s slot %d = %q, want %q", file, 101%16, got, want)
+		if got := decodeStringBundleSlot(t, data, 102%16); got != want {
+			t.Errorf("%s slot %d = %q, want %q", file, 102%16, got, want)
 		}
 	}
 }

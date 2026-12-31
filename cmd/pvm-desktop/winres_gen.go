@@ -14,15 +14,18 @@ import (
 
 const (
 	stringBundleID = "#7"
-	stringSlot     = 101 % 16 // (101/16)+1 = 7, slot 5
+	stringSlot     = 102 % 16 // (102/16)+1 = 7, slot 6
 )
 
+// Omit LANG_NEUTRAL (0000): Win32 matches 0000 before 0804 (zh-CN), which
+// made SHLoadIndirectString return English on Simplified Chinese Windows.
 var localizedVerbs = map[string]string{
-	"0000": "Create or Open PVM Workspace",
 	"0409": "Create or Open PVM Workspace",
 	"0804": "新建或打开 PVM 工作区",
+	"1004": "新建或打开 PVM 工作区",
 	"0404": "新增或開啟 PVM 工作區",
 	"0C04": "新增或開啟 PVM 工作區",
+	"1404": "新增或開啟 PVM 工作區",
 }
 
 func main() {

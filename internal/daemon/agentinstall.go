@@ -36,6 +36,8 @@ Nice=-5
 CPUWeight=500
 `
 
+const needrestartDropIn = "$nrconf{override_rc}{qr(^pvm-)} = 0;\n"
+
 type agentInstallTask struct {
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -263,9 +265,11 @@ func (s *Server) installAgentGenerationWithProgress(ctx context.Context, spec *v
 				"echo %s | sudo tee /etc/systemd/system/pvm-agent.service >/dev/null && "+
 				"sudo mkdir -p /etc/systemd/system/ssh.service.d && "+
 				"echo %s | sudo tee /etc/systemd/system/ssh.service.d/pvm-priority.conf >/dev/null && "+
+				"sudo mkdir -p /etc/needrestart/conf.d && "+
+				"echo %s | sudo tee /etc/needrestart/conf.d/50-pvm.conf >/dev/null && "+
 				"sudo systemctl daemon-reload && sudo systemctl enable pvm-agent && sudo systemctl restart pvm-agent && "+
 				"(sudo systemctl set-property ssh.service CPUWeight=500 2>/dev/null || true)",
-			shellQuote(agentUnit), shellQuote(sshPriorityDropIn))
+			shellQuote(agentUnit), shellQuote(sshPriorityDropIn), shellQuote(needrestartDropIn))
 		var out string
 		if err := retryTransientSSH(phaseCtx, func() error {
 			var err error
