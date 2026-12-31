@@ -45,6 +45,17 @@ if sys.platform == "win32":
     _user32.SetForegroundWindow.restype = wintypes.BOOL
 
     def _pvm_activate_window(window):
+        was_iconic = bool(getattr(window, "_iconified", False))
+        try:
+            from xpra.platform.win32.gui import get_window_handle
+            hwnd = get_window_handle(window)
+        except Exception:
+            hwnd = None
+        if hwnd:
+            try:
+                was_iconic = was_iconic or bool(_user32.IsIconic(hwnd))
+            except Exception:
+                pass
         try:
             if hasattr(window, "deiconify"):
                 window.deiconify()
@@ -55,13 +66,28 @@ if sys.platform == "win32":
                 window.present()
         except Exception:
             pass
-        from xpra.platform.win32.gui import get_window_handle
-        hwnd = get_window_handle(window)
-        if not hwnd:
-            return
-        if _user32.IsIconic(hwnd):
-            _user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-        _user32.SetForegroundWindow(hwnd)
+        if hwnd:
+            if _user32.IsIconic(hwnd):
+                _user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            _user32.SetForegroundWindow(hwnd)
+        if was_iconic and not getattr(window, "_override_redirect", False):
+            try:
+                window._iconified = False
+                window._frozen = False
+            except Exception:
+                pass
+            cancel_fn = getattr(window, "cancel_send_iconifiy_timer", None)
+            if callable(cancel_fn):
+                try:
+                    cancel_fn()
+                except Exception:
+                    pass
+            map_fn = getattr(window, "process_map_event", None)
+            if callable(map_fn):
+                try:
+                    map_fn()
+                except Exception:
+                    pass
 
     def _pvm_place_ime(window, caret):
         from xpra.platform.win32.gui import get_window_handle
@@ -116,6 +142,11 @@ if sys.platform == "win32":
                 _pvm_touch.on_pass_input_metadata(self, bool(metadata.get("pvm-pass-input")))
             except Exception as e:
                 print("pvm: pass input metadata: %s" % e, file=sys.stderr)
+        if "pvm-busy" in metadata and _pvm_touch is not None:
+            try:
+                _pvm_touch.on_busy_metadata(self, bool(metadata.get("pvm-busy")))
+            except Exception as e:
+                print("pvm: busy cursor metadata: %s" % e, file=sys.stderr)
         if metadata.get("pvm-activate"):
             try:
                 _pvm_activate_window(self)

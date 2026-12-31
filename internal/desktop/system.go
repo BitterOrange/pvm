@@ -33,6 +33,8 @@ type system struct {
 	// revealFile shows a downloaded file in the host file manager without
 	// launching it or quitting the app.
 	revealFile func(path string) error
+	// openWindowsFeatures opens Windows' "Turn Windows features on or off" dialog.
+	openWindowsFeatures func() error
 }
 
 func daemonServiceAtLogin(p *paths.Paths) (bool, error) {

@@ -12,7 +12,9 @@
 # unit tested deterministically on both Windows and Linux.
 import math
 import os
+import struct
 import sys
+import zlib
 from time import monotonic
 
 VALID_MODES = ("scroll", "mouse", "off")
@@ -35,12 +37,264 @@ SWP_NOZORDER = 0x0004
 SWP_NOACTIVATE = 0x0010
 SWP_NOOWNERZORDER = 0x0200
 
+WS_EX_TRANSPARENT = 0x00000020
+WS_EX_LAYERED = 0x00080000
+WS_EX_NOACTIVATE = 0x08000000
+
 HTCLIENT = 1
+HTCAPTION = 2
+HTSYSMENU = 3
+HTMENU = 5
+HTMINBUTTON = 8
+HTMAXBUTTON = 9
 HTLEFT = 10
 HTRIGHT = 11
 HTBOTTOM = 15
 HTBOTTOMLEFT = 16
 HTBOTTOMRIGHT = 17
+HTCLOSE = 20
+
+_TITLEBAR_HT = frozenset((HTCAPTION, HTSYSMENU, HTMENU, HTMINBUTTON, HTMAXBUTTON, HTCLOSE))
+
+_ARROW_CURSOR_NAMES = frozenset(("default", "left_ptr", "arrow", "top_left_arrow"))
+_PROGRESS_CURSOR_NAMES = frozenset(("progress", "left_ptr_watch"))
+
+
+def normalize_cursor_frame(rgba, w, h, xhot, yhot, target_w, target_h, xscale=1.0, yscale=1.0):
+    """Scale and fit/pad a straight RGBA cursor frame to (target_w, target_h).
+
+    Matches Xpra client_base.make_cursor geometry normalization: apply
+    xscale/yscale, downscale proportionally if larger than target, or paste at
+    (0, 0) on a transparent canvas if smaller.
+    """
+    w = int(w)
+    h = int(h)
+    tw = max(1, int(target_w))
+    th = max(1, int(target_h))
+    xhot = int(xhot)
+    yhot = int(yhot)
+    if w <= 0 or h <= 0 or len(rgba) < w * h * 4:
+        return (bytes(tw * th * 4), tw, th, 0, 0)
+    xs = max(0.01, float(xscale or 1.0))
+    ys = max(0.01, float(yscale or 1.0))
+    if w == tw and h == th and abs(xs - 1.0) < 1e-6 and abs(ys - 1.0) < 1e-6:
+        return (bytes(rgba[: w * h * 4]), tw, th, max(0, min(xhot, tw - 1)), max(0, min(yhot, th - 1)))
+
+    scaled_w = max(1, int(round(w * xs)))
+    scaled_h = max(1, int(round(h * ys)))
+    fit = min(1.0, tw / float(scaled_w), th / float(scaled_h))
+    dw = max(1, min(tw, int(round(scaled_w * fit))))
+    dh = max(1, min(th, int(round(scaled_h * fit))))
+    nxhot = max(0, min(dw - 1, int(round(xhot * xs * fit))))
+    nyhot = max(0, min(dh - 1, int(round(yhot * ys * fit))))
+
+    src = memoryview(rgba)
+    out = bytearray(tw * th * 4)
+    if dw == w and dh == h:
+        row_bytes = w * 4
+        for y in range(h):
+            si = y * row_bytes
+            di = y * tw * 4
+            out[di : di + row_bytes] = src[si : si + row_bytes]
+        return (bytes(out), tw, th, nxhot, nyhot)
+
+    # Bilinear resample weighted by alpha to avoid dark fringes on edges.
+    for dy in range(dh):
+        sy = (dy + 0.5) * (h / float(dh)) - 0.5
+        y0 = max(0, min(h - 1, int(math.floor(sy))))
+        y1 = min(h - 1, y0 + 1)
+        fy = max(0.0, min(1.0, sy - y0))
+        row0 = y0 * w * 4
+        row1 = y1 * w * 4
+        drow = dy * tw * 4
+        for dx in range(dw):
+            sx = (dx + 0.5) * (w / float(dw)) - 0.5
+            x0 = max(0, min(w - 1, int(math.floor(sx))))
+            x1 = min(w - 1, x0 + 1)
+            fx = max(0.0, min(1.0, sx - x0))
+
+            w00 = (1.0 - fx) * (1.0 - fy)
+            w10 = fx * (1.0 - fy)
+            w01 = (1.0 - fx) * fy
+            w11 = fx * fy
+
+            i00 = row0 + x0 * 4
+            i10 = row0 + x1 * 4
+            i01 = row1 + x0 * 4
+            i11 = row1 + x1 * 4
+
+            a00, a10, a01, a11 = src[i00 + 3], src[i10 + 3], src[i01 + 3], src[i11 + 3]
+            a_sum = a00 * w00 + a10 * w10 + a01 * w01 + a11 * w11
+            di = drow + dx * 4
+            if a_sum <= 0.0:
+                continue
+            r_sum = src[i00] * a00 * w00 + src[i10] * a10 * w10 + src[i01] * a01 * w01 + src[i11] * a11 * w11
+            g_sum = src[i00 + 1] * a00 * w00 + src[i10 + 1] * a10 * w10 + src[i01 + 1] * a01 * w01 + src[i11 + 1] * a11 * w11
+            b_sum = src[i00 + 2] * a00 * w00 + src[i10 + 2] * a10 * w10 + src[i01 + 2] * a01 * w01 + src[i11 + 2] * a11 * w11
+            out[di] = min(255, int(round(r_sum / a_sum)))
+            out[di + 1] = min(255, int(round(g_sum / a_sum)))
+            out[di + 2] = min(255, int(round(b_sum / a_sum)))
+            out[di + 3] = min(255, int(round(a_sum)))
+    return (bytes(out), tw, th, nxhot, nyhot)
+
+
+def build_cur_bytes(rgba, w, h, xhot, yhot):
+    """Build a Windows .cur resource (ICONDIR + 32-bpp bottom-up BGRA DIB + AND mask)."""
+    w = int(w)
+    h = int(h)
+    xhot = max(0, min(int(xhot), max(0, w - 1)))
+    yhot = max(0, min(int(yhot), max(0, h - 1)))
+    src = memoryview(rgba)
+    xor_data = bytearray(w * h * 4)
+    and_stride = ((w + 31) // 32) * 4
+    and_data = bytearray(and_stride * h)
+
+    for dy in range(h):
+        sy = h - 1 - dy  # bottom-up required by CreateIconFromResourceEx
+        srow = sy * w * 4
+        drow = dy * w * 4
+        arow = dy * and_stride
+        for x in range(w):
+            si = srow + x * 4
+            di = drow + x * 4
+            r, g, b, a = src[si], src[si + 1], src[si + 2], src[si + 3]
+            xor_data[di] = b
+            xor_data[di + 1] = g
+            xor_data[di + 2] = r
+            xor_data[di + 3] = a
+            if a == 0:
+                and_data[arow + (x >> 3)] |= (0x80 >> (x & 7))
+
+    bih = struct.pack(
+        "<IiiHHIIiiII",
+        40,
+        w,
+        2 * h,  # positive double-height required by CreateIconFromResourceEx
+        1,
+        32,
+        0,
+        len(xor_data) + len(and_data),
+        0,
+        0,
+        0,
+        0,
+    )
+    dib = bih + bytes(xor_data) + bytes(and_data)
+    icondir = struct.pack("<HHH", 0, 2, 1)
+    entry = struct.pack(
+        "<BBBBHHII",
+        w if w < 256 else 0,
+        h if h < 256 else 0,
+        0,
+        0,
+        xhot,
+        yhot,
+        len(dib),
+        22,
+    )
+    return icondir + entry + dib
+
+
+def build_ani_bytes(frames_rgba, w, h, xhot, yhot, delays_ms):
+    """Assemble an in-memory RIFF ACON (.ani) animated cursor from straight RGBA frames."""
+    n = len(frames_rgba)
+    if n == 0:
+        return b""
+    jiffies = [max(1, int(round(float(d if d and d > 0 else 16) * 60.0 / 1000.0))) for d in delays_ms[:n]]
+    while len(jiffies) < n:
+        jiffies.append(jiffies[-1] if jiffies else 1)
+
+    anih_data = struct.pack(
+        "<9I",
+        36,
+        n,
+        n,
+        0,
+        0,
+        32,
+        1,
+        jiffies[0],
+        0x01,  # AF_ICON
+    )
+    anih_chunk = b"anih" + struct.pack("<I", len(anih_data)) + anih_data
+    rate_data = struct.pack(f"<{n}I", *jiffies)
+    rate_chunk = b"rate" + struct.pack("<I", len(rate_data)) + rate_data
+
+    icon_chunks = []
+    for frame in frames_rgba:
+        cur = build_cur_bytes(frame, w, h, xhot, yhot)
+        pad = b"\x00" if (len(cur) & 1) else b""
+        icon_chunks.append(b"icon" + struct.pack("<I", len(cur)) + cur + pad)
+    fram_payload = b"fram" + b"".join(icon_chunks)
+    fram_list = b"LIST" + struct.pack("<I", len(fram_payload)) + fram_payload
+
+    body = b"ACON" + anih_chunk + rate_chunk + fram_list
+    return b"RIFF" + struct.pack("<I", len(body)) + body
+
+
+def build_env_block(base_env, overrides):
+    """Build a null-terminated UTF-16-ready Windows environment block string."""
+    merged = {str(k): str(v) for k, v in (base_env or {}).items()}
+    for k, v in (overrides or {}).items():
+        if v is None:
+            merged.pop(str(k), None)
+        else:
+            merged[str(k)] = str(v)
+    items = [f"{k}={v}" for k, v in sorted(merged.items(), key=lambda kv: kv[0].upper())]
+    return "\x00".join(items) + "\x00\x00"
+
+
+def extract_cursor_name(cursor_data):
+    """Safely extract the lowercase stripped cursor name from cursor_data[9]."""
+    if not cursor_data or len(cursor_data) < 10:
+        return ""
+    raw = cursor_data[9]
+    if isinstance(raw, (bytes, bytearray)):
+        return raw.decode("utf-8", "ignore").strip().lower()
+    if isinstance(raw, str):
+        return raw.strip().lower()
+    return ""
+
+
+def is_explicit_progress_cursor(cursor_data):
+    """Return True when cursor_data explicitly names a progress cursor."""
+    return extract_cursor_name(cursor_data) in _PROGRESS_CURSOR_NAMES
+
+
+def is_busy_replaceable_cursor(cursor_data, default_cursor_data=None):
+    """Return True when a busy cursor overlay may replace cursor_data.
+
+    Named arrows and progress cursors are replaceable; interactive cursors
+    (links, text carets, grabs, resize handles, crosshairs, full wait spinners)
+    are preserved so hover affordances remain legible during launches.
+    """
+    if not cursor_data:
+        return True
+    name = extract_cursor_name(cursor_data)
+    if name:
+        return name in _ARROW_CURSOR_NAMES or name in _PROGRESS_CURSOR_NAMES
+    c_serial = c_pixels = None
+    if len(cursor_data) >= 10:
+        c_serial, c_pixels = cursor_data[7], cursor_data[8]
+    elif len(cursor_data) >= 8:
+        c_serial, c_pixels = cursor_data[6], cursor_data[7]
+    if default_cursor_data:
+        if len(default_cursor_data) >= 10:
+            d_serial, d_pixels = default_cursor_data[7], default_cursor_data[8]
+        elif len(default_cursor_data) >= 8:
+            d_serial, d_pixels = default_cursor_data[6], default_cursor_data[7]
+        else:
+            d_serial = d_pixels = None
+        if d_pixels is not None and c_pixels is not None and c_pixels == d_pixels:
+            return True
+        if d_serial is not None and c_serial is not None and c_serial == d_serial:
+            return True
+    if len(cursor_data) >= 7:
+        w, h, xhot, yhot = int(cursor_data[3]), int(cursor_data[4]), int(cursor_data[5]), int(cursor_data[6])
+        if c_serial == 1 and w == 16 and h == 16 and xhot in (7, 8) and yhot in (7, 8):
+            return True
+        return w > 0 and h > 0 and 0 <= xhot <= max(3, w // 3) and 0 <= yhot <= max(3, h // 3)
+    return True
 
 
 def remap_corner_nchittest(orig_ht, sx, sy, ext_rect, client_rect, dpi_scale=1.0, is_touch_context=False):
@@ -73,6 +327,26 @@ def remap_corner_nchittest(orig_ht, sx, sy, ext_rect, client_rect, dpi_scale=1.0
             if 0 <= dx_l <= grip and 0 <= dy_b <= grip and (dx_l + dy_b) <= diag:
                 return HTBOTTOMLEFT
     return orig_ht
+
+
+def compute_pass_input_exstyle(ex, passthru, uses_ulw, orig_layered, previously_applied):
+    """Compute (new_ex, need_lwa_alpha, next_applied) for pvm-pass-input.
+
+    GDK-Win32 draws has-alpha=True windows via UpdateLayeredWindow (ULW).
+    Calling SetLayeredWindowAttributes on a ULW window permanently breaks all
+    subsequent UpdateLayeredWindow calls, making the popup invisible.
+    """
+    cur = int(ex)
+    if passthru:
+        new_ex = cur | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE
+        need_lwa = (not bool(uses_ulw)) and not bool(cur & WS_EX_LAYERED)
+        return (new_ex, need_lwa, True)
+    if not previously_applied:
+        return (cur, False, False)
+    new_ex = cur & ~WS_EX_TRANSPARENT
+    if (not bool(uses_ulw)) and (not bool(orig_layered)):
+        new_ex &= ~WS_EX_LAYERED
+    return (new_ex, False, False)
 
 
 def _normalize_insert_after(val):
@@ -900,10 +1174,12 @@ if sys.platform == "win32":
     _WM_MOUSEACTIVATE = 0x0021
     _WM_SETFOCUS = 0x0007
     _WM_SETTINGCHANGE = 0x001A
+    _WM_SETCURSOR = 0x0020
     _WM_WINDOWPOSCHANGING = 0x0046
     _WM_NCHITTEST = 0x0084
     _WM_DISPLAYCHANGE = 0x007E
     _WM_DPICHANGED = 0x02E0
+    _IDC_APPSTARTING = 32650
     _PT_TOUCH = 2
     _MA_NOACTIVATE = 3
     _PA_NOACTIVATE = 3
@@ -914,9 +1190,9 @@ if sys.platform == "win32":
     _WS_THICKFRAME = 0x00040000
     _WS_SYSMENU = 0x00080000
     _WS_EX_TOPMOST = 0x00000008
-    _WS_EX_TRANSPARENT = 0x00000020
-    _WS_EX_LAYERED = 0x00080000
-    _WS_EX_NOACTIVATE = 0x08000000
+    _WS_EX_TRANSPARENT = WS_EX_TRANSPARENT
+    _WS_EX_LAYERED = WS_EX_LAYERED
+    _WS_EX_NOACTIVATE = WS_EX_NOACTIVATE
     _LWA_ALPHA = 0x2
     _GW_HWNDPREV = 3
     _GW_OWNER = 4
@@ -929,11 +1205,16 @@ if sys.platform == "win32":
     _FEEDBACK_TOUCH_PRESSANDHOLD = 9
     _SM_CXDOUBLECLK = 36
     _SM_CYDOUBLECLK = 37
+    _SM_CXCURSOR = 13
+    _SM_CYCURSOR = 14
     _SM_CONVERTIBLESLATEMODE = 0x2003
     _DWMWA_CLOAKED = 14
     _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
     _CLSCTX_LOCAL_SERVER = 4
     _COINIT_APARTMENTTHREADED = 0x2
+    _STARTF_FORCEONFEEDBACK = 0x00000040
+    _CREATE_UNICODE_ENVIRONMENT = 0x00000400
+    _CURSOR_FB_RENEW_MS = 6000
 
     class _POINTER_INFO(ctypes.Structure):
         _fields_ = [
@@ -980,6 +1261,36 @@ if sys.platform == "win32":
             ("Data2", wintypes.WORD),
             ("Data3", wintypes.WORD),
             ("Data4", ctypes.c_ubyte * 8),
+        ]
+
+    class _STARTUPINFOW(ctypes.Structure):
+        _fields_ = [
+            ("cb", wintypes.DWORD),
+            ("lpReserved", wintypes.LPWSTR),
+            ("lpDesktop", wintypes.LPWSTR),
+            ("lpTitle", wintypes.LPWSTR),
+            ("dwX", wintypes.DWORD),
+            ("dwY", wintypes.DWORD),
+            ("dwXSize", wintypes.DWORD),
+            ("dwYSize", wintypes.DWORD),
+            ("dwXCountChars", wintypes.DWORD),
+            ("dwYCountChars", wintypes.DWORD),
+            ("dwFillAttribute", wintypes.DWORD),
+            ("dwFlags", wintypes.DWORD),
+            ("wShowWindow", wintypes.WORD),
+            ("cbReserved2", wintypes.WORD),
+            ("lpReserved2", ctypes.c_void_p),
+            ("hStdInput", wintypes.HANDLE),
+            ("hStdOutput", wintypes.HANDLE),
+            ("hStdError", wintypes.HANDLE),
+        ]
+
+    class _PROCESS_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("hProcess", wintypes.HANDLE),
+            ("hThread", wintypes.HANDLE),
+            ("dwProcessId", wintypes.DWORD),
+            ("dwThreadId", wintypes.DWORD),
         ]
 
     def _guid(d1, d2, d3, b):
@@ -1058,6 +1369,32 @@ if sys.platform == "win32":
     _user32.EnumWindows.restype = wintypes.BOOL
     _user32.GetMessageExtraInfo.argtypes = []
     _user32.GetMessageExtraInfo.restype = ctypes.c_size_t
+    _user32.LoadCursorW.argtypes = [wintypes.HINSTANCE, ctypes.c_void_p]
+    _user32.LoadCursorW.restype = wintypes.HANDLE
+    _user32.GetCursor.argtypes = []
+    _user32.GetCursor.restype = wintypes.HANDLE
+    _user32.SetCursor.argtypes = [wintypes.HANDLE]
+    _user32.SetCursor.restype = wintypes.HANDLE
+    _user32.DestroyCursor.argtypes = [wintypes.HANDLE]
+    _user32.DestroyCursor.restype = wintypes.BOOL
+    _user32.CreateIconFromResourceEx.argtypes = [
+        ctypes.c_char_p,
+        wintypes.DWORD,
+        wintypes.BOOL,
+        wintypes.DWORD,
+        ctypes.c_int,
+        ctypes.c_int,
+        wintypes.UINT,
+    ]
+    _user32.CreateIconFromResourceEx.restype = wintypes.HANDLE
+    _user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+    _user32.GetCursorPos.restype = wintypes.BOOL
+    _user32.WindowFromPoint.argtypes = [wintypes.POINT]
+    _user32.WindowFromPoint.restype = wintypes.HWND
+    _user32.IsChild.argtypes = [wintypes.HWND, wintypes.HWND]
+    _user32.IsChild.restype = wintypes.BOOL
+    _user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    _user32.SendMessageW.restype = ctypes.c_ssize_t
     _user32.CallWindowProcW.argtypes = [
         ctypes.c_void_p,
         wintypes.HWND,
@@ -1103,6 +1440,23 @@ if sys.platform == "win32":
         ctypes.POINTER(wintypes.DWORD),
     ]
     _kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    _kernel32.CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+    _kernel32.CreateEventW.restype = wintypes.HANDLE
+    _kernel32.SetEvent.argtypes = [wintypes.HANDLE]
+    _kernel32.SetEvent.restype = wintypes.BOOL
+    _kernel32.CreateProcessW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.LPWSTR,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wintypes.BOOL,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        wintypes.LPCWSTR,
+        ctypes.POINTER(_STARTUPINFOW),
+        ctypes.POINTER(_PROCESS_INFORMATION),
+    ]
+    _kernel32.CreateProcessW.restype = wintypes.BOOL
 
     _dwmapi = ctypes.WinDLL("dwmapi")
     _dwmapi.DwmGetWindowAttribute.argtypes = [
@@ -1226,6 +1580,297 @@ if sys.platform == "win32":
     _last_native_touch_time = 0.0
     _live_windows = set()
     _reclamp_timer_id = 0
+    _appstarting_cursor = None
+    _xfce_progress_cursor = 0
+    _xfce_progress_cursor_key = None
+    _xfce_progress_cursor_gen = 0
+    _fb_event = None
+    _fb_timer = 0
+    _fb_seq = 0
+    _fb_active = False
+
+    def _get_appstarting_cursor():
+        global _appstarting_cursor
+        if _appstarting_cursor is None:
+            _appstarting_cursor = _user32.LoadCursorW(None, _IDC_APPSTARTING) or 0
+        return _appstarting_cursor
+
+    def _get_in_app_progress_cursor():
+        return _xfce_progress_cursor or _get_appstarting_cursor()
+
+    def _destroy_xfce_progress_cursor():
+        global _xfce_progress_cursor, _xfce_progress_cursor_key
+        old = _xfce_progress_cursor
+        _xfce_progress_cursor = 0
+        _xfce_progress_cursor_key = None
+        if old:
+            try:
+                _user32.DestroyCursor(old)
+            except Exception:
+                pass
+
+    def _set_xfce_progress_cursor(hcur, key):
+        global _xfce_progress_cursor, _xfce_progress_cursor_key
+        old = _xfce_progress_cursor
+        _xfce_progress_cursor = int(hcur or 0)
+        _xfce_progress_cursor_key = key
+        if old and old != _xfce_progress_cursor:
+            try:
+                _user32.DestroyCursor(old)
+            except Exception:
+                pass
+
+    def _signal_close_fb_event(ev):
+        if not ev:
+            return
+        try:
+            _kernel32.SetEvent(ev)
+        except Exception:
+            pass
+        try:
+            _kernel32.CloseHandle(ev)
+        except Exception:
+            pass
+
+    def _spawn_feedback_helper():
+        global _fb_seq
+        _fb_seq += 1
+        pid = os.getpid()
+        ev_name = f"Local\\pvm-cursor-fb-{pid}-{_fb_seq}"
+        ev = _kernel32.CreateEventW(None, True, False, ev_name)
+        if not ev:
+            return None
+        exe = sys.executable
+        if not exe or not os.path.exists(exe):
+            _signal_close_fb_event(ev)
+            return None
+        env_block = build_env_block(os.environ, {"PVM_CURSOR_FEEDBACK": f"{pid},{ev_name}"})
+        env_buf = ctypes.create_unicode_buffer(env_block)
+        si = _STARTUPINFOW()
+        si.cb = ctypes.sizeof(_STARTUPINFOW)
+        si.dwFlags = _STARTF_FORCEONFEEDBACK
+        pi = _PROCESS_INFORMATION()
+        cmd = ctypes.create_unicode_buffer(f'"{exe}"')
+        ok = _kernel32.CreateProcessW(
+            exe,
+            cmd,
+            None,
+            None,
+            False,
+            _CREATE_UNICODE_ENVIRONMENT,
+            ctypes.byref(env_buf),
+            None,
+            ctypes.byref(si),
+            ctypes.byref(pi),
+        )
+        if not ok:
+            _signal_close_fb_event(ev)
+            return None
+        if pi.hProcess:
+            _kernel32.CloseHandle(pi.hProcess)
+        if pi.hThread:
+            _kernel32.CloseHandle(pi.hThread)
+        return ev
+
+    def _renew_cursor_feedback():
+        global _fb_event, _fb_timer
+        if not _fb_active:
+            _fb_timer = 0
+            return False
+        new_ev = _spawn_feedback_helper()
+        old_ev = _fb_event
+        _fb_event = new_ev
+        _signal_close_fb_event(old_ev)
+        return bool(new_ev)
+
+    def _start_cursor_feedback():
+        global _fb_active, _fb_event, _fb_timer
+        if _fb_active:
+            return
+        _fb_active = True
+        _fb_event = _spawn_feedback_helper()
+        try:
+            from xpra.os_util import gi_import
+            GLib = gi_import("GLib")
+            _fb_timer = GLib.timeout_add(_CURSOR_FB_RENEW_MS, _renew_cursor_feedback)
+        except Exception:
+            _fb_timer = 0
+
+    def _stop_cursor_feedback():
+        global _fb_active, _fb_event, _fb_timer
+        _fb_active = False
+        tid, _fb_timer = _fb_timer, 0
+        if tid:
+            try:
+                from xpra.os_util import gi_import
+                gi_import("GLib").source_remove(tid)
+            except Exception:
+                pass
+        old_ev, _fb_event = _fb_event, None
+        _signal_close_fb_event(old_ev)
+
+    def _client_cursor_target_size(client):
+        fw = int(_user32.GetSystemMetrics(_SM_CXCURSOR) or 32)
+        fh = int(_user32.GetSystemMetrics(_SM_CYCURSOR) or 32)
+        try:
+            from xpra.os_util import gi_import
+            Gdk = gi_import("Gdk")
+            disp = Gdk.Display.get_default()
+            if disp is not None:
+                mw, mh = disp.get_maximal_cursor_size()
+                if mw > 0 and mh > 0:
+                    fw = min(fw, int(mw))
+                    fh = min(fh, int(mh))
+        except Exception:
+            pass
+        xs = float(getattr(client, "xscale", 1.0) or 1.0) if client is not None else 1.0
+        ys = float(getattr(client, "yscale", 1.0) or 1.0) if client is not None else 1.0
+        return (max(16, fw), max(16, fh), xs, ys)
+
+    def _on_progress_cursor_packet(client, packet):
+        global _xfce_progress_cursor_gen
+        try:
+            w = int(packet[1])
+            h = int(packet[2])
+            xhot = int(packet[3])
+            yhot = int(packet[4])
+            delays = list(packet[5] or ())
+            payload = packet[6]
+        except (IndexError, TypeError, ValueError):
+            return
+        if w <= 0 or h <= 0 or payload is None:
+            return
+        try:
+            raw_comp = payload.data if hasattr(payload, "data") else payload
+            raw = zlib.decompress(bytes(raw_comp))
+        except Exception as e:
+            print("pvm: decompress progress cursor: %s" % e, file=sys.stderr)
+            return
+        frame_len = w * h * 4
+        nframes = len(raw) // frame_len
+        if nframes <= 0:
+            return
+        tw, th, xs, ys = _client_cursor_target_size(client)
+        crc = zlib.crc32(raw) & 0xFFFFFFFF
+        key = (w, h, xhot, yhot, tw, th, round(xs, 3), round(ys, 3), nframes, len(raw), crc)
+        if _xfce_progress_cursor and _xfce_progress_cursor_key == key:
+            return
+        _xfce_progress_cursor_gen += 1
+        gen = _xfce_progress_cursor_gen
+
+        def _install(ani_bytes):
+            if gen != _xfce_progress_cursor_gen or not ani_bytes:
+                return False
+            hcur = _user32.CreateIconFromResourceEx(ani_bytes, len(ani_bytes), False, 0x00030000, 0, 0, 0)
+            if not hcur:
+                print("pvm: CreateIconFromResourceEx failed for progress .ani", file=sys.stderr)
+                return False
+            _set_xfce_progress_cursor(hcur, key)
+            if getattr(client, "_pvm_busy", False):
+                for win in list(_live_windows):
+                    try:
+                        _refresh_window_cursor_if_hovered(win, only_when_appstarting=True)
+                    except Exception:
+                        pass
+            return False
+
+        def _build():
+            frames = []
+            nxhot = xhot
+            nyhot = yhot
+            for i in range(nframes):
+                if gen != _xfce_progress_cursor_gen:
+                    return None
+                chunk = raw[i * frame_len : (i + 1) * frame_len]
+                nrgba, _nw, _nh, fxhot, fyhot = normalize_cursor_frame(chunk, w, h, xhot, yhot, tw, th, xs, ys)
+                frames.append(nrgba)
+                if i == 0:
+                    nxhot, nyhot = fxhot, fyhot
+            return build_ani_bytes(frames, tw, th, nxhot, nyhot, delays)
+
+        try:
+            import threading
+            from xpra.os_util import gi_import
+            GLib = gi_import("GLib")
+
+            def _worker():
+                ani_bytes = _build()
+                if ani_bytes and gen == _xfce_progress_cursor_gen:
+                    GLib.idle_add(_install, ani_bytes)
+
+            threading.Thread(target=_worker, name="pvm-cursor-ani", daemon=True).start()
+        except Exception:
+            ani_bytes = _build()
+            if ani_bytes:
+                _install(ani_bytes)
+
+    def _set_client_busy(client, busy):
+        flag = bool(busy)
+        if client is not None:
+            client._pvm_busy = flag
+        if flag:
+            _start_cursor_feedback()
+        else:
+            _stop_cursor_feedback()
+        if client is not None:
+            id_map = getattr(client, "_id_to_window", None)
+            targets = tuple(id_map.values()) if isinstance(id_map, dict) else tuple(_live_windows)
+        else:
+            targets = tuple(_live_windows)
+        for w in targets:
+            if w is None or getattr(w, "_is_tray", False):
+                continue
+            try:
+                _refresh_window_cursor_if_hovered(w, only_when_appstarting=False)
+            except Exception:
+                pass
+
+    def _window_should_show_appstarting(window):
+        client = getattr(window, "_client", None)
+        busy = bool(getattr(client, "_pvm_busy", False) if client is not None else getattr(window, "_pvm_busy", False))
+        cursor_data = getattr(window, "_pvm_cursor_data", None)
+        if cursor_data is None and client is not None:
+            cursors = getattr(client, "_cursors", None)
+            if isinstance(cursors, dict):
+                cursor_data = cursors.get(window)
+            if cursor_data is None:
+                cursor_data = getattr(client, "_last_cursor_data", None)
+        default_cd = getattr(client, "default_cursor_data", None) if client is not None else None
+        if is_explicit_progress_cursor(cursor_data):
+            return True
+        if not busy:
+            return False
+        return is_busy_replaceable_cursor(cursor_data, default_cd)
+
+    def _refresh_window_cursor_if_hovered(window, only_when_appstarting=False):
+        hwnd = _window_hwnd(window)
+        if not hwnd or not _user32.IsWindow(hwnd):
+            return
+        pt = wintypes.POINT()
+        if not _user32.GetCursorPos(ctypes.byref(pt)):
+            return
+        hit_hwnd = _user32.WindowFromPoint(pt)
+        if not hit_hwnd:
+            return
+        if int(hit_hwnd) != hwnd and not _user32.IsChild(hwnd, hit_hwnd):
+            return
+        ht = int(_user32.SendMessageW(hwnd, _WM_NCHITTEST, 0, ((pt.y & 0xFFFF) << 16) | (pt.x & 0xFFFF)))
+        if ht == HTCLIENT:
+            if _window_should_show_appstarting(window):
+                hcur = _get_in_app_progress_cursor()
+                if hcur and _user32.GetCursor() != hcur:
+                    _user32.SetCursor(hcur)
+            elif not only_when_appstarting:
+                _user32.SendMessageW(hwnd, _WM_SETCURSOR, hwnd, (WM_MOUSEMOVE << 16) | HTCLIENT)
+        elif ht in _TITLEBAR_HT:
+            client = getattr(window, "_client", None)
+            busy = bool(getattr(client, "_pvm_busy", False) if client is not None else getattr(window, "_pvm_busy", False))
+            if busy:
+                hcur = _get_appstarting_cursor()
+                if hcur and _user32.GetCursor() != hcur:
+                    _user32.SetCursor(hcur)
+            elif not only_when_appstarting:
+                _user32.SendMessageW(hwnd, _WM_SETCURSOR, hwnd, (WM_MOUSEMOVE << 16) | ht)
 
     def _chain_window_hook(hooks, msg, handler):
         mmap = getattr(hooks, "_message_map", None)
@@ -1772,6 +2417,33 @@ if sys.platform == "win32":
         cls._pvm_screen_hooked = True
         return True
 
+    def _install_client_cursor_hook(cls):
+        if cls is None or getattr(cls, "_pvm_cursor_hooked", False):
+            return False
+        orig = getattr(cls, "set_windows_cursor", None)
+        if not callable(orig):
+            return False
+
+        def _pvm_set_windows_cursor(self, windows, cursor_data):
+            win_list = tuple(windows)
+            for w in win_list:
+                try:
+                    w._pvm_cursor_data = cursor_data
+                except Exception:
+                    pass
+            res = orig(self, win_list, cursor_data)
+            for w in win_list:
+                try:
+                    if _window_should_show_appstarting(w):
+                        _refresh_window_cursor_if_hovered(w, only_when_appstarting=True)
+                except Exception:
+                    pass
+            return res
+
+        cls.set_windows_cursor = _pvm_set_windows_cursor
+        cls._pvm_cursor_hooked = True
+        return True
+
     def _clear_hwnd_touches(hwnd):
         if not hwnd:
             return False
@@ -1780,28 +2452,36 @@ if sys.platform == "win32":
             _active_native_touches.discard(k)
         return bool(stale)
 
+    def _window_uses_ulw(window):
+        if bool(getattr(window, "_window_alpha", False) or getattr(window, "_has_alpha", False)):
+            return True
+        meta = getattr(window, "_metadata", None)
+        if meta is not None:
+            if hasattr(meta, "boolget"):
+                return bool(meta.boolget("has-alpha", False))
+            if isinstance(meta, dict):
+                return bool(meta.get("has-alpha", False))
+        return False
+
     def _apply_pass_input(window, hwnd, passthru):
         if not hwnd:
             return
         ex = int(_get_window_long_ptr(hwnd, _GWL_EXSTYLE))
-        if passthru:
-            if not hasattr(window, "_pvm_orig_layered"):
-                window._pvm_orig_layered = bool(ex & _WS_EX_LAYERED)
-            new_ex = ex | _WS_EX_LAYERED | _WS_EX_TRANSPARENT | _WS_EX_NOACTIVATE
-            if new_ex != ex:
-                _set_window_long_ptr(hwnd, _GWL_EXSTYLE, new_ex)
-            # Only initialize LWA_ALPHA when newly adding WS_EX_LAYERED; if GTK3
-            # already set WS_EX_LAYERED it uses UpdateLayeredWindow per-pixel alpha.
-            if not (ex & _WS_EX_LAYERED):
-                _user32.SetLayeredWindowAttributes(hwnd, 0, 255, _LWA_ALPHA)
-            window._pvm_pass_input_applied = True
-        elif getattr(window, "_pvm_pass_input_applied", False):
-            new_ex = ex & ~_WS_EX_TRANSPARENT
-            if not getattr(window, "_pvm_orig_layered", False):
-                new_ex &= ~_WS_EX_LAYERED
-            if new_ex != ex:
-                _set_window_long_ptr(hwnd, _GWL_EXSTYLE, new_ex)
-            window._pvm_pass_input_applied = False
+        flag = bool(passthru)
+        if flag and not hasattr(window, "_pvm_orig_layered"):
+            window._pvm_orig_layered = bool(ex & _WS_EX_LAYERED)
+        new_ex, need_lwa, next_applied = compute_pass_input_exstyle(
+            ex,
+            flag,
+            _window_uses_ulw(window),
+            bool(getattr(window, "_pvm_orig_layered", False)),
+            bool(getattr(window, "_pvm_pass_input_applied", False)),
+        )
+        if new_ex != ex:
+            _set_window_long_ptr(hwnd, _GWL_EXSTYLE, new_ex)
+        if need_lwa:
+            _user32.SetLayeredWindowAttributes(hwnd, 0, 255, _LWA_ALPHA)
+        window._pvm_pass_input_applied = next_applied
 
     def on_pass_input_metadata(window, passthru):
         from xpra.platform.win32.gui import get_window_handle
@@ -2068,6 +2748,31 @@ if sys.platform == "win32":
                 orig_ht, sx, sy, ext_rect, client_rect, _window_dpi_scale(h), is_touch_ctx
             )
 
+        def _on_wm_setcursor(h, msg, wparam, lparam):
+            ht = int(lparam) & 0xFFFF
+            if ht == HTCLIENT:
+                if _window_should_show_appstarting(window):
+                    hcur = _get_in_app_progress_cursor()
+                    if hcur:
+                        if _user32.GetCursor() != hcur:
+                            _user32.SetCursor(hcur)
+                        return 1
+                return None
+            if ht in _TITLEBAR_HT:
+                client = getattr(window, "_client", None)
+                busy = bool(getattr(client, "_pvm_busy", False) if client is not None else getattr(window, "_pvm_busy", False))
+                if busy:
+                    oldwp = getattr(hooks, "_oldwndproc", None)
+                    if oldwp:
+                        _user32.CallWindowProcW(oldwp, h, msg, wparam, lparam)
+                    hcur = _get_appstarting_cursor()
+                    if hcur:
+                        if _user32.GetCursor() != hcur:
+                            _user32.SetCursor(hcur)
+                        return 1
+                return None
+            return None
+
         for msg in (_WM_POINTERDOWN, _WM_POINTERUPDATE, _WM_POINTERUP, _WM_POINTERCAPTURECHANGED):
             _chain_window_hook(hooks, msg, _on_wm_pointer)
         for msg in (WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP):
@@ -2075,6 +2780,8 @@ if sys.platform == "win32":
         for msg in (_WM_DISPLAYCHANGE, _WM_DPICHANGED, _WM_SETTINGCHANGE):
             _chain_window_hook(hooks, msg, _on_wm_display_or_dpi)
         _chain_window_hook(hooks, _WM_SETFOCUS, _on_wm_setfocus)
+        if not getattr(window, "_is_tray", False):
+            _chain_window_hook(hooks, _WM_SETCURSOR, _on_wm_setcursor)
         if not _is_or_window(window):
             _chain_window_hook(hooks, _WM_NCHITTEST, _on_wm_nchittest)
 
@@ -2132,15 +2839,83 @@ if sys.platform == "win32":
         if meta and meta.get("pvm-pass-input"):
             _apply_pass_input(window, hwnd, True)
 
+    def _register_busy_packet_handlers(client):
+        if client is None or getattr(client, "_pvm_busy_handlers_registered", False):
+            return
+        add_fn = getattr(client, "add_packet_handler", None)
+        if not callable(add_fn):
+            return
+        try:
+            add_fn(
+                "pvm-busy",
+                lambda pkt: _set_client_busy(client, bool(pkt[1]) if len(pkt) > 1 else False),
+                True,
+            )
+            add_fn(
+                "pvm-progress-cursor",
+                lambda pkt: _on_progress_cursor_packet(client, pkt),
+                True,
+            )
+            client._pvm_busy_handlers_registered = True
+        except Exception as e:
+            print("pvm: register busy packet handlers: %s" % e, file=sys.stderr)
+
+    def _install_client_busy_hooks(cls):
+        if cls is None or getattr(cls, "_pvm_busy_hooked", False):
+            return False
+        orig_get_caps = getattr(cls, "get_caps", None)
+        if callable(orig_get_caps):
+            def _pvm_get_caps(self, *args, **kwargs):
+                caps = orig_get_caps(self, *args, **kwargs)
+                if isinstance(caps, dict):
+                    caps["pvm.busy"] = True
+                return caps
+
+            cls.get_caps = _pvm_get_caps
+
+        orig_make_hello = getattr(cls, "make_hello", None)
+        if callable(orig_make_hello):
+            def _pvm_make_hello(self, *args, **kwargs):
+                caps = orig_make_hello(self, *args, **kwargs)
+                if isinstance(caps, dict):
+                    caps["pvm.busy"] = True
+                return caps
+
+            cls.make_hello = _pvm_make_hello
+
+        orig_init_handlers = getattr(cls, "init_authenticated_packet_handlers", None)
+        if callable(orig_init_handlers):
+            def _pvm_init_handlers(self, *args, **kwargs):
+                res = orig_init_handlers(self, *args, **kwargs)
+                _register_busy_packet_handlers(self)
+                return res
+
+            cls.init_authenticated_packet_handlers = _pvm_init_handlers
+
+        orig_cleanup = getattr(cls, "cleanup", None)
+        if callable(orig_cleanup):
+            def _pvm_cleanup(self, *args, **kwargs):
+                _stop_cursor_feedback()
+                _destroy_xfce_progress_cursor()
+                return orig_cleanup(self, *args, **kwargs)
+
+            cls.cleanup = _pvm_cleanup
+
+        cls._pvm_busy_hooked = True
+        return True
+
     def _install_xpra_client_hooks():
         import importlib
         for mod_name, cls_name in (
             ("xpra.client.subsystem.pointer", "PointerClient"),
+            ("xpra.client.subsystem.window.manager", "WindowManagerClient"),
             ("xpra.client.gui.ui_client_base", "UIXpraClient"),
         ):
             try:
                 mod = importlib.import_module(mod_name)
-                install_client_capability_hook(getattr(mod, cls_name, None))
+                cls = getattr(mod, cls_name, None)
+                install_client_capability_hook(cls)
+                _install_client_busy_hooks(cls)
             except ImportError:
                 pass
             except Exception as e:
@@ -2152,7 +2927,10 @@ if sys.platform == "win32":
         c = getattr(window, "_client", None)
         if c is not None:
             install_client_capability_hook(type(c))
+            _install_client_busy_hooks(type(c))
+            _register_busy_packet_handlers(c)
             _install_client_screen_hook(type(c))
+            _install_client_cursor_hook(type(c))
         install_window_geometry_hooks(type(window))
         if getattr(window, "_pvm_touch_setup", False):
             return
@@ -2194,6 +2972,12 @@ if sys.platform == "win32":
         window._pvm_anchor_win = None
         window._pvm_root_owner_win = None
 
+    def on_busy_metadata(window, busy):
+        flag = bool(busy)
+        client = getattr(window, "_client", None)
+        window._pvm_busy = flag
+        _set_client_busy(client, flag)
+
     def on_ime_metadata(window, ime_state):
         if not ime_state or not ime_state[0]:
             return
@@ -2220,4 +3004,7 @@ else:
         pass
 
     def on_window_above_changed(_window):
+        pass
+
+    def on_busy_metadata(_window, _busy):
         pass

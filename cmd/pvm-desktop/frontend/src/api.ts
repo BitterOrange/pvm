@@ -10,6 +10,7 @@ export interface State {
   daemon_version: string;
   accel: string;
   tcg_fallback: number;
+  virt_issue: string;
   data_dir: string;
   host_cpus: number; // the host's logical processors
   host_mem_mb: number;
@@ -577,6 +578,7 @@ export interface Backend {
   CleanQEMU(confirmed: boolean): Promise<Task>;
   PickQEMUArchive(): Promise<string>;
   CheckQEMUAgain(): Promise<void>;
+  OpenWindowsFeatures(): Promise<void>;
   Snapshot(vm: string): Promise<Snapshot>;
   Disk(vm: string): Promise<Disk>;
   Ports(vm: string): Promise<PortMap[]>;

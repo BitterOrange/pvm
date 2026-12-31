@@ -1,13 +1,13 @@
 // QEMU setup: the page shown until a QEMU build is the default, and the
 // QEMU panel of Settings. Every change runs `pvm qemu` as a task.
 
-import { backend, errorText, openURL, type QEMUBuild, type QEMUPinned, type QEMUState, type Task } from "./api";
+import { backend, errorText, openURL, type QEMUBuild, type QEMUPinned, type QEMUState, type State, type Task } from "./api";
 import { badge, banner, button, callout, command, dialog, h, loading, mono, part, redraw, spinner } from "./dom";
 import { type Part } from "./en";
 import { t } from "./i18n";
 import { icon } from "./icons";
 import { platform, type Platform } from "./shell";
-import { act, busy, data, touched } from "./store";
+import { act, busy, data, toast, touched } from "./store";
 import { qemuName } from "./vms";
 
 interface OfficialGuide {
@@ -74,6 +74,87 @@ const useOfficial = (): void => run(useOfficial, () => backend().UseOfficialQEMU
 
 function checkAgain(): void {
   void act(["qemu"], () => backend().CheckQEMUAgain());
+}
+
+const whpxEnableCmd = "Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All";
+const whpxAutoCmd = "bcdedit /set hypervisorlaunchtype auto";
+
+function openWindowsFeatures(): void {
+  void backend()
+    .OpenWindowsFeatures()
+    .catch((e) => toast(t.qemu.virt.openFeaturesFailed, errorText(e)));
+}
+
+// virtCallout renders a non-blocking warning explaining how to enable
+// hardware virtualization acceleration when it is missing or inactive.
+export function virtCallout(st: State): HTMLElement | false {
+  let issue = st.virt_issue;
+  if (issue === "" && st.accel !== "tcg") {
+    return false;
+  }
+  if (issue === "" && st.accel === "tcg") {
+    if (st.platform === "windows") {
+      issue = "whpx_not_running";
+    } else if (st.platform === "linux") {
+      issue = "kvm_unavailable";
+    } else {
+      return callout("warn", "alert", t.create.wizard.noAccel);
+    }
+  }
+  const v = t.qemu.virt;
+  const working = busy.has("qemu");
+  const checkBtn = button(v.checkAgain, checkAgain, { size: "sm", icon: "clock", disabled: working, key: "qemu:virt-check" });
+  const featuresBtn = button(v.openFeatures, openWindowsFeatures, { size: "sm", icon: "external", key: "qemu:virt-features" });
+
+  switch (issue) {
+    case "bios_and_whpx":
+      return callout(
+        "warn",
+        "alert",
+        h("strong", null, v.bios_and_whpx.title),
+        h("p", null, v.bios_and_whpx.text),
+        h("p", null, v.bios_and_whpx.step1),
+        h("p", null, v.bios_and_whpx.step2),
+        command(whpxEnableCmd),
+        h("div", { class: "qemu-actions" }, featuresBtn, checkBtn),
+      );
+    case "bios_disabled":
+      return callout(
+        "warn",
+        "alert",
+        h("strong", null, v.bios_disabled.title),
+        h("p", null, v.bios_disabled.text),
+        h("div", { class: "qemu-actions" }, checkBtn),
+      );
+    case "whpx_disabled":
+      return callout(
+        "warn",
+        "alert",
+        h("strong", null, v.whpx_disabled.title),
+        h("p", null, v.whpx_disabled.text),
+        command(whpxEnableCmd),
+        h("div", { class: "qemu-actions" }, featuresBtn, checkBtn),
+      );
+    case "whpx_not_running":
+      return callout(
+        "warn",
+        "alert",
+        h("strong", null, v.whpx_not_running.title),
+        h("p", null, v.whpx_not_running.text),
+        command(whpxAutoCmd),
+        h("div", { class: "qemu-actions" }, checkBtn),
+      );
+    case "kvm_unavailable":
+      return callout(
+        "warn",
+        "alert",
+        h("strong", null, v.kvm_unavailable.title),
+        h("p", null, v.kvm_unavailable.text),
+        h("div", { class: "qemu-actions" }, checkBtn),
+      );
+    default:
+      return callout("warn", "alert", t.create.wizard.noAccel);
+  }
 }
 
 function problem(): HTMLElement | false {
@@ -153,7 +234,9 @@ function officialCard(q: QEMUState): HTMLElement {
 // page is the first-run page. Under WSL2 it also says that setting up
 // QEMU moves the app to the native backend.
 export function page(wsl: boolean, back?: () => void): HTMLElement {
-  const q = data.state!.qemu;
+  const st = data.state!;
+  const q = st.qemu;
+  const virt = virtCallout(st);
   const working = busy.has("qemu");
   return h(
     "div",
@@ -162,6 +245,7 @@ export function page(wsl: boolean, back?: () => void): HTMLElement {
     h("h1", { class: "state-title" }, working ? t.qemu.working : t.qemu.title),
     h("p", { class: "state-text" }, t.qemu.text),
     wsl && h("div", { class: "state-block" }, callout("info", "note", ...t.qemu.wslNote(mono("wsl -- pvm")))),
+    virt && h("div", { class: "state-block" }, virt),
     q.problem !== "" && h("div", { class: "state-block" }, callout("warn", "note", h("span", { lang: "en" }, q.problem))),
     h("div", { class: "state-block qemu-block" }, problem(), projectCard(q), officialCard(q)),
     back && button(t.qemu.back, back, { kind: "ghost" }),
@@ -389,18 +473,20 @@ function missingRow(id: string, pinned: boolean): HTMLElement {
 // The QEMU page of the sidebar stays as it is built here; its parts are
 // drawn again only when what they show changes.
 const head = h("header", { class: "page-head" });
+const virtWarn = h("div");
 const failed = h("div");
 const warned = h("div");
 const list = h("div", { class: "list" });
 const perVM = h("p", { class: "hint" });
 const notice = h("p", { class: "hint qemu-notice" });
-const body = h("div", { class: "page-body" }, failed, warned, list, perVM, notice);
+const body = h("div", { class: "page-body" }, virtWarn, failed, warned, list, perVM, notice);
 const builtPage = h("div", { class: "page page--measure" }, head, body);
 
 // screen is the QEMU page of the sidebar: the builds, which VMs run on
 // them, and how to add more.
 export function screen(): HTMLElement {
-  const q = data.state!.qemu;
+  const st = data.state!;
+  const q = st.qemu;
   const builds = data.qemuBuilds ?? [];
   const working = busy.has("qemu");
   const vms = data.vms ?? [];
@@ -416,6 +502,7 @@ export function screen(): HTMLElement {
       button(t.qemu.cleanButton, cleanDialog, { kind: "ghost", disabled: working, key: "qemu:gc" }),
     ),
   ]);
+  part(virtWarn, [st.virt_issue, st.accel, st.platform, working], () => [virtCallout(st)]);
   part(failed, failure && failure.text, () => [problem()]);
   part(warned, q.problem, () => [q.problem !== "" && callout("warn", "note", h("span", { lang: "en" }, q.problem))]);
   // a row says how long ago its build was installed, in days

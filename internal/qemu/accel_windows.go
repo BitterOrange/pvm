@@ -9,7 +9,14 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-var whvGetCapability = windows.NewLazySystemDLL("WinHvPlatform.dll").NewProc("WHvGetCapability")
+var (
+	whvGetCapability          = windows.NewLazySystemDLL("WinHvPlatform.dll").NewProc("WHvGetCapability")
+	isProcessorFeaturePresent = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessorFeaturePresent")
+)
+
+const pfVirtFirmwareEnabled = 21
+
+func cpuid(eaxIn, ecxIn uint32) (eax, ebx, ecx, edx uint32)
 
 // windowsHypervisorPlatformEnabled reports whether the Windows Hypervisor
 // Platform is enabled and its hypervisor is running. WinHvPlatform.dll ships
@@ -24,6 +31,26 @@ func windowsHypervisorPlatformEnabled() bool {
 	hr, _, _ := whvGetCapability.Call(whvCapabilityCodeHypervisorPresent,
 		uintptr(unsafe.Pointer(&present)), unsafe.Sizeof(present), uintptr(unsafe.Pointer(&written)))
 	return hr == 0 && present != 0
+}
+
+func windowsVirtIssue() string {
+	whvDLLPresent := whvGetCapability.Find() == nil
+	whvPresent := false
+	if whvDLLPresent {
+		const whvCapabilityCodeHypervisorPresent = 0
+		var present, written uint32
+		hr, _, _ := whvGetCapability.Call(whvCapabilityCodeHypervisorPresent,
+			uintptr(unsafe.Pointer(&present)), unsafe.Sizeof(present), uintptr(unsafe.Pointer(&written)))
+		whvPresent = hr == 0 && present != 0
+	}
+	_, _, ecx, _ := cpuid(1, 0)
+	hypBit := ecx&(1<<31) != 0
+	pfVirt := false
+	if isProcessorFeaturePresent.Find() == nil {
+		ret, _, _ := isProcessorFeaturePresent.Call(pfVirtFirmwareEnabled)
+		pfVirt = ret != 0
+	}
+	return ClassifyWindowsVirt(whvDLLPresent, whvPresent, hypBit, pfVirt)
 }
 
 var (

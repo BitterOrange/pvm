@@ -47,6 +47,9 @@ func hostSystem(p *paths.Paths) system {
 			}
 			return nil
 		},
+		openWindowsFeatures: func() error {
+			return errors.New("Windows Features is only available on Windows")
+		},
 	}
 }
 

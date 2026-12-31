@@ -197,6 +197,15 @@ bash <<'PVM_SNAP_GUARD'
 `
 }
 
+// openNotifyProvision installs OpenNotifyScript so app opens on :100 notify
+// Xpra's startup tracker.
+func openNotifyProvision() string {
+	return `# notify xpra when an app is opened on :100
+bash <<'PVM_OPEN_NOTIFY'
+` + OpenNotifyScript + `PVM_OPEN_NOTIFY
+`
+}
+
 func renderProvision(distro, buildUser string, proxy ProxyConfig) (string, error) {
 	switch distro {
 	case "ubuntu", "debian":
@@ -287,7 +296,7 @@ if [ -f /usr/share/applications/xfce4-mail-reader.desktop ]; then
   install -d -m 0755 /usr/local/share/applications
   sed '/^\[Desktop Entry\]$/a NoDisplay=true' /usr/share/applications/xfce4-mail-reader.desktop > /usr/local/share/applications/xfce4-mail-reader.desktop
 fi
-` + snapGuardProvision(distro) + `
+` + snapGuardProvision(distro) + openNotifyProvision() + `
 mkdir -p /etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml
 cat > /etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-screensaver.xml <<'EOF'
 <?xml version="1.1" encoding="UTF-8"?>

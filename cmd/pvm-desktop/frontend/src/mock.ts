@@ -333,6 +333,7 @@ const state: State = {
   daemon_version: "v1.5.12",
   accel: mockPlatform === "darwin" ? "hvf" : mockPlatform === "linux" ? "kvm" : "whpx",
   tcg_fallback: 1,
+  virt_issue: scene === "noaccel" ? "bios_and_whpx" : "",
   data_dir: mockPlatform === "darwin" ? "/Users/me/.pvm" : mockPlatform === "linux" ? "/home/me/.pvm" : "C:\\Users\\me\\.pvm",
   host_cpus: 12,
   host_mem_mb: 32768,
@@ -2186,6 +2187,7 @@ const backend: Backend = {
   OpenWorkspaceTerminal: async () => {},
   OpenWorkspaceFolder: async () => {},
   OpenDataFolder: async () => {},
+  OpenWindowsFeatures: async () => {},
   SetAppAtLogin: async (on) => void (settings.app_at_login = on),
 
   Snapshot: async (vm) => {

@@ -94,6 +94,7 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 from time import monotonic
 
 
@@ -182,16 +183,368 @@ def _repair_snap_fonts(
                     pass
 
 
+_OPEN_NOTIFY_BIN = """#!/usr/bin/python3 -S
+import os
+import socket
+import sys
+
+if len(sys.argv) != 3 or sys.argv[1] not in ("new", "remove") or not sys.argv[2]:
+    sys.exit(0)
+runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+path = os.path.join(runtime, "pvm", "startup-100.sock")
+try:
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    sock.setblocking(False)
+    try:
+        sock.sendto(f"{sys.argv[1]} {sys.argv[2]}".encode("utf-8"), path)
+    finally:
+        sock.close()
+except OSError:
+    pass
+"""
+
+_XDG_OPEN_GUARD = """#!/bin/bash
+if [ $# -gt 0 ] && [ -z "${PVM_DESKTOP:-}" ] && { [ "${DISPLAY:-}" = ":100" ] || [ "${DISPLAY:-}" = ":100.0" ]; }; then
+  case "$1" in
+    -*) ;;
+    *)
+      now=$(date +%s 2>/dev/null || echo 0)
+      prev=${PVM_OPEN_TS:-0}
+      case "$prev" in ''|*[!0-9]*) prev=0 ;; esac
+      if [ "$now" -eq 0 ] || [ $((now - prev)) -ge 2 ] || [ "$prev" -gt "$now" ]; then
+        PVM_OPEN_TS="$now"
+        export PVM_OPEN_TS
+        sid="pvm-$$-$(date +%s%N 2>/dev/null || echo "$now")"
+        export DESKTOP_STARTUP_ID="$sid"
+        (/usr/lib/pvm/open-notify new "$sid" >/dev/null 2>&1 &)
+      fi
+      ;;
+  esac
+fi
+exec -a "$0" /usr/bin/xdg-open.real "$@"
+"""
+
+_EXO_OPEN_GUARD = """#!/bin/bash
+if [ $# -gt 0 ] && [ -z "${PVM_DESKTOP:-}" ] && { [ "${DISPLAY:-}" = ":100" ] || [ "${DISPLAY:-}" = ":100.0" ]; }; then
+  case "$1" in
+    -*) ;;
+    *)
+      now=$(date +%s 2>/dev/null || echo 0)
+      prev=${PVM_OPEN_TS:-0}
+      case "$prev" in ''|*[!0-9]*) prev=0 ;; esac
+      if [ "$now" -eq 0 ] || [ $((now - prev)) -ge 2 ] || [ "$prev" -gt "$now" ]; then
+        sid="pvm-$$-$(date +%s%N 2>/dev/null || echo "$now")"
+        export DESKTOP_STARTUP_ID="$sid"
+        (/usr/lib/pvm/open-notify new "$sid" >/dev/null 2>&1 &)
+      fi
+      ;;
+  esac
+fi
+unset PVM_OPEN_TS
+exec /usr/bin/exo-open "$@"
+"""
+
+_GIO_GUARD = """#!/bin/bash
+if [ "${1:-}" = open ] && [ $# -ge 2 ] && [ -z "${PVM_DESKTOP:-}" ] && { [ "${DISPLAY:-}" = ":100" ] || [ "${DISPLAY:-}" = ":100.0" ]; }; then
+  case "$2" in
+    -*) ;;
+    *)
+      now=$(date +%s 2>/dev/null || echo 0)
+      prev=${PVM_OPEN_TS:-0}
+      case "$prev" in ''|*[!0-9]*) prev=0 ;; esac
+      if [ "$now" -eq 0 ] || [ $((now - prev)) -ge 2 ] || [ "$prev" -gt "$now" ]; then
+        sid="pvm-$$-$(date +%s%N 2>/dev/null || echo "$now")"
+        export DESKTOP_STARTUP_ID="$sid"
+        (/usr/lib/pvm/open-notify new "$sid" >/dev/null 2>&1 &)
+      fi
+      ;;
+  esac
+fi
+unset PVM_OPEN_TS
+exec /usr/bin/gio "$@"
+"""
+
+_OPEN_NOTIFY_INSTALL_SCRIPT = (
+    "set -eu\n"
+    "install -d -m 0755 /usr/lib/pvm /usr/local/bin\n"
+    "put() {\n"
+    '  cat > "$2.new"\n'
+    '  chmod "$1" "$2.new"\n'
+    '  if cmp -s "$2.new" "$2"; then rm -f "$2.new"; else mv -f "$2.new" "$2"; fi\n'
+    "}\n"
+    "put 0755 /usr/lib/pvm/open-notify <<'PVM_EOF'\n" + _OPEN_NOTIFY_BIN + "PVM_EOF\n"
+    "put 0755 /usr/lib/pvm/xdg-open-guard <<'PVM_EOF'\n" + _XDG_OPEN_GUARD + "PVM_EOF\n"
+    "if [ -e /usr/bin/xdg-open.real ] || [ -e /usr/bin/xdg-open ]; then\n"
+    "  if ! dpkg-divert --list /usr/bin/xdg-open | grep -q /usr/bin/xdg-open.real; then\n"
+    "    dpkg-divert --local --quiet --rename --divert /usr/bin/xdg-open.real --add /usr/bin/xdg-open\n"
+    "  fi\n"
+    "  cmp -s /usr/lib/pvm/xdg-open-guard /usr/bin/xdg-open || install -m 0755 /usr/lib/pvm/xdg-open-guard /usr/bin/xdg-open\n"
+    "fi\n"
+    "if [ -x /usr/bin/exo-open ]; then\n"
+    "  put 0755 /usr/local/bin/exo-open <<'PVM_EOF'\n" + _EXO_OPEN_GUARD + "PVM_EOF\n"
+    "fi\n"
+    "if [ -x /usr/bin/gio ]; then\n"
+    "  put 0755 /usr/local/bin/gio <<'PVM_EOF'\n" + _GIO_GUARD + "PVM_EOF\n"
+    "fi\n"
+)
+
+
+def _file_matches(path, expected):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read() == expected
+    except OSError:
+        return False
+
+
+def _ensure_open_notify():
+    """Idempotently install open-notify wrappers on existing VMs."""
+    up_to_date = (
+        _file_matches("/usr/lib/pvm/open-notify", _OPEN_NOTIFY_BIN)
+        and _file_matches("/usr/lib/pvm/xdg-open-guard", _XDG_OPEN_GUARD)
+    )
+    if up_to_date and (os.path.exists("/usr/bin/xdg-open") or os.path.exists("/usr/bin/xdg-open.real")):
+        up_to_date = (
+            os.path.exists("/usr/bin/xdg-open.real")
+            and _file_matches("/usr/bin/xdg-open", _XDG_OPEN_GUARD)
+        )
+    if up_to_date and os.path.exists("/usr/bin/exo-open") and os.access("/usr/bin/exo-open", os.X_OK):
+        up_to_date = _file_matches("/usr/local/bin/exo-open", _EXO_OPEN_GUARD)
+    if up_to_date and os.path.exists("/usr/bin/gio") and os.access("/usr/bin/gio", os.X_OK):
+        up_to_date = _file_matches("/usr/local/bin/gio", _GIO_GUARD)
+    if up_to_date:
+        return
+    try:
+        subprocess.run(
+            ["sudo", "-n", "bash", "-s"],
+            input=_OPEN_NOTIFY_INSTALL_SCRIPT.encode("utf-8"),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    except OSError:
+        pass
+
+
+def _parse_startup_message(text):
+    """Parse an X11 startup notification message into (action, startup_id)."""
+    if not text:
+        return None
+    s = text.split("\x00", 1)[0].strip()
+    colon = s.find(":")
+    if colon <= 0:
+        return None
+    action = s[:colon].strip()
+    if action not in ("new", "change", "remove"):
+        return None
+    rest = s[colon + 1:]
+    i = 0
+    n = len(rest)
+    while i < n:
+        while i < n and rest[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        key_start = i
+        while i < n and rest[i] != "=" and not rest[i].isspace():
+            i += 1
+        key = rest[key_start:i]
+        if i >= n or rest[i] != "=":
+            while i < n and not rest[i].isspace():
+                i += 1
+            continue
+        i += 1  # skip '='
+        chars = []
+        if i < n and rest[i] == '"':
+            i += 1
+            while i < n and rest[i] != '"':
+                if rest[i] == "\\" and i + 1 < n:
+                    i += 1
+                chars.append(rest[i])
+                i += 1
+            if i < n and rest[i] == '"':
+                i += 1
+        else:
+            while i < n and not rest[i].isspace():
+                if rest[i] == "\\" and i + 1 < n:
+                    i += 1
+                chars.append(rest[i])
+                i += 1
+        if key == "ID":
+            sid = "".join(chars)
+            return (action, sid) if sid else None
+    return None
+
+
+class _StartupMessageAssembler:
+    """Reassembles 20-byte format-8 _NET_STARTUP_INFO chunks keyed by sender XID."""
+
+    MAX_BYTES = 8192
+
+    def __init__(self):
+        self._bufs = {}
+
+    def feed(self, sender_xid, data, begin=False):
+        if isinstance(data, (list, tuple)):
+            chunk = bytes(int(b) & 0xFF for b in data[:20])
+        elif isinstance(data, (bytes, bytearray, memoryview)):
+            chunk = bytes(data[:20])
+        else:
+            return None
+        if begin:
+            buf = bytearray(chunk)
+            self._bufs[sender_xid] = buf
+        else:
+            buf = self._bufs.get(sender_xid)
+            if buf is None:
+                return None
+            buf.extend(chunk)
+        nul = buf.find(b"\x00")
+        if nul >= 0:
+            raw = bytes(buf[:nul])
+            self._bufs.pop(sender_xid, None)
+            return _parse_startup_message(raw.decode("utf-8", errors="replace"))
+        if len(buf) > self.MAX_BYTES:
+            self._bufs.pop(sender_xid, None)
+        return None
+
+
+class _StartupTracker:
+    """Tracks pending app launches and drives busy cursor/window feedback."""
+
+    MIN_SHOW_S = 0.25
+    MAX_TIMEOUT_S = 8.0
+    ORIGIN_ACTIVATE_GRACE_S = 0.45
+    TITLE_CHANGE_MIN_AGE_S = 0.08
+
+    def __init__(self, now_fn=monotonic, schedule_fn=None, cancel_fn=None, on_busy_changed=None):
+        self._now = now_fn
+        self._schedule = schedule_fn
+        self._cancel = cancel_fn
+        self._on_busy_changed = on_busy_changed
+        self._pending = {}
+        self._busy = False
+        self._shown_at = 0.0
+        self._hide_token = None
+
+    @property
+    def busy(self):
+        return self._busy
+
+    def _cancel_token(self, token):
+        if token is not None and self._cancel is not None:
+            self._cancel(token)
+
+    def _set_busy(self, state):
+        if self._busy == state:
+            return
+        self._busy = state
+        if state:
+            self._shown_at = self._now()
+        if self._on_busy_changed is not None:
+            self._on_busy_changed(state)
+
+    def _maybe_schedule_hide(self):
+        if self._pending or not self._busy:
+            return
+        remaining = self.MIN_SHOW_S - (self._now() - self._shown_at)
+        if remaining > 0 and self._schedule is not None:
+            if self._hide_token is None:
+                self._hide_token = self._schedule(remaining, self._finish_hide)
+            return
+        self._cancel_token(self._hide_token)
+        self._hide_token = None
+        self._set_busy(False)
+
+    def _finish_hide(self):
+        self._hide_token = None
+        if not self._pending and self._busy:
+            self._set_busy(False)
+
+    def start(self, sid, origin_wid=0, synthetic=False):
+        if not sid:
+            return
+        now = self._now()
+        if not synthetic:
+            for old_sid in [s for s, e in self._pending.items() if e.get("synthetic")]:
+                old_syn = self._pending.pop(old_sid, None)
+                if old_syn is not None:
+                    self._cancel_token(old_syn["timeout_token"])
+        if self._hide_token is not None:
+            self._cancel_token(self._hide_token)
+            self._hide_token = None
+        old = self._pending.pop(sid, None)
+        if old is not None:
+            self._cancel_token(old["timeout_token"])
+        tok = None
+        if self._schedule is not None:
+            tok = self._schedule(self.MAX_TIMEOUT_S, lambda s=sid: self.remove(s))
+        self._pending[sid] = {
+            "started_at": now,
+            "origin_wid": origin_wid or 0,
+            "synthetic": bool(synthetic),
+            "timeout_token": tok,
+        }
+        self._set_busy(True)
+
+    def remove(self, sid, from_x11=False):
+        entry = self._pending.pop(sid, None)
+        if entry is None:
+            return
+        self._cancel_token(entry["timeout_token"])
+        if from_x11 and not entry.get("synthetic"):
+            for old_sid in [
+                s for s, e in self._pending.items()
+                if e.get("synthetic") and e["started_at"] <= entry["started_at"]
+            ]:
+                old = self._pending.pop(old_sid, None)
+                if old is not None:
+                    self._cancel_token(old["timeout_token"])
+        if not self._pending:
+            self._maybe_schedule_hide()
+
+    def on_window_mapped(self, wid, startup_id="", is_or=False, is_tray=False):
+        if is_or or is_tray or not self._pending:
+            return
+        for sid in list(self._pending.keys()):
+            self.remove(sid)
+
+    def on_window_activated(self, wid, is_or=False, is_tray=False):
+        if is_or or is_tray or not self._pending:
+            return
+        now = self._now()
+        to_remove = []
+        for sid, entry in self._pending.items():
+            if entry["origin_wid"] == wid and (now - entry["started_at"]) < self.ORIGIN_ACTIVATE_GRACE_S:
+                continue
+            to_remove.append(sid)
+        for sid in to_remove:
+            self.remove(sid)
+
+    def on_window_title_changed(self, wid, is_or=False, is_tray=False):
+        if is_or or is_tray or not self._pending:
+            return
+        now = self._now()
+        to_remove = [
+            sid for sid, entry in self._pending.items()
+            if (now - entry["started_at"]) >= self.TITLE_CHANGE_MIN_AGE_S
+            and not (entry["origin_wid"] and entry["origin_wid"] == wid)
+        ]
+        for sid in to_remove:
+            self.remove(sid)
+
+
 def _pvm_prep(runtime_dir):
-    """Repair missing snap font bind mounts, merge Firefox touch-caret and
-    software WebRender policies, and compile pvm-xinput.c and
-    pvm-mesa-scope.c into ~/.cache/pvm/. Prints only the compiled
-    pvm-xinput-<arch>.so path on stdout."""
+    """Repair missing snap font bind mounts, install open-notify wrappers,
+    merge Firefox touch-caret and software WebRender policies, and compile
+    pvm-xinput.c and pvm-mesa-scope.c into ~/.cache/pvm/. Prints only the
+    compiled pvm-xinput-<arch>.so path on stdout."""
     import json
     import platform
     import shutil
 
     _repair_snap_fonts()
+    _ensure_open_notify()
 
     want_prefs = {
         "dom.w3c_touch_events.enabled": {"Value": 1, "Status": "default"},
@@ -340,9 +693,9 @@ def _audio_capture():
     AudioSource.do_parse_element_message = do_parse_element_message
 
 
-if "_audio_record" in sys.argv[1:4]:
+if "_audio_record" in sys.argv[1:]:
     _audio_capture()
-if "_audio_record" in sys.argv[1:4] or "_audio_play" in sys.argv[1:4]:
+if not (len(sys.argv) >= 2 and sys.argv[1] in ("start", "start-desktop")):
     from xpra.scripts.main import main
     sys.exit(main("xpra", ["xpra"] + sys.argv[1:]))
 
@@ -1215,12 +1568,37 @@ PointerServer.init_packet_handlers = init_packet_handlers
 def _patch_server_base(mod):
     ServerBase = mod.ServerBase
     _make_hello = ServerBase.make_hello
+    _add_new_client = getattr(ServerBase, "add_new_client", None)
+    _send_initial_data = getattr(ServerBase, "send_initial_data", None)
     _cleanup_protocol = ServerBase.cleanup_protocol
 
     def make_hello(self, source):
         caps = _make_hello(self, source)
         caps["pvm.touch"] = bool(_touch_sock and os.path.exists(_touch_sock))
         return caps
+
+    def add_new_client(self, ss, c, *args, **kwargs):
+        busy_cap = False
+        try:
+            if hasattr(c, "boolget"):
+                busy_cap = bool(c.boolget("pvm.busy", False))
+            elif isinstance(c, dict):
+                busy_cap = bool(c.get("pvm.busy", False))
+        except Exception:
+            busy_cap = False
+        ss._pvm_busy_cap = busy_cap
+        return _add_new_client(self, ss, c, *args, **kwargs)
+
+    def send_initial_data(self, ss):
+        res = _send_initial_data(self, ss)
+        if getattr(ss, "_pvm_busy_cap", False):
+            _send_progress_cursor(ss)
+            if _startup_tracker is not None and _startup_tracker.busy:
+                try:
+                    ss.send("pvm-busy", True)
+                except Exception as e:
+                    print("pvm: send initial busy: %s" % e, file=sys.stderr)
+        return res
 
     def cleanup_protocol(self, protocol):
         global _touch_reset_gen
@@ -1237,6 +1615,10 @@ def _patch_server_base(mod):
         return _cleanup_protocol(self, protocol)
 
     ServerBase.make_hello = make_hello
+    if callable(_add_new_client):
+        ServerBase.add_new_client = add_new_client
+    if callable(_send_initial_data):
+        ServerBase.send_initial_data = send_initial_data
     ServerBase.cleanup_protocol = cleanup_protocol
 _get_keycode = KeyboardServer.get_keycode
 
@@ -1371,43 +1753,599 @@ def _is_input_passthrough(window):
     return False
 
 
+_BUSY_CURSOR_NAMES = frozenset(("left_ptr", "default", "arrow", "top_left_arrow"))
+_PROGRESS_ANIM_INTERVAL_MS = 60
+_startup_tracker = None
+_startup_assembler = _StartupMessageAssembler()
+_startup_sock = None
+_progress_cursor_cache = {}
+_progress_cursor_serial = 0x50564D00
+_progress_anim_timer = 0
+_progress_anim_idx = 0
+
+
+def _extract_cursor_size(sizes, fallback=24):
+    """Extract an integer cursor size from Xpra's sizes tuple/pair/int."""
+    if isinstance(sizes, (list, tuple)) and sizes:
+        first = sizes[0]
+        if isinstance(first, (list, tuple)) and first:
+            first = first[0]
+        try:
+            val = int(first)
+            if val > 0:
+                return val
+        except (TypeError, ValueError):
+            pass
+    elif isinstance(sizes, (int, float)) and not isinstance(sizes, bool):
+        val = int(sizes)
+        if val > 0:
+            return val
+    return int(fallback)
+
+
+def _unpremultiply_bgra_to_rgba(raw):
+    """Convert little-endian premultiplied BGRA pixels to straight RGBA."""
+    n = len(raw) - (len(raw) % 4)
+    out = bytearray(n)
+    mv = memoryview(raw)
+    for i in range(0, n, 4):
+        b = mv[i]
+        g = mv[i + 1]
+        r = mv[i + 2]
+        a = mv[i + 3]
+        if a == 0:
+            continue
+        if a == 255:
+            out[i] = r
+            out[i + 1] = g
+            out[i + 2] = b
+            out[i + 3] = 255
+        else:
+            half = a >> 1
+            nr = (r * 255 + half) // a
+            ng = (g * 255 + half) // a
+            nb = (b * 255 + half) // a
+            out[i] = 255 if nr > 255 else nr
+            out[i + 1] = 255 if ng > 255 else ng
+            out[i + 2] = 255 if nb > 255 else nb
+            out[i + 3] = a
+    return bytes(out)
+
+
+def _resolve_cursor_theme(home_dir=None, resource_manager=None, env=None):
+    """Resolve the active Xcursor theme consistent with :100 apps."""
+    if resource_manager is None:
+        try:
+            from xpra.x11.bindings.core import get_root_xid
+            from xpra.x11.prop import prop_get
+            resource_manager = prop_get(get_root_xid(), "RESOURCE_MANAGER", "latin1", ignore_errors=True)
+        except Exception:
+            resource_manager = None
+    if resource_manager:
+        for line in str(resource_manager).splitlines():
+            k, sep, v = line.partition(":")
+            if sep and k.strip() == "Xcursor.theme":
+                theme = v.strip()
+                if theme:
+                    return theme
+    env_map = os.environ if env is None else env
+    theme = str(env_map.get("XCURSOR_THEME", "") or "").strip()
+    if theme:
+        return theme
+    if home_dir is None:
+        home_dir = os.path.expanduser("~")
+    ini_path = os.path.join(home_dir, ".config", "gtk-3.0", "settings.ini")
+    try:
+        with open(ini_path, "r", encoding="utf-8", errors="ignore") as f:
+            in_settings = False
+            for raw_line in f:
+                line = raw_line.strip()
+                if not line or line.startswith("#") or line.startswith(";"):
+                    continue
+                if line.startswith("[") and line.endswith("]"):
+                    in_settings = (line[1:-1].strip().lower() == "settings")
+                    continue
+                if in_settings:
+                    k, sep, v = line.partition("=")
+                    if sep and k.strip() == "gtk-cursor-theme-name":
+                        theme = v.strip()
+                        if theme:
+                            return theme
+    except OSError:
+        pass
+    return None
+
+
+def _is_or_or_tray(window):
+    try:
+        if hasattr(window, "is_OR") and window.is_OR():
+            return True
+    except Exception:
+        pass
+    try:
+        if hasattr(window, "is_tray") and window.is_tray():
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _source_is_win32(ss):
+    plat = str(getattr(ss, "client_platform", "") or getattr(ss, "platform", "") or "").lower()
+    return plat.startswith("win")
+
+
+def _has_win32_client(srv):
+    if srv is None:
+        return False
+    for ss in list(getattr(srv, "_server_sources", {}).values()):
+        if _source_is_win32(ss):
+            return True
+    return False
+
+
+def _get_source_cursor_size(ss, srv=None):
+    for obj in (ss, srv):
+        if obj is None:
+            continue
+        fn = getattr(obj, "get_default_cursor_size", None)
+        if callable(fn):
+            try:
+                sz = _extract_cursor_size(fn(), 0)
+                if sz > 0:
+                    return sz
+            except Exception:
+                pass
+        for attr in ("default_cursor_size", "cursor_size"):
+            val = getattr(obj, attr, None)
+            if val is not None:
+                sz = _extract_cursor_size(val, 0)
+                if sz > 0:
+                    return sz
+    return 24
+
+
+def _load_progress_cursor_frames(size=24, theme=None):
+    """Load all animation frames of Xcursor 'progress' (fallback 'left_ptr_watch')
+    via libXcursor.so.1, converted to straight RGBA bytes and cached by (theme, size)."""
+    sz = max(16, int(size or 24))
+    if theme is None:
+        theme = _resolve_cursor_theme()
+    cache_key = (theme or "", sz)
+    if cache_key in _progress_cursor_cache:
+        return _progress_cursor_cache[cache_key]
+    result = None
+    try:
+        class _XcursorImage(ctypes.Structure):
+            _fields_ = [
+                ("version", ctypes.c_uint32),
+                ("size", ctypes.c_uint32),
+                ("width", ctypes.c_uint32),
+                ("height", ctypes.c_uint32),
+                ("xhot", ctypes.c_uint32),
+                ("yhot", ctypes.c_uint32),
+                ("delay", ctypes.c_uint32),
+                ("pixels", ctypes.POINTER(ctypes.c_uint32)),
+            ]
+
+        class _XcursorImages(ctypes.Structure):
+            _fields_ = [
+                ("nimage", ctypes.c_int),
+                ("images", ctypes.POINTER(ctypes.POINTER(_XcursorImage))),
+                ("name", ctypes.c_char_p),
+            ]
+
+        lib_path = ctypes.util.find_library("Xcursor") or "libXcursor.so.1"
+        lib = ctypes.CDLL(lib_path)
+        lib.XcursorLibraryLoadImages.restype = ctypes.POINTER(_XcursorImages)
+        lib.XcursorLibraryLoadImages.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
+        lib.XcursorImagesDestroy.argtypes = [ctypes.POINTER(_XcursorImages)]
+        theme_arg = theme.encode("utf-8") if theme else None
+        imgs_p = None
+        for cname in (b"progress", b"left_ptr_watch"):
+            imgs_p = lib.XcursorLibraryLoadImages(cname, theme_arg, sz)
+            if imgs_p and imgs_p.contents.nimage > 0:
+                break
+            if imgs_p:
+                lib.XcursorImagesDestroy(imgs_p)
+                imgs_p = None
+        if imgs_p:
+            try:
+                imgs = imgs_p.contents
+                n = int(imgs.nimage)
+                frames = []
+                delays = []
+                w = h = xhot = yhot = 0
+                for i in range(n):
+                    img_p = imgs.images[i]
+                    if not img_p:
+                        continue
+                    img = img_p.contents
+                    fw, fh = int(img.width), int(img.height)
+                    if fw <= 0 or fh <= 0 or not img.pixels:
+                        continue
+                    if not frames:
+                        w, h = fw, fh
+                        xhot, yhot = int(img.xhot), int(img.yhot)
+                    elif fw != w or fh != h:
+                        continue
+                    raw = ctypes.string_at(img.pixels, fw * fh * 4)
+                    rgba = _unpremultiply_bgra_to_rgba(raw)
+                    frames.append(rgba)
+                    d_ms = int(img.delay)
+                    delays.append(d_ms if d_ms > 0 else 16)
+                if frames:
+                    blob = zlib.compress(b"".join(frames), 6)
+                    result = {
+                        "w": w,
+                        "h": h,
+                        "xhot": xhot,
+                        "yhot": yhot,
+                        "delays": tuple(delays),
+                        "frames": tuple(frames),
+                        "zlib": blob,
+                    }
+            finally:
+                lib.XcursorImagesDestroy(imgs_p)
+    except Exception:
+        result = None
+    _progress_cursor_cache[cache_key] = result
+    return result
+
+
+def _send_progress_cursor(ss, force=False):
+    if not getattr(ss, "_pvm_busy_cap", False):
+        return
+    size = _get_source_cursor_size(ss, _server)
+    theme = _resolve_cursor_theme() or ""
+    sent_key = getattr(ss, "_pvm_progress_cursor_key", None)
+    if not force and sent_key == (theme, size):
+        return
+    info = _load_progress_cursor_frames(size, theme=theme or None)
+    if info is None:
+        return
+    try:
+        from xpra.net.compression import Compressed
+        ss.send(
+            "pvm-progress-cursor",
+            info["w"],
+            info["h"],
+            info["xhot"],
+            info["yhot"],
+            list(info["delays"]),
+            Compressed("pvm-cursor", info["zlib"]),
+        )
+        ss._pvm_progress_cursor_key = (theme, size)
+    except Exception as e:
+        print("pvm: send progress cursor: %s" % e, file=sys.stderr)
+
+
+def _stop_progress_anim_timer():
+    global _progress_anim_timer
+    if _progress_anim_timer:
+        tid, _progress_anim_timer = _progress_anim_timer, 0
+        try:
+            GLib.source_remove(tid)
+        except Exception:
+            pass
+
+
+def _tick_progress_anim():
+    global _progress_anim_timer, _progress_anim_idx
+    srv = _server
+    if (
+        srv is None
+        or _startup_tracker is None
+        or not _startup_tracker.busy
+        or _has_win32_client(srv)
+    ):
+        _progress_anim_timer = 0
+        return False
+    sources = [
+        ss for ss in list(getattr(srv, "_server_sources", {}).values())
+        if not _source_is_win32(ss) and not getattr(ss, "_pvm_busy_cap", False)
+    ]
+    if not sources:
+        _progress_anim_timer = 0
+        return False
+    _progress_anim_idx += 1
+    for ss in sources:
+        send_cursor = getattr(ss, "send_cursor", None)
+        if callable(send_cursor):
+            try:
+                send_cursor()
+            except Exception:
+                pass
+    return True
+
+
+def _start_progress_anim_timer():
+    global _progress_anim_timer, _progress_anim_idx
+    if _progress_anim_timer:
+        return
+    _progress_anim_idx = 0
+    _progress_anim_timer = GLib.timeout_add(_PROGRESS_ANIM_INTERVAL_MS, _tick_progress_anim)
+
+
+def _on_busy_changed(busy):
+    srv = _server
+    if srv is None:
+        return
+    flag = bool(busy)
+    meta = {"pvm-busy": flag}
+    sources = list(getattr(srv, "_server_sources", {}).values())
+    for wid, window in list(getattr(srv, "_id_to_window", {}).items()):
+        if _is_or_or_tray(window):
+            continue
+        for ss in sources:
+            try:
+                ss.send("window-metadata", wid, meta)
+            except Exception as e:
+                print("pvm: send busy metadata: %s" % e, file=sys.stderr)
+    has_non_win32 = False
+    for ss in sources:
+        if getattr(ss, "_pvm_busy_cap", False):
+            if flag:
+                _send_progress_cursor(ss)
+            try:
+                ss.send("pvm-busy", flag)
+            except Exception as e:
+                print("pvm: send session busy: %s" % e, file=sys.stderr)
+        if not _source_is_win32(ss) and not getattr(ss, "_pvm_busy_cap", False):
+            has_non_win32 = True
+            send_cursor = getattr(ss, "send_cursor", None)
+            if callable(send_cursor):
+                try:
+                    send_cursor()
+                except Exception:
+                    pass
+    if flag and has_non_win32:
+        _start_progress_anim_timer()
+    else:
+        _stop_progress_anim_timer()
+
+
+def _startup_schedule(delay_s, cb):
+    ms = max(1, int(round(delay_s * 1000.0)))
+    return GLib.timeout_add(ms, lambda: (cb(), False)[1])
+
+
+def _startup_cancel(token):
+    try:
+        GLib.source_remove(token)
+    except Exception:
+        pass
+
+
+def _on_startup_sock_readable(_fd, _cond):
+    sock = _startup_sock
+    tracker = _startup_tracker
+    if sock is None or tracker is None:
+        return False
+    while True:
+        try:
+            data = sock.recv(4096)
+        except BlockingIOError:
+            break
+        except OSError:
+            break
+        if not data:
+            break
+        try:
+            parts = data.decode("utf-8", errors="replace").strip().split(None, 1)
+        except Exception:
+            continue
+        if len(parts) != 2:
+            continue
+        action, sid = parts[0], parts[1].strip()
+        if not sid:
+            continue
+        if action == "new":
+            origin = getattr(_server, "_has_focus", 0) or 0
+            tracker.start(sid, origin_wid=origin, synthetic=not sid.startswith("pvm-host-"))
+        elif action == "remove":
+            tracker.remove(sid)
+    return True
+
+
+if os.environ.get("PVM_DESKTOP") != "1":
+    _startup_tracker = _StartupTracker(
+        now_fn=monotonic,
+        schedule_fn=_startup_schedule,
+        cancel_fn=_startup_cancel,
+        on_busy_changed=_on_busy_changed,
+    )
+    try:
+        _rt = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        _pvm_dir = os.path.join(_rt, "pvm")
+        os.makedirs(_pvm_dir, mode=0o700, exist_ok=True)
+        _sock_path = os.path.join(_pvm_dir, "startup-100.sock")
+        try:
+            if os.path.exists(_sock_path):
+                os.unlink(_sock_path)
+        except OSError:
+            pass
+        _startup_sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        _startup_sock.bind(_sock_path)
+        os.chmod(_sock_path, 0o600)
+        _startup_sock.setblocking(False)
+        GLib.io_add_watch(_startup_sock.fileno(), GLib.IO_IN, _on_startup_sock_readable)
+    except OSError as _e:
+        print(f"pvm: startup notify socket failed: {_e}", file=sys.stderr)
+        _startup_sock = None
+
+
+def _patch_x11_common(mod):
+    extras = ("_NET_STARTUP_ID", "_NET_STARTUP_INFO", "_NET_STARTUP_INFO_BEGIN")
+    no_supported = set(getattr(mod, "NO_NET_SUPPORTED", ()) or ())
+    for attr in ("DEFAULT_NET_SUPPORTED", "NET_SUPPORTED"):
+        supported = getattr(mod, attr, None)
+        if supported is None:
+            continue
+        to_add = [atom for atom in extras if atom not in supported and (attr == "DEFAULT_NET_SUPPORTED" or atom not in no_supported)]
+        if not to_add:
+            continue
+        if isinstance(supported, list):
+            supported.extend(to_add)
+        elif isinstance(supported, tuple):
+            setattr(mod, attr, supported + tuple(to_add))
+
+
+def _patch_wm(mod):
+    wm_cls = getattr(mod, "Wm", None)
+    if wm_cls is None:
+        return
+    orig_got_wm = getattr(wm_cls, "_got_wm_selection", None)
+    if callable(orig_got_wm):
+        def _got_wm_selection(self, *args, **kwargs):
+            res = orig_got_wm(self, *args, **kwargs)
+            try:
+                from xpra.x11.bindings.core import constants, get_root_xid
+                from xpra.x11.bindings.window import X11WindowBindings
+                from xpra.x11.error import xswallow
+                with xswallow:
+                    X11WindowBindings().addXSelectInput(
+                        get_root_xid(), constants["PropertyChangeMask"]
+                    )
+            except Exception as e:
+                print(f"pvm: add root PropertyChangeMask failed: {e}", file=sys.stderr)
+            return res
+
+        wm_cls._got_wm_selection = _got_wm_selection
+    orig = getattr(wm_cls, "do_x11_client_message_event", None)
+    if not callable(orig):
+        return
+
+    def do_x11_client_message_event(self, event):
+        if _startup_tracker is not None:
+            mtype = getattr(event, "message_type", None)
+            if mtype in ("_NET_STARTUP_INFO_BEGIN", "_NET_STARTUP_INFO"):
+                sender = int(getattr(event, "window", 0) or 0)
+                data = getattr(event, "data", b"")
+                msg = _startup_assembler.feed(
+                    sender, data, begin=(mtype == "_NET_STARTUP_INFO_BEGIN")
+                )
+                if msg is not None:
+                    action, sid = msg
+                    if action == "new":
+                        origin = getattr(_server, "_has_focus", 0) or 0
+                        _startup_tracker.start(sid, origin_wid=origin, synthetic=False)
+                    elif action == "remove":
+                        _startup_tracker.remove(sid, from_x11=True)
+                return
+        return orig(self, event)
+
+    wm_cls.do_x11_client_message_event = do_x11_client_message_event
+
+
+def _patch_cursor(mod):
+    cls = getattr(mod, "XCursorServer", None)
+    if cls is None:
+        return
+    orig = getattr(cls, "get_cursor_data", None)
+    if not callable(orig):
+        return
+
+    def get_cursor_data(self, skip_default=True):
+        global _progress_cursor_serial
+        data = orig(self, skip_default=skip_default)
+        if (
+            not data
+            or _startup_tracker is None
+            or not _startup_tracker.busy
+            or _has_win32_client(_server)
+        ):
+            return data
+        try:
+            items = list(data)
+            cursor = items[0]
+            sizes = items[1] if len(items) > 1 else ()
+            size = _extract_cursor_size(sizes, 24)
+            if cursor is None:
+                info = _load_progress_cursor_frames(size)
+                if info is None:
+                    return data
+                frames = info["frames"]
+                raw = frames[_progress_anim_idx % len(frames)]
+                _progress_cursor_serial += 1
+                items[0] = (0, 0, info["w"], info["h"], info["xhot"], info["yhot"], _progress_cursor_serial, raw, "")
+                return tuple(items)
+            if not isinstance(cursor, (list, tuple)) or len(cursor) < 9:
+                return data
+            clist = list(cursor)
+            raw_name = clist[8]
+            if isinstance(raw_name, (bytes, bytearray)):
+                cname = raw_name.decode("utf-8", "ignore").strip().lower()
+            elif raw_name is not None:
+                cname = str(raw_name).strip().lower()
+            else:
+                cname = ""
+            if cname in _BUSY_CURSOR_NAMES:
+                pass
+            elif cname == "":
+                w0, h0, xhot0, yhot0 = int(clist[2]), int(clist[3]), int(clist[4]), int(clist[5])
+                if not (w0 > 0 and h0 > 0 and 0 <= xhot0 <= max(3, w0 // 5) and 0 <= yhot0 <= max(3, h0 // 5)):
+                    return data
+            else:
+                return data
+            info = _load_progress_cursor_frames(size)
+            if info is not None:
+                frames = info["frames"]
+                raw = frames[_progress_anim_idx % len(frames)]
+                clist[2] = info["w"]
+                clist[3] = info["h"]
+                clist[4] = info["xhot"]
+                clist[5] = info["yhot"]
+                _progress_cursor_serial += 1
+                clist[6] = _progress_cursor_serial
+                clist[7] = raw
+                # Clear name so clients do not bypass the animated frame with a static local theme cursor.
+                clist[8] = ""
+            items[0] = tuple(clist)
+            return tuple(items)
+        except Exception:
+            return data
+
+    cls.get_cursor_data = get_cursor_data
+
+
 def _patch_metadata(mod):
     orig = mod.make_window_metadata
 
     def make_window_metadata(window, propname, skip_defaults=False):
         res = orig(window, propname, skip_defaults)
-        if propname == "xid" and _is_input_passthrough(window):
-            if res is None:
-                res = {}
-            else:
-                res = dict(res)
-            res["pvm-pass-input"] = True
-            window._pvm_pass_input = True
+        if propname == "xid":
+            passthru = _is_input_passthrough(window)
+            window._pvm_pass_input = passthru
+            if passthru:
+                res = {} if res is None else dict(res)
+                res["pvm-pass-input"] = True
+            if _startup_tracker is not None and _startup_tracker.busy and not _is_or_or_tray(window):
+                res = {} if res is None else dict(res)
+                res["pvm-busy"] = True
         return res
 
     mod.make_window_metadata = make_window_metadata
 
 
-def _patch_frames(window_module):
-    from xpra.x11.error import xswallow
-    from xpra.x11.models.base import BaseWindowModel
-    from xpra.x11.models.core import CoreX11WindowModel
-
-    sync = CoreX11WindowModel._sync_frame
-    update_state = BaseWindowModel.update_wm_state
+def _patch_core_shape(core_module):
+    CoreX11WindowModel = getattr(core_module, "CoreX11WindowModel", None)
+    if CoreX11WindowModel is None or getattr(CoreX11WindowModel, "_pvm_shape_hooked", False):
+        return
+    orig_call_setup = CoreX11WindowModel.call_setup
     shape_event = CoreX11WindowModel.do_x11_shape_event
+    xshape_ready = [False]
 
-    def sync_frame(self, *args):
-        if isinstance(self, BaseWindowModel) and self.get_property("fullscreen"):
-            with xswallow:
-                self.array_set("_NET_FRAME_EXTENTS", "u32", (0, 0, 0, 0))
-            return
-        sync(self, *args)
-
-    def update_wm_state(self, prop, b):
-        update_state(self, prop, b)
-        if prop == "fullscreen":
-            self._sync_frame()
+    def call_setup(self, *args, **kwargs):
+        if not xshape_ready[0]:
+            try:
+                from xpra.x11.bindings.shape import XShapeBindings, init_xshape_events
+                if XShapeBindings().hasXShape():
+                    init_xshape_events()
+                    xshape_ready[0] = True
+            except Exception:
+                pass
+        return orig_call_setup(self, *args, **kwargs)
 
     def do_x11_shape_event(self, event):
         shape_event(self, event)
@@ -1424,6 +2362,32 @@ def _patch_frames(window_module):
                         except Exception as e:
                             print("pvm: send pass-input: %s" % e, file=sys.stderr)
 
+    CoreX11WindowModel.call_setup = call_setup
+    CoreX11WindowModel.do_x11_shape_event = do_x11_shape_event
+    CoreX11WindowModel._pvm_shape_hooked = True
+
+
+def _patch_frames(window_module):
+    from xpra.x11.error import xswallow
+    from xpra.x11.models import core as core_module
+    from xpra.x11.models.base import BaseWindowModel
+    from xpra.x11.models.core import CoreX11WindowModel
+
+    sync = CoreX11WindowModel._sync_frame
+    update_state = BaseWindowModel.update_wm_state
+
+    def sync_frame(self, *args):
+        if isinstance(self, BaseWindowModel) and self.get_property("fullscreen"):
+            with xswallow:
+                self.array_set("_NET_FRAME_EXTENTS", "u32", (0, 0, 0, 0))
+            return
+        sync(self, *args)
+
+    def update_wm_state(self, prop, b):
+        update_state(self, prop, b)
+        if prop == "fullscreen":
+            self._sync_frame()
+
     CoreX11WindowModel._sync_frame = sync_frame
     # the property handlers hold the function itself
     for cls in (CoreX11WindowModel, BaseWindowModel, window_module.WindowModel):
@@ -1431,7 +2395,7 @@ def _patch_frames(window_module):
         if handlers and handlers.get("frame") is sync:
             handlers["frame"] = sync_frame
     BaseWindowModel.update_wm_state = update_wm_state
-    CoreX11WindowModel.do_x11_shape_event = do_x11_shape_event
+    _patch_core_shape(core_module)
 
 
 def _is_model_resizable(window):
@@ -1724,6 +2688,47 @@ def _patch_monitors(seamless):
 
     seamless.SeamlessServer.set_screen_size = set_screen_size_monitors
 
+    orig_add_win = getattr(seamless.SeamlessServer, "_add_new_window", None)
+    add_attr = "_add_new_window"
+    if not callable(orig_add_win):
+        orig_add_win = getattr(seamless.SeamlessServer, "_manage_client", None)
+        add_attr = "_manage_client"
+    if callable(orig_add_win):
+        def _read_startup_id(window):
+            try:
+                if hasattr(window, "prop_get"):
+                    val = window.prop_get("_NET_STARTUP_ID", "utf8", True)
+                    if val:
+                        return str(val).split("\x00", 1)[0].strip()
+            except Exception:
+                pass
+            try:
+                from xpra.x11.prop import prop_get
+                val = prop_get(window.xid, "_NET_STARTUP_ID", "utf8", ignore_errors=True)
+                if val:
+                    return str(val).split("\x00", 1)[0].strip()
+            except Exception:
+                pass
+            return ""
+
+        def add_new_window_wrapped(self, window, *args, **kwargs):
+            res = orig_add_win(self, window, *args, **kwargs)
+            if _startup_tracker is not None and not _is_or_or_tray(window):
+                wid = getattr(self, "_window_to_id", {}).get(window, 0)
+                sid = _read_startup_id(window)
+                _startup_tracker.on_window_mapped(wid, startup_id=sid, is_or=False, is_tray=False)
+                if not getattr(window, "_pvm_title_hooked", False):
+                    window._pvm_title_hooked = True
+                    try:
+                        def _on_title(_w, _pspec, _wid=wid):
+                            _startup_tracker.on_window_title_changed(_wid, is_or=False, is_tray=False)
+                        window.connect("notify::title", _on_title)
+                    except Exception:
+                        pass
+            return res
+
+        setattr(seamless.SeamlessServer, add_attr, add_new_window_wrapped)
+
     # Always forward _NET_ACTIVE_WINDOW / Above restacks to clients (even when
     # the X11 window already had focus inside the guest) so clicking a host
     # notification can unminimize and foreground the matching host window.
@@ -1739,8 +2744,15 @@ def _patch_monitors(seamless):
                 wid = self._window_to_id.get(window)
                 if not wid:
                     return
-                if window.get_property("iconic"):
-                    window.set_property("iconic", False)
+                if _startup_tracker is not None:
+                    _startup_tracker.on_window_activated(
+                        wid, is_or=_is_or_or_tray(window), is_tray=False
+                    )
+                if not _is_or_or_tray(window):
+                    if (window.get_property("iconic") or not window.get_property("shown")) and self.window_sources():
+                        window.show()
+                    elif window.get_property("iconic"):
+                        window.set_property("iconic", False)
                 activate_seq[0] += 1
                 seq = activate_seq[0]
                 for ss in self.window_sources():
@@ -1791,6 +2803,10 @@ class _AfterImport(importlib.abc.MetaPathFinder):
     hooks = {
         "xpra.server.base": _patch_server_base,
         "xpra.server.window.metadata": _patch_metadata,
+        "xpra.x11.common": _patch_x11_common,
+        "xpra.x11.wm": _patch_wm,
+        "xpra.x11.subsystem.cursor": _patch_cursor,
+        "xpra.x11.models.core": _patch_core_shape,
         "xpra.x11.models.window": lambda m: (_patch_frames(m), _patch_placement(m)),
         "xpra.x11.server.seamless": _patch_monitors,
         "xpra.x11.subsystem.xsettings": _patch_xsettings,
@@ -1814,6 +2830,10 @@ class _AfterImport(importlib.abc.MetaPathFinder):
 
 
 sys.meta_path.insert(0, _AfterImport())
+for _mod_name, _mod_hook in _AfterImport.hooks.items():
+    _loaded_mod = sys.modules.get(_mod_name)
+    if _loaded_mod is not None:
+        _mod_hook(_loaded_mod)
 
 
 def _hold_rfb(path):

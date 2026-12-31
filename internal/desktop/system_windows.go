@@ -42,8 +42,9 @@ func hostSystem(p *paths.Paths) system {
 		daemonTaskOld:   func() bool { return daemonServiceOld(p) },
 		explorerMenu:    explorerMenu,
 		setExplorerMenu: setExplorerMenu,
-		launchInstaller: launchWindowsInstaller,
-		revealFile:      revealWindowsFile,
+		launchInstaller:     launchWindowsInstaller,
+		revealFile:          revealWindowsFile,
+		openWindowsFeatures: openWindowsFeatures,
 	}
 }
 
@@ -353,4 +354,20 @@ func revealWindowsFile(path string) error {
 	}
 	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+func openWindowsFeatures() error {
+	sysdir, err := windows.GetSystemDirectory()
+	if err != nil {
+		return err
+	}
+	exe := filepath.Join(sysdir, "OptionalFeatures.exe")
+	if _, err := os.Stat(exe); err != nil {
+		return err
+	}
+	p, err := windows.UTF16PtrFromString(exe)
+	if err != nil {
+		return err
+	}
+	return windows.ShellExecute(0, nil, p, nil, nil, windows.SW_SHOWNORMAL)
 }

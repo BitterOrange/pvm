@@ -18,6 +18,53 @@ const (
 	AccelTCG  Accel = "tcg"
 )
 
+const (
+	VirtOK             = ""
+	VirtBIOSAndWHPX    = "bios_and_whpx"
+	VirtBIOSDisabled   = "bios_disabled"
+	VirtWHPXDisabled   = "whpx_disabled"
+	VirtWHPXNotRunning = "whpx_not_running"
+	VirtKVMUnavailable = "kvm_unavailable"
+)
+
+// ClassifyWindowsVirt maps host virtualization probes to a diagnostic code.
+// When Hyper-V/VBS/WSL2 runs, the root partition sees PF_VIRT_FIRMWARE_ENABLED=false
+// while CPUID leaf 1 ECX bit 31 is true.
+func ClassifyWindowsVirt(whvDLLPresent, whvHypervisorPresent, cpuidHypervisorBit, pfVirtFirmwareEnabled bool) string {
+	if whvHypervisorPresent {
+		return VirtOK
+	}
+	cpuVirtEnabled := cpuidHypervisorBit || pfVirtFirmwareEnabled
+	if !cpuVirtEnabled {
+		if !whvDLLPresent {
+			return VirtBIOSAndWHPX
+		}
+		return VirtBIOSDisabled
+	}
+	if !whvDLLPresent {
+		return VirtWHPXDisabled
+	}
+	return VirtWHPXNotRunning
+}
+
+// HostVirtIssue probes whether hardware virtualization is available for the
+// given OS and returns a Virt* constant describing any blocker.
+func HostVirtIssue(goos string) string {
+	switch goos {
+	case "windows":
+		return windowsVirtIssue()
+	case "linux":
+		if os.Getenv("WSL_DISTRO_NAME") == "" {
+			if f, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0); err == nil {
+				f.Close()
+			} else {
+				return VirtKVMUnavailable
+			}
+		}
+	}
+	return VirtOK
+}
+
 func ParseAccel(s string) (Accel, bool) {
 	switch Accel(s) {
 	case AccelHVF, AccelKVM, AccelWHPX, AccelTCG:

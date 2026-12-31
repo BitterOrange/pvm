@@ -312,9 +312,11 @@ type State struct {
 	DaemonStopped bool   `json:"daemon_stopped"`
 	AppVersion    string `json:"app_version"`
 	DaemonVersion string `json:"daemon_version"`
-	Accel         string `json:"accel"`
+	Accel       string `json:"accel"`
 	// TCGFallback counts running VMs that fell back to software emulation.
 	TCGFallback int    `json:"tcg_fallback"`
+	// VirtIssue names why host hardware virtualization is unavailable, or "".
+	VirtIssue   string `json:"virt_issue"`
 	DataDir     string `json:"data_dir"`
 	// HostCPUs is the host's logical processors: the most vcpus the
 	// forms offer for one VM.
@@ -356,14 +358,15 @@ func (a *App) State() (State, error) {
 		return State{}, err
 	}
 	st := State{
-		Backend:         backend,
-		AppVersion:      buildinfo.Version,
-		DataDir:         a.p.Home,
-		HostCPUs:        runtime.NumCPU(),
-		HostMemMB:       native.HostMemMB(),
-		Marker:          buildinfo.DesktopQEMUMarker,
-		Platform:        runtime.GOOS,
-		NativeTitlebar:  nativeTitlebar(runtime.GOOS),
+		Backend:               backend,
+		AppVersion:            buildinfo.Version,
+		VirtIssue:             qemu.HostVirtIssue(runtime.GOOS),
+		DataDir:               a.p.Home,
+		HostCPUs:              runtime.NumCPU(),
+		HostMemMB:             native.HostMemMB(),
+		Marker:                buildinfo.DesktopQEMUMarker,
+		Platform:              runtime.GOOS,
+		NativeTitlebar:        nativeTitlebar(runtime.GOOS),
 		PowerScheduling:       qemu.PowerSupported(),
 		AppMenuLabel:          appMenuLabel(runtime.GOOS),
 		ExplorerMenuSupported: runtime.GOOS == "windows",
@@ -393,6 +396,9 @@ func (a *App) State() (State, error) {
 		return State{}, fmt.Errorf("daemon status: %w", err)
 	}
 	st.DaemonVersion, st.Accel, st.TCGFallback = status.Version, status.Accel, status.TCGFallback
+	if runtime.GOOS == "windows" && st.Accel == string(qemu.AccelTCG) && st.VirtIssue == "" {
+		st.VirtIssue = qemu.VirtWHPXNotRunning
+	}
 	st.QEMU = a.readQEMU(&status)
 	return st, nil
 }
