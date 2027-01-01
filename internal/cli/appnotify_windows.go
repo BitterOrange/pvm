@@ -767,37 +767,46 @@ func RunToastActivator() int {
 }
 
 // cmdAppToastActivate serves the out-of-process COM callback invoked by
-// Windows when a PVM toast notification is clicked.
+// Windows when a PVM toast notification is clicked. It runs on a fresh OS
+// thread because Wails package init may already have initialized the main
+// thread as COM STA (which would make CoInitializeEx(MTA) return
+// RPC_E_CHANGED_MODE).
 func cmdAppToastActivate(p *paths.Paths, _ []string) int {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
+	res := make(chan int, 1)
+	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
 
-	toastPaths = p
-	toastDoneCh = make(chan struct{})
+		toastPaths = p
+		toastDoneCh = make(chan struct{})
 
-	hr, _, _ := procCoInitializeEx.Call(0, coinitMultiThread)
-	if int32(hr) < 0 {
-		return 1
-	}
-	defer procCoUninitialize.Call()
+		hr, _, _ := procCoInitializeEx.Call(0, coinitMultiThread)
+		if int32(hr) < 0 {
+			res <- 1
+			return
+		}
+		defer procCoUninitialize.Call()
 
-	var cookie uint32
-	hr, _, _ = procCoRegisterClassObject.Call(
-		uintptr(unsafe.Pointer(&clsidPVMToastActivator)),
-		uintptr(unsafe.Pointer(&globalToastFactoryObj)),
-		clsctxLocalServer,
-		regclsMultipleUse,
-		uintptr(unsafe.Pointer(&cookie)),
-	)
-	if int32(hr) < 0 {
-		return 1
-	}
-	defer procCoRevokeClassObject.Call(uintptr(cookie))
+		var cookie uint32
+		hr, _, _ = procCoRegisterClassObject.Call(
+			uintptr(unsafe.Pointer(&clsidPVMToastActivator)),
+			uintptr(unsafe.Pointer(&globalToastFactoryObj)),
+			clsctxLocalServer,
+			regclsMultipleUse,
+			uintptr(unsafe.Pointer(&cookie)),
+		)
+		if int32(hr) < 0 {
+			res <- 1
+			return
+		}
+		defer procCoRevokeClassObject.Call(uintptr(cookie))
 
-	select {
-	case <-toastDoneCh:
-		time.Sleep(150 * time.Millisecond)
-	case <-time.After(10 * time.Second):
-	}
-	return 0
+		select {
+		case <-toastDoneCh:
+			time.Sleep(150 * time.Millisecond)
+		case <-time.After(10 * time.Second):
+		}
+		res <- 0
+	}()
+	return <-res
 }
