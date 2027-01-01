@@ -252,6 +252,7 @@ export interface Settings {
   host_gpu: "igpu" | "dgpu" | "system";
   explorer_menu: boolean;
   update_check: boolean;
+  update_download: boolean;
   update_via: string;
 }
 
@@ -269,6 +270,7 @@ export interface DesktopUpgradeInfo {
   notes_en: string;
   notes_zh: string;
   downloaded_path: string;
+  downloading: boolean;
   can_auto_apply: boolean;
   can_verify_download: boolean;
 }
@@ -686,7 +688,9 @@ export interface Backend {
   DownloadDesktopUpgrade(): Promise<Task>;
   ApplyDesktopUpgrade(): Promise<void>;
   SetUpdateCheck(on: boolean): Promise<void>;
+  SetUpdateDownload(on: boolean): Promise<void>;
   SetUpdateVia(via: string): Promise<void>;
+  TakeOpenUpdates(): Promise<boolean>;
   UninstallApp(vm: string, id: string, start: boolean, confirmed: boolean): Promise<Task>;
   AppSources(): Promise<AppSource[]>;
   AddAppSource(name: string, indexURL: string, publicKey: string): Promise<Task>;
@@ -751,6 +755,10 @@ export interface Bridge {
   onState(callback: () => void): void;
   // onWorkspace hears that Windows Explorer invoked --workspace <dir>
   onWorkspace(callback: (dir: string) => void): void;
+  // onUpgradeReady hears that a silent verified update finished downloading
+  onUpgradeReady(callback: (info: DesktopUpgradeInfo) => void): void;
+  // onOpenUpdates hears that --open-updates was passed on launch
+  onOpenUpdates(callback: () => void): void;
   // showWindow brings a minimised window back, as when a shortcut needs
   // to ask or failed
   showWindow(): void;
@@ -782,6 +790,8 @@ let bridge: Bridge = {
   onLaunch: (callback) => void window.runtime.EventsOn("launch", callback),
   onState: (callback) => void window.runtime.EventsOn("state", callback),
   onWorkspace: (callback) => void window.runtime.EventsOn("workspace", callback),
+  onUpgradeReady: (callback) => void window.runtime.EventsOn("upgrade-ready", callback),
+  onOpenUpdates: (callback) => void window.runtime.EventsOn("open-updates", callback),
   showWindow: () => {
     window.runtime.WindowUnminimise();
     window.runtime.WindowShow();
@@ -809,6 +819,8 @@ export const planned = (): Planned | undefined => bridge.planned;
 export const onLaunch = (callback: () => void): void => bridge.onLaunch(callback);
 export const onState = (callback: () => void): void => bridge.onState(callback);
 export const onWorkspace = (callback: (dir: string) => void): void => bridge.onWorkspace(callback);
+export const onUpgradeReady = (callback: (info: DesktopUpgradeInfo) => void): void => bridge.onUpgradeReady(callback);
+export const onOpenUpdates = (callback: () => void): void => bridge.onOpenUpdates(callback);
 export const showWindow = (): void => bridge.showWindow();
 export const minimiseWindow = (): void => bridge.minimiseWindow();
 export const toggleMaximised = (): void => bridge.toggleMaximised();

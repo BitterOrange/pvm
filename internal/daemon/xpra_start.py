@@ -95,7 +95,12 @@ import sys
 import threading
 import time
 import zlib
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from time import monotonic
+
+os.environ.setdefault("XPRA_X264_PRESET", "ultrafast")
+os.environ.setdefault("XPRA_B_FRAMES", "0")
 
 
 def _repair_snap_fonts(
@@ -1645,9 +1650,10 @@ KeyboardServer.get_keycode = get_keycode
 
 from xpra.server.window.compress import WindowSource  # noqa: E402
 
-# a selection line or a few lines of text; Xpra caps its own rgb
-# threshold at 16384 pixels
-_LOSSLESS_PIXELS = 256 * 1024
+# tiny updates go straight to lossless rgb; larger updates always pass
+# through Xpra's auto-encoding selector first so scroll and video detection run
+_SMALL_LOSSLESS_PIXELS = 65_536
+_LOSSLESS_PIXELS = _SMALL_LOSSLESS_PIXELS
 # a click repaints up to a whole message, about 1.1 megapixels in a
 # maximized Claude Desktop; whole-window repaints stay lossy
 _QUIET_LOSSLESS_PIXELS = 1200 * 1000
@@ -1658,37 +1664,327 @@ _RGB_GOOD_RATIO = 0.25
 # a judgement holds this long, as sampling costs a few milliseconds in a
 # busy VM; an update that went out as rgb is judged by its real size
 _RGB_JUDGED_SECONDS = 0.5
-_update_encoding_options = WindowSource.update_encoding_options
-_do_get_auto_encoding = WindowSource.do_get_auto_encoding
+_PRESERVED_AUTO_ENCODINGS = frozenset(("scroll", "h264", "vp8", "vp9", "av1"))
+_MAX_UNFOCUSED_BATCH_DELAY_MS = 40
+_MAX_BATCH_CAP_QUEUE_SIZE = 4
 
 
-def update_encoding_options(self, force_reload=False):
-    _update_encoding_options(self, force_reload)
-    self._rgb_auto_threshold = max(self._rgb_auto_threshold, _LOSSLESS_PIXELS)
+class _PerWindowSerialExecutor:
+    """Runs callables strictly sequentially in FIFO order per key while
+    distinct keys execute concurrently across a bounded daemon-style pool."""
+
+    def __init__(self, max_workers=None):
+        if max_workers is None:
+            max_workers = min(4, max(2, os.cpu_count() or 2))
+        self._max_workers = max(1, int(max_workers))
+        self._pool = ThreadPoolExecutor(
+            max_workers=self._max_workers,
+            thread_name_prefix="pvm-enc",
+        )
+        self._lock = threading.Lock()
+        self._queues = {}
+        self._running = set()
+        self._closed = set()
+
+    def submit(self, key, fn):
+        with self._lock:
+            if key in self._closed:
+                return False
+            q = self._queues.get(key)
+            if q is None:
+                q = deque()
+                self._queues[key] = q
+            q.append(fn)
+            if key in self._running:
+                return True
+            self._running.add(key)
+        self._pool.submit(self._drain, key)
+        return True
+
+    def _drain(self, key):
+        while True:
+            with self._lock:
+                q = self._queues.get(key)
+                if not q or key in self._closed:
+                    self._running.discard(key)
+                    self._queues.pop(key, None)
+                    if key not in self._queues:
+                        self._closed.discard(key)
+                    return
+                fn = q.popleft()
+            try:
+                fn()
+            except Exception as e:
+                print(f"pvm: encode worker error: {e}", file=sys.stderr)
+
+    def qsize(self, key):
+        with self._lock:
+            q = self._queues.get(key)
+            return len(q) if q is not None else 0
+
+    def cancel_key(self, key):
+        with self._lock:
+            q = self._queues.pop(key, None)
+            if q is not None:
+                q.clear()
+            if key in self._running:
+                self._closed.add(key)
+
+    def shutdown(self, wait=True):
+        self._pool.shutdown(wait=wait)
 
 
-WindowSource.update_encoding_options = update_encoding_options
+def _cap_batch_delay(batch, window=None, damage_packet_queue_size=0,
+                     max_delay=_MAX_UNFOCUSED_BATCH_DELAY_MS,
+                     max_queue=_MAX_BATCH_CAP_QUEUE_SIZE):
+    """Clamp batch.delay to max_delay for visible, non-minimized, unlocked
+    windows when the outgoing damage packet queue is not congested."""
+    if batch is None or getattr(batch, "locked", False):
+        return getattr(batch, "delay", 0)
+    if window is not None:
+        if getattr(window, "is_minimized", False) or getattr(window, "iconic", False):
+            return batch.delay
+        if hasattr(window, "get_property"):
+            try:
+                if window.get_property("iconic"):
+                    return batch.delay
+            except Exception:
+                pass
+    if damage_packet_queue_size > max_queue:
+        return batch.delay
+    if batch.delay > max_delay:
+        batch.delay = max_delay
+    return batch.delay
 
 
-def do_get_auto_encoding(self, w, h, options, current_encoding, encoding_options):
+def _normalize_video_pixel_format(ws, image):
+    fmt = image.get_pixel_format()
+    if not fmt or "A" not in fmt:
+        return "ok"
+    opaque_normal = (
+        "NORMAL" in getattr(ws, "window_type", ())
+        and not getattr(ws, "is_OR", False)
+        and not getattr(ws, "has_shape", False)
+        and image.get_width() >= 200
+        and image.get_height() >= 200
+    )
+    if not opaque_normal:
+        return "fallback"
+    new_fmt = fmt.replace("A", "X")
+    image.set_pixel_format(new_fmt)
+    if getattr(ws, "pixel_format", "") == fmt:
+        ws.pixel_format = new_fmt
+    return "ok"
+
+
+def _pvm_select_auto_encoding(self, orig_fn, w, h, options, current_encoding,
+                              encoding_options, now_fn=monotonic):
     n = w * h
-    if not self.has_shape and self.encoding != "grayscale":
-        lossless = n <= _LOSSLESS_PIXELS
-        if not lossless and n <= _QUIET_LOSSLESS_PIXELS:
-            # the damage being encoded is among the recorded events
-            now = monotonic()
-            recent = sum(ew * eh for when, _x, _y, ew, eh in tuple(self.statistics.last_damage_events)
-                         if now - when < _QUIET_SECONDS)
-            lossless = recent <= 2 * n
-        if lossless:
-            if self.image_depth > 24 and self.client_bit_depth > 24 and "rgb32" in encoding_options:
-                return "rgb32"
-            if "rgb24" in encoding_options:
-                return "rgb24"
-    return _do_get_auto_encoding(self, w, h, options, current_encoding, encoding_options)
+    now = now_fn()
+    hist = getattr(self, "_pvm_px_hist", None)
+    if hist is None:
+        hist = []
+    hist = [item for item in hist if now - item[0] < _QUIET_SECONDS]
+    hist.append((now, n))
+    self._pvm_px_hist = hist
+    hist_recent = sum(px for _t, px in hist)
+
+    stat_events = getattr(getattr(self, "statistics", None), "last_damage_events", ())
+    stat_recent = sum(
+        ew * eh for when, _x, _y, ew, eh in tuple(stat_events)
+        if now - when < _QUIET_SECONDS
+    )
+    recent = max(hist_recent, stat_recent)
+
+    has_alpha = (
+        getattr(self, "image_depth", 24) > 24
+        and getattr(self, "client_bit_depth", 24) > 24
+    )
+    rgb = None
+    if has_alpha and "rgb32" in encoding_options:
+        rgb = "rgb32"
+    elif "rgb24" in encoding_options:
+        rgb = "rgb24"
+
+    eligible = not getattr(self, "has_shape", False) and getattr(self, "encoding", "") != "grayscale"
+    if eligible and n <= _SMALL_LOSSLESS_PIXELS and rgb is not None:
+        return rgb
+
+    coding = orig_fn(self, w, h, options, current_encoding, encoding_options)
+    if coding in _PRESERVED_AUTO_ENCODINGS or coding not in ("jpeg", "webp"):
+        return coding
+
+    if (eligible and not getattr(self, "is_OR", False)
+            and n <= _QUIET_LOSSLESS_PIXELS and rgb is not None and recent <= 2 * n):
+        return rgb
+    return coding
 
 
-WindowSource.do_get_auto_encoding = do_get_auto_encoding
+_pvm_enc_executor = None
+
+
+def _install_sharp_encoding_policy():
+    _update_encoding_options = WindowSource.update_encoding_options
+    _do_get_auto_encoding = WindowSource.do_get_auto_encoding
+
+    def update_encoding_options(self, force_reload=False):
+        _update_encoding_options(self, force_reload)
+        self._rgb_auto_threshold = max(self._rgb_auto_threshold, _SMALL_LOSSLESS_PIXELS)
+
+    WindowSource.update_encoding_options = update_encoding_options
+
+    def do_get_auto_encoding(self, w, h, options, current_encoding, encoding_options):
+        return _pvm_select_auto_encoding(
+            self, _do_get_auto_encoding, w, h, options, current_encoding, encoding_options
+        )
+
+    WindowSource.do_get_auto_encoding = do_get_auto_encoding
+
+    try:
+        from xpra.server.window.video_compress import WindowVideoSource
+        _orig_may_use_scrolling = getattr(WindowVideoSource, "may_use_scrolling", None)
+        if callable(_orig_may_use_scrolling) and not getattr(_orig_may_use_scrolling, "_pvm_scroll", False):
+            def may_use_scrolling(self, image, options):
+                if "video" not in getattr(self, "content_types", ()):
+                    try:
+                        if (image.get_width() * image.get_height() >= _SMALL_LOSSLESS_PIXELS
+                                and len(getattr(self, "_pvm_px_hist", ())) >= 2):
+                            self.last_scroll_event = monotonic()
+                    except Exception:
+                        pass
+                return _orig_may_use_scrolling(self, image, options)
+
+            may_use_scrolling._pvm_scroll = True
+            WindowVideoSource.may_use_scrolling = may_use_scrolling
+
+        _orig_do_video_encode = getattr(WindowVideoSource, "do_video_encode", None)
+        if callable(_orig_do_video_encode) and not getattr(_orig_do_video_encode, "_pvm_bgra_fix", False):
+            def do_video_encode(self, encoding, image, options):
+                if _normalize_video_pixel_format(self, image) == "fallback":
+                    if self.may_use_scrolling(image, options):
+                        return ()
+                    return self.video_fallback(image, options, info="alpha window")
+                return _orig_do_video_encode(self, encoding, image, options)
+
+            do_video_encode._pvm_bgra_fix = True
+            WindowVideoSource.do_video_encode = do_video_encode
+    except Exception as e:
+        print(f"pvm: scroll motion hook skipped: {e}", file=sys.stderr)
+
+
+def _wrap_window_source_instance(ws, executor):
+    orig_call = getattr(ws, "call_in_encode_thread", None)
+    if not callable(orig_call) or getattr(orig_call, "_pvm_parallel", False):
+        return False
+    conn = getattr(orig_call, "__self__", None)
+    orig_qp = getattr(ws, "queue_packet", None)
+    if callable(orig_qp) and not getattr(orig_qp, "_pvm_locked", False):
+        pkt_lock = getattr(conn, "_pvm_pkt_lock", None) if conn is not None else None
+        if pkt_lock is None:
+            pkt_lock = threading.Lock()
+            if conn is not None:
+                try:
+                    conn._pvm_pkt_lock = pkt_lock
+                except Exception:
+                    pass
+
+        def locked_queue_packet(*a, **kw):
+            with pkt_lock:
+                return orig_qp(*a, **kw)
+
+        locked_queue_packet._pvm_locked = True
+        ws.queue_packet = locked_queue_packet
+
+    key = (id(conn), getattr(ws, "wid", 0), id(ws))
+
+    def per_window_call(optional, fn, *fn_args):
+        if conn is not None:
+            stats = getattr(conn, "statistics", None)
+            cwq = getattr(stats, "compression_work_qsizes", None)
+            if cwq is not None:
+                cwq.append((monotonic(), executor.qsize(key)))
+
+        def _run():
+            if optional and conn is not None and getattr(conn, "is_closed", lambda: False)():
+                return
+            fn(*fn_args)
+
+        executor.submit(key, _run)
+
+    per_window_call._pvm_parallel = True
+    ws.call_in_encode_thread = per_window_call
+    return True
+
+
+def _install_parallel_window_encoders():
+    global _pvm_enc_executor
+    try:
+        import atexit
+        orig_init = WindowSource.__init__
+        if getattr(orig_init, "_pvm_parallel", False):
+            return True
+
+        executor = _PerWindowSerialExecutor()
+        _pvm_enc_executor = executor
+        atexit.register(executor.shutdown, False)
+
+        def __init__(self, *args, **kwargs):
+            orig_init(self, *args, **kwargs)
+            _wrap_window_source_instance(self, executor)
+
+        __init__._pvm_parallel = True
+        WindowSource.__init__ = __init__
+        return True
+    except Exception as e:
+        print(f"pvm: parallel encode pool skipped: {e}", file=sys.stderr)
+        return False
+
+
+def _install_multiwindow_batch_policy():
+    try:
+        from xpra.server.window import batch_delay_calculator as bdc
+    except Exception as e:
+        print(f"pvm: multiwindow batch policy skipped: {e}", file=sys.stderr)
+        return False
+    orig_calc = getattr(bdc, "calculate_batch_delay", None)
+    if not callable(orig_calc):
+        print("pvm: multiwindow batch policy skipped: calculate_batch_delay missing",
+              file=sys.stderr)
+        return False
+    if getattr(orig_calc, "_pvm_capped", False):
+        return True
+
+    def calculate_batch_delay(wid, window_dimensions, has_focus,
+                              other_is_fullscreen, other_is_maximized, is_OR,
+                              soft_expired, batch, global_statistics, statistics,
+                              bandwidth_limit=0, jitter=0, *args, **kwargs):
+        res = orig_calc(wid, window_dimensions, has_focus,
+                        other_is_fullscreen, False, is_OR,
+                        soft_expired, batch, global_statistics, statistics,
+                        bandwidth_limit, jitter, *args, **kwargs)
+        try:
+            qsize = 0
+            if global_statistics is not None:
+                if hasattr(global_statistics, "get_damage_pixels"):
+                    qsize = len(global_statistics.get_damage_pixels(wid))
+                else:
+                    qsize = int(getattr(global_statistics, "damage_packet_queue_size", 0) or 0)
+            _cap_batch_delay(batch, window=None, damage_packet_queue_size=qsize)
+        except Exception:
+            pass
+        return res
+
+    calculate_batch_delay._pvm_capped = True
+    bdc.calculate_batch_delay = calculate_batch_delay
+    compress_mod = sys.modules.get("xpra.server.window.compress")
+    if compress_mod is not None and callable(getattr(compress_mod, "calculate_batch_delay", None)):
+        compress_mod.calculate_batch_delay = calculate_batch_delay
+    return True
+
+
+_install_sharp_encoding_policy()
+_install_parallel_window_encoders()
+_install_multiwindow_batch_policy()
 
 from xpra.net.lz4.lz4 import compress as lz4_compress  # noqa: E402
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"log"
 	"math"
 	"net/http"
@@ -561,10 +562,11 @@ func xpraServerOpts() []string {
 		// focus-gated bridge, and the client decides whether it accepts
 		"--clipboard=yes", "--clipboard-direction=to-client",
 		"--systemd-run=no",
-		// latency first: no video encoder (the guest has no AVX under
-		// WHPX), fast lossless or near-lossless picture encodings
+		// latency first: enable scroll and software video codecs alongside fast
+		// lossless or near-lossless picture encodings
 		"--speed=100", "--min-speed=80", "--quality=80", "--min-quality=50",
-		"--encodings=rgb,webp,jpeg,png", "--video-encoders=none",
+		"--encodings=scroll,rgb,webp,jpeg,png,h264,vp8", "--video-encoders=x264,vpx",
+		"--csc-modules=libyuv,cython", "--auto-refresh-delay=0.35",
 	}
 }
 
@@ -882,18 +884,36 @@ const appGPUSoftware = "GPU_SOFTWARE"
 const appRenderUnpinned = "RENDER_UNPINNED"
 
 // appRenderPin defines pin_render, which puts the zygotes and renderers
-// of the app's unit on vCPUs 0 to n-1, every thread of them. Renderers
-// fork from the zygotes and inherit it; the browser, GPU and utility
-// processes keep every vCPU, and so do programs the app runs, such as
-// Claude Desktop's Claude Code. Software drawing on many vCPUs was slower
+// of the app's unit on n vCPUs chosen deterministically from unit so
+// multiple Chromium apps rotate across pairs instead of piling on 0-1.
+// Renderers fork from the zygotes and inherit it; the browser, GPU and
+// utility processes keep every vCPU, and so do programs the app runs, such
+// as Claude Desktop's Claude Code. Software drawing on many vCPUs was slower
 // under WHPX, where vCPU exits are costly, than on a few.
 func appRenderPin(unit string, n int) string {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(unit))
+	offset := int(h.Sum32() & 0x7fffffff)
+	ns := strconv.Itoa(n)
 	return `pin_render() {
+  total=$(nproc 2>/dev/null || echo 1)
+  cpus=0-` + strconv.Itoa(n-1) + `
+  if [ "$total" -gt ` + ns + ` ]; then
+    buckets=$(( total / ` + ns + ` ))
+    if [ "$buckets" -ge 2 ]; then start=$(( (` + strconv.Itoa(offset) + ` % buckets) * ` + ns + ` )); else start=$(( ` + strconv.Itoa(offset) + ` % total )); fi
+    cpus=""
+    i=0
+    while [ "$i" -lt ` + ns + ` ]; do
+      c=$(( (start + i) % total ))
+      cpus="${cpus:+$cpus,}$c"
+      i=$(( i + 1 ))
+    done
+  fi
   cg=/sys/fs/cgroup$(systemctl --user show -p ControlGroup --value ` + unit + `)
   pinned=
   for p in $(cat "$cg/cgroup.procs" 2>/dev/null); do
     case " $(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null) " in
-      *" --type=zygote "*|*" --type=renderer "*) taskset -a -p -c 0-` + strconv.Itoa(n-1) + ` "$p" >/dev/null 2>&1 && pinned=1 ;;
+      *" --type=zygote "*|*" --type=renderer "*) taskset -a -p -c "$cpus" "$p" >/dev/null 2>&1 && pinned=1 ;;
     esac
   done
   [ -n "$pinned" ]

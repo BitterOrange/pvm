@@ -1,4 +1,4 @@
-import { backend, bound, closeWindow, errorText, minimiseWindow, onLaunch, onState, onWorkspace, showWindow, toggleMaximised, windowIsMaximised, windowIsMinimised } from "./api";
+import { backend, bound, closeWindow, errorText, minimiseWindow, onLaunch, onOpenUpdates, onState, onUpgradeReady, onWorkspace, showWindow, toggleMaximised, windowIsMaximised, windowIsMinimised } from "./api";
 import * as apps from "./apps";
 import * as create from "./create";
 import * as diag from "./diag";
@@ -14,7 +14,7 @@ import * as qemu from "./qemu";
 import { openReleaseDialog } from "./release";
 import * as settings from "./settings";
 import { applyShell, titlebar } from "./shell";
-import { act, busy, changed, data, following, nav, onChange, readVMs, ready, refresh, revision, toastArea } from "./store";
+import { act, busy, changed, data, following, nav, onChange, readVMs, ready, readyToast, refresh, revision, toastArea } from "./store";
 import * as tasks from "./tasks";
 import * as vmPage from "./vm";
 import * as vms from "./vms";
@@ -75,8 +75,18 @@ daemonStop.classList.add("daemon-stop");
 const version = h("span", { class: "nav-version" });
 const collapse = iconButton("sidebar", "", () => setCollapsed(side.dataset.collapsed !== "true"), { small: true });
 collapse.classList.add("nav-toggle");
+const updateIcon = h("span", { class: "update-icon", "aria-hidden": "true" }, icon("sparkle"));
 const updateTitle = h("span", { class: "update-title" });
 const updateText = h("small");
+function openUpdates(): void {
+  openReleaseDialog({
+    onGoToUpdates: () => {
+      nav.go("settings");
+      settings.scrollToUpdates();
+    },
+    onChanged: () => void refresh(),
+  });
+}
 // update names a newer PVM release; clicking it opens the release notes modal.
 const update = h(
   "button",
@@ -85,16 +95,9 @@ const update = h(
     class: "update-hint",
     hidden: true,
     "data-tip-rail": true,
-    onclick: () =>
-      openReleaseDialog({
-        onGoToUpdates: () => {
-          nav.go("settings");
-          settings.scrollToUpdates();
-        },
-        onChanged: () => void refresh(),
-      }),
+    onclick: openUpdates,
   },
-  icon("sparkle"),
+  updateIcon,
   h("span", { class: "update-words" }, updateTitle, updateText),
 );
 const side = h(
@@ -403,8 +406,14 @@ function render(force = false, entered = false): void {
   if (current) {
     indicator.style.setProperty("--y", current.offsetTop + "px");
   }
-  update.hidden = !data.upgrade;
-  updateTitle.textContent = data.upgrade ? t.nav.update(data.upgrade) : "";
+  const du = data.desktopUpgrade;
+  const ver = du?.latest || data.upgrade;
+  const isDownloading = du?.downloading === true && ver !== "";
+  const isReady = !isDownloading && du !== null && du.downloaded_path !== "" && ver !== "";
+  update.hidden = !ver;
+  update.classList.toggle("is-ready", isReady);
+  updateIcon.replaceChildren(icon(isReady ? "check" : isDownloading ? "download" : "sparkle"));
+  updateTitle.textContent = !ver ? "" : isDownloading ? t.nav.updateDownloading(ver) : isReady ? t.nav.updateReady(ver) : t.nav.update(ver);
   update.dataset.tip = updateTitle.textContent;
   const daemon = st === null ? "unknown" : ready() ? "running" : "stopped";
   daemonStatus.dataset.state = daemon;
@@ -570,7 +579,29 @@ async function boot(): Promise<void> {
   void apps.takeLaunches();
   onState(onTold);
   onWorkspace((dir) => takeWorkspace(dir));
+  const notifiedReady = new Set<string>();
+  onUpgradeReady((info) => {
+    void refresh();
+    if (info.latest !== "" && !notifiedReady.has(info.latest)) {
+      notifiedReady.add(info.latest);
+      readyToast(t.nav.updateReadyToast(info.latest), t.nav.updateReadyBody, t.nav.updateReadyAction, openUpdates);
+    }
+  });
+  onOpenUpdates(() => {
+    showWindow();
+    openUpdates();
+  });
   takeWorkspace();
+  void backend()
+    .TakeOpenUpdates()
+    .then(
+      (open) => {
+        if (open) {
+          openUpdates();
+        }
+      },
+      () => undefined,
+    );
   render();
   void loop();
 }

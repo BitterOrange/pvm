@@ -182,7 +182,10 @@ func latestReleaseTag(client *http.Client) (string, error) {
 
 func CmdUpgrade(args []string) int {
 	args = scanJSONFlag(args)
-	fs := newFlagSet("upgrade", "[--check] [--to <tag>] [--via <exit|group|rule-group|default|direct>] [--rollback] [--no-restart] [--no-backup] [--desktop [--installer exe|msi|dmg|deb|tar.gz] [--out <path>]] [-y] [--json]")
+	if len(args) > 0 && args[0] == "download" {
+		return cmdUpgradeDownload(args[1:])
+	}
+	fs := newFlagSet("upgrade", "[download] [--check] [--to <tag>] [--via <exit|group|rule-group|default|direct>] [--rollback] [--no-restart] [--no-backup] [--desktop [--installer exe|msi|dmg|deb|tar.gz] [--out <path>]] [-q|--quiet] [-y] [--json]")
 	rollback := fs.Bool("rollback", false, "restore the saved binary and previously running VMs")
 	check := fs.Bool("check", false, "only report current vs latest version")
 	to := fs.String("to", "", "upgrade to a specific tag")
@@ -192,15 +195,21 @@ func CmdUpgrade(args []string) int {
 	desktopMode := fs.Bool("desktop", false, "check or download the verified PVM Desktop installer for this platform")
 	installer := fs.String("installer", "", "with --desktop: exe | msi | dmg | deb | tar.gz (default: auto-detect)")
 	outPath := fs.String("out", "", "with --desktop: save the verified installer to this path")
+	quiet := fs.Bool("q", false, "suppress non-error output")
+	quietLong := fs.Bool("quiet", false, "suppress non-error output")
 	yes := fs.Bool("y", false, "skip confirmation")
 	if err := fs.Parse(args); err != nil {
+		if jsonOutput {
+			return failErr(err)
+		}
 		return 2
 	}
+	isQuiet := *quiet || *quietLong
 	if *desktopMode {
 		if fs.NArg() != 0 || *rollback || *noRestart || *noBackup {
 			return fatalf("incompatible upgrade arguments")
 		}
-		return cmdUpgradeDesktop(*check, *to, *via, *installer, *outPath, *yes)
+		return cmdUpgradeDesktop(*check, *to, *via, *installer, *outPath, *yes, isQuiet)
 	}
 	if *installer != "" || *outPath != "" {
 		return fatalf("--installer and --out require --desktop")
@@ -276,30 +285,48 @@ func CmdUpgrade(args []string) int {
 		return fatalf("aborted")
 	}
 
-	url := fmt.Sprintf("https://github.com/%s/releases/download/%s/%s.tar.gz", upgradeRepo, tag, asset)
-	fmt.Printf("downloading %s...\n", url)
 	tmp, err := os.MkdirTemp("", "pvm-upgrade-*")
 	if err != nil {
 		return fatalf("%v", err)
 	}
 	defer os.RemoveAll(tmp)
+	arcName := asset + ".tar.gz"
 	arc := filepath.Join(tmp, "pvm.tar.gz")
-	if err := downloadFile(client, url, arc); err != nil {
-		return fatalf("download: %v", err)
-	}
-	sumsURL := fmt.Sprintf("https://github.com/%s/releases/download/%s/SHA256SUMS", upgradeRepo, tag)
 	sums := filepath.Join(tmp, "SHA256SUMS")
-	if err := downloadFile(client, sumsURL, sums); err != nil {
-		return fatalf("download sums: %v", err)
+	reused := false
+	if p != nil {
+		dlDir := filepath.Join(p.Home, "downloads", tag)
+		stagedArc := filepath.Join(dlDir, arcName)
+		stagedSums := filepath.Join(dlDir, "SHA256SUMS")
+		if verifiedStagedAsset(stagedArc, stagedSums, arcName) {
+			arc = stagedArc
+			sums = stagedSums
+			reused = true
+			fmt.Printf("using verified download %s\n", stagedArc)
+		}
 	}
-	if err := verifyReleaseAttestationWithClient(sums, tag, client, netCfg.Dial); err != nil {
-		return fatalf("release provenance: %v", err)
-	}
-	if err := verifyReleaseAttestationWithClient(arc, tag, client, netCfg.Dial); err != nil {
-		return fatalf("release provenance: %v", err)
-	}
-	if err := verifyArchiveSum(arc, sums, asset+".tar.gz"); err != nil {
-		return fatalf("checksum: %v", err)
+	if !reused {
+		if _, err := lookPathGH(); err != nil {
+			return fatalf("GitHub CLI (gh) with attestation support is required to verify release downloads (no GitHub login is needed); install it first")
+		}
+		url := fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", upgradeRepo, tag, arcName)
+		fmt.Printf("downloading %s...\n", url)
+		if err := downloadFile(client, url, arc); err != nil {
+			return fatalf("download: %v", err)
+		}
+		sumsURL := fmt.Sprintf("https://github.com/%s/releases/download/%s/SHA256SUMS", upgradeRepo, tag)
+		if err := downloadFile(client, sumsURL, sums); err != nil {
+			return fatalf("download sums: %v", err)
+		}
+		if err := verifyReleaseAttestationWithClient(sums, tag, client, netCfg.Dial); err != nil {
+			return fatalf("release provenance: %v", err)
+		}
+		if err := verifyReleaseAttestationWithClient(arc, tag, client, netCfg.Dial); err != nil {
+			return fatalf("release provenance: %v", err)
+		}
+		if err := verifyArchiveSum(arc, sums, arcName); err != nil {
+			return fatalf("checksum: %v", err)
+		}
 	}
 
 	binName := "pvm"

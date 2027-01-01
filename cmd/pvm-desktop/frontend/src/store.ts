@@ -5,6 +5,7 @@ import {
   errorText,
   type CreateJob,
   type CreateRequest,
+  type DesktopUpgradeInfo,
   type Exit,
   type ExitGroup,
   type QEMUBuild,
@@ -43,6 +44,7 @@ export const data = {
   createJobs: null as CreateJob[] | null,
   // upgrade is a newer pvm the CLI's update check found, or "".
   upgrade: "",
+  desktopUpgrade: null as DesktopUpgradeInfo | null,
   // errors holds the last failure of each list, by its key in data.
   errors: {} as Record<string, string>,
 };
@@ -148,6 +150,12 @@ export function refresh(): Promise<void> {
               (v) => void (data.upgrade = v),
               () => void (data.upgrade = ""),
             ),
+          backend()
+            .DesktopUpgrade()
+            .then(
+              (v) => void (data.desktopUpgrade = v),
+              () => void (data.desktopUpgrade = null),
+            ),
         ]);
       }
       changed();
@@ -174,6 +182,41 @@ export function toast(title: string, detail = ""): void {
   while (toasts.childElementCount > 3) {
     toasts.firstElementChild?.remove();
   }
+}
+
+// readyToast reports a non-error ready notice with an optional primary action.
+export function readyToast(title: string, detail = "", actionLabel = "", onAction?: () => void): void {
+  const el = h(
+    "div",
+    { class: "toast is-ready", role: "status" },
+    icon("check"),
+    h(
+      "div",
+      { class: "grow" },
+      h("p", { class: "toast-title" }, title),
+      detail !== "" && h("p", { class: "toast-text" }, detail),
+      actionLabel !== "" &&
+        onAction &&
+        h(
+          "div",
+          { class: "toast-actions" },
+          button(
+            actionLabel,
+            () => {
+              el.remove();
+              onAction();
+            },
+            { kind: "primary", size: "sm" },
+          ),
+        ),
+    ),
+    button(t.common.dismiss, () => el.remove(), { kind: "ghost", size: "sm" }),
+  );
+  toasts.append(el);
+  while (toasts.childElementCount > 3) {
+    toasts.firstElementChild?.remove();
+  }
+  window.setTimeout(() => el.remove(), 12000);
 }
 
 export interface Outcome {

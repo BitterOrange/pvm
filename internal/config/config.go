@@ -21,6 +21,10 @@ type Config struct {
 	// DesktopUpdateCheck controls PVM Desktop's background update check:
 	// "" or "on" (default) enables it, "off" disables it.
 	DesktopUpdateCheck string `yaml:"desktop_update_check,omitempty"`
+	// DesktopUpdateDownload controls whether PVM Desktop silently downloads
+	// verified updates in the background: "" or "on" (default) enables it,
+	// "off" disables it.
+	DesktopUpdateDownload string `yaml:"desktop_update_download,omitempty"`
 	// UpdateVia routes update checks, downloads, and attestation verification
 	// through a chosen exit, exit group, split-rule group, "default", or "direct".
 	// Empty keeps the legacy behavior (default exit with fallback to direct).
@@ -59,6 +63,13 @@ func (c *Config) PerfVMAllowed() bool { return c.PerfVM != "off" }
 // in the background; defaults to true unless desktop_update_check is "off".
 func (c *Config) DesktopUpdateCheckAllowed() bool {
 	return c == nil || c.DesktopUpdateCheck != "off"
+}
+
+// DesktopUpdateDownloadAllowed reports whether PVM Desktop may silently
+// download verified updates in the background; defaults to true unless
+// desktop_update_download is "off".
+func (c *Config) DesktopUpdateDownloadAllowed() bool {
+	return c == nil || c.DesktopUpdateDownload != "off"
 }
 
 type Defaults struct {
@@ -127,6 +138,11 @@ func parse(data []byte) (*Config, error) {
 	default:
 		return nil, fmt.Errorf("invalid desktop_update_check %q (want on or off)", cfg.DesktopUpdateCheck)
 	}
+	switch cfg.DesktopUpdateDownload {
+	case "", "on", "off":
+	default:
+		return nil, fmt.Errorf("invalid desktop_update_download %q (want on or off)", cfg.DesktopUpdateDownload)
+	}
 	if err := validateUpdateVia(cfg.UpdateVia); err != nil {
 		return nil, fmt.Errorf("update_via: %w", err)
 	}
@@ -182,6 +198,16 @@ func SetDesktopUpdateCheck(path string, on bool) error {
 		mode = "off"
 	}
 	return setKey(path, "desktop_update_check", mode, func(c *Config) *string { return &c.DesktopUpdateCheck })
+}
+
+// SetDesktopUpdateDownload stores desktop_update_download as "off" when
+// disabled, or removes the key when enabled (the default).
+func SetDesktopUpdateDownload(path string, on bool) error {
+	mode := ""
+	if !on {
+		mode = "off"
+	}
+	return setKey(path, "desktop_update_download", mode, func(c *Config) *string { return &c.DesktopUpdateDownload })
 }
 
 func validateUpdateVia(via string) error {

@@ -2223,6 +2223,17 @@ details.fold--flat > .fold-body {
   margin-top: 2px;
   color: var(--danger-text);
 }
+.toast.is-ready {
+  border-color: var(--ok-border, var(--ok-text));
+}
+.toast.is-ready > .ico {
+  color: var(--ok-text);
+}
+.toast-actions {
+  margin-top: 8px;
+  display: flex;
+  gap: 8px;
+}
 .toast-title {
   font-weight: 600;
 }
@@ -4011,6 +4022,16 @@ details.fold--flat > .fold-body {
 .update-hint .ico {
   color: var(--accent-text);
   margin-top: 1px;
+}
+.update-hint.is-ready {
+  border-color: var(--ok-border, var(--ok-text));
+}
+.update-hint.is-ready .ico {
+  color: var(--ok-text);
+}
+.update-icon {
+  display: inline-flex;
+  flex-shrink: 0;
 }
 .update-words {
   display: flex;

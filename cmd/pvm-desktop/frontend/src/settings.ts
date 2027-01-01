@@ -290,6 +290,7 @@ function updates(): Child[] {
       "div",
       { class: "panel" },
       toggle("settings-update-check", t.settings.autoUpdateCheck, t.settings.autoUpdateCheckHint, s?.update_check ?? true, (on) => void act(["settings"], () => backend().SetUpdateCheck(on))),
+      toggle("settings-update-download", t.settings.autoUpdateDownload, t.settings.autoUpdateDownloadHint, s?.update_download ?? true, (on) => void act(["settings"], () => backend().SetUpdateDownload(on))),
       updateRouteRow(s),
       h(
         "div",
@@ -497,6 +498,7 @@ export function render(): HTMLElement {
       st.app_version,
       st.platform,
       s?.update_check,
+      s?.update_download,
       s?.update_via,
       data.defaultExit,
       (data.exits ?? []).map((e) => e.name),

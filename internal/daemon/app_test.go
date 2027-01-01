@@ -187,16 +187,39 @@ func TestAppScriptsParse(t *testing.T) {
 	if !strings.Contains(appServerScript("skip", "off", true), `pvm-mesa-scope.c`) {
 		t.Error("appServerScript does not write pvm-mesa-scope.c")
 	}
-	// a Chromium app's zygotes and renderers go on vCPUs 0-1, every
-	// thread, and only when the VM has more; without a limit nothing is
-	// pinned
-	for _, want := range []string{`taskset -a -p -c 0-1 "$p"`, `*" --type=zygote "*|*" --type=renderer "*)`, `[ "$(nproc)" -gt 2 ]`, `[ -n "$chromium" ]`, appRenderUnpinned} {
+	// a Chromium app's zygotes and renderers go on a pair of vCPUs chosen
+	// deterministically from the unit, every thread, and only when the VM
+	// has more; without a limit nothing is pinned
+	for _, want := range []string{`taskset -a -p -c "$cpus" "$p"`, `total=$(nproc 2>/dev/null || echo 1)`, `buckets=$(( total / 2 ))`, `*" --type=zygote "*|*" --type=renderer "*)`, `[ "$(nproc)" -gt 2 ]`, `[ -n "$chromium" ]`, appRenderUnpinned} {
 		if !strings.Contains(scripts["pin"], want) {
 			t.Errorf("pin launch lacks %q:\n%s", want, scripts["pin"])
 		}
 	}
 	if strings.Contains(scripts["cmd"], "taskset") {
 		t.Errorf("cmd without a limit pins:\n%s", scripts["cmd"])
+	}
+	// server options enable scroll and software video codecs with libyuv CSC
+	serverOpts := xpraServerOpts()
+	for _, want := range []string{
+		"--encodings=scroll,rgb,webp,jpeg,png,h264,vp8",
+		"--video-encoders=x264,vpx",
+		"--csc-modules=libyuv,cython",
+		"--auto-refresh-delay=0.35",
+	} {
+		if !strings.Contains(strings.Join(serverOpts, " "), want) {
+			t.Errorf("xpraServerOpts() lacks %q: %v", want, serverOpts)
+		}
+	}
+	if strings.Contains(strings.Join(serverOpts, " "), "--video-encoders=none") {
+		t.Errorf("xpraServerOpts() still disables video encoders: %v", serverOpts)
+	}
+	// different units produce distinct rotation offsets
+	seenPins := map[string]bool{}
+	for _, unit := range []string{"pvm-app-alpha", "pvm-app-beta", "pvm-app-gamma", "pvm-app-delta"} {
+		seenPins[appRenderPin(unit, 2)] = true
+	}
+	if len(seenPins) < 2 {
+		t.Errorf("appRenderPin did not vary across units; got %d distinct scripts", len(seenPins))
 	}
 	// every web app shares one profile; a running Firefox gets a new window
 	url := scripts["url"]

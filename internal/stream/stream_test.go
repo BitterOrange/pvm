@@ -432,7 +432,7 @@ func TestSmallRPCCreditThreshold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 2,000 * 300 bytes = 600,000 bytes (~2.3x Window of 256 KiB).
+	// 2,000 * 300 bytes = 600,000 bytes (just over Window/8 = 512 KiB).
 	msg := bytes.Repeat([]byte("x"), 300)
 	buf := make([]byte, len(msg))
 	const rounds = 2000
@@ -446,9 +446,65 @@ func TestSmallRPCCreditThreshold(t *testing.T) {
 	}
 	credits := cw.credits.Load()
 	totalBytes := int64(rounds * len(msg))
-	wantMax := totalBytes/(Window/4) + 2
+	wantMax := totalBytes/(Window/8) + 2
 	if credits == 0 || credits > wantMax {
 		t.Fatalf("emitted %d frameCredit frames for %d bytes; want 1..%d", credits, totalBytes, wantMax)
+	}
+}
+
+type frameSizeWriter struct {
+	mu    sync.Mutex
+	sizes []int
+}
+
+func (w *frameSizeWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	w.sizes = append(w.sizes, len(p))
+	w.mu.Unlock()
+	return len(p), nil
+}
+
+func TestIdlePriorityStreamDoesNotClampBulk(t *testing.T) {
+	fw := &frameSizeWriter{}
+	gs := newSession(nil, nil, true)
+	gs.w = fw
+	gs.c = io.NopCloser(bytes.NewReader(nil))
+
+	bulkSt := newStream(gs, 1, "sshfs")
+	bulkSt.SetPriority(false)
+	if err := gs.register(bulkSt); err != nil {
+		t.Fatal(err)
+	}
+	prioSt := newStream(gs, 2, "tcp:22")
+	if err := gs.register(prioSt); err != nil {
+		t.Fatal(err)
+	}
+
+	time.Sleep(100 * time.Millisecond)
+
+	if !gs.HasPriorityStream() {
+		t.Fatal("HasPriorityStream() = false; want true")
+	}
+	if gs.HasActivePriorityStream() {
+		t.Fatal("HasActivePriorityStream() = true after idle sleep; want false")
+	}
+
+	payload := bytes.Repeat([]byte("B"), MaxPayload)
+	if _, err := bulkSt.Write(payload); err != nil {
+		t.Fatalf("bulk Write: %v", err)
+	}
+	fw.mu.Lock()
+	sizes := append([]int(nil), fw.sizes...)
+	fw.mu.Unlock()
+	if len(sizes) != 1 || sizes[0] != MaxPayload+headerLen {
+		t.Fatalf("idle bulk frame sizes = %v; want [%d]", sizes, MaxPayload+headerLen)
+	}
+
+	if _, err := prioSt.Write([]byte("x")); err != nil {
+		t.Fatalf("priority Write: %v", err)
+	}
+	if !gs.HasActivePriorityStream() {
+		t.Fatal("HasActivePriorityStream() = false immediately after priority Write; want true")
 	}
 }
 

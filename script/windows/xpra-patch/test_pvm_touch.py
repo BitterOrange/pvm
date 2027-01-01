@@ -654,6 +654,39 @@ class CornerNcHitTestTests(unittest.TestCase):
         self.assertEqual(fn(pvm_touch.HTCLIENT, 1665, 1095, ext, cli, dpi_scale=1.5, is_touch_context=True), pvm_touch.HTCLIENT)
         self.assertEqual(fn(pvm_touch.HTCLIENT, 900, 600, ext, cli, dpi_scale=1.5, is_touch_context=True), pvm_touch.HTCLIENT)
 
+    def test_slate_mode_cache_and_nchittest_fast_path(self):
+        clock = FakeClock()
+        calls = [0]
+        values = [1]
+
+        def getter():
+            calls[0] += 1
+            return values[0]
+
+        cache = pvm_touch.SlateModeCache(getter, ttl_s=1.0, clock=clock)
+        self.assertFalse(cache.is_slate_mode())
+        self.assertEqual(calls[0], 1)
+
+        # Within 1.0s TTL, cached value is reused without invoking getter again
+        values[0] = 0
+        clock.advance(0.9)
+        self.assertFalse(cache.is_slate_mode())
+        self.assertEqual(calls[0], 1)
+
+        # After 1.0s TTL expires, getter is queried again and slate mode updates
+        clock.advance(0.2)
+        self.assertTrue(cache.is_slate_mode())
+        self.assertEqual(calls[0], 2)
+
+        # Fast-path filter skips non-touch HTCLIENT, keeps touch HTCLIENT and outer borders
+        fast = pvm_touch.should_check_nchittest_corners
+        self.assertFalse(fast(pvm_touch.HTCLIENT, False))
+        self.assertTrue(fast(pvm_touch.HTCLIENT, True))
+        self.assertTrue(fast(pvm_touch.HTLEFT, False))
+        self.assertTrue(fast(pvm_touch.HTRIGHT, False))
+        self.assertTrue(fast(pvm_touch.HTBOTTOM, False))
+        self.assertFalse(fast(pvm_touch.HTCAPTION, True))
+
 
 class CursorClassificationTests(unittest.TestCase):
     @staticmethod

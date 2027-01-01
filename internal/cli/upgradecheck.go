@@ -29,6 +29,8 @@ type ReleaseInfo struct {
 	NotesZH     string    `json:"notes_zh,omitempty"`
 }
 
+const upgradeCheckInterval = 24 * time.Hour
+
 var (
 	releaseAPIBase = "https://api.github.com/repos/" + upgradeRepo + "/releases"
 	rawContentBase = "https://raw.githubusercontent.com/" + upgradeRepo
@@ -383,6 +385,17 @@ func CachedUpgrade(p *paths.Paths) string {
 // 24h) and already contains release notes when a newer release exists;
 // otherwise it fetches the latest release and updates version-check.json.
 func CheckDesktopRelease(ctx context.Context, p *paths.Paths, force bool) (ReleaseInfo, error) {
+	return CheckDesktopReleaseWithTTL(ctx, p, upgradeCheckInterval, force)
+}
+
+// CheckDesktopReleaseWithTTL returns cached release metadata if it is fresh
+// (within ttl; defaults to upgradeCheckInterval when ttl <= 0) and already
+// contains release notes when a newer release exists; otherwise it fetches the
+// latest release and updates version-check.json.
+func CheckDesktopReleaseWithTTL(ctx context.Context, p *paths.Paths, ttl time.Duration, force bool) (ReleaseInfo, error) {
+	if ttl <= 0 {
+		ttl = upgradeCheckInterval
+	}
 	var cache ReleaseInfo
 	hasCache := false
 	if p != nil {
@@ -390,7 +403,7 @@ func CheckDesktopRelease(ctx context.Context, p *paths.Paths, force bool) (Relea
 	}
 	now := time.Now()
 	needsNotes := hasCache && versionNewer(cache.Latest, buildinfo.Version) && cache.NotesEN == "" && cache.NotesZH == ""
-	if !force && hasCache && now.Sub(cache.CheckedAt) <= 24*time.Hour && !needsNotes {
+	if !force && hasCache && now.Sub(cache.CheckedAt) <= ttl && !needsNotes {
 		return cache, nil
 	}
 	netCfg, err := upgradeNet(ctx, p, "", 15*time.Second)
