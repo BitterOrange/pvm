@@ -252,6 +252,7 @@ export interface Settings {
   host_gpu: "igpu" | "dgpu" | "system";
   explorer_menu: boolean;
   update_check: boolean;
+  update_via: string;
 }
 
 export interface DesktopUpgradeInfo {
@@ -685,6 +686,7 @@ export interface Backend {
   DownloadDesktopUpgrade(): Promise<Task>;
   ApplyDesktopUpgrade(): Promise<void>;
   SetUpdateCheck(on: boolean): Promise<void>;
+  SetUpdateVia(via: string): Promise<void>;
   UninstallApp(vm: string, id: string, start: boolean, confirmed: boolean): Promise<Task>;
   AppSources(): Promise<AppSource[]>;
   AddAppSource(name: string, indexURL: string, publicKey: string): Promise<Task>;

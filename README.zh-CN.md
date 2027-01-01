@@ -281,7 +281,7 @@ pvm workspace pull web
 
 - **Windows 混合大小核调度（`eco` / `perf`）**：空闲的虚拟机和网关运行在**能效**模式，vCPU 停靠在能效核上、启用 Windows 节能并忽略 1 ms 定时器请求（空闲 QEMU 占用从约四分之一个核降至十分之一以下）。繁忙或正在交互的虚拟机切到性能核全速运行，空闲一分钟后回到能效模式。`pvm ls` 的 `POWER` 列显示模式，仅非 `eco` 虚拟机阻止宿主机睡眠。可用 `pvm power off`（或 `config.yaml` 中 `power: off`）关闭。
 - **`~3 ms` SSH 与内存归还**：`pvm ssh` 改经 `pvm.stream` 连接（按键回显从约 23 ms 降至约 3 ms），QEMU I/O 与数据流线程优先于 vCPU。在 Windows 上配合 pvm-qemu `11.1.3-pvm3` 及更新版本，空闲虚拟机还会将释放的内存归还给 Windows。
-- **登录自启与升级**：`pvm autostart dev1 on` 让虚拟机随登录自动启动（就绪前保持能效模式）。`pvm upgrade` 校验发布包、检查 QEMU 兼容性、保存恢复点、替换 `pvm`、重启 daemon 并恢复此前运行中的虚拟机（`--rollback` 可回退，`--no-backup` 不保留旧副本）。自动检查更新默认关闭（`update_check: true` 开启）。
+- **登录自启与升级**：`pvm autostart dev1 on` 让虚拟机随登录自动启动（就绪前保持能效模式）。`pvm upgrade` 校验发布包、检查 QEMU 兼容性、保存恢复点、替换 `pvm`、重启 daemon 并恢复此前运行中的虚拟机（`--rollback` 可回退，`--no-backup` 不保留旧副本，`--via <exit|group|rule-group|default|direct>` 严格按指定出口、出口组、规则组、`default` 或 `direct` 路由检查、下载与来源校验，不回退直连）。自动检查更新默认关闭（`update_check: true` 开启；`update_via` 可固定更新路由）。
 
 ### 在 VPS 上部署出口（`pvm-exit`）
 

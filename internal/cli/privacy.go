@@ -44,7 +44,11 @@ func privacyChecks(p *paths.Paths, name string) []auditCheck {
 	} else {
 		enabled := (cfg.UpdateCheck || os.Getenv("PVM_UPDATE_CHECK") == "1") && os.Getenv("PVM_NO_UPDATE_CHECK") != "1"
 		if enabled {
-			add("update_check", "warn", "host update checks are enabled and contact GitHub")
+			detail := "host update checks are enabled and contact GitHub"
+			if via := strings.TrimSpace(cfg.UpdateVia); via != "" {
+				detail += " via " + via
+			}
+			add("update_check", "warn", detail)
 		} else {
 			add("update_check", "ok", "automatic host update checks are disabled")
 		}

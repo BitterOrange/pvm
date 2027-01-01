@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 
@@ -20,8 +21,12 @@ type Config struct {
 	// DesktopUpdateCheck controls PVM Desktop's background update check:
 	// "" or "on" (default) enables it, "off" disables it.
 	DesktopUpdateCheck string `yaml:"desktop_update_check,omitempty"`
-	Backend            string `yaml:"backend,omitempty"` // auto | native | wsl (Windows host mode)
-	DefaultVM          string `yaml:"default_vm,omitempty"`
+	// UpdateVia routes update checks, downloads, and attestation verification
+	// through a chosen exit, exit group, split-rule group, "default", or "direct".
+	// Empty keeps the legacy behavior (default exit with fallback to direct).
+	UpdateVia string `yaml:"update_via,omitempty"`
+	Backend   string `yaml:"backend,omitempty"` // auto | native | wsl (Windows host mode)
+	DefaultVM string `yaml:"default_vm,omitempty"`
 	// PerfVM is the global switch for the PerfVM CPU profile under WHPX:
 	// auto (the default) gives it to every VM on a build validated for
 	// it, off reverts every VM to the safe profile at its next start.
@@ -122,6 +127,10 @@ func parse(data []byte) (*Config, error) {
 	default:
 		return nil, fmt.Errorf("invalid desktop_update_check %q (want on or off)", cfg.DesktopUpdateCheck)
 	}
+	if err := validateUpdateVia(cfg.UpdateVia); err != nil {
+		return nil, fmt.Errorf("update_via: %w", err)
+	}
+	cfg.UpdateVia = strings.TrimSpace(cfg.UpdateVia)
 	if cfg.DefaultVM != "" {
 		if err := vm.ValidateName(cfg.DefaultVM); err != nil {
 			return nil, fmt.Errorf("default_vm: %w", err)
@@ -173,6 +182,32 @@ func SetDesktopUpdateCheck(path string, on bool) error {
 		mode = "off"
 	}
 	return setKey(path, "desktop_update_check", mode, func(c *Config) *string { return &c.DesktopUpdateCheck })
+}
+
+func validateUpdateVia(via string) error {
+	via = strings.TrimSpace(via)
+	if via == "" {
+		return nil
+	}
+	if len(via) > 64 {
+		return fmt.Errorf("must be at most 64 bytes")
+	}
+	for _, r := range via {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return fmt.Errorf("must not contain whitespace or control characters")
+		}
+	}
+	return nil
+}
+
+// SetUpdateVia stores update_via, or removes the key when via is empty.
+// Existence of the named target is validated at use time.
+func SetUpdateVia(path, via string) error {
+	via = strings.TrimSpace(via)
+	if err := validateUpdateVia(via); err != nil {
+		return err
+	}
+	return setKey(path, "update_via", via, func(c *Config) *string { return &c.UpdateVia })
 }
 
 // setKey stores value under the top-level key, or removes the key when

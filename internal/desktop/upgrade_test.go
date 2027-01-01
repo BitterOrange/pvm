@@ -331,3 +331,32 @@ func TestWatchUpdatesSkipsDevAndEnv(t *testing.T) {
 		t.Fatalf("expected no check when disabled in config, got %d", calls.Load())
 	}
 }
+
+func TestSetUpdateVia(t *testing.T) {
+	f := newFixture(t)
+	if err := f.app.SetUpdateVia("nosuch"); err == nil {
+		t.Fatal("expected error for unknown update route")
+	}
+	if err := f.app.SetUpdateVia("direct"); err != nil {
+		t.Fatal(err)
+	}
+	s, err := f.app.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.UpdateVia != "direct" {
+		t.Fatalf("Settings().UpdateVia = %q, want direct", s.UpdateVia)
+	}
+	if err := f.app.SetUpdateVia("default"); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := f.app.Settings(); err != nil || s.UpdateVia != "default" {
+		t.Fatalf("Settings().UpdateVia = %q, err = %v", s.UpdateVia, err)
+	}
+	if err := f.app.SetUpdateVia(""); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := f.app.Settings(); err != nil || s.UpdateVia != "" {
+		t.Fatalf("Settings().UpdateVia = %q, err = %v", s.UpdateVia, err)
+	}
+}

@@ -55,7 +55,7 @@ func desktopReleaseAsset(kind string) (string, error) {
 	}
 }
 
-func cmdUpgradeDesktop(check bool, to, installer, outPath string, yes bool) int {
+func cmdUpgradeDesktop(check bool, to, via, installer, outPath string, yes bool) int {
 	kind := installer
 	if kind == "" {
 		kind = detectDesktopInstaller()
@@ -68,8 +68,12 @@ func cmdUpgradeDesktop(check bool, to, installer, outPath string, yes bool) int 
 	if err != nil {
 		return fatalf("%v", err)
 	}
-	client, closeClient := upgradeHTTPClient(context.Background(), p, 30*time.Second)
-	defer closeClient()
+	netCfg, err := upgradeNet(context.Background(), p, via, 30*time.Second)
+	if err != nil {
+		return fatalf("%v", err)
+	}
+	defer netCfg.Close()
+	client := netCfg.Client
 	tag := to
 	var rel ReleaseInfo
 	if tag == "" {
@@ -158,10 +162,10 @@ func cmdUpgradeDesktop(check bool, to, installer, outPath string, yes bool) int 
 	if err := downloadFile(client, sumsURL, sums); err != nil {
 		return fatalf("download sums: %v", err)
 	}
-	if err := verifyReleaseAttestationWithClient(sums, tag, client); err != nil {
+	if err := verifyReleaseAttestationWithClient(sums, tag, client, netCfg.Dial); err != nil {
 		return fatalf("release provenance: %v", err)
 	}
-	if err := verifyReleaseAttestationWithClient(staged, tag, client); err != nil {
+	if err := verifyReleaseAttestationWithClient(staged, tag, client, netCfg.Dial); err != nil {
 		return fatalf("release provenance: %v", err)
 	}
 	if err := verifyArchiveSum(staged, sums, asset); err != nil {

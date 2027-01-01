@@ -269,7 +269,7 @@ let workspaces: Workspace[] = empty
       { id: "site", vm: "apptest", mode: "copy", host_path: "C:\\Users\\me\\site", guest_path: "/workspace/site", read_only: false, last_transfer: new Date(Date.now() - 26 * 3600000).toISOString() },
     ];
 
-const settings: Settings = { default_vm: empty ? "" : "dev1", daemon_at_login: true, daemon_at_login_old: false, app_at_login: false, power: "auto", host_gpu: "igpu", explorer_menu: true, update_check: true };
+const settings: Settings = { default_vm: empty ? "" : "dev1", daemon_at_login: true, daemon_at_login_old: false, app_at_login: false, power: "auto", host_gpu: "igpu", explorer_menu: true, update_check: true, update_via: "" };
 
 const noQEMU = scene === "noqemu" || scene === "installing";
 const tag = "11.1.3-pvm1";
@@ -2525,6 +2525,9 @@ const backend: Backend = {
   },
   SetUpdateCheck: async (on) => {
     settings.update_check = on;
+  },
+  SetUpdateVia: async (via) => {
+    settings.update_via = via;
   },
   UpgradeCLI: () =>
     one("Upgrade pvm CLI", "pvm upgrade -y", ["current: " + cliVersion + ", target: " + cliVersion, "already up to date"]),

@@ -61,24 +61,77 @@ func (rt *fallbackRoundTripper) RoundTrip(req *http.Request) (*http.Response, er
 	return rt.fallback.RoundTrip(reqCopy)
 }
 
-// upgradeHTTPClient returns an HTTP client that tries p's configured hostegress
-// route first (when non-direct and not noexit) and falls back to the direct/env
-// proxy transport on dial or transport errors.
-func upgradeHTTPClient(ctx context.Context, p *paths.Paths, headerTimeout time.Duration) (*http.Client, func()) {
-	fallback := &http.Transport{
+type upgradeNetwork struct {
+	Client *http.Client
+	Dial   hostegress.DialFunc // nil unless strict non-direct
+	Strict bool
+	Target string
+	Close  func()
+}
+
+// upgradeNet configures the HTTP client and optional CONNECT-proxy dialer for
+// update checks, downloads, and attestation verification.
+// When both via and config.update_via are empty, legacy behavior is kept:
+// try the default exit and fall back to direct/env-proxy on error.
+// When an explicit route is set, routing is fail-closed with no fallback.
+func upgradeNet(ctx context.Context, p *paths.Paths, via string, headerTimeout time.Duration) (*upgradeNetwork, error) {
+	effective := strings.TrimSpace(via)
+	if effective == "" && p != nil {
+		cfg, err := config.Load(p.ConfigFile())
+		if err != nil {
+			return nil, fmt.Errorf("load config for update route: %w", err)
+		}
+		effective = strings.TrimSpace(cfg.UpdateVia)
+	}
+	directTransport := &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		ResponseHeaderTimeout: headerTimeout,
 	}
-	if p != nil {
-		if router, err := hostegress.Open(ctx, p, ""); err == nil {
-			if !router.IsDirect() && router.Kind() != "noexit" {
-				primary := router.HTTPClient(headerTimeout).Transport
-				return &http.Client{Transport: &fallbackRoundTripper{primary: primary, fallback: fallback}}, router.Close
+	if effective == "" {
+		if p != nil {
+			if router, err := hostegress.Open(ctx, p, ""); err == nil {
+				if !router.IsDirect() && router.Kind() != "noexit" {
+					primary := router.HTTPClient(headerTimeout).Transport
+					return &upgradeNetwork{
+						Client: &http.Client{Transport: &fallbackRoundTripper{primary: primary, fallback: directTransport}},
+						Strict: false,
+						Target: router.Target(),
+						Close:  router.Close,
+					}, nil
+				}
+				router.Close()
 			}
-			router.Close()
 		}
+		return &upgradeNetwork{
+			Client: &http.Client{Transport: directTransport},
+			Strict: false,
+			Close:  func() {},
+		}, nil
 	}
-	return &http.Client{Transport: fallback}, func() {}
+	router, err := hostegress.Open(ctx, p, effective)
+	if err != nil {
+		return nil, fmt.Errorf("update route %q: %w", effective, err)
+	}
+	if router.IsDirect() {
+		router.Close()
+		return &upgradeNetwork{
+			Client: &http.Client{Transport: directTransport},
+			Strict: true,
+			Target: "direct",
+			Close:  func() {},
+		}, nil
+	}
+	if router.Kind() == "noexit" {
+		router.Close()
+		return nil, fmt.Errorf("update_via noexit disables update downloads")
+	}
+	return &upgradeNetwork{
+		Client: router.HTTPClient(headerTimeout),
+		Dial:   router.DialContext,
+		Strict: true,
+		Target: router.Target(),
+		Close:  router.Close,
+	}, nil
 }
 
 func lookPathGH() (string, error) {
@@ -129,10 +182,11 @@ func latestReleaseTag(client *http.Client) (string, error) {
 
 func CmdUpgrade(args []string) int {
 	args = scanJSONFlag(args)
-	fs := newFlagSet("upgrade", "[--check] [--to <tag>] [--rollback] [--no-restart] [--no-backup] [--desktop [--installer exe|msi|dmg|deb|tar.gz] [--out <path>]] [-y] [--json]")
+	fs := newFlagSet("upgrade", "[--check] [--to <tag>] [--via <exit|group|rule-group|default|direct>] [--rollback] [--no-restart] [--no-backup] [--desktop [--installer exe|msi|dmg|deb|tar.gz] [--out <path>]] [-y] [--json]")
 	rollback := fs.Bool("rollback", false, "restore the saved binary and previously running VMs")
 	check := fs.Bool("check", false, "only report current vs latest version")
 	to := fs.String("to", "", "upgrade to a specific tag")
+	via := fs.String("via", "", "route update check, download and attestation via an exit, exit group, rule group, default, or direct (strict, no direct fallback)")
 	noRestart := fs.Bool("no-restart", false, "replace the binary without restarting the daemon")
 	noBackup := fs.Bool("no-backup", false, "keep no copy of the current binary to roll back to")
 	desktopMode := fs.Bool("desktop", false, "check or download the verified PVM Desktop installer for this platform")
@@ -146,7 +200,7 @@ func CmdUpgrade(args []string) int {
 		if fs.NArg() != 0 || *rollback || *noRestart || *noBackup {
 			return fatalf("incompatible upgrade arguments")
 		}
-		return cmdUpgradeDesktop(*check, *to, *installer, *outPath, *yes)
+		return cmdUpgradeDesktop(*check, *to, *via, *installer, *outPath, *yes)
 	}
 	if *installer != "" || *outPath != "" {
 		return fatalf("--installer and --out require --desktop")
@@ -179,8 +233,12 @@ func CmdUpgrade(args []string) int {
 	// No total timeout: a slow link must still finish; a stalled server
 	// fails on the header timeout.
 	p, _ := paths.Default()
-	client, closeClient := upgradeHTTPClient(context.Background(), p, 30*time.Second)
-	defer closeClient()
+	netCfg, err := upgradeNet(context.Background(), p, *via, 30*time.Second)
+	if err != nil {
+		return fatalf("%v", err)
+	}
+	defer netCfg.Close()
+	client := netCfg.Client
 	tag := *to
 	if tag == "" {
 		rel, rerr := fetchReleaseByURL(context.Background(), client, releaseAPIBase+"/latest")
@@ -234,10 +292,10 @@ func CmdUpgrade(args []string) int {
 	if err := downloadFile(client, sumsURL, sums); err != nil {
 		return fatalf("download sums: %v", err)
 	}
-	if err := verifyReleaseAttestationWithClient(sums, tag, client); err != nil {
+	if err := verifyReleaseAttestationWithClient(sums, tag, client, netCfg.Dial); err != nil {
 		return fatalf("release provenance: %v", err)
 	}
-	if err := verifyReleaseAttestationWithClient(arc, tag, client); err != nil {
+	if err := verifyReleaseAttestationWithClient(arc, tag, client, netCfg.Dial); err != nil {
 		return fatalf("release provenance: %v", err)
 	}
 	if err := verifyArchiveSum(arc, sums, asset+".tar.gz"); err != nil {
@@ -351,10 +409,10 @@ var attestationAPI = "https://api.github.com/repos/" + upgradeRepo + "/attestati
 // without a login and verified offline: gh without --bundle would need a
 // logged-in GitHub account.
 func verifyReleaseAttestation(path, tag string) error {
-	return verifyReleaseAttestationWithClient(path, tag, nil)
+	return verifyReleaseAttestationWithClient(path, tag, nil, nil)
 }
 
-func verifyReleaseAttestationWithClient(path, tag string, client *http.Client) error {
+func verifyReleaseAttestationWithClient(path, tag string, client *http.Client, dial hostegress.DialFunc) error {
 	name := filepath.Base(path)
 	gh, err := lookPathGH()
 	if err != nil {
@@ -378,6 +436,18 @@ func verifyReleaseAttestationWithClient(path, tag string, client *http.Client) e
 	cmd := exec.CommandContext(ctx, gh, "attestation", "verify", path, "--bundle", f.Name(), "--repo", upgradeRepo,
 		"--signer-workflow", upgradeRepo+"/.github/workflows/build.yml", "--source-ref", "refs/tags/"+tag,
 		"--deny-self-hosted-runners", "--hostname", "github.com")
+	if dial != nil {
+		proxyAddr, stopProxy, err := hostegress.ServeConnectProxy(ctx, dial)
+		if err != nil {
+			return fmt.Errorf("start attestation proxy: %w", err)
+		}
+		defer stopProxy()
+		cmd.Env = append(os.Environ(),
+			"HTTPS_PROXY=http://"+proxyAddr,
+			"HTTP_PROXY=http://"+proxyAddr,
+			"NO_PROXY=",
+		)
+	}
 	fsutil.ConfigureHiddenCmd(cmd)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("attestation verification failed for %s: %v: %s", name, err, firstLine(strings.TrimSpace(string(out))))

@@ -171,6 +171,51 @@ function installDialog(info: DesktopUpgradeInfo): void {
   });
 }
 
+function updateRouteRow(s: Settings | null): HTMLElement {
+  const working = busy.has("settings");
+  const current = s?.update_via ?? "";
+  const defaultName = data.defaultExit ?? "";
+  const options: { value: string; label: string }[] = [
+    { value: "", label: t.settings.updateRouteAuto },
+    { value: "direct", label: t.settings.updateRouteDirect },
+    { value: "default", label: t.settings.updateRouteDefault(defaultName) },
+    ...(data.exits ?? []).map((e) => ({ value: e.name, label: e.name })),
+    ...(data.exitGroups ?? []).map((g) => ({ value: g.name, label: g.name + " · " + t.routes.exitGroups })),
+    ...(data.routeGroups ?? []).map((g) => ({ value: g.name, label: g.name + " · " + t.routes.ruleGroups })),
+  ];
+  const known = options.some((o) => o.value === current);
+  if (current !== "" && !known) {
+    options.push({ value: current, label: t.settings.updateRouteMissing(current) });
+  }
+  const saved = badge(t.settings.saved, "ok", icon("check"));
+  saved.setAttribute("role", "status");
+  saved.hidden = true;
+  let chosen = current;
+  const sel = select(options, current, {
+    id: "settings-update-via",
+    disabled: working,
+    "aria-invalid": current !== "" && !known ? "true" : undefined,
+    "data-key": "settings:update-via",
+    onchange: () => {
+      if (busy.has("settings")) {
+        sel.value = chosen;
+        return;
+      }
+      chosen = sel.value;
+      saved.hidden = true;
+      void act(["settings"], () => backend().SetUpdateVia(chosen)).then((o) => {
+        if (o.error !== undefined || o.task?.ok === false) {
+          sel.value = chosen = data.settings?.update_via ?? "";
+          return;
+        }
+        saved.hidden = false;
+        window.setTimeout(() => (saved.hidden = true), 1600);
+      });
+    },
+  });
+  return row(t.settings.updateRoute, t.settings.updateRouteHint, sel, saved);
+}
+
 function updates(): Child[] {
   const st = data.state!;
   const s = data.settings;
@@ -245,6 +290,7 @@ function updates(): Child[] {
       "div",
       { class: "panel" },
       toggle("settings-update-check", t.settings.autoUpdateCheck, t.settings.autoUpdateCheckHint, s?.update_check ?? true, (on) => void act(["settings"], () => backend().SetUpdateCheck(on))),
+      updateRouteRow(s),
       h(
         "div",
         { class: "panel-notes" },
@@ -445,7 +491,24 @@ export function render(): HTMLElement {
     lastUpgradeSeen = data.upgrade;
     readUpgrade();
   }
-  part(updatesBox, st && [st.app_version, st.platform, s?.update_check, upgrade, upgradeError, busy.has("settings:upgrade"), busy.has("settings")], () => (st ? updates() : []));
+  part(
+    updatesBox,
+    st && [
+      st.app_version,
+      st.platform,
+      s?.update_check,
+      s?.update_via,
+      data.defaultExit,
+      (data.exits ?? []).map((e) => e.name),
+      (data.exitGroups ?? []).map((g) => g.name),
+      (data.routeGroups ?? []).map((g) => g.name),
+      upgrade,
+      upgradeError,
+      busy.has("settings:upgrade"),
+      busy.has("settings"),
+    ],
+    () => (st ? updates() : []),
+  );
   part(
     aboutBox,
     st && [st.app_version, st.daemon_version, st.accel, st.virt_issue, st.platform, st.tcg_fallback, st.data_dir, st.qemu.default, data.upgrade, busy.has("qemu")],
