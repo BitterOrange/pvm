@@ -38,16 +38,16 @@ const (
 	notifyActivatorCLSID   = "{7B41F92E-6D3A-4E81-9C52-8A1F4B2D7E90}"
 	notifyActivatorKeyPath = `Software\Classes\CLSID\` + notifyActivatorCLSID + `\LocalServer32`
 
-	clsctxLocalServer  = 0x4
-	regclsMultipleUse  = 1
-	swRestore          = 9
-	wsExToolWindow     = 0x00000080
-	gwlExStyle         = ^uintptr(19) // -20
-	eNoInterface       = 0x80004002
-	ePointer           = 0x80004003
-	classENoAggr       = 0x80040110
-	coinitMultiThread  = 0x0
-	asfwAny            = ^uintptr(0) // -1
+	clsctxLocalServer = 0x4
+	regclsMultipleUse = 1
+	swRestore         = 9
+	wsExToolWindow    = 0x00000080
+	gwlExStyle        = ^uintptr(19) // -20
+	eNoInterface      = 0x80004002
+	ePointer          = 0x80004003
+	classENoAggr      = 0x80040110
+	coinitMultiThread = 0x0
+	asfwAny           = ^uintptr(0) // -1
 )
 
 var (
@@ -152,6 +152,33 @@ func notifyIPCFile(p *paths.Paths, vmName string, desktop bool) string {
 	return filepath.Join(p.VMDir(vmName), name)
 }
 
+func toastActivatorCommand(self string, exists func(string) bool) string {
+	desktopExe := filepath.Join(filepath.Dir(self), "pvm-desktop.exe")
+	if exists != nil && exists(desktopExe) {
+		return fmt.Sprintf(`"%s" --toast-activate`, desktopExe)
+	}
+	return fmt.Sprintf(`"%s" app __toast-activate`, self)
+}
+
+func toastCLIPath() string {
+	self, err := os.Executable()
+	if err != nil || self == "" {
+		return ""
+	}
+	if strings.EqualFold(filepath.Base(self), "pvm-desktop.exe") {
+		sibling := filepath.Join(filepath.Dir(self), "pvm.exe")
+		if info, err := os.Stat(sibling); err == nil && !info.IsDir() {
+			return sibling
+		}
+		found, err := exec.LookPath("pvm.exe")
+		if err != nil {
+			return ""
+		}
+		return found
+	}
+	return self
+}
+
 func ensureWindowsNotifyAUMID() {
 	k, _, err := registry.CreateKey(registry.CURRENT_USER, notifyAUMIDKey, registry.SET_VALUE)
 	if err == nil {
@@ -163,9 +190,13 @@ func ensureWindowsNotifyAUMID() {
 	if err != nil || self == "" {
 		return
 	}
+	fileExists := func(path string) bool {
+		info, err := os.Stat(path)
+		return err == nil && !info.IsDir()
+	}
 	ck, _, err := registry.CreateKey(registry.CURRENT_USER, notifyActivatorKeyPath, registry.SET_VALUE)
 	if err == nil {
-		_ = ck.SetStringValue("", fmt.Sprintf(`"%s" app __toast-activate`, self))
+		_ = ck.SetStringValue("", toastActivatorCommand(self, fileExists))
 		_ = ck.Close()
 	}
 }
@@ -697,15 +728,15 @@ func handleToastActivation(p *paths.Paths, invokedArgs string) {
 	}
 	// If the Xpra client is no longer running when the user clicked an older
 	// notification in Notification Center, reconnect to the VM's windows.
-	self, err := os.Executable()
-	if err != nil || self == "" {
+	cliPath := toastCLIPath()
+	if cliPath == "" {
 		return
 	}
 	args := []string{"app", "attach", payload.VM}
 	if payload.Desktop {
 		args = []string{"desktop", payload.VM, "--modern"}
 	}
-	cmd := exec.Command(self, args...)
+	cmd := exec.Command(cliPath, args...)
 	detachClient(cmd)
 	if err := cmd.Start(); err == nil {
 		_ = cmd.Process.Release()
@@ -727,6 +758,12 @@ func callNotifyIPC(ipc notifyIPCInfo, id uint32, app string) (notifyIPCResp, boo
 		return notifyIPCResp{}, false
 	}
 	return resp, true
+}
+
+// RunToastActivator runs the out-of-process COM toast callback server
+// without requiring CLI dispatch or a console window.
+func RunToastActivator() int {
+	return cmdAppToastActivate(nil, nil)
 }
 
 // cmdAppToastActivate serves the out-of-process COM callback invoked by

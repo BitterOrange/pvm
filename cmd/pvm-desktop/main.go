@@ -46,6 +46,9 @@ const (
 )
 
 func main() {
+	if code, ok := platformEarly(os.Args[1:]); ok {
+		os.Exit(code)
+	}
 	if err := run(); err != nil {
 		fatal(err)
 	}
