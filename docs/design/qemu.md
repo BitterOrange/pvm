@@ -221,7 +221,7 @@ Each names the next command, and none falls back to another build. Examples:
 - Snapshot mismatch: `pvm: dev1 has a RAM snapshot taken with 11.1.3-pvm1@1a2b3c4d5e6f and -cpu host,-xsave; it restores only into that build and those args: pvm qemu use 11.1.3-pvm1, or drop it: pvm snapshot rm dev1`.
 - Pre-1.4 snapshot: `pvm: the snapshot of dev1 was written before pvm v1.4.0 and cannot be bound to a QEMU build; restore it under the version that wrote it (pvm upgrade --rollback -y, then pvm start dev1, then pvm upgrade) or drop it: pvm snapshot rm dev1`.
 - Upgrade guards: `pvm: pvm v1.4+ cannot install v1.3.x with --to; use pvm upgrade --rollback -y, or that version's installer`, and `pvm v1.4.2 does not accept the current default QEMU 11.1.3-pvm1: <reason>; install a build it accepts first, then upgrade`.
-- 9p on Windows: `this QEMU build has no virtio-9p (no QEMU for Windows has it); using --share none (set PVM_BACKEND=wsl for host shares)`.
+- 9p on Windows: `this QEMU build does not include virtio-9p; using --share none (install pvm-qemu or set PVM_BACKEND=wsl for host shares)`.
 
 ## PVM Desktop
 

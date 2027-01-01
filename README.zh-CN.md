@@ -139,7 +139,7 @@
 
 Windows 有两种后端，通过 `PVM_BACKEND` 或 `~/.pvm/config.yaml` 的 `backend` 选择：
 
-- `native`：Windows 版 QEMU 加 WHPX。Windows 版 QEMU 没有 virtio-9p，所以 `/share` 不可用；宿主机目录请用[受控工作区](#受控工作区)。
+- `native`：Windows 版 QEMU 加 WHPX。使用带 virtio-9p 的构建（如推荐的 `pvm-qemu` `11.2.0-pvm1`）时支持 `/share` 和 `pvm mount`；使用不含 virtio-9p 的官方 MSYS2 构建时 `/share` 关闭，请用[受控工作区](#受控工作区)共享宿主机目录。
 - `wsl`：命令交给 WSL2 里的 `pvm`，支持 `/share`、额外挂载和 KVM。
 - `auto`（默认）：有原生 daemon 在运行或已配置原生 QEMU 时用 native，否则 WSL2 里装了 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM 就用 wsl，再否则用 native。
 
@@ -260,7 +260,7 @@ pvm app stop dev1 --all
 
 工作区把一个宿主机目录绑定到单台虚拟机的 `/workspace/<id>`：
 
-- `mount`：共享一份（Linux/macOS/WSL2 使用 9p，原生 Windows WHPX 使用 `9p-stream`（通过 `pvm.stream` 承载的内核态 9P））。文件监听需开启轮询，如 `CHOKIDAR_USEPOLLING=1`。
+- `mount`：共享一份（Linux/macOS/WSL2 使用 9p；原生 Windows WHPX 默认使用 `9p-stream`（通过 `pvm.stream` 承载的内核态 9P）以保留 `.git`/`.hg`/`.jj`/`.sl` 写保护，使用 `11.2.0-pvm1` 等支持 virtio-9p 的构建时可通过 `--transport 9p` 显式启用 9p）。文件监听需开启轮询，如 `CHOKIDAR_USEPOLLING=1`。
 - `sync`：两边各一份；`push` 和 `pull` 搬运改动，遇到冲突会停下。
 - `copy`：上传一次，之后用 `clone` 下载结果。
 
@@ -281,7 +281,7 @@ pvm workspace pull web
 
 - **Windows 混合大小核调度（`eco` / `perf`）**：空闲的虚拟机和网关运行在**能效**模式，vCPU 停靠在能效核上、启用 Windows 节能并忽略 1 ms 定时器请求（空闲 QEMU 占用从约四分之一个核降至十分之一以下）。繁忙或正在交互的虚拟机切到性能核全速运行，空闲一分钟后回到能效模式。`pvm ls` 的 `POWER` 列显示模式，仅非 `eco` 虚拟机阻止宿主机睡眠。可用 `pvm power off`（或 `config.yaml` 中 `power: off`）关闭。
 - **`~3 ms` SSH 与内存归还**：`pvm ssh` 改经 `pvm.stream` 连接（按键回显从约 23 ms 降至约 3 ms），QEMU I/O 与数据流线程优先于 vCPU。在 Windows 上配合 pvm-qemu `11.1.3-pvm3` 及更新版本，空闲虚拟机还会将释放的内存归还给 Windows。
-- **登录自启与升级**：`pvm autostart dev1 on` 让虚拟机随登录自动启动（就绪前保持能效模式）。`pvm upgrade` 校验发布包、检查 QEMU 兼容性、保存恢复点、替换 `pvm`、重启 daemon 并恢复此前运行中的虚拟机（`--rollback` 可回退，`--no-backup` 不保留旧副本）。自动检查更新默认关闭（`update_check: true` 开启）。
+- **登录自启与升级**：`pvm autostart dev1 on` 让虚拟机随登录自动启动（就绪前保持能效模式）。`pvm upgrade` 校验发布包、检查 QEMU 兼容性、保存恢复点、替换 `pvm`、重启 daemon 并恢复此前运行中的虚拟机（`--rollback` 可回退，`--no-backup` 不保留旧副本，`--via <exit|group|rule-group|default|direct>` 严格按指定出口、出口组、规则组、`default` 或 `direct` 路由检查、下载与来源校验，不回退直连）。自动检查更新默认关闭（`update_check: true` 开启；`update_via` 可固定更新路由）。
 
 ### 在 VPS 上部署出口（`pvm-exit`）
 
@@ -373,7 +373,7 @@ pvm qemu use --vm dev1 --virgl     # Windows：开启 virgl GPU（或 --no-virgl
 
 - **虚拟机隔离边界，而非绝对匿名**：<img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM 在 QEMU 与内核边界隔离宿主机、虚拟机与网络路径；你在应用内主动粘贴、上传或登录的内容仍由你自行负责。
 - **仅支持宿主原生架构**：桌面端不做 x86/ARM 跨架构模拟。
-- **Windows 原生与 WSL2 差异**：原生 WHPX 后端没有 virtio-9p（`/share`），共享目录请使用[受控工作区](#受控工作区)。
+- **Windows 原生与 WSL2 差异**：原生 WHPX 后端使用带 virtio-9p 的构建（如 `pvm-qemu` `11.2.0-pvm1`）时支持 `/share`、`pvm mount` 与 `--transport 9p` 工作区；默认 `mount` 工作区仍使用 `9p-stream` 以保留 VCS 元数据写保护。
 - **规则组默认拦截未命中流量**：与旧全局规则不同，规则组中未命中任何规则的连接将被直接丢弃。
 
 | 你要做什么 | 从这里开始 |

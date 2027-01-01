@@ -503,11 +503,11 @@ func TestBuildArgsWHPXWithoutNoxsaveKeepsQemu64(t *testing.T) {
 	}
 }
 
-// no9p skips a test on Windows: Windows QEMU has no virtio-9p.
+// no9p skips a test on Windows where the test uses POSIX share paths.
 func no9p(t *testing.T) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
-		t.Skip("Windows QEMU has no virtio-9p")
+		t.Skip("test uses POSIX share paths")
 	}
 }
 

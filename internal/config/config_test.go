@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/huangzheng2016/pvm/internal/native"
@@ -217,5 +218,45 @@ func TestSetHostGPU(t *testing.T) {
 	}
 	if _, err := Load(path); err == nil {
 		t.Fatal("invalid host_gpu accepted")
+	}
+}
+
+func TestSetUpdateVia(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte("# mine\ndefault_vm: dev1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetUpdateVia(path, "  my-exit  "); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "# mine\ndefault_vm: dev1\nupdate_via: my-exit\n" {
+		t.Fatalf("file = %q", got)
+	}
+	cfg, err := Load(path)
+	if err != nil || cfg.UpdateVia != "my-exit" {
+		t.Fatalf("Load = %+v, %v", cfg, err)
+	}
+	if err := SetUpdateVia(path, "direct"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "# mine\ndefault_vm: dev1\nupdate_via: direct\n" {
+		t.Fatalf("file = %q", got)
+	}
+	if err := SetUpdateVia(path, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "# mine\ndefault_vm: dev1\n" {
+		t.Fatalf("file = %q", got)
+	}
+	for _, bad := range []string{"bad exit", "bad\texit", "bad\nexit", "bad\x00exit", strings.Repeat("a", 65)} {
+		if err := SetUpdateVia(path, bad); err == nil {
+			t.Errorf("SetUpdateVia(%q) succeeded, want error", bad)
+		}
+		if err := os.WriteFile(path, []byte("update_via: "+`"`+strings.ReplaceAll(bad, "\n", `\n`)+`"`+"\n"), 0o600); err == nil {
+			if _, err := Load(path); err == nil {
+				t.Errorf("Load accepted invalid update_via %q", bad)
+			}
+		}
 	}
 }

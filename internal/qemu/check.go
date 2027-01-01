@@ -183,8 +183,8 @@ func helpWords(system, opt string) (map[string]bool, string, error) {
 }
 
 // Probe asks a QEMU what it supports and requires everything pvm's argv
-// uses. virtio-9p is required on macOS and Linux and recorded on Windows,
-// where no QEMU has it.
+// uses. virtio-9p is required on macOS and Linux and recorded on Windows
+// (present in pvm-qemu 11.2.0-pvm1+, absent in official MSYS2 builds).
 func Probe(system string) (Caps, error) {
 	var caps Caps
 	accels, _, err := helpWords(system, "-accel")

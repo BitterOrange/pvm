@@ -4,6 +4,7 @@ package cli
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 	"unsafe"
 
@@ -83,4 +84,51 @@ func TestWindowsCOMActivatorVtable(t *testing.T) {
 	); hr != eNoInterface || ppv != 0 {
 		t.Fatalf("unexpected QI result for wrong IID: hr=%#x ppv=%#x", hr, ppv)
 	}
+}
+
+func TestToastActivatorCommand(t *testing.T) {
+	dir := `C:\Program Files\PVM`
+	cliExe := filepath.Join(dir, "pvm.exe")
+	desktopExe := filepath.Join(dir, "pvm-desktop.exe")
+
+	t.Run("prefers sibling pvm-desktop.exe when present", func(t *testing.T) {
+		var checked string
+		got := toastActivatorCommand(cliExe, func(path string) bool {
+			checked = path
+			return path == desktopExe
+		})
+		if checked != desktopExe {
+			t.Fatalf("checked %q, want %q", checked, desktopExe)
+		}
+		want := `"` + desktopExe + `" --toast-activate`
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("falls back to self when pvm-desktop.exe is missing", func(t *testing.T) {
+		got := toastActivatorCommand(cliExe, func(string) bool { return false })
+		want := `"` + cliExe + `" app __toast-activate`
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("falls back to self when exists func is nil", func(t *testing.T) {
+		got := toastActivatorCommand(cliExe, nil)
+		want := `"` + cliExe + `" app __toast-activate`
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("uses pvm-desktop.exe when already invoked from desktop binary", func(t *testing.T) {
+		got := toastActivatorCommand(desktopExe, func(path string) bool {
+			return path == desktopExe
+		})
+		want := `"` + desktopExe + `" --toast-activate`
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
 }

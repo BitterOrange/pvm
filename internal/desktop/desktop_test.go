@@ -148,11 +148,11 @@ func newFixture(t *testing.T) *fixture {
 			healthy:   true,
 			jobEvents: map[string][]progress.Event{},
 			routes: map[string]string{
-			"/v1/vms":          userVMs,
-			"/v1/clusters":     clusters,
-			"/v1/apps/catalog": catalog,
-			"/v1/status":       `{"version":"1.2.3","accel":"whpx","tcg_fallback":1}`,
-		}},
+				"/v1/vms":          userVMs,
+				"/v1/clusters":     clusters,
+				"/v1/apps/catalog": catalog,
+				"/v1/status":       `{"version":"1.2.3","accel":"whpx","tcg_fallback":1}`,
+			}},
 		runner: &fakeRunner{},
 	}
 	f.app = New(p, Options{
@@ -176,9 +176,9 @@ func newFixture(t *testing.T) *fixture {
 			f.terminals = append(f.terminals, dir+"|"+strings.Join(args, " "))
 			return nil
 		},
-		openFolder:    func(path string) error { f.folders = append(f.folders, path); return nil },
-		appAtLogin:    func() (bool, error) { return f.atLogin != nil && *f.atLogin, nil },
-		setAppAtLogin: func(on bool) error { f.atLogin = &on; return nil },
+		openFolder:          func(path string) error { f.folders = append(f.folders, path); return nil },
+		appAtLogin:          func() (bool, error) { return f.atLogin != nil && *f.atLogin, nil },
+		setAppAtLogin:       func(on bool) error { f.atLogin = &on; return nil },
 		daemonAtLogin:       func() (bool, error) { return true, nil },
 		daemonTaskOld:       func() bool { return false },
 		openWindowsFeatures: func() error { f.winFeatures++; return nil },
@@ -632,28 +632,28 @@ func TestRefusals(t *testing.T) {
 		return func() error { _, err := fn(); return err }
 	}
 	for name, do := range map[string]func() error{
-		"start flag":              task(func() (Task, error) { return app.StartVM("--no-wait") }),
-		"start empty":             task(func() (Task, error) { return app.StartVM("") }),
-		"stop path":               task(func() (Task, error) { return app.StopVM("../dev1") }),
-		"delete flag":             task(func() (Task, error) { return app.DeleteVM("-y", true) }),
-		"delete unconfirmed":      task(func() (Task, error) { return app.DeleteVM("dev1", false) }),
-		"daemon stop unconfirmed": task(func() (Task, error) { return app.StopDaemon(false) }),
-		"snapshot unconfirmed":    task(func() (Task, error) { return app.SaveSnapshot("dev1", false) }),
-		"map port 0":              task(func() (Task, error) { return app.MapPort("dev1", 0, 80, false) }),
-		"map vm ls":               task(func() (Task, error) { return app.MapPort("ls", 8080, 80, false) }),
-		"unmap too high":          task(func() (Task, error) { return app.UnmapPort(70000, false) }),
-		"mount relative":          task(func() (Task, error) { return app.AddMount("dev1", host, "mnt", false) }),
-		"mount no host":           task(func() (Task, error) { return app.AddMount("dev1", "", "/mnt", false) }),
+		"start flag":               task(func() (Task, error) { return app.StartVM("--no-wait") }),
+		"start empty":              task(func() (Task, error) { return app.StartVM("") }),
+		"stop path":                task(func() (Task, error) { return app.StopVM("../dev1") }),
+		"delete flag":              task(func() (Task, error) { return app.DeleteVM("-y", true) }),
+		"delete unconfirmed":       task(func() (Task, error) { return app.DeleteVM("dev1", false) }),
+		"daemon stop unconfirmed":  task(func() (Task, error) { return app.StopDaemon(false) }),
+		"snapshot unconfirmed":     task(func() (Task, error) { return app.SaveSnapshot("dev1", false) }),
+		"map port 0":               task(func() (Task, error) { return app.MapPort("dev1", 0, 80, false) }),
+		"map vm ls":                task(func() (Task, error) { return app.MapPort("ls", 8080, 80, false) }),
+		"unmap too high":           task(func() (Task, error) { return app.UnmapPort(70000, false) }),
+		"mount relative":           task(func() (Task, error) { return app.AddMount("dev1", host, "mnt", false) }),
+		"mount no host":            task(func() (Task, error) { return app.AddMount("dev1", "", "/mnt", false) }),
 		"clear legacy unconfirmed": task(func() (Task, error) { return app.ClearLegacyRouteRules(false) }),
-		"explain flag":          task(func() (Task, error) { return app.ExplainRoute("dev1", "-x") }),
-		"exit set nothing":      task(func() (Task, error) { return app.SetExitOptions("my-exit", ExitOptions{}) }),
-		"exit set unknown":      task(func() (Task, error) { return app.SetExitOptions("nope", ExitOptions{TZ: "UTC"}) }),
-		"exit set flag":         task(func() (Task, error) { return app.SetExitOptions("my-exit", ExitOptions{TZ: "--x"}) }),
-		"client relative":       task(func() (Task, error) { return app.ExportClientConfig("my-exit", "phone.conf") }),
-		"import reserved":       task(func() (Task, error) { return app.ImportMihomoExit("direct", filepath.Join(host, "a.yaml"), "") }),
-		"import node flag":      task(func() (Task, error) { return app.ImportMihomoExit("my-sub", filepath.Join(host, "a.yaml"), "-x") }),
-		"subscription http":     task(func() (Task, error) { return app.ImportMihomoSubscription("my-sub", "http://sub.example.com/s", "") }),
-		"subscription reserved": task(func() (Task, error) { return app.ImportMihomoSubscription("noexit", "https://sub.example.com/s", "") }),
+		"explain flag":             task(func() (Task, error) { return app.ExplainRoute("dev1", "-x") }),
+		"exit set nothing":         task(func() (Task, error) { return app.SetExitOptions("my-exit", ExitOptions{}) }),
+		"exit set unknown":         task(func() (Task, error) { return app.SetExitOptions("nope", ExitOptions{TZ: "UTC"}) }),
+		"exit set flag":            task(func() (Task, error) { return app.SetExitOptions("my-exit", ExitOptions{TZ: "--x"}) }),
+		"client relative":          task(func() (Task, error) { return app.ExportClientConfig("my-exit", "phone.conf") }),
+		"import reserved":          task(func() (Task, error) { return app.ImportMihomoExit("direct", filepath.Join(host, "a.yaml"), "") }),
+		"import node flag":         task(func() (Task, error) { return app.ImportMihomoExit("my-sub", filepath.Join(host, "a.yaml"), "-x") }),
+		"subscription http":        task(func() (Task, error) { return app.ImportMihomoSubscription("my-sub", "http://sub.example.com/s", "") }),
+		"subscription reserved":    task(func() (Task, error) { return app.ImportMihomoSubscription("noexit", "https://sub.example.com/s", "") }),
 		"subscription node": task(func() (Task, error) {
 			return app.ImportMihomoSubscription("my-sub", "https://sub.example.com/s", "a,b")
 		}),
@@ -843,7 +843,7 @@ func TestCreateWorkspaceStartsAStoppedVM(t *testing.T) {
 func TestAppSettings(t *testing.T) {
 	f := newFixture(t)
 	for body, want := range map[string]AppConfig{
-		`{"clipboard":"off","drop":false,"notifications":false,"audio":"out","audio_silence":"skip","render_cpus":2,"scale":1,"keyring":"off","passkeys":"off","gpu":"off","touch":"scroll"}`:    {Clipboard: "off", Drop: "off", Notifications: "off", Audio: "out", AudioSilence: "skip", RenderCPUs: "2", Scale: "1", Keyring: "off", Passkeys: "off", GPU: "off", Touch: "scroll"},
+		`{"clipboard":"off","drop":false,"notifications":false,"audio":"out","audio_silence":"skip","render_cpus":2,"scale":1,"keyring":"off","passkeys":"off","gpu":"off","touch":"scroll"}`:   {Clipboard: "off", Drop: "off", Notifications: "off", Audio: "out", AudioSilence: "skip", RenderCPUs: "2", Scale: "1", Keyring: "off", Passkeys: "off", GPU: "off", Touch: "scroll"},
 		`{"clipboard":"both","drop":true,"notifications":true,"audio":"off","audio_silence":"send","render_cpus":0,"scale":1.25,"keyring":"host","passkeys":"host","gpu":"gl","touch":"mouse"}`: {Clipboard: "both", Drop: "on", Notifications: "on", Audio: "off", AudioSilence: "send", RenderCPUs: "0", Scale: "1.25", Keyring: "host", Passkeys: "host", GPU: "gl", Touch: "mouse"},
 	} {
 		f.daemon.set("/v1/vms/dev1/apps/config", body)
@@ -1380,7 +1380,7 @@ var boundMethods = []string{
 	"OpenWorkspaceFolder", "OpenWorkspaceTerminal", "OpenWorkspaceTerminalApp", "OpenWorkspaceTerminalAt", "PendingWorkspace", "PickFolder", "PickMihomoFile", "PickPluginPackage", "PickQEMUArchive", "PickSaveFile", "Ports", "PruneImages",
 	"QEMUBuilds", "QEMULeftovers", "QEMUPinned", "ReadMihomoNodes", "ReleaseNotes", "RemoveAppPlugin", "RemoveAppSource", "RemoveExit", "RemoveExitGroup", "RemoveImage", "RemoveMount", "RemoveQEMU", "RemoveRouteGroup", "RemoveShortcut", "RemoveSnapshot", "RemoveWorkspace", "ResizeVM", "RestartVM", "ResumeCreateVM", "RevealDesktopUpgrade", "RouteGroups", "RouteRules",
 	"RunApp", "RunCatalogApp", "RunWorkspaceApp", "RunWorkspaceAppAt", "RunWorkspaceCatalogApp", "SaveRouteGroup", "SaveSnapshot", "SelectDesktopInstaller", "SetAppAtLogin", "SetDaemonAtLogin",
-	"SetDefaultExit", "SetDefaultImage", "SetDefaultVM", "SetExitGroup", "SetExitOptions", "SetExitTransport", "SetExplorerMenu", "SetHostGPU", "SetMihomoChain", "SetMihomoUpdateEvery", "SetPower", "SetUpdateCheck", "SetVMAutostart", "SetVMExit", "SetVMQEMU", "Settings", "Shortcuts", "Snapshot", "StartDaemon", "StartVM",
+	"SetDefaultExit", "SetDefaultImage", "SetDefaultVM", "SetExitGroup", "SetExitOptions", "SetExitTransport", "SetExplorerMenu", "SetHostGPU", "SetMihomoChain", "SetMihomoUpdateEvery", "SetPower", "SetUpdateCheck", "SetUpdateVia", "SetVMAutostart", "SetVMExit", "SetVMQEMU", "Settings", "Shortcuts", "Snapshot", "StartDaemon", "StartVM",
 	"State", "StopDaemon", "StopTask", "StopVM", "SyncAppSources", "SyncAppSourcesVia", "SyncWorkspace", "TakeLaunches", "TestExit", "TestExitWith", "UninstallApp", "UnmapPort", "UpdateMihomoExit", "Upgrade", "UpgradeApps", "UpgradeCLI", "UseOfficialQEMU", "UseQEMU", "VMInstalledApps", "VMs",
 	"WatchCreateVM", "Workspaces",
 }

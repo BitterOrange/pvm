@@ -136,7 +136,7 @@ DNS 和 IPv6：
 
 其他局限：
 
-- 原生 Windows 的 `9p-stream` 工作区（通过 `pvm.stream` 的 `p9d`）拒绝客户机写入 `.git`、`.hg`、`.jj` 和 `.sl` 路径，并通过 `os.OpenRoot` 限制在工作区目录内；QEMU 9p 可读写共享（Linux/macOS/WSL2）无法在宿主机按路径过滤，所以拥有 QEMU 9p 可读写共享的客户机仍能修改 `.git/hooks` 和 `.git/config`。
+- 原生 Windows 的 `9p-stream` 工作区（通过 `pvm.stream` 的 `p9d`）拒绝客户机写入 `.git`、`.hg`、`.jj` 和 `.sl` 路径，并通过 `os.OpenRoot` 限制在工作区目录内；QEMU 9p 可读写共享（Linux/macOS/WSL2，以及原生 Windows 上使用 `pvm-qemu` `11.2.0-pvm1` 等 virtio-9p 构建时的 `/share`、`pvm mount` 和 `--transport 9p` 工作区）无法在宿主机按路径过滤，所以拥有 QEMU 9p 可读写共享的客户机仍能修改 `.git/hooks` 和 `.git/config`。
 - 宿主机回环地址上的端口映射对宿主机上的其他进程可见。
 - 桌面会话没有单独的 XFCE 登录，锁屏已关闭。VNC 密码放在 noVNC URL 的 fragment 里，所以不会出现在 HTTP 请求中，但在终端输出和浏览器历史里仍是机密。`pvm desktop --public` 会显式把桌面暴露到网络上，能连到该端口的人都可以尝试密码。pvm 不为它的 HTTP/noVNC 连接提供 TLS；请在可信网络或经过认证的加密隧道中使用。桌面 URL 含有机密，不要分享。
 
@@ -227,7 +227,7 @@ SSH：
 
 ## 本地诊断与对外元数据
 
-- **更新检查**默认关闭。在宿主机配置中设置 `update_check: true` 或 `PVM_UPDATE_CHECK=1` 后，会经宿主机出网向 GitHub 发起请求，GitHub 能看到该来源地址。`PVM_NO_UPDATE_CHECK=1` 优先于两者。成功和失败结果都缓存 24 小时。出口服务器的时区建议使用其系统设置或配置中的 `timezone`，不联系任何 IP 地理定位服务。VM 的路由切换到某个出口时，网关会经由该出口查询出口公网 IP 的归属地（依次为 ipwho.is、geojs.io、ipapi.co），与 `pvm check` 的查询相同；除非出口设置了 `--tz`，VM 采用查到的时区。这些服务看到的是出口的地址，不会看到宿主机的地址。
+- **更新检查**默认关闭。在宿主机配置中设置 `update_check: true` 或 `PVM_UPDATE_CHECK=1` 后，会向 GitHub 发起请求。未设置 `update_via` 时，`pvm upgrade` 优先尝试默认出口并在失败时回退到直连/环境变量代理；常规命令的提醒检查经宿主机直连出网。在 `config.yaml` 中设置 `update_via`（或传入 `pvm upgrade --via <exit|group|rule-group|default|direct>`）后，更新检查、下载和 `gh attestation verify`（通过本地回环 `CONNECT` 代理）会严格经由该目标路由且 fail-closed，不会回退到直连；`noexit` 会禁用更新下载。`PVM_NO_UPDATE_CHECK=1` 优先于 `update_check` 和 `PVM_UPDATE_CHECK`。成功和失败结果都缓存 24 小时。出口服务器的时区建议使用其系统设置或配置中的 `timezone`，不联系任何 IP 地理定位服务。VM 的路由切换到某个出口时，网关会经由该出口查询出口公网 IP 的归属地（依次为 ipwho.is、geojs.io、ipapi.co），与 `pvm check` 的查询相同；除非出口设置了 `--tz`，VM 采用查到的时区。这些服务看到的是出口的地址，不会看到宿主机的地址。
 - **日志**：默认不记录成功的域名连接请求。网关维护一个仅 root 可读的 fake-IP 映射文件，供显式运行 `pvm dns ls` 查看；该命令的输出包含浏览目的地，必须保密。含有出口凭据的网关配置仅 root 可读。
 - **本地检查**：`pvm audit --privacy` 和 `pvm doctor` 报告配置和权限问题，并隐去可识别的值；它们不验证运行中客户机的流量。
 - **诊断包**：`pvm diag [output.zip] [--offline]` 以原子方式写出只含白名单内容的 ZIP，包括清单、经过投影的宿主机/虚拟机/出口元数据（不含原始密钥文件、token 或宿主机挂载源路径）、daemon 以及虚拟机控制台/QEMU 日志的有限尾部，以及 daemon 运行时的实时状态和网关 `journalctl` 输出。已登记的 token、私钥、桌面密码和出口端点会被脱敏，URL 凭据、PEM 块、用户主目录路径和公网 IPv4 地址也一样；私有地址段和文档地址段保持可读，便于诊断路由。分享任何诊断包前请先检查。

@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -18,6 +19,10 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/huangzheng2016/pvm/internal/config"
+	"github.com/huangzheng2016/pvm/internal/paths"
 )
 
 func TestUpgradeRestoresAllVMsAfterFailure(t *testing.T) {
@@ -457,4 +462,88 @@ func TestUpgradeBinaryVersionValidation(t *testing.T) {
 		t.Fatal("rollback did not restore original executable", err)
 	}
 
+}
+
+func TestUpgradeNetSelection(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PVM_HOME", home)
+	p, err := paths.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Empty via and empty config -> legacy (Strict=false).
+	n, err := upgradeNet(context.Background(), p, "", 5*time.Second)
+	if err != nil {
+		t.Fatalf("legacy upgradeNet: %v", err)
+	}
+	defer n.Close()
+	if n.Strict {
+		t.Fatalf("legacy upgradeNet.Strict = true, want false")
+	}
+	if n.Dial != nil {
+		t.Fatalf("legacy upgradeNet.Dial != nil, want nil")
+	}
+
+	// Unknown explicit --via fails closed.
+	if _, err := upgradeNet(context.Background(), p, "nosuch", 5*time.Second); err == nil || !strings.Contains(err.Error(), `update route "nosuch"`) {
+		t.Fatalf("upgradeNet(nosuch) = %v, want update route error", err)
+	}
+
+	// Explicit --via noexit fails with dedicated error.
+	if _, err := upgradeNet(context.Background(), p, "noexit", 5*time.Second); err == nil || !strings.Contains(err.Error(), "noexit disables update downloads") {
+		t.Fatalf("upgradeNet(noexit) = %v, want noexit error", err)
+	}
+
+	// Explicit --via direct is strict with nil Dial and works against httptest.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+
+	dn, err := upgradeNet(context.Background(), p, "direct", 5*time.Second)
+	if err != nil {
+		t.Fatalf("upgradeNet(direct): %v", err)
+	}
+	defer dn.Close()
+	if !dn.Strict || dn.Dial != nil || dn.Target != "direct" {
+		t.Fatalf("upgradeNet(direct) = {Strict:%v Dial:%v Target:%q}", dn.Strict, dn.Dial != nil, dn.Target)
+	}
+	resp, err := dn.Client.Get(srv.URL)
+	if err != nil {
+		t.Fatalf("direct client GET: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("direct client status = %d, want 200", resp.StatusCode)
+	}
+
+	// Config update_via is used when --via is empty, and CLI --via overrides it.
+	if err := config.SetUpdateVia(p.ConfigFile(), "nosuch"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := upgradeNet(context.Background(), p, "", 5*time.Second); err == nil || !strings.Contains(err.Error(), `update route "nosuch"`) {
+		t.Fatalf("upgradeNet with config nosuch = %v, want error", err)
+	}
+	override, err := upgradeNet(context.Background(), p, "direct", 5*time.Second)
+	if err != nil {
+		t.Fatalf("upgradeNet override direct: %v", err)
+	}
+	override.Close()
+
+	// CLI command check: --via nosuch errors, --via direct succeeds against mock API.
+	prevAPI := releaseAPIBase
+	releaseAPIBase = srv.URL
+	defer func() { releaseAPIBase = prevAPI }()
+	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"tag_name":"v9.9.9","body":"notes"}`))
+	})
+	if code := CmdUpgrade([]string{"--check", "--via", "nosuch"}); code == 0 {
+		t.Fatalf("CmdUpgrade --check --via nosuch exited 0, want nonzero")
+	}
+	if code := CmdUpgrade([]string{"--check", "--via", "direct"}); code != 0 {
+		t.Fatalf("CmdUpgrade --check --via direct exited %d, want 0", code)
+	}
 }

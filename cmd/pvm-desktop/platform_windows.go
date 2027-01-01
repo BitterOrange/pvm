@@ -11,6 +11,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 	syswin "golang.org/x/sys/windows"
 
+	"github.com/huangzheng2016/pvm/internal/cli"
 	"github.com/huangzheng2016/pvm/internal/desktop"
 	"github.com/huangzheng2016/pvm/internal/paths"
 )
@@ -21,6 +22,13 @@ func fatal(err error) {
 	title, _ := syswin.UTF16PtrFromString("PVM Desktop")
 	syswin.MessageBox(0, text, title, syswin.MB_ICONERROR)
 	os.Exit(1)
+}
+
+func platformEarly(args []string) (int, bool) {
+	if len(args) > 0 && args[0] == "--toast-activate" {
+		return cli.RunToastActivator(), true
+	}
+	return 0, false
 }
 
 // before any window: the taskbar groups by it (aumid.go)

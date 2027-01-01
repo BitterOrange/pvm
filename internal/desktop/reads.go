@@ -635,6 +635,10 @@ type Settings struct {
 	ExplorerMenu bool `json:"explorer_menu"`
 	// UpdateCheck controls whether PVM Desktop checks for updates in the background.
 	UpdateCheck bool `json:"update_check"`
+	// UpdateVia routes update checks, downloads, and attestation verification
+	// through a chosen exit, exit group, rule group, "default", or "direct".
+	// Empty uses automatic mode (default exit, falling back to direct).
+	UpdateVia string `json:"update_via"`
 }
 
 func (a *App) Settings() (Settings, error) {
@@ -645,7 +649,7 @@ func (a *App) Settings() (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
-	s := Settings{DefaultVM: a.defaultVM(cfg), Power: "auto", HostGPU: cfg.EffectiveHostGPU(), UpdateCheck: cfg.DesktopUpdateCheckAllowed()}
+	s := Settings{DefaultVM: a.defaultVM(cfg), Power: "auto", HostGPU: cfg.EffectiveHostGPU(), UpdateCheck: cfg.DesktopUpdateCheckAllowed(), UpdateVia: cfg.UpdateVia}
 	if !cfg.PowerAuto() {
 		s.Power = "off"
 	}

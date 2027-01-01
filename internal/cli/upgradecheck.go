@@ -48,7 +48,22 @@ func MaybeNotifyUpgrade() {
 		return
 	}
 	cacheFile := filepath.Join(p.Run, "version-check.json")
-	cache := refreshUpgradeCheck(cacheFile, time.Now(), func() (string, error) { return latestReleaseTag(&http.Client{Timeout: 3 * time.Second}) })
+	effectiveVia := strings.TrimSpace(cfg.UpdateVia)
+	cache := refreshUpgradeCheck(cacheFile, time.Now(), func() (string, error) {
+		if effectiveVia == "" {
+			return latestReleaseTag(&http.Client{Timeout: 3 * time.Second})
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		netCfg, err := upgradeNet(ctx, p, effectiveVia, 3*time.Second)
+		if err != nil {
+			return "", err
+		}
+		defer netCfg.Close()
+		client := *netCfg.Client
+		client.Timeout = 3 * time.Second
+		return latestReleaseTag(&client)
+	})
 	if cache.Latest != "" && versionNewer(cache.Latest, buildinfo.Version) {
 		fmt.Fprintf(os.Stderr, "pvm %s is available (current %s); run `pvm upgrade` to update\n", cache.Latest, buildinfo.Version)
 	}
@@ -378,9 +393,12 @@ func CheckDesktopRelease(ctx context.Context, p *paths.Paths, force bool) (Relea
 	if !force && hasCache && now.Sub(cache.CheckedAt) <= 24*time.Hour && !needsNotes {
 		return cache, nil
 	}
-	client, closeClient := upgradeHTTPClient(ctx, p, 15*time.Second)
-	defer closeClient()
-	info, err := fetchReleaseByURL(ctx, client, releaseAPIBase+"/latest")
+	netCfg, err := upgradeNet(ctx, p, "", 15*time.Second)
+	if err != nil {
+		return ReleaseInfo{}, err
+	}
+	defer netCfg.Close()
+	info, err := fetchReleaseByURL(ctx, netCfg.Client, releaseAPIBase+"/latest")
 	if err != nil {
 		if hasCache {
 			cache.CheckedAt = now
@@ -409,9 +427,12 @@ func EnsureReleaseNotes(ctx context.Context, p *paths.Paths, tag string) (Releas
 			return cache, nil
 		}
 	}
-	client, closeClient := upgradeHTTPClient(ctx, p, 15*time.Second)
-	defer closeClient()
-	info, err := fetchReleaseByURL(ctx, client, releaseAPIBase+"/tags/"+tag)
+	netCfg, err := upgradeNet(ctx, p, "", 15*time.Second)
+	if err != nil {
+		return ReleaseInfo{}, err
+	}
+	defer netCfg.Close()
+	info, err := fetchReleaseByURL(ctx, netCfg.Client, releaseAPIBase+"/tags/"+tag)
 	if err != nil {
 		return ReleaseInfo{}, err
 	}

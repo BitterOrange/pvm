@@ -26,8 +26,9 @@ func fatal(err error) {
 	os.Exit(1)
 }
 
-func platformInit()            {}
-func platformOnStartup(string) {}
+func platformEarly([]string) (int, bool) { return 0, false }
+func platformInit()                      {}
+func platformOnStartup(string)           {}
 
 func newLinks() desktop.LinkSystem { return links{} }
 

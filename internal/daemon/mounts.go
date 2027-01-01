@@ -182,7 +182,7 @@ func (s *Server) addMount(spec *vm.Spec, m vm.GuestMount) error {
 		return err
 	}
 	if !tc.SupportsVirtio9p() {
-		return fmt.Errorf("this QEMU build has no virtio-9p (no QEMU for Windows has it); use WSL2 mode for host mounts")
+		return fmt.Errorf("this QEMU build has no virtio-9p; install pvm-qemu (`pvm qemu install`), use `pvm workspace create --mode mount`, or use WSL2 mode")
 	}
 	mounts := append(append([]vm.GuestMount(nil), spec.Mounts...), m)
 	next := *spec

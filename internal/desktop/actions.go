@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -15,6 +16,7 @@ import (
 	"github.com/huangzheng2016/pvm/internal/apps"
 	"github.com/huangzheng2016/pvm/internal/config"
 	"github.com/huangzheng2016/pvm/internal/exit"
+	"github.com/huangzheng2016/pvm/internal/hostegress"
 	"github.com/huangzheng2016/pvm/internal/image"
 	"github.com/huangzheng2016/pvm/internal/qemu"
 	"github.com/huangzheng2016/pvm/internal/vm"
@@ -569,7 +571,9 @@ func (a *App) SetVMQEMU(name, build string, restart bool) (Task, error) {
 	if err != nil {
 		return Task{}, err
 	}
-	at := slices.IndexFunc(infos, func(in vmInfo) bool { return in.Spec.Name == name && in.Spec.Role != "gateway" && in.Spec.Role != "bake" })
+	at := slices.IndexFunc(infos, func(in vmInfo) bool {
+		return in.Spec.Name == name && in.Spec.Role != "gateway" && in.Spec.Role != "bake"
+	})
 	if at < 0 {
 		return Task{}, fmt.Errorf("vm %s does not exist", name)
 	}
@@ -669,7 +673,9 @@ func (a *App) ResizeVM(name string, r Resources, restart bool) (Task, error) {
 	if err != nil {
 		return Task{}, err
 	}
-	at := slices.IndexFunc(infos, func(in vmInfo) bool { return in.Spec.Name == name && in.Spec.Role != "gateway" && in.Spec.Role != "bake" })
+	at := slices.IndexFunc(infos, func(in vmInfo) bool {
+		return in.Spec.Name == name && in.Spec.Role != "gateway" && in.Spec.Role != "bake"
+	})
 	if at < 0 {
 		return Task{}, fmt.Errorf("vm %s does not exist", name)
 	}
@@ -1406,4 +1412,21 @@ func (a *App) SetUpdateCheck(on bool) error {
 		a.triggerBackgroundUpdateCheck()
 	}
 	return nil
+}
+
+// SetUpdateVia stores update_via in config.yaml. Non-empty targets are
+// validated via hostegress.Open without dialing. Empty restores automatic mode.
+func (a *App) SetUpdateVia(via string) error {
+	if err := a.native(); err != nil {
+		return err
+	}
+	via = strings.TrimSpace(via)
+	if via != "" {
+		r, err := hostegress.Open(context.Background(), a.p, via)
+		if err != nil {
+			return fmt.Errorf("update route %q: %w", via, err)
+		}
+		r.Close()
+	}
+	return config.SetUpdateVia(a.p.ConfigFile(), via)
 }

@@ -139,7 +139,7 @@ Known limitations:
 
 Windows has two backends, set with `PVM_BACKEND` or `backend` in `~/.pvm/config.yaml`:
 
-- `native`: Windows QEMU with WHPX. No Windows QEMU has virtio-9p, so `/share` is off; use [workspaces](#controlled-workspaces) for host folders.
+- `native`: Windows QEMU with WHPX. `/share` and `pvm mount` work with a virtio-9p build (such as the recommended `pvm-qemu` `11.2.0-pvm1`); with an official MSYS2 build without virtio-9p, `/share` is off and [workspaces](#controlled-workspaces) handle host folders.
 - `wsl`: commands go to `pvm` inside WSL2, with `/share`, extra mounts, and KVM.
 - `auto` (default): native when a native daemon runs or a native QEMU is set up, else WSL2 when <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM is installed there, else native.
 
@@ -260,7 +260,7 @@ Changes from `pvm app config` apply to open windows immediately. See [docs/desig
 
 A workspace binds one host folder to a single VM at `/workspace/<id>`:
 
-- `mount`: one shared copy (9p on Linux/macOS/WSL2, or `9p-stream` (`9p2000.L` over `pvm.stream`) on native Windows WHPX). File watchers need polling such as `CHOKIDAR_USEPOLLING=1`.
+- `mount`: one shared copy (9p on Linux/macOS/WSL2; on native Windows WHPX, defaults to `9p-stream` (`9p2000.L` over `pvm.stream`) to keep `.git`/`.hg`/`.jj`/`.sl` write guards, or `--transport 9p` when using a virtio-9p QEMU build such as `11.2.0-pvm1`). File watchers need polling such as `CHOKIDAR_USEPOLLING=1`.
 - `sync`: a copy on each side; `push` and `pull` move changes and stop on conflicts.
 - `copy`: upload once, then download the result with `clone`.
 
@@ -281,7 +281,7 @@ Uploads skip `.gitignore` matches and `node_modules`; `.pvmignore` adds rules. <
 
 - **Hybrid CPU scheduling (`eco` / `perf`) on Windows**: Idle VMs and gateways run in **eco** on efficiency cores with Windows power saving and ignored 1 ms timer requests (dropping idle QEMU usage from ~25% of a core to under 10%). Active VMs switch to **perf** on performance cores and return to eco after one idle minute. `pvm ls` shows the mode in `POWER`; only VMs outside `eco` keep the host awake. Disable with `pvm power off` (or `power: off` in `~/.pvm/config.yaml`).
 - **`~3 ms` SSH & memory return**: `pvm ssh` traverses `pvm.stream` instead of the gateway (echo in ~3 ms instead of ~23 ms). QEMU's I/O and stream threads stay prioritized ahead of vCPUs. On Windows with pvm-qemu `11.1.3-pvm3` and later, idle VMs return freed memory to Windows.
-- **Sign-in autostart & upgrades**: `pvm autostart dev1 on` starts a VM when the daemon launches at sign-in (in `eco` until ready). `pvm upgrade` verifies the release, checks QEMU compatibility, saves a recovery point, replaces `pvm`, restarts the daemon, and brings back running VMs (`--rollback` reverts; `--no-backup` omits the copy). Update checks are off by default (`update_check: true` enables them).
+- **Sign-in autostart & upgrades**: `pvm autostart dev1 on` starts a VM when the daemon launches at sign-in (in `eco` until ready). `pvm upgrade` verifies the release, checks QEMU compatibility, saves a recovery point, replaces `pvm`, restarts the daemon, and brings back running VMs (`--rollback` reverts; `--no-backup` omits the copy; `--via <exit|group|rule-group|default|direct>` routes the check, download, and attestation strictly without falling back to direct). Update checks are off by default (`update_check: true` enables them; `update_via` sets the persistent route).
 
 ### Deploy an exit on a VPS (`pvm-exit`)
 
@@ -373,7 +373,7 @@ Before relying on <img src="docs/assets/appicon.svg" alt="" width="14" height="1
 
 - **Hypervisor boundary, not magic anonymity**: VMs are isolated from the host and each other at the QEMU/kernel boundary. Browser behavior, account identifiers, and content you explicitly paste or upload remain your responsibility.
 - **Host-native architecture only**: no x86/ARM cross-architecture emulation on desktop hosts.
-- **Windows native vs WSL2**: native Windows WHPX has no virtio-9p (`/share`); use [workspaces](#controlled-workspaces) instead.
+- **Windows native vs WSL2**: on native Windows WHPX, `/share`, `pvm mount`, and `--transport 9p` workspaces require a virtio-9p QEMU build (such as `pvm-qemu` `11.2.0-pvm1`). Default `mount` workspaces stay on `9p-stream` to keep VCS metadata write guards.
 - **Rule groups block unmatched traffic**: unlike legacy global rules, any connection not matched by a rule group is dropped.
 
 | What You Want to Do | Start Here |

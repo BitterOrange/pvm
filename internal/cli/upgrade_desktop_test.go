@@ -64,7 +64,7 @@ func TestUpgradeDesktopToTagProceedsWhenCLIMatches(t *testing.T) {
 	pvmBuildinfo.Version = "v2.0.0"
 
 	code, out := captureStdout(t, func() int {
-		return cmdUpgradeDesktop(false, "v2.0.0", "exe", "", true)
+		return cmdUpgradeDesktop(false, "v2.0.0", "", "exe", "", true)
 	})
 	if code != 0 {
 		t.Fatalf("cmdUpgradeDesktop exit %d, stdout=%q", code, out)
@@ -87,7 +87,7 @@ func TestUpgradeDesktopCheckUpToDateMentionsToFlag(t *testing.T) {
 	pvmBuildinfo.Version = "v2.0.0"
 
 	code, out := captureStdout(t, func() int {
-		return cmdUpgradeDesktop(true, "v2.0.0", "exe", "", true)
+		return cmdUpgradeDesktop(true, "v2.0.0", "", "exe", "", true)
 	})
 	if code != 0 {
 		t.Fatalf("exit %d, out=%q", code, out)
@@ -130,7 +130,7 @@ func TestUpgradeDesktopCheckNoDowngrade(t *testing.T) {
 
 	jsonOutput = false
 	code, out := captureStdout(t, func() int {
-		return cmdUpgradeDesktop(true, "", "exe", "", true)
+		return cmdUpgradeDesktop(true, "", "", "exe", "", true)
 	})
 	if code != 0 {
 		t.Fatalf("text check exit %d, out=%q", code, out)
@@ -141,7 +141,7 @@ func TestUpgradeDesktopCheckNoDowngrade(t *testing.T) {
 
 	jsonOutput = true
 	code, out = captureStdout(t, func() int {
-		return cmdUpgradeDesktop(true, "", "exe", "", true)
+		return cmdUpgradeDesktop(true, "", "", "exe", "", true)
 	})
 	if code != 0 {
 		t.Fatalf("json check exit %d, out=%q", code, out)
