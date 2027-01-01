@@ -57,7 +57,7 @@ func TestStartRotatesOversizedLogs(t *testing.T) {
 			VarsPath: filepath.Join(dir, "vars.fd"),
 			QMPSock:  filepath.Join(dir, "q.sock"), SerialSock: filepath.Join(dir, "s.sock"),
 			ConsoleLog: console, Accel: AccelTCG, Network: Network{Mode: NetSlirp},
-			// no share: Windows QEMU has no virtio-9p
+			// no share in this unit test
 			NoShare: true,
 		},
 		StatePath: filepath.Join(dir, "run.json"),

@@ -139,7 +139,7 @@ DNS and IPv6:
 
 Other limits:
 
-- `9p-stream` workspaces on native Windows (`p9d` over `pvm.stream`) reject guest writes to `.git`, `.hg`, `.jj` and `.sl` path components and confine every operation with `os.OpenRoot`; QEMU 9p read-write shares (Linux/macOS/WSL2) cannot filter per-path on the host, so guests with a read-write QEMU 9p share can still modify `.git/hooks` and `.git/config`.
+- `9p-stream` workspaces on native Windows (`p9d` over `pvm.stream`) reject guest writes to `.git`, `.hg`, `.jj` and `.sl` path components and confine every operation with `os.OpenRoot`; QEMU 9p read-write shares (Linux/macOS/WSL2, and `/share`, `pvm mount`, and `--transport 9p` workspaces on native Windows with a virtio-9p build such as `pvm-qemu` `11.2.0-pvm1`) cannot filter per-path on the host, so guests with a read-write QEMU 9p share can still modify `.git/hooks` and `.git/config`.
 - Loopback host port maps are accessible to other processes running on the host.
 - The desktop session has no separate XFCE login and screen locking is disabled. The VNC password is carried in the noVNC URL fragment, so it is omitted from the HTTP request, but remains a secret in terminal output and browser history. `pvm desktop --public` explicitly exposes the desktop to the network, and anyone who can reach that port can attempt the password. Its HTTP/noVNC connection is not TLS-protected by pvm; use a trusted network or an authenticated encrypted tunnel. Desktop URLs contain secrets and must not be shared.
 

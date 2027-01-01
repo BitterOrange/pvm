@@ -139,7 +139,7 @@ Known limitations:
 
 Windows has two backends, set with `PVM_BACKEND` or `backend` in `~/.pvm/config.yaml`:
 
-- `native`: Windows QEMU with WHPX. No Windows QEMU has virtio-9p, so `/share` is off; use [workspaces](#controlled-workspaces) for host folders.
+- `native`: Windows QEMU with WHPX. `/share` and `pvm mount` work with a virtio-9p build (such as the recommended `pvm-qemu` `11.2.0-pvm1`); with an official MSYS2 build without virtio-9p, `/share` is off and [workspaces](#controlled-workspaces) handle host folders.
 - `wsl`: commands go to `pvm` inside WSL2, with `/share`, extra mounts, and KVM.
 - `auto` (default): native when a native daemon runs or a native QEMU is set up, else WSL2 when <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM is installed there, else native.
 
@@ -260,7 +260,7 @@ Changes from `pvm app config` apply to open windows immediately. See [docs/desig
 
 A workspace binds one host folder to a single VM at `/workspace/<id>`:
 
-- `mount`: one shared copy (9p on Linux/macOS/WSL2, or `9p-stream` (`9p2000.L` over `pvm.stream`) on native Windows WHPX). File watchers need polling such as `CHOKIDAR_USEPOLLING=1`.
+- `mount`: one shared copy (9p on Linux/macOS/WSL2; on native Windows WHPX, defaults to `9p-stream` (`9p2000.L` over `pvm.stream`) to keep `.git`/`.hg`/`.jj`/`.sl` write guards, or `--transport 9p` when using a virtio-9p QEMU build such as `11.2.0-pvm1`). File watchers need polling such as `CHOKIDAR_USEPOLLING=1`.
 - `sync`: a copy on each side; `push` and `pull` move changes and stop on conflicts.
 - `copy`: upload once, then download the result with `clone`.
 
@@ -373,7 +373,7 @@ Before relying on <img src="docs/assets/appicon.svg" alt="" width="14" height="1
 
 - **Hypervisor boundary, not magic anonymity**: VMs are isolated from the host and each other at the QEMU/kernel boundary. Browser behavior, account identifiers, and content you explicitly paste or upload remain your responsibility.
 - **Host-native architecture only**: no x86/ARM cross-architecture emulation on desktop hosts.
-- **Windows native vs WSL2**: native Windows WHPX has no virtio-9p (`/share`); use [workspaces](#controlled-workspaces) instead.
+- **Windows native vs WSL2**: on native Windows WHPX, `/share`, `pvm mount`, and `--transport 9p` workspaces require a virtio-9p QEMU build (such as `pvm-qemu` `11.2.0-pvm1`). Default `mount` workspaces stay on `9p-stream` to keep VCS metadata write guards.
 - **Rule groups block unmatched traffic**: unlike legacy global rules, any connection not matched by a rule group is dropped.
 
 | What You Want to Do | Start Here |

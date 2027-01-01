@@ -41,6 +41,7 @@ type vmInfoView struct {
 		SSHKeyName    string `json:"ssh_key_name,omitempty"`
 		Autostart     bool   `json:"autostart,omitempty"`
 		Virgl         bool   `json:"virgl,omitempty"`
+		QEMUBuild     string `json:"qemu_build,omitempty"`
 	} `json:"spec"`
 	Running           bool   `json:"running"`
 	PID               int    `json:"pid"`

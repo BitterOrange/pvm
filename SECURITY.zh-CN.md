@@ -136,7 +136,7 @@ DNS 和 IPv6：
 
 其他局限：
 
-- 原生 Windows 的 `9p-stream` 工作区（通过 `pvm.stream` 的 `p9d`）拒绝客户机写入 `.git`、`.hg`、`.jj` 和 `.sl` 路径，并通过 `os.OpenRoot` 限制在工作区目录内；QEMU 9p 可读写共享（Linux/macOS/WSL2）无法在宿主机按路径过滤，所以拥有 QEMU 9p 可读写共享的客户机仍能修改 `.git/hooks` 和 `.git/config`。
+- 原生 Windows 的 `9p-stream` 工作区（通过 `pvm.stream` 的 `p9d`）拒绝客户机写入 `.git`、`.hg`、`.jj` 和 `.sl` 路径，并通过 `os.OpenRoot` 限制在工作区目录内；QEMU 9p 可读写共享（Linux/macOS/WSL2，以及原生 Windows 上使用 `pvm-qemu` `11.2.0-pvm1` 等 virtio-9p 构建时的 `/share`、`pvm mount` 和 `--transport 9p` 工作区）无法在宿主机按路径过滤，所以拥有 QEMU 9p 可读写共享的客户机仍能修改 `.git/hooks` 和 `.git/config`。
 - 宿主机回环地址上的端口映射对宿主机上的其他进程可见。
 - 桌面会话没有单独的 XFCE 登录，锁屏已关闭。VNC 密码放在 noVNC URL 的 fragment 里，所以不会出现在 HTTP 请求中，但在终端输出和浏览器历史里仍是机密。`pvm desktop --public` 会显式把桌面暴露到网络上，能连到该端口的人都可以尝试密码。pvm 不为它的 HTTP/noVNC 连接提供 TLS；请在可信网络或经过认证的加密隧道中使用。桌面 URL 含有机密，不要分享。
 

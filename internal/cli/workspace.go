@@ -22,12 +22,13 @@ import (
 
 	"github.com/huangzheng2016/pvm/internal/daemon"
 	"github.com/huangzheng2016/pvm/internal/paths"
+	"github.com/huangzheng2016/pvm/internal/qemu"
 	"github.com/huangzheng2016/pvm/internal/workspace"
 	"github.com/huangzheng2016/pvm/internal/workspace/guest"
 	"github.com/huangzheng2016/pvm/internal/workspace/threeway"
 )
 
-const workspaceUsage = `usage: pvm workspace create <id> <vm> --mode mount|sync|copy [--path DIR] [--read-only] [-y]
+const workspaceUsage = `usage: pvm workspace create <id> <vm> --mode mount|sync|copy [--path DIR] [--read-only] [--transport 9p|9p-stream] [-y]
        pvm workspace ls
        pvm workspace status <id>
        pvm workspace push <id> [--prefer host|vm | --keep-both]
@@ -359,11 +360,38 @@ func printSkipped(title string, sk []workspace.Skipped) {
 	}
 }
 
+func resolveMountTransport(goos, requested string, mode workspace.Mode, supports9p bool, vmName string) (string, error) {
+	requested = strings.TrimSpace(requested)
+	if requested != "" && mode != workspace.ModeMount {
+		return "", fmt.Errorf("--transport applies only to --mode mount")
+	}
+	if mode != workspace.ModeMount {
+		return "", nil
+	}
+	if requested != "" && requested != workspace.Transport9p && requested != workspace.Transport9pStream {
+		return "", fmt.Errorf("invalid --transport %q (want 9p or 9p-stream)", requested)
+	}
+	if goos != "windows" {
+		if requested == workspace.Transport9pStream {
+			return "", fmt.Errorf("9p-stream is only available on native Windows")
+		}
+		return workspace.Transport9p, nil
+	}
+	if requested == "" {
+		return workspace.Transport9pStream, nil
+	}
+	if requested == workspace.Transport9p && !supports9p {
+		return "", fmt.Errorf("the QEMU build of %s has no virtio-9p; install it with pvm qemu install 11.2.0-pvm1, then pvm qemu use 11.2.0-pvm1 --vm %s (or use --transport 9p-stream)", vmName, vmName)
+	}
+	return requested, nil
+}
+
 func cmdWorkspaceCreate(args []string) int {
-	fs := newFlagSet("workspace create", "<id> [<vm>] --mode mount|sync|copy [--path DIR] [--read-only] [-y]")
+	fs := newFlagSet("workspace create", "<id> [<vm>] --mode mount|sync|copy [--path DIR] [--read-only] [--transport 9p|9p-stream] [-y]")
 	modeFlag := fs.String("mode", "", "mount, sync or copy (required)")
 	pathFlag := fs.String("path", "", "host folder (default: current directory)")
 	readOnly := fs.Bool("read-only", false, "mount mode only: the VM cannot change host files")
+	transportFlag := fs.String("transport", "", "mount mode only: 9p or 9p-stream (native Windows; default 9p-stream)")
 	yes := fs.Bool("y", false, "start a stopped vm and upload above 1 GiB without asking")
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
@@ -386,6 +414,9 @@ func cmdWorkspaceCreate(args []string) int {
 	}
 	if *readOnly && mode != workspace.ModeMount {
 		return fatalf("--read-only applies to mount mode only")
+	}
+	if strings.TrimSpace(*transportFlag) != "" && mode != workspace.ModeMount {
+		return fatalf("--transport applies only to --mode mount")
 	}
 	host := *pathFlag
 	if host == "" {
@@ -425,23 +456,36 @@ func cmdWorkspaceCreate(args []string) int {
 	if vmName, _, _, err = resolveVM(c, p, vmName); err != nil {
 		return fatalf("%v", err)
 	}
-	// a read-only 9p mount attaches at the next boot, so it needs no
-	// running guest; every other workspace prepares the guest over ssh
-	if !(mode == workspace.ModeMount && *readOnly && runtime.GOOS != "windows") {
-		if err := vmUp(c, vmName, *yes); err != nil {
-			return fatalf("%v", err)
-		}
-	}
 	info, err := getVMInfo(c, vmName)
 	if err != nil {
 		return fatalf("%v", err)
+	}
+	transport, err := resolveMountTransport(runtime.GOOS, *transportFlag, mode, vmSupportsVirtio9p(p, info), info.Spec.Name)
+	if err != nil {
+		return fatalf("%v", err)
+	}
+	use9p := mode == workspace.ModeMount && transport == workspace.Transport9p
+	// a read-only 9p mount attaches at the next boot, so it needs no
+	// running guest; every other workspace prepares the guest over ssh
+	if !(use9p && *readOnly) {
+		if err := vmUp(c, vmName, *yes); err != nil {
+			return fatalf("%v", err)
+		}
+		if info, err = getVMInfo(c, vmName); err != nil {
+			return fatalf("%v", err)
+		}
+		transport, err = resolveMountTransport(runtime.GOOS, *transportFlag, mode, vmSupportsVirtio9p(p, info), info.Spec.Name)
+		if err != nil {
+			return fatalf("%v", err)
+		}
+		use9p = mode == workspace.ModeMount && transport == workspace.Transport9p
 	}
 	ws := &workspace.Workspace{
 		ID: id, VM: info.Spec.Name, Mode: mode, HostPath: host,
 		GuestPath: workspace.GuestPathFor(id), ReadOnly: *readOnly, Created: time.Now().UTC(),
 	}
 	if mode == workspace.ModeMount {
-		return createMount(p, c, store, info, ws)
+		return createMount(p, c, store, info, ws, use9p)
 	}
 	return createUpload(p, store, info, ws, *yes)
 }
@@ -481,12 +525,31 @@ type wsMountStatus struct {
 	Since string `json:"since"`
 }
 
-func createMount(p *paths.Paths, c *daemon.Client, store *workspace.Store, info *vmInfoView, ws *workspace.Workspace) int {
+func vmSupportsVirtio9p(p *paths.Paths, info *vmInfoView) bool {
+	if runtime.GOOS != "windows" {
+		return true
+	}
+	st, err := qemu.LoadState(p)
+	if err != nil || st == nil {
+		return false
+	}
+	buildID := st.Default
+	if info.Spec.QEMUBuild != "" {
+		buildID = info.Spec.QEMUBuild
+	}
+	if info.Running && info.RunningQEMU != nil && info.RunningQEMU.ID != "" {
+		buildID = info.RunningQEMU.ID
+	}
+	b := st.Find(buildID)
+	return b != nil && b.Caps.Virtio9p
+}
+
+func createMount(p *paths.Paths, c *daemon.Client, store *workspace.Store, info *vmInfoView, ws *workspace.Workspace, use9p bool) int {
 	// No ignore rules: a mount shares every file in the folder.
 	if err := workspace.CheckUploadSource(ws.HostPath, uploadHomes(), p.Home, nil); err != nil {
 		return fatalf("%v", err)
 	}
-	if runtime.GOOS != "windows" {
+	if use9p {
 		ws.Transport = workspace.Transport9p
 		// Read-only 9p mounts are attached at boot, so the daemon wants the
 		// VM stopped and the guest cannot be prepared now.

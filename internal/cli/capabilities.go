@@ -5,7 +5,25 @@ import (
 	"runtime"
 
 	"github.com/huangzheng2016/pvm/internal/buildinfo"
+	"github.com/huangzheng2016/pvm/internal/paths"
+	"github.com/huangzheng2016/pvm/internal/qemu"
 )
+
+func hostDefaultVirtio9p() bool {
+	if runtime.GOOS != "windows" {
+		return true
+	}
+	p, err := paths.Default()
+	if err != nil {
+		return false
+	}
+	st, err := qemu.LoadState(p)
+	if err != nil || st == nil {
+		return false
+	}
+	b := st.Find(st.Default)
+	return b != nil && b.Caps.Virtio9p
+}
 
 // CmdCapabilities reports the machine-readable contract offline: it never
 // creates directories, spawns the daemon, or mutates configuration.
@@ -22,7 +40,7 @@ func CmdCapabilities(args []string) int {
 		"goarch":   runtime.GOARCH,
 		"backend":  backend,
 		"features": map[string]bool{
-			"virtio9p":        runtime.GOOS != "windows",
+			"virtio9p":        hostDefaultVirtio9p(),
 			"stream":          true,
 			"app":             true,
 			"desktop":         true,

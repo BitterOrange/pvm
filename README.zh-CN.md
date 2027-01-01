@@ -139,7 +139,7 @@
 
 Windows 有两种后端，通过 `PVM_BACKEND` 或 `~/.pvm/config.yaml` 的 `backend` 选择：
 
-- `native`：Windows 版 QEMU 加 WHPX。Windows 版 QEMU 没有 virtio-9p，所以 `/share` 不可用；宿主机目录请用[受控工作区](#受控工作区)。
+- `native`：Windows 版 QEMU 加 WHPX。使用带 virtio-9p 的构建（如推荐的 `pvm-qemu` `11.2.0-pvm1`）时支持 `/share` 和 `pvm mount`；使用不含 virtio-9p 的官方 MSYS2 构建时 `/share` 关闭，请用[受控工作区](#受控工作区)共享宿主机目录。
 - `wsl`：命令交给 WSL2 里的 `pvm`，支持 `/share`、额外挂载和 KVM。
 - `auto`（默认）：有原生 daemon 在运行或已配置原生 QEMU 时用 native，否则 WSL2 里装了 <img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM 就用 wsl，再否则用 native。
 
@@ -260,7 +260,7 @@ pvm app stop dev1 --all
 
 工作区把一个宿主机目录绑定到单台虚拟机的 `/workspace/<id>`：
 
-- `mount`：共享一份（Linux/macOS/WSL2 使用 9p，原生 Windows WHPX 使用 `9p-stream`（通过 `pvm.stream` 承载的内核态 9P））。文件监听需开启轮询，如 `CHOKIDAR_USEPOLLING=1`。
+- `mount`：共享一份（Linux/macOS/WSL2 使用 9p；原生 Windows WHPX 默认使用 `9p-stream`（通过 `pvm.stream` 承载的内核态 9P）以保留 `.git`/`.hg`/`.jj`/`.sl` 写保护，使用 `11.2.0-pvm1` 等支持 virtio-9p 的构建时可通过 `--transport 9p` 显式启用 9p）。文件监听需开启轮询，如 `CHOKIDAR_USEPOLLING=1`。
 - `sync`：两边各一份；`push` 和 `pull` 搬运改动，遇到冲突会停下。
 - `copy`：上传一次，之后用 `clone` 下载结果。
 
@@ -373,7 +373,7 @@ pvm qemu use --vm dev1 --virgl     # Windows：开启 virgl GPU（或 --no-virgl
 
 - **虚拟机隔离边界，而非绝对匿名**：<img src="docs/assets/appicon.svg" alt="" width="14" height="14" align="absmiddle" /> PVM 在 QEMU 与内核边界隔离宿主机、虚拟机与网络路径；你在应用内主动粘贴、上传或登录的内容仍由你自行负责。
 - **仅支持宿主原生架构**：桌面端不做 x86/ARM 跨架构模拟。
-- **Windows 原生与 WSL2 差异**：原生 WHPX 后端没有 virtio-9p（`/share`），共享目录请使用[受控工作区](#受控工作区)。
+- **Windows 原生与 WSL2 差异**：原生 WHPX 后端使用带 virtio-9p 的构建（如 `pvm-qemu` `11.2.0-pvm1`）时支持 `/share`、`pvm mount` 与 `--transport 9p` 工作区；默认 `mount` 工作区仍使用 `9p-stream` 以保留 VCS 元数据写保护。
 - **规则组默认拦截未命中流量**：与旧全局规则不同，规则组中未命中任何规则的连接将被直接丢弃。
 
 | 你要做什么 | 从这里开始 |

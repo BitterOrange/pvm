@@ -565,7 +565,7 @@ function mountsTab(vm: VM): Child[] {
   const working = busy.has("vm:" + vm.name);
   const mounts = detail.mounts;
   const spaces = (data.workspaces ?? []).filter((w) => w.vm === vm.name);
-  // `pvm mount` needs virtio-9p, which no QEMU for Windows has
+  // `pvm mount` needs virtio-9p; only builds with VirtFS have it
   const running = vmBuild(vm).now;
   const build = data.qemuBuilds?.find((b) => b.id === running);
   const no9p = build !== undefined && !build.virtio_9p;
