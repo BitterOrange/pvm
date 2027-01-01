@@ -384,7 +384,7 @@ func TestReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if settings != (Settings{DefaultVM: "dev3", DaemonAtLogin: true, Power: "auto", HostGPU: "igpu", UpdateCheck: true}) {
+	if settings != (Settings{DefaultVM: "dev3", DaemonAtLogin: true, Power: "auto", HostGPU: "igpu", UpdateCheck: true, UpdateDownload: true}) {
 		t.Fatalf("settings = %+v", settings)
 	}
 
@@ -503,7 +503,7 @@ func TestActionArgv(t *testing.T) {
 		{"prune images", task(func() (Task, error) { return app.PruneImages(true) }), []string{"image prune -y"}, ""},
 		{"uninstall app", task(func() (Task, error) { return app.UninstallApp("dev1", "firefox", false, true) }), []string{"app uninstall dev1 firefox -y"}, ""},
 		{"upgrade cli", task(func() (Task, error) { return app.UpgradeCLI() }), []string{"upgrade -y"}, ""},
-		{"download desktop upgrade", task(func() (Task, error) { return app.DownloadDesktopUpgrade() }), []string{"upgrade --desktop --to v1.6.0 --installer " + detectInstallerKind() + " -y"}, ""},
+		{"download desktop upgrade", task(func() (Task, error) { return app.DownloadDesktopUpgrade() }), []string{"upgrade download --desktop --to v1.6.0 --installer " + detectInstallerKind()}, ""},
 		{"remove exit", task(func() (Task, error) { return app.RemoveExit("my-exit", "noexit", true) }),
 			[]string{"route group remove-rule work-rules 1", "route group remove-rule work-rules 0", "route group add work-rules proxy --domain-suffix example.com --via noexit", "route group add work-rules proxy --domain-suffix example.org --via noexit", "exit rm my-exit"}, ""},
 		{"deploy exit", task(func() (Task, error) { return app.DeployExit("my-vps", "root@vps.example.com", "auto") }),
@@ -1380,8 +1380,8 @@ var boundMethods = []string{
 	"OpenWorkspaceFolder", "OpenWorkspaceTerminal", "OpenWorkspaceTerminalApp", "OpenWorkspaceTerminalAt", "PendingWorkspace", "PickFolder", "PickMihomoFile", "PickPluginPackage", "PickQEMUArchive", "PickSaveFile", "Ports", "PruneImages",
 	"QEMUBuilds", "QEMULeftovers", "QEMUPinned", "ReadMihomoNodes", "ReleaseNotes", "RemoveAppPlugin", "RemoveAppSource", "RemoveExit", "RemoveExitGroup", "RemoveImage", "RemoveMount", "RemoveQEMU", "RemoveRouteGroup", "RemoveShortcut", "RemoveSnapshot", "RemoveWorkspace", "ResizeVM", "RestartVM", "ResumeCreateVM", "RevealDesktopUpgrade", "RouteGroups", "RouteRules",
 	"RunApp", "RunCatalogApp", "RunWorkspaceApp", "RunWorkspaceAppAt", "RunWorkspaceCatalogApp", "SaveRouteGroup", "SaveSnapshot", "SelectDesktopInstaller", "SetAppAtLogin", "SetDaemonAtLogin",
-	"SetDefaultExit", "SetDefaultImage", "SetDefaultVM", "SetExitGroup", "SetExitOptions", "SetExitTransport", "SetExplorerMenu", "SetHostGPU", "SetMihomoChain", "SetMihomoUpdateEvery", "SetPower", "SetUpdateCheck", "SetUpdateVia", "SetVMAutostart", "SetVMExit", "SetVMQEMU", "Settings", "Shortcuts", "Snapshot", "StartDaemon", "StartVM",
-	"State", "StopDaemon", "StopTask", "StopVM", "SyncAppSources", "SyncAppSourcesVia", "SyncWorkspace", "TakeLaunches", "TestExit", "TestExitWith", "UninstallApp", "UnmapPort", "UpdateMihomoExit", "Upgrade", "UpgradeApps", "UpgradeCLI", "UseOfficialQEMU", "UseQEMU", "VMInstalledApps", "VMs",
+	"SetDefaultExit", "SetDefaultImage", "SetDefaultVM", "SetExitGroup", "SetExitOptions", "SetExitTransport", "SetExplorerMenu", "SetHostGPU", "SetMihomoChain", "SetMihomoUpdateEvery", "SetPower", "SetUpdateCheck", "SetUpdateDownload", "SetUpdateVia", "SetVMAutostart", "SetVMExit", "SetVMQEMU", "Settings", "Shortcuts", "Snapshot", "StartDaemon", "StartVM",
+	"State", "StopDaemon", "StopTask", "StopVM", "SyncAppSources", "SyncAppSourcesVia", "SyncWorkspace", "TakeLaunches", "TakeOpenUpdates", "TestExit", "TestExitWith", "UninstallApp", "UnmapPort", "UpdateMihomoExit", "Upgrade", "UpgradeApps", "UpgradeCLI", "UseOfficialQEMU", "UseQEMU", "VMInstalledApps", "VMs",
 	"WatchCreateVM", "Workspaces",
 }
 
@@ -1418,7 +1418,7 @@ func TestWSLRefusal(t *testing.T) {
 	v := reflect.ValueOf(f.app)
 	for i := range v.NumMethod() {
 		name := v.Type().Method(i).Name
-		if name == "State" || slices.Contains(qemuMethods, name) {
+		if name == "State" || name == "TakeOpenUpdates" || slices.Contains(qemuMethods, name) {
 			continue
 		}
 		m := v.Method(i)

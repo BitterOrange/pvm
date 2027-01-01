@@ -5,6 +5,7 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -102,10 +103,86 @@ var (
 )
 
 type toastLaunchPayload struct {
-	VM      string `json:"vm"`
+	VM      string `json:"vm,omitempty"`
 	Desktop bool   `json:"desktop,omitempty"`
-	ID      uint32 `json:"id"`
+	ID      uint32 `json:"id,omitempty"`
 	App     string `json:"app,omitempty"`
+	Action  string `json:"action,omitempty"`
+	Tag     string `json:"tag,omitempty"`
+}
+
+var toastOpenUpdatesFn = launchDesktopOpenUpdates
+
+func launchDesktopOpenUpdates(_ string) {
+	self, err := os.Executable()
+	if err != nil || self == "" {
+		return
+	}
+	target := self
+	if !strings.EqualFold(filepath.Base(self), "pvm-desktop.exe") {
+		sibling := filepath.Join(filepath.Dir(self), "pvm-desktop.exe")
+		if info, err := os.Stat(sibling); err == nil && !info.IsDir() {
+			target = sibling
+		} else {
+			return
+		}
+	}
+	cmd := exec.Command(target, "--open-updates")
+	fsutil.ConfigureHiddenCmd(cmd)
+	if err := cmd.Start(); err == nil {
+		_ = cmd.Process.Release()
+	}
+}
+
+const windowsOneShotToastScript = `
+$ErrorActionPreference = 'Stop'
+$line = [Console]::In.ReadLine()
+if ([string]::IsNullOrWhiteSpace($line)) { exit 0 }
+$raw = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))
+$obj = $raw | ConvertFrom-Json
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+$notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('pvm.Desktop')
+$t = [System.Security.SecurityElement]::Escape([string]$obj.title)
+$b = [System.Security.SecurityElement]::Escape([string]$obj.body)
+$l = [System.Security.SecurityElement]::Escape([string]$obj.launch)
+$xmlStr = "<toast launch='$l'><visual><binding template='ToastGeneric'><text>$t</text><text>$b</text></binding></visual></toast>"
+$doc = New-Object Windows.Data.Xml.Dom.XmlDocument
+$doc.LoadXml($xmlStr)
+$toast = [Windows.UI.Notifications.ToastNotification]::new($doc)
+$notifier.Show($toast)
+`
+
+// NotifyDesktopUpdateReady displays a best-effort Windows toast notification
+// for a verified, downloaded PVM Desktop update. Clicking it launches PVM
+// Desktop with --open-updates.
+func NotifyDesktopUpdateReady(tag, title, body string) {
+	ensureWindowsNotifyAUMID()
+	launchJSON, err := json.Marshal(toastLaunchPayload{
+		Action: "open-updates",
+		Tag:    tag,
+	})
+	if err != nil {
+		return
+	}
+	raw, err := json.Marshal(struct {
+		Title  string `json:"title"`
+		Body   string `json:"body"`
+		Launch string `json:"launch"`
+	}{
+		Title:  title,
+		Body:   body,
+		Launch: base64.RawURLEncoding.EncodeToString(launchJSON),
+	})
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", windowsOneShotToastScript)
+	fsutil.ConfigureHiddenCmd(cmd)
+	cmd.Stdin = strings.NewReader(base64.StdEncoding.EncodeToString(raw) + "\n")
+	_ = cmd.Run()
 }
 
 type notifyIPCInfo struct {
@@ -700,6 +777,10 @@ func handleToastActivation(p *paths.Paths, invokedArgs string) {
 	}
 	var payload toastLaunchPayload
 	if err := json.Unmarshal(raw, &payload); err != nil {
+		return
+	}
+	if payload.Action == "open-updates" {
+		toastOpenUpdatesFn(payload.Tag)
 		return
 	}
 	if err := vm.ValidateName(payload.VM); err != nil {

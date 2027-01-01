@@ -64,7 +64,7 @@ func TestUpgradeDesktopToTagProceedsWhenCLIMatches(t *testing.T) {
 	pvmBuildinfo.Version = "v2.0.0"
 
 	code, out := captureStdout(t, func() int {
-		return cmdUpgradeDesktop(false, "v2.0.0", "", "exe", "", true)
+		return cmdUpgradeDesktop(false, "v2.0.0", "", "exe", "", true, false)
 	})
 	if code != 0 {
 		t.Fatalf("cmdUpgradeDesktop exit %d, stdout=%q", code, out)
@@ -87,7 +87,7 @@ func TestUpgradeDesktopCheckUpToDateMentionsToFlag(t *testing.T) {
 	pvmBuildinfo.Version = "v2.0.0"
 
 	code, out := captureStdout(t, func() int {
-		return cmdUpgradeDesktop(true, "v2.0.0", "", "exe", "", true)
+		return cmdUpgradeDesktop(true, "v2.0.0", "", "exe", "", true, false)
 	})
 	if code != 0 {
 		t.Fatalf("exit %d, out=%q", code, out)
@@ -130,7 +130,7 @@ func TestUpgradeDesktopCheckNoDowngrade(t *testing.T) {
 
 	jsonOutput = false
 	code, out := captureStdout(t, func() int {
-		return cmdUpgradeDesktop(true, "", "", "exe", "", true)
+		return cmdUpgradeDesktop(true, "", "", "exe", "", true, false)
 	})
 	if code != 0 {
 		t.Fatalf("text check exit %d, out=%q", code, out)
@@ -141,7 +141,7 @@ func TestUpgradeDesktopCheckNoDowngrade(t *testing.T) {
 
 	jsonOutput = true
 	code, out = captureStdout(t, func() int {
-		return cmdUpgradeDesktop(true, "", "", "exe", "", true)
+		return cmdUpgradeDesktop(true, "", "", "exe", "", true, false)
 	})
 	if code != 0 {
 		t.Fatalf("json check exit %d, out=%q", code, out)
@@ -159,5 +159,115 @@ func TestUpgradeDesktopCheckNoDowngrade(t *testing.T) {
 	}
 	if resp.Data.Available || resp.Data.Current != "v2.1.0" || resp.Data.Latest != "v1.7.7" {
 		t.Fatalf("unexpected json response: %+v", resp)
+	}
+}
+
+func TestUpgradeDownloadDesktopQuietIdempotentAndPrune(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PVM_HOME", home)
+	// Ensure no gh or network can be used during cache hit.
+	t.Setenv("PATH", t.TempDir())
+
+	downloadsRoot := filepath.Join(home, "downloads")
+	oldDir := filepath.Join(downloadsRoot, "v1.8.0")
+	keepDir := filepath.Join(downloadsRoot, "v1.9.0")
+	newerDir := filepath.Join(downloadsRoot, "v2.1.0")
+	for _, d := range []string{oldDir, keepDir, newerDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	kind := AvailableDesktopInstallers()[0]
+	asset, err := desktopReleaseAsset(kind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte("verified-desktop-installer")
+	sum := sha256.Sum256(body)
+	if err := os.WriteFile(filepath.Join(keepDir, asset), body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(keepDir, "SHA256SUMS"), []byte(hex.EncodeToString(sum[:])+"  "+asset+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	prevBase := releaseDownloadBase
+	prevAPI := releaseAPIBase
+	prevAtt := attestationAPI
+	prevJSON := jsonOutput
+	t.Cleanup(func() {
+		releaseDownloadBase = prevBase
+		releaseAPIBase = prevAPI
+		attestationAPI = prevAtt
+		jsonOutput = prevJSON
+	})
+	releaseDownloadBase = "http://127.0.0.1:1"
+	releaseAPIBase = "http://127.0.0.1:1"
+	attestationAPI = "http://127.0.0.1:1"
+	jsonOutput = false
+
+	code, out := captureStdout(t, func() int {
+		return CmdUpgrade([]string{"download", "--desktop", "--to", "v1.9.0", "--installer", kind, "--quiet"})
+	})
+	if code != 0 {
+		t.Fatalf("download --desktop --quiet exit %d, out=%q", code, out)
+	}
+	if out != "" {
+		t.Fatalf("expected empty stdout with --quiet, got %q", out)
+	}
+	if _, err := os.Stat(oldDir); !os.IsNotExist(err) {
+		t.Fatalf("expected old dir %s to be pruned, err=%v", oldDir, err)
+	}
+	if _, err := os.Stat(newerDir); err != nil {
+		t.Fatalf("expected newer dir %s to be kept, err=%v", newerDir, err)
+	}
+
+	// Verify --json reports cached=true with zero network.
+	code, out = captureStdout(t, func() int {
+		return CmdUpgrade([]string{"download", "--desktop", "--to", "v1.9.0", "--installer", kind, "--json"})
+	})
+	if code != 0 {
+		t.Fatalf("download --desktop --json exit %d, out=%q", code, out)
+	}
+	var resp struct {
+		Status string `json:"status"`
+		Data   struct {
+			Latest string `json:"latest"`
+			Cached bool   `json:"cached"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(out), &resp); err != nil {
+		t.Fatalf("decode json %q: %v", out, err)
+	}
+	if resp.Status != "completed" || resp.Data.Latest != "v1.9.0" || !resp.Data.Cached {
+		t.Fatalf("unexpected json response: %+v", resp)
+	}
+}
+
+func TestUpgradeDownloadJSONError(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PVM_HOME", home)
+	prevJSON := jsonOutput
+	t.Cleanup(func() { jsonOutput = prevJSON })
+
+	code, out := captureStdout(t, func() int {
+		return CmdUpgrade([]string{"download", "--desktop", "--installer", "bogus", "--json"})
+	})
+	if code == 0 {
+		t.Fatalf("expected nonzero exit for invalid installer")
+	}
+	var resp struct {
+		Status string `json:"status"`
+		Error  struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(out), &resp); err != nil {
+		t.Fatalf("expected JSON error output, got %q: %v", out, err)
+	}
+	if resp.Status != "error" || !strings.Contains(resp.Error.Message, "invalid --installer") {
+		t.Fatalf("unexpected JSON error payload: %+v", resp)
 	}
 }

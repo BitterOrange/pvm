@@ -262,3 +262,72 @@ func TestCheckDesktopReleaseAndEnsureNotes(t *testing.T) {
 		t.Fatalf("unexpected EnsureReleaseNotes v2.2.0: apiCalls=%d notes=%+v", apiCalls, notes2)
 	}
 }
+
+func TestCheckDesktopReleaseWithTTL(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PVM_HOME", home)
+	p, err := paths.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+
+	var apiCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/releases/latest" {
+			apiCalls++
+			_ = json.NewEncoder(w).Encode(ghRelease{
+				TagName:     "v2.1.0",
+				Body:        "## v2.1.0\n- notes",
+				HTMLURL:     "https://example.com/releases/tag/v2.1.0",
+				PublishedAt: "2026-12-28T00:00:00Z",
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	prevAPI := releaseAPIBase
+	prevRaw := rawContentBase
+	prevVer := buildinfo.Version
+	t.Cleanup(func() {
+		releaseAPIBase = prevAPI
+		rawContentBase = prevRaw
+		buildinfo.Version = prevVer
+	})
+	releaseAPIBase = srv.URL + "/releases"
+	rawContentBase = srv.URL
+	buildinfo.Version = "v2.0.0"
+
+	// 10-minute-old cache entry is reused when ttl is 1h.
+	saveReleaseInfoCache(p, ReleaseInfo{
+		CheckedAt: time.Now().Add(-10 * time.Minute),
+		Latest:    "v2.1.0",
+		NotesEN:   "cached notes",
+	})
+	ctx := context.Background()
+	info, err := CheckDesktopReleaseWithTTL(ctx, p, time.Hour, false)
+	if err != nil {
+		t.Fatalf("fresh CheckDesktopReleaseWithTTL failed: %v", err)
+	}
+	if apiCalls != 0 || info.NotesEN != "cached notes" {
+		t.Fatalf("expected cache reuse, got apiCalls=%d info=%+v", apiCalls, info)
+	}
+
+	// 2-hour-old cache entry is refreshed when ttl is 1h.
+	saveReleaseInfoCache(p, ReleaseInfo{
+		CheckedAt: time.Now().Add(-2 * time.Hour),
+		Latest:    "v2.1.0",
+		NotesEN:   "stale notes",
+	})
+	info, err = CheckDesktopReleaseWithTTL(ctx, p, time.Hour, false)
+	if err != nil {
+		t.Fatalf("stale CheckDesktopReleaseWithTTL failed: %v", err)
+	}
+	if apiCalls != 1 || !strings.Contains(info.NotesEN, "notes") || info.NotesEN == "stale notes" {
+		t.Fatalf("expected refresh, got apiCalls=%d info=%+v", apiCalls, info)
+	}
+}

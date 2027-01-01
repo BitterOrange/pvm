@@ -3,9 +3,11 @@
 package cli
 
 import (
+	"context"
 	"os/exec"
 	"strconv"
 	"syscall"
+	"time"
 
 	"github.com/huangzheng2016/pvm/internal/paths"
 )
@@ -74,3 +76,11 @@ func focusDarwinClientWindow(clientPID int, _ string, guestTitle, _ string) {
 func (*hostNotifier) Close() {}
 
 func cmdAppToastActivate(_ *paths.Paths, _ []string) int { return 0 }
+
+// NotifyDesktopUpdateReady displays a best-effort macOS notification for a
+// verified, downloaded PVM Desktop update.
+func NotifyDesktopUpdateReady(_, title, body string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = exec.CommandContext(ctx, "/usr/bin/osascript", "-l", "JavaScript", "-e", jxaNotifyScript, title, body).Run()
+}

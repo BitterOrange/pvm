@@ -4,11 +4,13 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/huangzheng2016/pvm/internal/paths"
 )
@@ -140,3 +142,15 @@ func pickBestLinuxClientXID(wmctrlOut string, clientPID int, vmName, guestTitle,
 func (*hostNotifier) Close() {}
 
 func cmdAppToastActivate(_ *paths.Paths, _ []string) int { return 0 }
+
+// NotifyDesktopUpdateReady displays a best-effort Linux desktop notification
+// for a verified, downloaded PVM Desktop update when notify-send is available.
+func NotifyDesktopUpdateReady(_, title, body string) {
+	path, err := exec.LookPath("notify-send")
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = exec.CommandContext(ctx, path, "--app-name=PVM Desktop", "--", title, body).Run()
+}

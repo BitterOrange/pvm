@@ -297,6 +297,36 @@ def is_busy_replaceable_cursor(cursor_data, default_cursor_data=None):
     return True
 
 
+class SlateModeCache:
+    """Caches GetSystemMetrics(SM_CONVERTIBLESLATEMODE) for ttl_s seconds."""
+
+    def __init__(self, getter, ttl_s=1.0, clock=monotonic):
+        self._getter = getter
+        self._ttl_s = float(ttl_s)
+        self._clock = clock
+        self._value = None
+        self._fetched_at = 0.0
+
+    def get(self):
+        now = self._clock()
+        if self._value is None or (now - self._fetched_at) >= self._ttl_s:
+            self._value = int(self._getter())
+            self._fetched_at = now
+        return self._value
+
+    def is_slate_mode(self):
+        return self.get() == 0
+
+
+def should_check_nchittest_corners(orig_ht, is_touch_ctx):
+    """Fast-path filter for WM_NCHITTEST: skip DWM/client-rect/DPI lookups
+    for non-touch HTCLIENT hits while preserving outer-border corner widening
+    and touch/slate-mode inner-corner grips."""
+    if orig_ht == HTCLIENT:
+        return bool(is_touch_ctx)
+    return orig_ht in (HTLEFT, HTRIGHT, HTBOTTOM)
+
+
 def remap_corner_nchittest(orig_ht, sx, sy, ext_rect, client_rect, dpi_scale=1.0, is_touch_context=False):
     """Widen bottom-right and bottom-left 2D resize hit zones for touch input.
 
@@ -1497,8 +1527,14 @@ if sys.platform == "win32":
                 return max(0.5, dpi / 96.0)
         return 1.0
 
+    _slate_mode_cache = SlateModeCache(
+        lambda: _user32.GetSystemMetrics(_SM_CONVERTIBLESLATEMODE),
+        ttl_s=1.0,
+        clock=monotonic,
+    )
+
     def _should_auto_invoke_touch_keyboard():
-        if _user32.GetSystemMetrics(_SM_CONVERTIBLESLATEMODE) == 0:
+        if _slate_mode_cache.is_slate_mode():
             return True
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\TabletTip\1.7") as k:
@@ -2725,6 +2761,15 @@ if sys.platform == "win32":
             orig_ht = int(_user32.CallWindowProcW(oldwp, h, msg, wparam, lparam))
             if orig_ht not in (HTCLIENT, HTLEFT, HTRIGHT, HTBOTTOM):
                 return orig_ht
+            extra = int(_user32.GetMessageExtraInfo()) & 0xFFFFFFFF
+            is_touch_ctx = (
+                (extra & TOUCH_EXTRA_MASK) == TOUCH_EXTRA_SIG
+                or _slate_mode_cache.is_slate_mode()
+                or bool(_active_native_touches)
+                or (_last_native_touch_time > 0.0 and (monotonic() - _last_native_touch_time) < 1.0)
+            )
+            if not should_check_nchittest_corners(orig_ht, is_touch_ctx):
+                return orig_ht
             sx = ctypes.c_int16(lparam & 0xFFFF).value
             sy = ctypes.c_int16((lparam >> 16) & 0xFFFF).value
             ext = wintypes.RECT()
@@ -2737,13 +2782,6 @@ if sys.platform == "win32":
             client_rect = None
             if _user32.GetClientRect(h, ctypes.byref(cli)) and _user32.ClientToScreen(h, ctypes.byref(pt)):
                 client_rect = (pt.x, pt.y, pt.x + cli.right, pt.y + cli.bottom)
-            extra = int(_user32.GetMessageExtraInfo()) & 0xFFFFFFFF
-            is_touch_ctx = (
-                (extra & TOUCH_EXTRA_MASK) == TOUCH_EXTRA_SIG
-                or _user32.GetSystemMetrics(_SM_CONVERTIBLESLATEMODE) == 0
-                or bool(_active_native_touches)
-                or (_last_native_touch_time > 0.0 and (monotonic() - _last_native_touch_time) < 1.0)
-            )
             return remap_corner_nchittest(
                 orig_ht, sx, sy, ext_rect, client_rect, _window_dpi_scale(h), is_touch_ctx
             )

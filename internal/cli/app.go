@@ -765,6 +765,18 @@ func xpraClientEnv(goos string, scale float64, drop bool, touch string) []string
 	return env
 }
 
+func xpraClientBaseOpts() []string {
+	return []string{
+		"--open-files=no", "--open-url=no",
+		"--printing=no", "--webcam=no",
+		"--notifications=no", "--tray=no", "--splash=no", "--reconnect=yes",
+		// the client's defaults win over the server's: keep encoding fast
+		"--min-speed=80", "--min-quality=50",
+		// exclude dec_mf: its D3D11 startup probe adds ~4s on Windows
+		"--video-decoders=openh264,vpx",
+	}
+}
+
 func startXpraClientAt(vm, client string, att appAttach) error {
 	toGuest := att.Clipboard == "to-guest" || att.Clipboard == "both"
 	toHost := att.Clipboard == "to-host" || att.Clipboard == "both"
@@ -786,16 +798,8 @@ func startXpraClientAt(vm, client string, att appAttach) error {
 	if att.Drop {
 		files = "--file-transfer=ask"
 	}
-	args = append(args, files,
-		"--open-files=no", "--open-url=no",
-		"--printing=no", "--webcam=no",
-		"--notifications=no", "--tray=no", "--splash=no", "--reconnect=yes",
-		// the client's defaults win over the server's: keep encoding fast
-		"--min-speed=80", "--min-quality=50",
-		// the server sends pictures only; testing the video decoders
-		// took the Windows client 4 of its 8 s to start
-		"--video-decoders=none",
-	)
+	args = append(args, files)
+	args = append(args, xpraClientBaseOpts()...)
 	// the host's default output and input devices
 	switch att.Audio {
 	case "both":

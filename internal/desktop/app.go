@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -25,6 +26,7 @@ import (
 	"github.com/huangzheng2016/pvm/internal/cli"
 	"github.com/huangzheng2016/pvm/internal/config"
 	"github.com/huangzheng2016/pvm/internal/daemon"
+	"github.com/huangzheng2016/pvm/internal/fsutil"
 	"github.com/huangzheng2016/pvm/internal/native"
 	"github.com/huangzheng2016/pvm/internal/paths"
 	"github.com/huangzheng2016/pvm/internal/progress"
@@ -191,13 +193,45 @@ type App struct {
 	launches     []Launch // what shortcuts asked for, not yet taken by the page
 	workspaceMu  sync.Mutex
 	pendingWS    string // host directory passed via --workspace, not yet taken by the page
-	createAppsMu      sync.Mutex
-	createApps        map[string][]string // remembers requested catalog apps for CreateTemplate
-	upgradeMu         sync.Mutex
-	installerKind     string
-	checkRelease      func(ctx context.Context, force bool) (cli.ReleaseInfo, error)
-	fetchNotes        func(ctx context.Context, tag string) (cli.ReleaseInfo, error)
-	hasAttestationCLI func() bool
+	openUpdatesMu         sync.Mutex
+	pendingOpenUpdates    bool
+	updateWatchOnce       sync.Once
+	createAppsMu          sync.Mutex
+	createApps            map[string][]string // remembers requested catalog apps for CreateTemplate
+	upgradeMu             sync.Mutex
+	installerKind         string
+	autoDownloading       bool
+	notifiedReadyTag      string
+	checkRelease          func(ctx context.Context, force bool) (cli.ReleaseInfo, error)
+	fetchNotes            func(ctx context.Context, tag string) (cli.ReleaseInfo, error)
+	hasAttestationCLI     func() bool
+	updateDownloadAllowed func(configPath string) bool
+	setUpdateDownload     func(configPath string, on bool) error
+	notifyUpdateReady     func(tag, title, body string)
+	silentDownload        func(ctx context.Context, tag, installerKind string) error
+}
+
+func defaultUpdateDownloadAllowed(configPath string) bool {
+	cfg, err := config.Load(configPath)
+	return err == nil && cfg.DesktopUpdateDownloadAllowed()
+}
+
+func defaultSilentDownload(p *paths.Paths) func(ctx context.Context, tag, installerKind string) error {
+	return func(ctx context.Context, tag, installerKind string) error {
+		path, err := pvmPath()
+		if err != nil {
+			return err
+		}
+		cmd := exec.CommandContext(ctx, path, "upgrade", "download", "--desktop", "--to", tag, "--installer", installerKind, "--quiet")
+		env := append([]string(nil), shellenv.Env()...)
+		if p != nil && p.Home != "" {
+			env = append(env, "PVM_HOME="+p.Home)
+		}
+		cmd.Env = env
+		fsutil.ConfigureHiddenCmd(cmd)
+		cmd.WaitDelay = 2 * time.Second
+		return cmd.Run()
+	}
 }
 
 func New(p *paths.Paths, o Options) *App {
@@ -226,9 +260,13 @@ func New(p *paths.Paths, o Options) *App {
 		createWatchers:    map[string]*createWatcher{},
 		createTaskVM:      map[int64]string{},
 		createApps:        map[string][]string{},
-		checkRelease:      func(ctx context.Context, force bool) (cli.ReleaseInfo, error) { return cli.CheckDesktopRelease(ctx, p, force) },
-		fetchNotes:        func(ctx context.Context, tag string) (cli.ReleaseInfo, error) { return cli.EnsureReleaseNotes(ctx, p, tag) },
-		hasAttestationCLI: cli.HasAttestationCLI,
+		checkRelease:          func(ctx context.Context, force bool) (cli.ReleaseInfo, error) { return cli.CheckDesktopReleaseWithTTL(ctx, p, time.Hour, force) },
+		fetchNotes:            func(ctx context.Context, tag string) (cli.ReleaseInfo, error) { return cli.EnsureReleaseNotes(ctx, p, tag) },
+		hasAttestationCLI:     cli.HasAttestationCLI,
+		updateDownloadAllowed: defaultUpdateDownloadAllowed,
+		setUpdateDownload:     config.SetDesktopUpdateDownload,
+		notifyUpdateReady:     cli.NotifyDesktopUpdateReady,
+		silentDownload:        defaultSilentDownload(p),
 	}
 }
 
@@ -493,4 +531,45 @@ func (a *App) PendingWorkspace() (string, error) {
 	a.pendingWS = ""
 	a.workspaceMu.Unlock()
 	return dir, nil
+}
+
+// OpenUpdatesFlag asks PVM Desktop to open the release notes / updates dialog.
+const OpenUpdatesFlag = "--open-updates"
+
+// OpenUpdatesArg reports whether args contains --open-updates.
+func OpenUpdatesArg(args []string) bool {
+	return slices.Contains(args, OpenUpdatesFlag)
+}
+
+// QueueOpenUpdates records a pending --open-updates request and notifies the
+// frontend via the "open-updates" event.
+func QueueOpenUpdates(a *App) {
+	if a == nil {
+		return
+	}
+	a.openUpdatesMu.Lock()
+	a.pendingOpenUpdates = true
+	a.openUpdatesMu.Unlock()
+	if a.emit != nil {
+		a.emit("open-updates", nil)
+	}
+}
+
+// TakeOpenUpdates atomically reads and clears any pending --open-updates request.
+func (a *App) TakeOpenUpdates() bool {
+	a.openUpdatesMu.Lock()
+	pending := a.pendingOpenUpdates
+	a.pendingOpenUpdates = false
+	a.openUpdatesMu.Unlock()
+	return pending
+}
+
+// StartUpdateWatcher starts WatchUpdates at most once per App instance.
+func StartUpdateWatcher(ctx context.Context, a *App) {
+	if a == nil {
+		return
+	}
+	a.updateWatchOnce.Do(func() {
+		WatchUpdates(ctx, a)
+	})
 }

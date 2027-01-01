@@ -110,6 +110,9 @@ func run() error {
 	if dir, ok := desktop.WorkspaceArg(os.Args[1:]); ok {
 		desktop.QueueWorkspace(app, dir)
 	}
+	if desktop.OpenUpdatesArg(os.Args[1:]) {
+		desktop.QueueOpenUpdates(app)
+	}
 
 	opts := &options.App{
 		Title:       "PVM Desktop",
@@ -128,7 +131,9 @@ func run() error {
 				platformOnStartup(exe)
 			}
 			go desktop.WatchDaemon(ctx, app)
-			go desktop.WatchUpdates(ctx, app)
+			if !launch {
+				go desktop.StartUpdateWatcher(ctx, app)
+			}
 		},
 		// Closing ends the app with the command of the current step still
 		// running and the steps after it never run, so the user decides.
@@ -157,6 +162,9 @@ func run() error {
 				}
 				if dir, ok := desktop.WorkspaceArg(second.Args); ok {
 					desktop.QueueWorkspace(app, dir)
+				}
+				if desktop.OpenUpdatesArg(second.Args) {
+					desktop.QueueOpenUpdates(app)
 				}
 				if ctx := window.Load(); ctx != nil {
 					runtime.WindowUnminimise(*ctx)

@@ -269,7 +269,7 @@ let workspaces: Workspace[] = empty
       { id: "site", vm: "apptest", mode: "copy", host_path: "C:\\Users\\me\\site", guest_path: "/workspace/site", read_only: false, last_transfer: new Date(Date.now() - 26 * 3600000).toISOString() },
     ];
 
-const settings: Settings = { default_vm: empty ? "" : "dev1", daemon_at_login: true, daemon_at_login_old: false, app_at_login: false, power: "auto", host_gpu: "igpu", explorer_menu: true, update_check: true, update_via: "" };
+const settings: Settings = { default_vm: empty ? "" : "dev1", daemon_at_login: true, daemon_at_login_old: false, app_at_login: false, power: "auto", host_gpu: "igpu", explorer_menu: true, update_check: true, update_download: true, update_via: "" };
 
 const noQEMU = scene === "noqemu" || scene === "installing";
 const tag = "11.1.3-pvm1";
@@ -1602,6 +1602,7 @@ const mockDesktopUpgrade = () => {
     notes_en: latest !== "" ? mockNotesEn : "",
     notes_zh: latest !== "" ? mockNotesZh : "",
     downloaded_path: desktopDownloaded && latest !== "" ? "C:\\Users\\me\\.pvm\\downloads\\" + latest + "\\" + asset : "",
+    downloading: false,
     can_auto_apply: installerKind === "exe" || installerKind === "msi",
     can_verify_download: mockCanVerifyDownload,
   };
@@ -2526,9 +2527,13 @@ const backend: Backend = {
   SetUpdateCheck: async (on) => {
     settings.update_check = on;
   },
+  SetUpdateDownload: async (on) => {
+    settings.update_download = on;
+  },
   SetUpdateVia: async (via) => {
     settings.update_via = via;
   },
+  TakeOpenUpdates: async () => false,
   UpgradeCLI: () =>
     one("Upgrade pvm CLI", "pvm upgrade -y", ["current: " + cliVersion + ", target: " + cliVersion, "already up to date"]),
   DownloadDesktopUpgrade: () =>
@@ -2878,6 +2883,8 @@ export function install(): void {
     onLaunch: () => undefined,
     onState: (callback) => void stateListeners.push(callback),
     onWorkspace: (callback) => void workspaceListeners.push(callback),
+    onUpgradeReady: () => undefined,
+    onOpenUpdates: () => undefined,
     showWindow: () => undefined,
     minimiseWindow: () => undefined,
     toggleMaximised: () => undefined,

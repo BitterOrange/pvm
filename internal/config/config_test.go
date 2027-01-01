@@ -87,6 +87,51 @@ func TestSetDesktopUpdateCheck(t *testing.T) {
 	}
 }
 
+func TestSetDesktopUpdateDownload(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("# mine\ndefault_vm: dev1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.DesktopUpdateDownloadAllowed() {
+		t.Fatalf("default DesktopUpdateDownloadAllowed = false, want true")
+	}
+	var nilCfg *Config
+	if !nilCfg.DesktopUpdateDownloadAllowed() {
+		t.Fatalf("nil DesktopUpdateDownloadAllowed = false, want true")
+	}
+	if err := SetDesktopUpdateDownload(path, false); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DesktopUpdateDownloadAllowed() || cfg.DesktopUpdateDownload != "off" {
+		t.Fatalf("after disable: %+v", cfg)
+	}
+	if err := SetDesktopUpdateDownload(path, true); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "# mine\ndefault_vm: dev1\n" {
+		t.Fatalf("after re-enable file = %q, want comments and keys preserved", string(got))
+	}
+	bad := filepath.Join(t.TempDir(), "bad.yaml")
+	if err := os.WriteFile(bad, []byte("desktop_update_download: maybe\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(bad); err == nil {
+		t.Fatal("expected error for invalid desktop_update_download")
+	}
+}
+
 func TestSetDefaultVM(t *testing.T) {
 	const commented = "# my settings\ndefaults:\n  mem_mb: 2048 # plenty\n\nupdate_check: true\n"
 	for _, tt := range []struct {

@@ -42,5 +42,16 @@ func (a *App) EndLaunchCard(show bool) error {
 	if a.card == nil {
 		return errors.New("launch cards are not supported on this platform")
 	}
-	return a.card.Uncard(show)
+	if err := a.card.Uncard(show); err != nil {
+		return err
+	}
+	if show {
+		a.runningMu.Lock()
+		ctx := a.watchCtx
+		a.runningMu.Unlock()
+		if ctx != nil {
+			go StartUpdateWatcher(ctx, a)
+		}
+	}
+	return nil
 }

@@ -547,3 +547,77 @@ func TestUpgradeNetSelection(t *testing.T) {
 		t.Fatalf("CmdUpgrade --check --via direct exited %d, want 0", code)
 	}
 }
+
+func TestUpgradeDownloadCLICacheReuseAndPrune(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PVM_HOME", home)
+	// Ensure no gh binary is required when reusing a verified local archive.
+	t.Setenv("PATH", t.TempDir())
+
+	asset, err := upgradeAsset()
+	if err != nil {
+		t.Skipf("unsupported host: %v", err)
+	}
+	arcName := asset + ".tar.gz"
+	binName := "pvm"
+	if runtime.GOOS == "windows" {
+		binName = "pvm.exe"
+	}
+
+	downloadsRoot := filepath.Join(home, "downloads")
+	oldDir := filepath.Join(downloadsRoot, "v9.8.0")
+	dlDir := filepath.Join(downloadsRoot, "v9.9.9")
+	if err := os.MkdirAll(oldDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dlDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	arcPath := filepath.Join(dlDir, arcName)
+	sum := writeUpgradeArchive(t, arcPath, map[string]string{binName: "not-a-go-binary"})
+	if err := os.WriteFile(filepath.Join(dlDir, "SHA256SUMS"), []byte(sum+"  "+arcName+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	prevBase := releaseDownloadBase
+	prevAPI := releaseAPIBase
+	prevAtt := attestationAPI
+	t.Cleanup(func() {
+		releaseDownloadBase = prevBase
+		releaseAPIBase = prevAPI
+		attestationAPI = prevAtt
+	})
+	releaseDownloadBase = "http://127.0.0.1:1"
+	releaseAPIBase = "http://127.0.0.1:1"
+	attestationAPI = "http://127.0.0.1:1"
+
+	// Download command reuses verified staged archive quietly and prunes v9.8.0.
+	code, out := captureStdout(t, func() int {
+		return CmdUpgrade([]string{"download", "--to", "v9.9.9", "-q"})
+	})
+	if code != 0 || out != "" {
+		t.Fatalf("download --to v9.9.9 -q: code=%d out=%q", code, out)
+	}
+	if _, err := os.Stat(oldDir); !os.IsNotExist(err) {
+		t.Fatalf("expected old dir %s to be pruned, err=%v", oldDir, err)
+	}
+
+	// CmdUpgrade reuses the staged archive without downloading or checking gh.
+	var upCode int
+	var upOut string
+	upErr := captureStderr(t, func() {
+		upCode, upOut = captureStdout(t, func() int {
+			return CmdUpgrade([]string{"--to", "v9.9.9", "-y"})
+		})
+	})
+	if upCode == 0 {
+		t.Fatalf("expected validateUpgradeBinary failure for fake binary")
+	}
+	if !strings.Contains(upOut, "using verified download") {
+		t.Fatalf("expected CmdUpgrade to reuse verified download, stdout=%q stderr=%q", upOut, upErr)
+	}
+	if !strings.Contains(upErr, "validate release") {
+		t.Fatalf("expected failure at validate release (after skipping download/attestation), stderr=%q", upErr)
+	}
+}

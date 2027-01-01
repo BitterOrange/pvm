@@ -1414,6 +1414,25 @@ func (a *App) SetUpdateCheck(on bool) error {
 	return nil
 }
 
+// SetUpdateDownload enables or disables silent background download of verified
+// PVM Desktop updates. Enabling it triggers an immediate background download
+// attempt if a newer release is already known.
+func (a *App) SetUpdateDownload(on bool) error {
+	if err := a.native(); err != nil {
+		return err
+	}
+	if a.setUpdateDownload == nil {
+		return errors.New("update download setting is unavailable")
+	}
+	if err := a.setUpdateDownload(a.p.ConfigFile(), on); err != nil {
+		return err
+	}
+	if on {
+		a.triggerBackgroundAutoDownload()
+	}
+	return nil
+}
+
 // SetUpdateVia stores update_via in config.yaml. Non-empty targets are
 // validated via hostegress.Open without dialing. Empty restores automatic mode.
 func (a *App) SetUpdateVia(via string) error {

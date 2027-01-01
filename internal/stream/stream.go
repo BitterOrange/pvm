@@ -42,13 +42,17 @@ const (
 
 	// MaxPayload bounds one data frame, so streams interleave fairly.
 	MaxPayload = 64 << 10
-	// InteractiveBulkPayload caps bulk data frames while a priority stream is open.
+	// InteractiveBulkPayload caps bulk data frames while a priority stream is active.
 	InteractiveBulkPayload = 8 << 10
 	// Window is how much a sender may have unacknowledged per stream.
-	Window = 256 << 10
+	Window = 4 << 20
+	// PriorityActiveWindow is how long a priority stream keeps clamping bulk frames after traffic.
+	PriorityActiveWindow = 80 * time.Millisecond
 
 	maxTarget = 64
 )
+
+var pipeBufPool = sync.Pool{New: func() any { b := make([]byte, MaxPayload); return &b }}
 
 // magic marks session start. Bytes left over from an earlier host
 // connection are skipped until it appears.
@@ -76,6 +80,7 @@ type Session struct {
 	writing     bool
 	hiWaiting   int
 	prioStreams atomic.Int32
+	lastPrioNs  atomic.Int64
 	w           io.Writer
 
 	// control frames written for the read loop, which must never block on
@@ -313,9 +318,23 @@ func (s *Session) writeRawPriority(frame []byte, hi bool) error {
 	return err
 }
 
+func (s *Session) touchPriority() {
+	s.lastPrioNs.Store(time.Now().UnixNano())
+}
+
 // HasPriorityStream reports whether at least one active stream is marked priority.
 func (s *Session) HasPriorityStream() bool {
 	return s.prioStreams.Load() > 0
+}
+
+// HasActivePriorityStream reports whether a priority stream is open and saw
+// traffic within PriorityActiveWindow.
+func (s *Session) HasActivePriorityStream() bool {
+	if s.prioStreams.Load() <= 0 {
+		return false
+	}
+	last := s.lastPrioNs.Load()
+	return last > 0 && time.Now().UnixNano()-last < int64(PriorityActiveWindow)
 }
 
 // HasPriorityStreams reports whether any priority (e.g. interactive SSH) stream is open.
@@ -428,6 +447,9 @@ func (s *Session) handle(typ byte, id uint32, p []byte) error {
 		if st == nil {
 			return nil
 		}
+		if st.IsPriority() {
+			s.touchPriority()
+		}
 		return st.deliver(p)
 	case frameCredit:
 		if len(p) != 4 {
@@ -474,6 +496,7 @@ func (s *Session) syncStreamPriorityLocked(st *Stream, active bool) {
 	if want && !st.prioCounted {
 		st.prioCounted = true
 		s.prioStreams.Add(1)
+		s.touchPriority()
 	} else if !want && st.prioCounted {
 		st.prioCounted = false
 		s.prioStreams.Add(-1)
@@ -601,12 +624,16 @@ func Pipe(st *Stream, conn io.ReadWriteCloser) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		io.Copy(conn, st)
+		bufp := pipeBufPool.Get().(*[]byte)
+		defer pipeBufPool.Put(bufp)
+		io.CopyBuffer(conn, st, *bufp)
 		closeWrite(conn)
 	}()
 	go func() {
 		defer wg.Done()
-		io.Copy(st, conn)
+		bufp := pipeBufPool.Get().(*[]byte)
+		defer pipeBufPool.Put(bufp)
+		io.CopyBuffer(st, conn, *bufp)
 		st.CloseWrite()
 	}()
 	wg.Wait()
@@ -732,7 +759,7 @@ func (st *Stream) Read(p []byte) (int, error) {
 	n, _ := st.rbuf.Read(p)
 	st.unacked += n
 	var credit int
-	if st.unacked >= Window/4 {
+	if st.unacked >= Window/8 {
 		credit, st.unacked = st.unacked, 0
 	}
 	st.mu.Unlock()
@@ -760,12 +787,15 @@ func (st *Stream) Write(p []byte) (int, error) {
 		}
 		prio := st.IsPriority()
 		maxChunk := MaxPayload
-		if !prio && st.s.HasPriorityStream() {
+		if !prio && maxChunk > InteractiveBulkPayload && st.s.HasActivePriorityStream() {
 			maxChunk = InteractiveBulkPayload
 		}
 		n := min(len(p), st.sendCredit, maxChunk)
 		st.sendCredit -= n
 		st.mu.Unlock()
+		if prio && n > 0 {
+			st.s.touchPriority()
+		}
 		if err := st.s.writeDataFrame(st.id, p[:n], prio); err != nil {
 			return written, err
 		}

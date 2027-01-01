@@ -3,6 +3,8 @@
 package cli
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -131,4 +133,42 @@ func TestToastActivatorCommand(t *testing.T) {
 			t.Fatalf("got %q, want %q", got, want)
 		}
 	})
+}
+
+func TestToastActivationOpenUpdatesDispatchesBeforeVMValidation(t *testing.T) {
+	payload := toastLaunchPayload{
+		Action: "open-updates",
+		Tag:    "v2.5.0",
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded := base64.RawURLEncoding.EncodeToString(raw)
+
+	var decoded toastLaunchPayload
+	b, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Action != "open-updates" || decoded.Tag != "v2.5.0" || decoded.VM != "" {
+		t.Fatalf("unexpected round-trip payload: %+v", decoded)
+	}
+
+	prev := toastOpenUpdatesFn
+	var gotTag string
+	called := false
+	toastOpenUpdatesFn = func(tag string) {
+		called = true
+		gotTag = tag
+	}
+	t.Cleanup(func() { toastOpenUpdatesFn = prev })
+
+	handleToastActivation(nil, encoded)
+	if !called || gotTag != "v2.5.0" {
+		t.Fatalf("expected open-updates dispatch with v2.5.0, got called=%v tag=%q", called, gotTag)
+	}
 }

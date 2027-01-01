@@ -36,6 +36,7 @@ type DesktopUpgradeInfo struct {
 	NotesEN             string   `json:"notes_en"`
 	NotesZH             string   `json:"notes_zh"`
 	DownloadedPath      string   `json:"downloaded_path"`
+	Downloading         bool     `json:"downloading"`
 	CanAutoApply        bool     `json:"can_auto_apply"`
 	CanVerifyDownload   bool     `json:"can_verify_download"`
 }
@@ -129,6 +130,7 @@ func (a *App) maybeCheckUpdates(ctx context.Context) {
 	if err == nil && info.Latest != "" && a.emit != nil {
 		a.emit("state", nil)
 	}
+	a.maybeAutoDownloadUpdate(ctx)
 }
 
 func (a *App) triggerBackgroundUpdateCheck() {
@@ -139,6 +141,79 @@ func (a *App) triggerBackgroundUpdateCheck() {
 		ctx = context.Background()
 	}
 	go a.maybeCheckUpdates(ctx)
+}
+
+func (a *App) triggerBackgroundAutoDownload() {
+	a.runningMu.Lock()
+	ctx := a.watchCtx
+	a.runningMu.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go a.maybeAutoDownloadUpdate(ctx)
+}
+
+func (a *App) maybeAutoDownloadUpdate(ctx context.Context) {
+	if a.native() != nil {
+		return
+	}
+	if a.updateDownloadAllowed == nil || !a.updateDownloadAllowed(a.p.ConfigFile()) {
+		return
+	}
+	if !a.canVerifyDownload() || a.silentDownload == nil {
+		return
+	}
+	info, err := a.DesktopUpgrade()
+	if err != nil || info.Latest == "" || !desktopReleaseTagRe.MatchString(info.Latest) {
+		return
+	}
+	if info.DownloadedPath != "" {
+		if a.emit != nil {
+			a.emit("state", nil)
+		}
+		return
+	}
+	a.upgradeMu.Lock()
+	if a.autoDownloading {
+		a.upgradeMu.Unlock()
+		return
+	}
+	a.autoDownloading = true
+	a.upgradeMu.Unlock()
+	if a.emit != nil {
+		a.emit("state", nil)
+	}
+
+	_ = a.silentDownload(ctx, info.Latest, info.InstallerKind)
+
+	a.upgradeMu.Lock()
+	a.autoDownloading = false
+	a.upgradeMu.Unlock()
+	if a.emit != nil {
+		a.emit("state", nil)
+	}
+
+	readyInfo, err := a.DesktopUpgrade()
+	if err != nil || readyInfo.DownloadedPath == "" {
+		return
+	}
+	a.upgradeMu.Lock()
+	alreadyNotified := a.notifiedReadyTag == readyInfo.Latest
+	if !alreadyNotified {
+		a.notifiedReadyTag = readyInfo.Latest
+	}
+	a.upgradeMu.Unlock()
+	if alreadyNotified {
+		return
+	}
+	if a.emit != nil {
+		a.emit("upgrade-ready", readyInfo)
+	}
+	if a.notifyUpdateReady != nil {
+		title := "PVM Desktop " + readyInfo.Latest + " ready to install"
+		body := "Verified update downloaded. Open PVM Desktop to install."
+		a.notifyUpdateReady(readyInfo.Latest, title, body)
+	}
 }
 
 func (a *App) canVerifyDownload() bool {
@@ -158,6 +233,7 @@ func (a *App) DesktopUpgrade() (DesktopUpgradeInfo, error) {
 	availableInstallers := cli.AvailableDesktopInstallers()
 	a.upgradeMu.Lock()
 	selected := a.installerKind
+	downloading := a.autoDownloading
 	a.upgradeMu.Unlock()
 	kind := autoKind
 	if runtime.GOOS != "windows" && selected != "" && slices.Contains(availableInstallers, selected) {
@@ -174,6 +250,7 @@ func (a *App) DesktopUpgrade() (DesktopUpgradeInfo, error) {
 		AutoInstallerKind:   autoKind,
 		AvailableInstallers: availableInstallers,
 		AssetName:           asset,
+		Downloading:         downloading,
 		CanAutoApply:        runtime.GOOS == "windows" && (kind == "exe" || kind == "msi"),
 		CanVerifyDownload:   a.canVerifyDownload(),
 	}
@@ -272,7 +349,7 @@ func (a *App) DownloadDesktopUpgrade() (Task, error) {
 	if !desktopReleaseTagRe.MatchString(info.Latest) {
 		return Task{}, fmt.Errorf("invalid release tag %q", info.Latest)
 	}
-	return a.runTask("Download PVM Desktop update", oneCancellable("upgrade", "--desktop", "--to", info.Latest, "--installer", info.InstallerKind, "-y")), nil
+	return a.runTask("Download PVM Desktop update", oneCancellable("upgrade", "download", "--desktop", "--to", info.Latest, "--installer", info.InstallerKind)), nil
 }
 
 // ApplyDesktopUpgrade verifies the downloaded installer against SHA256SUMS and
