@@ -205,6 +205,7 @@ func TestAppScriptsParse(t *testing.T) {
 		"--video-encoders=x264,vpx",
 		"--csc-modules=libyuv,cython",
 		"--auto-refresh-delay=0.35",
+		"--av-sync=no",
 	} {
 		if !strings.Contains(strings.Join(serverOpts, " "), want) {
 			t.Errorf("xpraServerOpts() lacks %q: %v", want, serverOpts)

@@ -262,6 +262,11 @@ func TestAppXpraClientEnv(t *testing.T) {
 	if !slices.Contains(opts, "--video-decoders=openh264,vpx") || slices.Contains(opts, "--video-decoders=none") {
 		t.Errorf("xpraClientBaseOpts() = %v; want --video-decoders=openh264,vpx", opts)
 	}
+	for _, want := range []string{"--av-sync=no", "--auto-refresh-delay=0.35"} {
+		if !slices.Contains(opts, want) {
+			t.Errorf("xpraClientBaseOpts() = %v; want %s", opts, want)
+		}
+	}
 	for _, tt := range []struct {
 		goos  string
 		scale float64

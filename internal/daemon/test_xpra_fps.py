@@ -49,6 +49,22 @@ def _load_fps_helpers():
     return source, ns
 
 
+def _load_install_sharp_policy():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "xpra_start.py")
+    with open(path, "r", encoding="utf-8") as f:
+        source = f.read()
+    tree = ast.parse(source, filename=path)
+    body = [
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_install_sharp_encoding_policy"
+    ]
+    mod = ast.Module(body=body, type_ignores=[])
+    ns = dict(_NS)
+    ns["monotonic"] = monotonic
+    exec(compile(mod, path, "exec"), ns)
+    return ns["_install_sharp_encoding_policy"]
+
+
 _SOURCE, _NS = _load_fps_helpers()
 _SMALL_LOSSLESS_PIXELS = _NS["_SMALL_LOSSLESS_PIXELS"]
 _QUIET_LOSSLESS_PIXELS = _NS["_QUIET_LOSSLESS_PIXELS"]
@@ -346,6 +362,96 @@ class VideoPixelFormatTests(unittest.TestCase):
         img = self._make_img("BGRX", 1902, 1074)
         self.assertEqual(_normalize_video_pixel_format(ws, img), "ok")
         self.assertEqual(img.get_pixel_format(), "BGRX")
+
+
+class SharpEncodingPolicyHookTests(unittest.TestCase):
+    def test_disables_av_delay_defaults_qdp_options_and_gates_scrolling(self):
+        import types
+
+        install = _load_install_sharp_policy()
+
+        class DummyWindowSource:
+            def update_encoding_options(self, force_reload=False):
+                self._rgb_auto_threshold = 0
+
+            def do_get_auto_encoding(self, w, h, options, current_encoding, encoding_options):
+                return current_encoding
+
+        qdp_calls = []
+
+        class DummyWindowVideoSource(DummyWindowSource):
+            def get_frame_encode_delay(self, options):
+                return 245
+
+            def queue_damage_packet(self, packet, damage_time, process_damage_time, options):
+                qdp_calls.append((packet, damage_time, process_damage_time, options))
+
+            def may_use_scrolling(self, image, options):
+                return False
+
+            def do_video_encode(self, encoding, image, options):
+                return ()
+
+        class DummyVideoSubregion:
+            def init_vars(self):
+                self.non_max_wait = 150
+
+        class FakeTypedict(dict):
+            def boolget(self, key, default=False):
+                return bool(self.get(key, default))
+
+        fake_mod = types.ModuleType("xpra.server.window.video_compress")
+        fake_mod.WindowVideoSource = DummyWindowVideoSource
+        fake_vs_mod = types.ModuleType("xpra.server.window.video_subregion")
+        fake_vs_mod.VideoSubregion = DummyVideoSubregion
+        fake_obj_mod = types.ModuleType("xpra.util.objects")
+        fake_obj_mod.typedict = FakeTypedict
+
+        saved = {}
+        for name, mod in (
+            ("xpra.server.window.video_compress", fake_mod),
+            ("xpra.server.window.video_subregion", fake_vs_mod),
+            ("xpra.util.objects", fake_obj_mod),
+        ):
+            saved[name] = sys.modules.get(name)
+            sys.modules[name] = mod
+
+        install.__globals__["WindowSource"] = DummyWindowSource
+        try:
+            install()
+            vws = DummyWindowVideoSource()
+            self.assertEqual(vws.get_frame_encode_delay({}), 0)
+
+            vws.queue_damage_packet("pkt", 1.0, 1.1)
+            self.assertEqual(qdp_calls[-1][:3], ("pkt", 1.0, 1.1))
+            default_opts = qdp_calls[-1][3]
+            self.assertIsInstance(default_opts, FakeTypedict)
+            self.assertFalse(default_opts.boolget("auto_refresh"))
+
+            vws.queue_damage_packet("pkt2", 2.0, 2.1, {"k": "v"})
+            self.assertEqual(qdp_calls[-1], ("pkt2", 2.0, 2.1, {"k": "v"}))
+
+            vs = DummyVideoSubregion()
+            vs.init_vars()
+            self.assertEqual(vs.non_max_wait, 0)
+
+            img = type("Img", (), {"get_width": lambda s: 800, "get_height": lambda s: 600})()
+            vws.supports_scrolling = False
+            vws.content_types = ()
+            vws._pvm_px_hist = [(1.0, 100000), (1.1, 100000)]
+            vws.last_scroll_event = 0.0
+            vws.may_use_scrolling(img, {})
+            self.assertEqual(vws.last_scroll_event, 0.0)
+
+            vws.supports_scrolling = True
+            vws.may_use_scrolling(img, {})
+            self.assertGreater(vws.last_scroll_event, 0.0)
+        finally:
+            for name, old_mod in saved.items():
+                if old_mod is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = old_mod
 
 
 if __name__ == "__main__":
