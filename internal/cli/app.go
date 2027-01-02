@@ -772,6 +772,7 @@ func xpraClientBaseOpts() []string {
 		"--notifications=no", "--tray=no", "--splash=no", "--reconnect=yes",
 		// the client's defaults win over the server's: keep encoding fast
 		"--min-speed=80", "--min-quality=50",
+		"--auto-refresh-delay=0.35", "--av-sync=no",
 		// exclude dec_mf: its D3D11 startup probe adds ~4s on Windows
 		"--video-decoders=openh264,vpx",
 	}

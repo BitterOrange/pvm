@@ -1842,10 +1842,57 @@ def _install_sharp_encoding_policy():
 
     try:
         from xpra.server.window.video_compress import WindowVideoSource
+        # Xpra 6.5's inverted AV_SYNC_DEFAULT check delays video_subregion frames
+        # in encode_queue while non-video updates paint immediately, causing both
+        # ~200-300 ms latency and out-of-order snap-back. Keep frame encode delay
+        # at 0 even if an older client connects without --av-sync=no.
+        _orig_get_frame_encode_delay = getattr(WindowVideoSource, "get_frame_encode_delay", None)
+        if callable(_orig_get_frame_encode_delay) and not getattr(_orig_get_frame_encode_delay, "_pvm_no_av_delay", False):
+            def get_frame_encode_delay(self, options):
+                return 0
+
+            get_frame_encode_delay._pvm_no_av_delay = True
+            WindowVideoSource.get_frame_encode_delay = get_frame_encode_delay
+
+        # Xpra 6.5's encode_scrolling calls queue_damage_packet with 3 args
+        # (omitting options), which raises TypeError when scroll is supported.
+        # Pass a typedict because do_schedule_auto_refresh calls options.boolget().
+        _orig_qdp = getattr(WindowVideoSource, "queue_damage_packet", None)
+        if callable(_orig_qdp) and not getattr(_orig_qdp, "_pvm_opt_default", False):
+            try:
+                from xpra.util.objects import typedict as _opt_dict
+            except Exception:
+                class _opt_dict(dict):
+                    def boolget(self, key, default=False):
+                        return bool(self.get(key, default))
+
+            def queue_damage_packet(self, packet, damage_time, process_damage_time, options=None):
+                return _orig_qdp(self, packet, damage_time, process_damage_time,
+                                 _opt_dict() if options is None else options)
+
+            queue_damage_packet._pvm_opt_default = True
+            WindowVideoSource.queue_damage_packet = queue_damage_packet
+
+        # Avoid stalling non-video regions (sidebar, scrollbar, selection edges)
+        # behind video_subregion by 50-150ms during scrolling/streaming updates.
+        try:
+            from xpra.server.window.video_subregion import VideoSubregion
+            _orig_vs_init_vars = getattr(VideoSubregion, "init_vars", None)
+            if callable(_orig_vs_init_vars) and not getattr(_orig_vs_init_vars, "_pvm_no_wait", False):
+                def init_vars(self):
+                    _orig_vs_init_vars(self)
+                    self.non_max_wait = 0
+
+                init_vars._pvm_no_wait = True
+                VideoSubregion.init_vars = init_vars
+        except Exception as e:
+            print(f"pvm: video_subregion non_max_wait hook skipped: {e}", file=sys.stderr)
+
         _orig_may_use_scrolling = getattr(WindowVideoSource, "may_use_scrolling", None)
         if callable(_orig_may_use_scrolling) and not getattr(_orig_may_use_scrolling, "_pvm_scroll", False):
             def may_use_scrolling(self, image, options):
-                if "video" not in getattr(self, "content_types", ()):
+                if (getattr(self, "supports_scrolling", False)
+                        and "video" not in getattr(self, "content_types", ())):
                     try:
                         if (image.get_width() * image.get_height() >= _SMALL_LOSSLESS_PIXELS
                                 and len(getattr(self, "_pvm_px_hist", ())) >= 2):

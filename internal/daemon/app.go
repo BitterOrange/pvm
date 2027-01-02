@@ -563,10 +563,12 @@ func xpraServerOpts() []string {
 		"--clipboard=yes", "--clipboard-direction=to-client",
 		"--systemd-run=no",
 		// latency first: enable scroll and software video codecs alongside fast
-		// lossless or near-lossless picture encodings
+		// lossless or near-lossless picture encodings; disable av-sync so
+		// video_subregion frames are never held in encode_queue while non-video
+		// updates paint ahead of them (latency + out-of-order snap-back)
 		"--speed=100", "--min-speed=80", "--quality=80", "--min-quality=50",
 		"--encodings=scroll,rgb,webp,jpeg,png,h264,vp8", "--video-encoders=x264,vpx",
-		"--csc-modules=libyuv,cython", "--auto-refresh-delay=0.35",
+		"--csc-modules=libyuv,cython", "--auto-refresh-delay=0.35", "--av-sync=no",
 	}
 }
 
